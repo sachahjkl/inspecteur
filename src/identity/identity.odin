@@ -34,7 +34,7 @@ ICONS := [?]desktop.Icon{
 // writes an uninstall entry; the Nix package's has none.
 identity :: proc(allocator := context.allocator) -> desktop.Identity {
 	id := desktop.identity_of("Froment Software", "Inspecteur", SLUG, allocator)
-	id.description = "What runs on this computer: its processes, performance, services, startup and connections."
+	id.description = "System monitor"
 	id.generic_name = "Task Manager"
 	id.categories = "System;Monitor;"
 	id.keywords = "task;manager;process;monitor;cpu;memory;kill;services;startup;network;"
