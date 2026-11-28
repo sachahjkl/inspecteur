@@ -1,5 +1,5 @@
 {
-  description = "inspecteur: a fast system monitor for Linux, built with gui_toolkit";
+  description = "Inspecteur: system monitor.";
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
@@ -135,7 +135,7 @@
       '';
 
       meta = {
-        description = "A fast system monitor for Linux (Wayland)";
+        description = "System monitor";
         license = lib.licenses.mit;
         platforms = [system];
         mainProgram = "inspecteur";
