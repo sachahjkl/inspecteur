@@ -78,6 +78,7 @@ live_services :: proc(l: ^Live) {
 	// (a failure clears the filter: the next sections type their own)
 	if !check(l, wait_named_text(c, "c0", service), "its row is there") {
 		fmt.printfln("        (the filter says %q; the rows: %s)", named_text(c, "filter"), named_texts(c, "c0", 6))
+		cdp.shot(c, fmt.tprintf("%s/services-missing.png", l.dir))
 		cdp.key(c, "Escape")
 		return
 	}
