@@ -255,6 +255,19 @@ live_settings :: proc(l: ^Live) {
 	check(l, cdp.key(c, "Escape") && cdp.wait_name(c, "settings_button", SESSION_WAIT) && cdp.wait_for(c, "A thin line under each row", SESSION_WAIT, gone = true), "Escape goes back to the sections")
 }
 
+// Clicks the open menu's line that says `text`: other boxes can show the same words (a panel's header its title).
+// The toolkit names a menu's line mi_<its index>_<its words>; its words are in a child box.
+click_menu_item :: proc(c: ^cdp.Client, text: string) -> bool {
+	for i in 0 ..< MENU_ITEMS_MOST {
+		name := fmt.tprintf("mi_%d_%s", i, text)
+		if len(cdp.find_name(c, name)) > 0 { return cdp.click_name(c, name) }
+	}
+	return false
+}
+
+// More lines than a menu of this test has.
+MENU_ITEMS_MOST :: 32
+
 // Mission Control (Ctrl+1): its panels; one closed from its menu, brought back; the layout as at first; one in a window
 // of its own, kept, and back in the section when its window closes.
 live_mission :: proc(l: ^Live) {
@@ -263,8 +276,8 @@ live_mission :: proc(l: ^Live) {
 	check(l, cdp.key(c, "ctrl+1") && cdp.wait_name(c, "mc_machine", SESSION_WAIT) && cdp.wait_name(c, "mc_health", SESSION_WAIT) && cdp.wait_name(c, "mc_cpu", SESSION_WAIT), "Ctrl+1: Mission Control, its panels")
 	check(l, cdp.wait_name(c, "mc_cpu_0", SESSION_WAIT), "the busiest processes are listed")
 	check(l, cdp.click_name(c, "mission_panels") && cdp.wait_for(c, "Busiest: memory", SESSION_WAIT), "the panels' menu")
-	// (the menu's line: a panel alone in its stack has no tab, its title is the menu's alone)
-	check(l, cdp.click_text(c, "Busiest: memory") && cdp.wait_name(c, "mc_memory", SESSION_WAIT, gone = true), "a panel closed from the menu")
+	// (the menu's line, not the lone panel's header, which shows the same title)
+	check(l, click_menu_item(c, "Busiest: memory") && cdp.wait_name(c, "mc_memory", SESSION_WAIT, gone = true), "a panel closed from the menu")
 	check(l, cdp.click_name(c, "mission_reset") && cdp.wait_name(c, "mc_memory", SESSION_WAIT), "the layout as at first brings it back")
 	// a panel in a window of its own (the palette's move of it): out of the section, kept; its window's close (the
 	// system's) brings it back
