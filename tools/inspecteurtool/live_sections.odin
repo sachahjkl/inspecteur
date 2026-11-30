@@ -76,7 +76,11 @@ live_services :: proc(l: ^Live) {
 	check(l, cdp.key(c, "ctrl+u") && wait_idle(c), "Ctrl+U: the user's services")
 	check(l, cdp.type_text(c, unit), "filter by its name")
 	// (a failure clears the filter: the next sections type their own)
-	if !check(l, wait_named_text(c, "c0", service), "its row is there") { cdp.key(c, "Escape"); return }
+	if !check(l, wait_named_text(c, "c0", service), "its row is there") {
+		fmt.printfln("        (the filter says %q; the rows: %s)", named_text(c, "filter"), named_texts(c, "c0", 6))
+		cdp.key(c, "Escape")
+		return
+	}
 	check(l, wait_row_cell(c, service, "c2", "failed"), "it says failed")
 	if !select_unit(l, service) { return }
 
@@ -304,6 +308,16 @@ row_with :: proc(c: ^cdp.Client, name, text: string) -> (r: Row_Cells) {
 		return {cell(c, "c0", mid), cell(c, "c1", mid), cell(c, "c5", mid)}
 	}
 	return
+}
+
+// The texts of the first `most` boxes named `name`, for a failure's message.
+named_texts :: proc(c: ^cdp.Client, name: string, most: int) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for box, i in cdp.find_name(c, name) {
+		if i == most { break }
+		fmt.sbprintf(&b, "%s%q", i > 0 ? ", " : "", box.text)
+	}
+	return strings.to_string(b)
 }
 
 // The window has no frame to build left (at most SESSION_WAIT).
