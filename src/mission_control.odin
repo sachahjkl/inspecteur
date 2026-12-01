@@ -16,7 +16,9 @@ package inspecteur
 // while one of its panels is out of it).
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
+import "core:time"
 import "gt:draw"
 import lucide "gt:lucide"
 import "gt:platform"
@@ -83,6 +85,8 @@ MISSION_ORDER := [?]Mission_Panel{.Machine, .Health, .Cpu, .Memory, .Services, .
 
 // The panels' menu's width, in ems: its last line ("Mission Control: the layout as at first") whole.
 @(private = "file") MISSION_MENU_EM :: 22
+// The CPU's and the memory's graphs in the Machine panel are never shorter (ems).
+@(private = "file") MISSION_GRAPHS_LEAST_EM :: 9
 // The lines a list panel shows at most.
 MISSION_TOP :: 8
 
@@ -253,12 +257,13 @@ mission_panel :: proc(app: ^App, p: Mission_Panel, em: f32) {
 	}
 }
 
-// The tiles of the machine (the Processes section's summary), then the CPU's and the memory's last minute.
+// The tiles of the machine (the Processes section's summary), then the CPU's and the memory's last minute, as tall as
+// the panel leaves them (at least MISSION_GRAPHS_LEAST_EM).
 @(private = "file")
 mission_machine :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	summary_build(app, em)
-	ui.next({width = ui.fill(), height = ui.px(em * 9), axis = .X})
+	ui.next({width = ui.fill(), height = ui.fill_least(em * MISSION_GRAPHS_LEAST_EM), axis = .X})
 	if ui.row(id = "###mc_graphs") {
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
@@ -272,8 +277,8 @@ mission_machine :: proc(app: ^App, em: f32) {
 }
 
 // The machine's pulse: a word for the state the diagnosis finds, in its colour; the (i) whose tooltip says each finding;
-// a trace as a heart monitor's, a beat per sample of the CPU, as high as the processors were busy, the newest at the
-// right. It moves with the samples: no frame between two.
+// a trace as a heart monitor's, a beat per sample of the CPU, as high as the processors were busy, the newest written
+// at the right between two samples (src/md/features/health-pulse.md).
 @(private = "file")
 mission_health :: proc(app: ^App, em: f32) {
 	findings := diagnose(app)
@@ -322,12 +327,45 @@ mission_health :: proc(app: ^App, em: f32) {
 	if ui.tags(tag) { d.color = ui.color("text") }
 	d.grid = ui.color("border")
 	d.scale, d.em = ui.scale(), em
+	d.phase, d.flash = 1, 0
+	if ui.animations_on() {
+		since := time.duration_milliseconds(time.tick_since(app.machine.cpu_at))
+		moving: bool
+		d.phase, d.flash, moving = pulse_motion(since, f64(app.settings.refresh_ms), app.machine.cpu)
+		// (a frame per refresh of the screen while the head writes or a flash fades; none for a still trace)
+		if moving { ui.wake_within(ui.current_state(), PULSE_FRAME_MS) }
+	}
 	ui.next({width = ui.fill(), height = ui.fill()})
 	ui.custom("###mc_pulse", pulse_draw, d)
 }
 
 @(private = "file")
-Pulse_Draw :: struct { values: []f32, color, grid: ui.Color, scale, em: f32 }
+Pulse_Draw :: struct { values: []f32, color, grid: ui.Color, scale, em, phase, flash: f32 }
+
+// Where the spike is along a beat (PULSE_BEAT's highest point): the flash goes off when the head passes it.
+@(private = "file") PULSE_SPIKE :: 0.46
+// How fast the flash fades (ms for it to fall to 1/e).
+@(private = "file") PULSE_FLASH_MS :: 160.0
+// Below this the flash is not drawn, and asks for no frame.
+@(private = "file") PULSE_FLASH_LEAST :: 0.01
+// The time between two frames while the trace moves.
+@(private = "file") PULSE_FRAME_MS :: 16
+
+// The pulse's state, `since` ms after the last CPU sample, with a refresh every `period` ms and the processors `cpu` %
+// busy: how far the head wrote the newest beat (0..1), the flash (0..1), and whether a next frame shows a change.
+// Writing: phase < 1. Flashing: the head passed the spike less than a few PULSE_FLASH_MS ago. Still: neither.
+pulse_motion :: proc(since, period: f64, cpu: f32) -> (phase, flash: f32, moving: bool) {
+	if period <= 0 { return 1, 0, false }
+	t := max(since, 0)
+	phase = f32(min(t / period, 1))
+	past := t - PULSE_SPIKE * period
+	if past >= 0 {
+		flash = f32(math.exp(-past / PULSE_FLASH_MS)) * (0.35 + 0.65 * clamp(cpu / 100, 0, 1))
+		if flash < PULSE_FLASH_LEAST { flash = 0 }
+	}
+	moving = phase < 1 || flash > 0
+	return
+}
 
 // One beat, as a heart monitor draws it: x along the beat (0..1), y as a share of the spike's height (up is positive).
 @(private = "file", rodata)
@@ -348,34 +386,71 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	g.a *= 0.35
 	for k in 1 ..< 4 { draw.rect(dc, {{r.min.x, r.min.y + h * f32(k) / 4}, {r.max.x, r.min.y + h * f32(k) / 4 + p}}, g) }
 	beat := d.em * PULSE_BEAT_EM
-	n := min(len(d.values), int(w / beat) + 1)
+	n := min(len(d.values), int(w / beat) + 2)
 	if n == 0 { return }
 	values := d.values[len(d.values) - n:]
 	base := r.min.y + h * 0.68
 	room := h * 0.6
-	pts := make([dynamic]draw.Vec2, 0, n * len(PULSE_BEAT), context.temp_allocator)
+	// (the head at the right edge: the newest beat starts there at phase 0 and is whole one beat in at phase 1)
+	pts := make([dynamic]draw.Vec2, 0, n * len(PULSE_BEAT) + 1, context.temp_allocator)
 	for v, i in values {
-		x0 := r.max.x - f32(n - i) * beat
+		x0 := r.max.x - (f32(n - 1 - i) + d.phase) * beat
 		amp := room * (0.18 + 0.82 * clamp(v / 100, 0, 1))
-		for q in PULSE_BEAT { append(&pts, draw.Vec2{x0 + q[0] * beat, base - q[1] * amp}) }
+		newest := i == n - 1
+		prev := PULSE_BEAT[0]
+		for q in PULSE_BEAT {
+			if newest && q[0] > d.phase {
+				// (the head: the beat's line cut where it is written so far)
+				t := (d.phase - prev[0]) / max(q[0] - prev[0], 1e-6)
+				y := prev[1] + (q[1] - prev[1]) * t
+				append(&pts, draw.Vec2{x0 + d.phase * beat, base - y * amp})
+				break
+			}
+			append(&pts, draw.Vec2{x0 + q[0] * beat, base - q[1] * amp})
+			prev = q
+		}
 	}
-	// (the older beats fade: the trace is drawn in pieces, the newest brightest; a soft glow under the line)
+	if len(pts) < 2 { return }
+	head := pts[len(pts) - 1]
+	draw.push_clip(dc, r)
+	defer draw.pop_clip(dc)
+	// the glow: the trace again, blurred and added as light, twice: a tight bloom and a wide halo that swells with the
+	// flash (src/md/features/health-pulse.md)
+	glow := d.color
+	glow.a = 1
+	PULSE_GLOWS :: [2]struct { sigma, width, alpha, flash: f32 }{{2.5, 3, 0.8, 0.2}, {10, 7, 0.35, 0.65}}
+	for g in PULSE_GLOWS {
+		filters := [1]draw.Filter{draw.filter_blur(g.sigma * p)}
+		draw.push_effects(dc, r, {alpha = min(g.alpha + g.flash * d.flash, 1), filters = filters[:], blend = .Plus_Lighter})
+		draw.polyline(dc, pts[:], g.width * p * (1 + 0.8 * d.flash), glow)
+		spot := (g.width + 3) * p * (1 + 1.5 * d.flash)
+		draw.rect(dc, {head - spot, head + spot}, glow, spot)
+		draw.pop_layer(dc)
+	}
+	// (the older beats fade: the trace is drawn in pieces, the newest brightest; the whole line pulses with the flash)
+	line := pulse_whiter(d.color, 0.45 * d.flash)
 	pieces :: 4
 	per := max(len(pts) / pieces, 2)
 	for k in 0 ..< pieces {
 		lo := k * per
 		hi := k == pieces - 1 ? len(pts) : min((k + 1) * per + 1, len(pts))
 		if hi - lo < 2 { continue }
-		c := d.color
+		c := line
 		c.a *= 0.35 + 0.65 * f32(k + 1) / pieces
-		glow := c
-		glow.a *= 0.25
-		draw.polyline(dc, pts[lo:hi], 3.5 * p, glow)
-		draw.polyline(dc, pts[lo:hi], 1.8 * p, c)
+		draw.polyline(dc, pts[lo:hi], 1.8 * p * (1 + 0.7 * d.flash), c)
 	}
-	// the newest point: a bright dot, where the trace is written
-	last := pts[len(pts) - 1]
-	draw.rect(dc, {last - 3 * p, last + 3 * p}, d.color, 3 * p)
+	// (the phosphor is hottest where it was just written: the last stretch whiter)
+	hot := max(len(pts) - len(PULSE_BEAT) / 2, 0)
+	draw.polyline(dc, pts[hot:], 1.2 * p, pulse_whiter(d.color, 0.55))
+	// the head: a bright dot, larger while it flashes
+	dot := 3 * p * (1 + 0.8 * d.flash)
+	draw.rect(dc, {head - dot, head + dot}, pulse_whiter(d.color, 0.4 + 0.6 * d.flash), dot)
+}
+
+// `c` moved `k` (0..1) of the way to white, its alpha kept.
+@(private = "file")
+pulse_whiter :: proc(c: ui.Color, k: f32) -> ui.Color {
+	return {c.r + (1 - c.r) * k, c.g + (1 - c.g) * k, c.b + (1 - c.b) * k, c.a}
 }
 
 // The processes that use the most CPU (or private memory), each with its share as a bar; a click shows it in Processes.

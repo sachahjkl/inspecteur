@@ -11,6 +11,7 @@ package inspecteur
 
 import "core:slice"
 import "core:strings"
+import "core:time"
 import "gt:ui"
 import i18n "gt:i18n"
 
@@ -134,6 +135,7 @@ Machine :: struct {
 	cpu:        f32,
 	core_cpu:   [dynamic]f32,
 	cpu_hist:   History,
+	cpu_at:     time.Tick,         // when cpu_hist got its last point (the Health panel's pulse writes it after)
 	core_hist:  [dynamic]History,
 	boot_time:  i64,
 	load:       [3]f32,
@@ -247,7 +249,10 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 		m.core_total[i], m.core_idle[i] = c.core_total_ns[i], c.core_idle_ns[i]
 		if !first && history { ui.value_history_push(&m.core_hist[i], m.core_cpu[i]) }
 	}
-	if !first && history { ui.value_history_push(&m.cpu_hist, m.cpu) }
+	if !first && history {
+		ui.value_history_push(&m.cpu_hist, m.cpu)
+		m.cpu_at = time.tick_now()
+	}
 	m.boot_time, m.load, m.has_load, m.uptime, m.handles, m.mem = c.boot_time, c.load, c.has_load, c.uptime, c.handles, c.mem
 	if history { ui.value_history_push(&m.mem_hist, m.mem.total > 0 ? 100 * f32(f64(mem_used(m)) / f64(m.mem.total)) : 0) }
 	m.temps, m.temp_count = c.temps, c.temp_count
