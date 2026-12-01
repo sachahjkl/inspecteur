@@ -334,7 +334,7 @@ build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TITLE_EM)), bg = surface("bar")})
 	if ui.title_bar("###titlebar", {.Draw_Background, .Draw_Side_Bottom}) {
 		ui.space(ui.SPACE_2)
-		if app.logo.ok { icon_box(app.logo, em * 1.7) } else { ui.icon(lucide.EYE, em * 1.7, ui.color("accent")) }
+		ui.logo("###logo", em * 1.7)
 		ui.next({width = ui.text_size(em * 0.4), height = ui.pct(1)})
 		ui.label(APP_TITLE + "###apptitle")
 		ui.spacer(ui.fill())

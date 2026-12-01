@@ -60,7 +60,7 @@ App :: struct {
 	machine:     Machine,           // the CPU, the memory, the disks, the network, the GPUs (machine.odin, gpu.odin)
 	catalog:     Catalog,
 	app_icons:   map[string]Icon,   // the apps' icons by name (apps.odin)
-	logo:        Icon,              // the title bar's (assets/logo_64.png)
+	logo:        Icon,              // Inspecteur's own row in Apps (assets/logo_64.png)
 	table:       Table,
 	next_sample: time.Tick,
 	paused:      bool,              // the refresh is paused (Ctrl+Space): nothing is read but on F5
@@ -192,6 +192,8 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// (the vendor signs the install's dialog and page: "By <mark> Froment Software")
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
 	h.state.icon_font = app.icons
+	// (the title bar's logo, at the size the screen asks: 1.7 em, up to 200 %)
+	ui.set_logo(&h.state, {identity.ICONS[1].png, identity.ICONS[2].png, identity.ICONS[3].png, identity.ICONS[4].png})
 	// (the ids known before the first command_pressed: else a person's key on one acts only from a later frame, and the
 	// command's own key acts once in between)
 	ui.keymap_known(&app.keymap, slice.enumerated_array(&COMMANDS))
