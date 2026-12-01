@@ -51,9 +51,11 @@ The headless sway of `live` and `shots` draws on the CPU (pixman): inspecteur th
 
 The session has a runtime folder, a configuration folder and a data folder of its own (`live`: a cache too, for a dump
 file; the others keep the person's, as fontconfig's cache costs most of a second to build again), and no
-`XDG_CURRENT_DESKTOP`; the install's dialog is not offered unless a test asks for it. `live` gives inspecteur the person's session bus (`DBUS_SESSION_BUS_ADDRESS`, else the
-user manager's `$XDG_RUNTIME_DIR/bus`), so that the Services and Startup sections reach the user's service manager. It
-acts only on what it made itself, and checks it before it presses a key that acts:
+`XDG_CURRENT_DESKTOP`; the install's dialog is not offered unless a test asks for it. The toolkit's isolation gives inspecteur no session bus.
+In CI alone (`CI` set), `live` hands it the runner's bus (`DBUS_SESSION_BUS_ADDRESS`, else the user manager's
+`$XDG_RUNTIME_DIR/bus`) through `GT_TEST_BUS`, so that the Services section reaches the user's service manager; on a
+desktop, inspecteur never reaches the person's bus. `live` acts only on what it made itself, and checks it before it
+presses a key that acts:
 
 - processes it started (`sleep` with a mark of its own in its command line, found by the mark and checked by its pid; a
   shell and two sleeps for End process tree): the rows selected, a tree's processes, the affinity and the dump act only
@@ -65,8 +67,8 @@ acts only on what it made itself, and checks it before it presses a key that act
 - an autostart entry, and the install of the install's dialog and of `inspecteur --install` (the program, its desktop entry
   and icons), all in the session's folders.
 
-Without a session bus (neither address), `live` says so and skips the checks of the user's service and of the app's
-group. It never opens a web page, a file manager or a text editor: Search online, Open file location and Open unit file
+Outside CI, `live` says so and skips the checks of the user's service. Without a session bus of its own (neither
+address), it skips the app's group too. It never opens a web page, a file manager or a text editor: Search online, Open file location and Open unit file
 would act on the person's desktop.
 
 ## The pictures, without the machine's data
