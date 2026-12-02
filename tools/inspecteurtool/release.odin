@@ -11,16 +11,25 @@ package inspecteurtool
 //                           today's date, APP_VERSION set, a commit, the tag, the push. The release workflow checks the
 //                           tag (inspecteurtool check), builds the archive and publishes it; the site follows.
 
+@(require) import "core:fmt"
 import release "gt:release"
 import toolbox "gt:toolbox"
 import inspecteur_update "../../src/update"
 
 // What goes beside the program in the archive: the file, and its name there (THIRD-PARTY-NOTICES holds the licences of
-// what the program embeds and links: inspecteurtool notices).
+// what the program embeds and links: inspecteurtool notices; on Windows, the Agility SDK's licence accompanies the
+// embedded Direct3D 12 runtime).
 @(rodata)
 DIST_FILES := [?][2]string{{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"}, {"CHANGELOG.md", "CHANGELOG.md"}}
 
 // (no check of its own before the tag: the release workflow runs inspecteurtool check on the tag, then builds)
 release_config :: proc(p: toolbox.Project) -> release.Release_Options {
-	return {project = p, dist = "build/dist", files = DIST_FILES[:], update = inspecteur_update.PRODUCT}
+	when ODIN_OS == .Windows {
+		files := make([][2]string, len(DIST_FILES) + 1)
+		copy(files, DIST_FILES[:])
+		files[len(DIST_FILES)] = {fmt.aprintf("%s/build/D3D12/LICENSE-Agility-SDK.txt", toolbox.toolkit_dir(p)), "LICENSE-Agility-SDK.txt"}
+		return {project = p, dist = "build/dist", files = files, update = inspecteur_update.PRODUCT}
+	} else {
+		return {project = p, dist = "build/dist", files = DIST_FILES[:], update = inspecteur_update.PRODUCT}
+	}
 }

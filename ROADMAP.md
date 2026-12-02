@@ -4,7 +4,7 @@
 
 ## Next
 
-- **Windows ARM64 release**: enable `-target:windows_arm64` checks and release archives once Odin and `vendor:wgpu` add Windows ARM64 support (`src/winapi` layouts already verify `arm64` alignment and offsets).
+- **Windows ARM64 release**: enable `-target:windows_arm64` checks and release archives once Odin adds Windows ARM64 support (`src/winapi` layouts already verify `arm64` alignment and offsets).
 - **Task Scheduler toggle on Windows**: support enabling and disabling logon tasks in the Startup section via the Task Scheduler COM API (`ITaskService`), matching `StartupApproved` toggling for Registry Run keys and Startup folders.
 
 ## Later

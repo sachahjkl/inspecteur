@@ -181,5 +181,5 @@ headless sway), `shots`, `bench`, `logo`, `desktop_files`, `notices`. See [docs/
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The program embeds and links works under their own licences (gui_toolkit, its fonts, the
-[Lucide](https://lucide.dev) icons, wgpu-native, the text library's Rust crates): see
+[Lucide](https://lucide.dev) icons, the text library's Rust crates): see
 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).

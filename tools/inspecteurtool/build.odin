@@ -74,7 +74,7 @@ check_no_odin_os :: proc(_: toolbox.Project) -> bool {
 	return ok
 }
 
-// Verifies src/winapi pure ABI layout #asserts across amd64 and arm64 targets (no wgpu dependency).
+// Verifies src/winapi pure ABI layout #asserts across amd64 and arm64 targets.
 check_winapi_targets :: proc(_: toolbox.Project) -> bool {
 	targets := [?]string{"windows_amd64", "linux_amd64", "linux_arm64", "darwin_arm64"}
 	for t in targets {

@@ -5,11 +5,10 @@
 ```sh
 git clone --recurse-submodules <this repository>
 cd inspecteur
-nix develop        # the pinned Odin with wgpu-native, Rust, sway for live, shots and bench, the git hooks
+nix develop        # the pinned Odin, Rust, sway for live, shots and bench, the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo (the toolkit's text library), wgpu-native's static
-library in Odin's `vendor/wgpu/lib` (`odin run ext/gui_toolkit/tools/tk -- fetch_wgpu`), fontconfig; sway for the tests
+Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo (the toolkit's text library), fontconfig; sway for the tests
 that run the window.
 
 ## inspecteurtool
@@ -31,7 +30,7 @@ odin run tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/insp
 | `bench_reader [--fast]` | opt-in Linux reader and neutral pipeline benchmark (`-o:speed`; `--fast` uses `-o:none`): measures real `/proc`, machine, sockets, GPU, neutral 5,000-process pipeline, churn memory, and a 5,000-process synthetic `/proc` tree verified against a plain reference reader |
 | `logo` | `assets/logo*.png` and `.project/image.png`, drawn by the toolkit's paint package |
 | `desktop_files <prefix>` | the desktop entry and the icons under `<prefix>/share`: what the Nix package installs |
-| `notices [--check]` | THIRD-PARTY-NOTICES (the toolkit's `notices_command`): the licences of what the program embeds and links (gui_toolkit and its attributions, Roboto, Inconsolata, Lucide, Odin's core library, wgpu-native, the text library's crates from `cargo metadata`); `--check` fails when it is not up to date |
+| `notices [--check]` | THIRD-PARTY-NOTICES (the toolkit's `notices_command`): the licences of what the program embeds and links (gui_toolkit and its attributions, Roboto, Paper Mono, Lucide, Odin's core library, the text library's crates from `cargo metadata`); `--check` fails when it is not up to date |
 | `site build <site> <out>`, `check`, `card` | the site's pages (gui_toolkit's `gt:site`), then the shop's: pricing, thanks, terms, refunds, privacy, imprint (`shop` in `tools/inspecteurtool/site.odin`; "Coming soon" until the shop is set up) |
 | `update keygen \| pubkey \| manifest \| verify` | inspecteur's update key and its signed manifests |
 | `licence keygen \| pubkey \| issue \| verify \| secrets`, `paddle [-apply]` | the licence's key pair, a licence issued by hand, a check, the licence Worker's secrets; the Paddle catalogue (gui_toolkit's `toolbox.licence_commands`, its docs/licence.md). `-dev` uses the development pair (`DEV_SEED`, public on purpose) |
