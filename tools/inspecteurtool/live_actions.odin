@@ -243,7 +243,7 @@ live_settings :: proc(l: ^Live) {
 	check(l, wait_page_pixel_not(c, before), "the window takes its colours at once")
 	// (by its name: the cards are in columns, the second card is not the second theme of the list)
 	check(l, cdp.click_text(c, "Graphite") && file_has(prefs, "appearance.theme\tGraphite"), "back to Graphite")
-	check(l, cdp.key(c, "ctrl+f") && cdp.type_text(c, "rules") && cdp.wait_for(c, "A thin line under each row of a table.", SESSION_WAIT), "a search finds a preference")
+	check(l, cdp.key(c, "ctrl+f") && cdp.type_text(c, "rules") && cdp.wait_for(c, "Light or dark", SESSION_WAIT, gone = true) && cdp.wait_for(c, "Rules", SESSION_WAIT), "a search finds a preference")
 	// the window's commands work in the settings, their search with the keyboard: the palette lists the settings, F1
 	check(l, cdp.key(c, "ctrl+k") && cdp.wait_name(c, "palette_top", SESSION_WAIT), "Ctrl+K in the settings opens the palette")
 	check(l, cdp.type_text(c, "rules") && cdp.wait_for(c, "Settings · ", SESSION_WAIT), "it lists the settings")
@@ -252,7 +252,7 @@ live_settings :: proc(l: ^Live) {
 	check(l, cdp.key(c, "Escape") && cdp.wait_for(c, "Keyboard shortcuts", SESSION_WAIT, gone = true), "Escape closes them")
 	check(l, cdp.click_name(c, "sw") && file_has(prefs, "appearance.rows.rules\tfalse"), "its switch changes it, kept")
 	check(l, cdp.click_name(c, "sw") && file_has(prefs, "appearance.rows.rules\ttrue"), "and back")
-	check(l, cdp.key(c, "Escape") && cdp.wait_name(c, "settings_button", SESSION_WAIT) && cdp.wait_for(c, "A thin line under each row", SESSION_WAIT, gone = true), "Escape goes back to the sections")
+	check(l, cdp.key(c, "Escape") && cdp.wait_name(c, "settings_button", SESSION_WAIT) && cdp.wait_for(c, "Rules", SESSION_WAIT, gone = true), "Escape goes back to the sections")
 }
 
 // Clicks the open menu's line that says `text`: other boxes can show the same words (a panel's header its title).
