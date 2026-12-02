@@ -69,36 +69,15 @@
     in
       builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
 
-    # inspecteur, built from this tree as a release is: inspecteurtool build release.
-    inspecteur = pkgs.stdenv.mkDerivation {
-      pname = "inspecteur";
-      inherit version;
-      # (the sources without what builds, tests and the site leave in the tree: a change there builds nothing again)
-      src = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.difference ./. (lib.fileset.unions (map lib.fileset.maybeMissing [
-          ./build
-          ./_site
-          ./result
-          ./.direnv
-          ./.odin-cache
-          ./ext/gui_toolkit
-        ]));
-      };
-      # (the toolkit from its input, where the submodule goes; writable: its build writes the native library there)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
-        chmod -R u+w $sourceRoot/ext/gui_toolkit
-      '';
-      # the crates of the toolkit's native library (its lock lists every part), vendored: cargo makes no request
+    # The toolkit's Rust native library (text), built once per gui_toolkit revision and cached in
+    # https://cache.froment.software so edits to inspecteur's Odin sources skip Cargo completely.
+    gt-native = pkgs.stdenv.mkDerivation {
+      pname = "inspecteur-gt-native";
+      version = gui_toolkit.shortRev or "dev";
+      src = gui_toolkit;
       cargoDeps = pkgs.rustPlatform.importCargoLock {lockFile = "${gui_toolkit}/native/gt/Cargo.lock";};
 
-      nativeBuildInputs = [odin pkgs.cargo pkgs.rustc pkgs.clang pkgs.lld pkgs.autoPatchelfHook];
-      buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
-      # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
-      runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
+      nativeBuildInputs = [odin pkgs.cargo pkgs.rustc pkgs.clang pkgs.lld];
       NIX_ENFORCE_PURITY = 0;
 
       configurePhase = ''
@@ -118,7 +97,60 @@
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        odin run tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -- build release
+        odin build tools/tk -out:build/tk
+        ./build/tk build_native -features:text
+        runHook postBuild
+      '';
+
+      installPhase = ''
+        runHook preInstall
+        mkdir -p $out
+        install -Dm644 build/native/libgt_native.a $out/libgt_native.a
+        install -Dm644 build/native/STAMP $out/STAMP
+        runHook postInstall
+      '';
+    };
+
+    # inspecteur, built from this tree as a release is: inspecteurtool build release.
+    inspecteur = pkgs.stdenv.mkDerivation {
+      pname = "inspecteur";
+      inherit version;
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./src
+          ./tools/inspecteurtool
+          ./assets
+          ./i18n
+          ./docs/configuration.md
+          ./odin.version
+          ./LICENSE
+          ./THIRD-PARTY-NOTICES
+          ./README.md
+          ./CHANGELOG.md
+        ];
+      };
+      # (the toolkit from its input, and its prebuilt native library + STAMP so inspecteurtool skips Cargo)
+      postUnpack = ''
+        mkdir -p $sourceRoot/ext
+        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
+        chmod -R u+w $sourceRoot/ext/gui_toolkit
+        mkdir -p $sourceRoot/ext/gui_toolkit/build/native
+        cp ${gt-native}/libgt_native.a ${gt-native}/STAMP $sourceRoot/ext/gui_toolkit/build/native/
+      '';
+
+      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook];
+      buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
+      # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
+      runtimeDependencies = runtime;
+      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
+      NIX_ENFORCE_PURITY = 0;
+
+      buildPhase = ''
+        runHook preBuild
+        mkdir -p build
+        odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool
+        ./build/inspecteurtool build release
         runHook postBuild
       '';
 
@@ -127,7 +159,7 @@
         install -Dm755 build/inspecteur $out/bin/inspecteur
         # the desktop entry (Categories=System;Monitor;, an action per section) and the logo in the hicolor theme, as
         # `inspecteur setup` writes them for a user
-        odin run tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -- desktop_files $out
+        ./build/inspecteurtool desktop_files $out
         install -Dm644 -t $out/share/doc/inspecteur LICENSE THIRD-PARTY-NOTICES README.md CHANGELOG.md
         runHook postInstall
       '';
@@ -151,7 +183,7 @@
     };
   in {
     packages.${system} = {
-      inherit inspecteur odin;
+      inherit inspecteur gt-native odin;
       default = inspecteur;
     };
     apps.${system}.default = {
@@ -173,6 +205,7 @@
         preCommitCheck.shellHook
         + ''
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
+          export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
         '';
     };
   };

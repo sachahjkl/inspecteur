@@ -25,6 +25,10 @@ jobs:
     name: Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      # Fast parallel Rust builds in CI; shipping releases (release.yml, flake.nix) keep fat LTO + codegen-units = 1.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,16 +39,38 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      # (the toolkit's native library: cargo's target directory and the crates it was built from, keyed by its sources. The
-      # crates too: with the library restored, cargo fetches nothing, and the notices' `cargo metadata --offline` reads them)
-      - uses: actions/cache@v4
+      # (the toolkit's native library and cargo registry index/cache: restored before prepare and saved before tests
+      # with if: always() so caches survive test failures. Keyed only on native sources + tools/tk/native.odin.)
+      - name: Restore native library cache
+        id: native-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
-            ext/gui_toolkit/build/native
+            ext/gui_toolkit/build/native/libgt_native.a
+            ext/gui_toolkit/build/native/STAMP
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: native-cargo-linux-nix-${{ hashFiles('ext/gui_toolkit/native/**', 'flake.lock') }}
+          key: native-ci-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Build inspecteurtool and native library
+        run: |
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -vet
+            build/inspecteurtool prepare
+          '
+
+      - name: Save native library cache
+        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/native/libgt_native.a
+            ext/gui_toolkit/build/native/STAMP
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: native-ci-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       # (the shell's dbus reads its session bus's configuration where NixOS keeps it, /etc/dbus-1, which this runner does not
       # have: a session bus of its own for sway's dbus-run-session)
@@ -66,18 +92,10 @@ jobs:
           </busconfig>
           EOF
 
-      # (Vulkan's drivers are in /run/opengl-driver on NixOS: here, Mesa's software one from the flake's nixpkgs)
-      - name: lavapipe
-        run: |
-          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
-          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
-
       - name: inspecteurtool check, live
         run: |
           nix develop --command sh -c '
             set -e
-            mkdir -p build
-            odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -vet
             build/inspecteurtool check
             build/inspecteurtool live --keep
           '
@@ -103,12 +121,38 @@ jobs:
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
-      - name: inspecteurtool check
+      - name: Restore Direct3D 12 runtime cache
+        id: d3d12-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
+      - name: Build inspecteurtool and runtime assets
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool.exe -vet
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/inspecteurtool.exe prepare
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save Direct3D 12 runtime cache
+        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
+      - name: inspecteurtool check
+        shell: pwsh
+        run: |
           build/inspecteurtool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

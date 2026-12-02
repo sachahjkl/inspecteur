@@ -35,7 +35,9 @@ main :: proc() {
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	b := toolbox.build_commands(build_options())
 	toolbox.tool_main("inspecteurtool", {
-		b[0], b[1], b[2],
+		b[0],
+		{name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
+		b[1], b[2],
 		{name = "live", usage = "[--keep]: the real program in a sway nobody sees, driven as a person would; it acts only on what it made", run = run_live},
 		toolbox.logo_command(logo()),
 		{name = "shots", usage = "[--out folder]: the pictures of the documentation, of the demo's made-up machine, in a sway nobody sees", run = run_shots},

@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import changelog "gt:changelog"
+import cli "gt:cli"
 import toolbox "gt:toolbox"
 
 when ODIN_OS == .Windows {
@@ -49,6 +50,12 @@ project :: proc() -> toolbox.Project {
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()
 	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:], notices = true}
+}
+
+// `prepare`: builds the native library (and Windows resource/launcher/Agility SDK) so CI can cache it right away.
+run_prepare :: proc(args: []string) -> cli.Exit {
+	if len(args) > 0 { fmt.eprintln("inspecteurtool prepare"); return .Usage }
+	return toolbox.ended(toolbox.build_native(project()))
 }
 
 // Enforces porting.md's architectural rule: platform differences live in whole per-OS files selected by build suffixes,
