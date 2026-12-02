@@ -3,6 +3,12 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.33.0] - 2026-12-02 15:23
+
+### Changed
+- **Native Vulkan and Direct3D 12 rendering, unified panel headers**: Linux draws directly with Vulkan without wgpu-native; Windows draws with Direct3D 12 (falling back to Vulkan on older drivers), pauses animations while covered, and fixes AltGr shortcuts. Docked panels and tab stacks in Mission Control share one compact header with flush dividers and drag-to-reorder tabs, and Wayland opens at fractional scale on the first frame.
+- **A Health pulse that lives**: in Mission Control, the Health trace scrolls as a heart monitor writes it, glows, and flashes on each beat, brighter when the processors are busy. It stops when the refresh is paused or animations are off. In the Machine panel, the CPU and memory graphs take the whole height.
+
 ## [0.32.0] - 2026-12-01 13:16
 
 ### Changed
@@ -451,6 +457,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.33.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.33.0
 [0.32.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.32.0
 [0.31.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.31.0
 [0.30.1]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.30.1
