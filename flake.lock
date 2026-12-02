@@ -37,19 +37,26 @@
       }
     },
     "gui_toolkit": {
-      "flake": false,
+      "inputs": {
+        "git-hooks": [
+          "git-hooks"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
       "locked": {
-        "lastModified": 1796221693,
-        "narHash": "sha256-8Oh8aLv/YZRMJ2ulUTyLJGF79wPum/KPWvgXKaoalcw=",
+        "lastModified": 1796246567,
+        "narHash": "sha256-bEh4POS0BVLwgKH/Yw9PWajTL0SatqehtkKqAbnsEnc=",
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "5414a6dbf836cf42ea39a485f7d6142fcbcf96cf",
+        "rev": "44b2c25abd8a4b0d252640e04035ca58ee4808e4",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "5414a6dbf836cf42ea39a485f7d6142fcbcf96cf",
+        "rev": "44b2c25abd8a4b0d252640e04035ca58ee4808e4",
         "type": "github"
       }
     },

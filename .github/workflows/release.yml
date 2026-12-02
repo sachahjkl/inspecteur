@@ -32,38 +32,15 @@ jobs:
 
       - uses: ./.github/actions/setup-odin-linux
 
-      - name: Restore native library cache (release fat LTO)
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: Build inspecteurtool and native library
+      # (tk build_native auto-fetches gui_toolkit's verified prebuilt gt-native-linux-x64.tar.gz release archive;
+      # GH_TOKEN avoids anonymous rate limits if the release download falls back to the GitHub API.)
+      - name: Check and package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
           odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -vet
-          build/inspecteurtool prepare
-
-      - name: Save native library cache (release fat LTO)
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: Check and package
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
           build/inspecteurtool check
           build/inspecteurtool package ${{ github.ref_name }}
           build/inspecteurtool notes ${{ github.ref_name }} > build/notes.md

@@ -11,8 +11,9 @@
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit").
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/5414a6dbf836cf42ea39a485f7d6142fcbcf96cf";
-      flake = false;
+      url = "github:sachahjkl/gui_toolkit/44b2c25abd8a4b0d252640e04035ca58ee4808e4";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.git-hooks.follows = "git-hooks";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
@@ -69,47 +70,9 @@
     in
       builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
 
-    # The toolkit's Rust native library (text), built once per gui_toolkit revision and cached in
-    # https://cache.froment.software so edits to inspecteur's Odin sources skip Cargo completely.
-    gt-native = pkgs.stdenv.mkDerivation {
-      pname = "inspecteur-gt-native";
-      version = gui_toolkit.shortRev or "dev";
-      src = gui_toolkit;
-      cargoDeps = pkgs.rustPlatform.importCargoLock {lockFile = "${gui_toolkit}/native/gt/Cargo.lock";};
-
-      nativeBuildInputs = [odin pkgs.cargo pkgs.rustc pkgs.clang pkgs.lld];
-      NIX_ENFORCE_PURITY = 0;
-
-      configurePhase = ''
-        runHook preConfigure
-        export HOME="$TMPDIR"
-        mkdir -p "$HOME/.cargo"
-        cat > "$HOME/.cargo/config.toml" <<EOF
-        [source.crates-io]
-        replace-with = "vendored-sources"
-        [source.vendored-sources]
-        directory = "$cargoDeps"
-        EOF
-        export CARGO_NET_OFFLINE=true
-        runHook postConfigure
-      '';
-
-      buildPhase = ''
-        runHook preBuild
-        mkdir -p build
-        odin build tools/tk -out:build/tk
-        ./build/tk build_native -features:text
-        runHook postBuild
-      '';
-
-      installPhase = ''
-        runHook preInstall
-        mkdir -p $out
-        install -Dm644 build/native/libgt_native.a $out/libgt_native.a
-        install -Dm644 build/native/STAMP $out/STAMP
-        runHook postInstall
-      '';
-    };
+    # The toolkit's prebuilt Rust native library, reused straight from gui_toolkit's cached .#native derivation on
+    # https://cache.froment.software so neither inspecteur nor its dev shell compiles Cargo.
+    gt-native = gui_toolkit.packages.${system}.native;
 
     # inspecteur, built from this tree as a release is: inspecteurtool build release.
     inspecteur = pkgs.stdenv.mkDerivation {
@@ -130,15 +93,14 @@
           ./CHANGELOG.md
         ];
       };
-      # (the toolkit from its input, and its prebuilt native library + STAMP so inspecteurtool skips Cargo)
+      # (the toolkit from its input; GT_NATIVE_PREBUILT hands tk build_native the cached .#native library directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
-        mkdir -p $sourceRoot/ext/gui_toolkit/build/native
-        cp ${gt-native}/libgt_native.a ${gt-native}/STAMP $sourceRoot/ext/gui_toolkit/build/native/
       '';
 
+      GT_NATIVE_PREBUILT = gt-native;
       nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
@@ -206,6 +168,7 @@
         + ''
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
           export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+          export GT_NATIVE_PREBUILT=${gt-native}
         '';
     };
   };
