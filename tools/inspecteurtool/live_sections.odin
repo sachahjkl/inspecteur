@@ -134,7 +134,7 @@ live_services :: proc(l: ^Live) {
 	if !check(l, cdp.wait_for(c, fmt.tprintf("Stop %s?", service), SESSION_WAIT), "the stop is asked first") { return }
 	if !check(l, cdp.click_name(c, "confirm_act"), "click Stop") { return }
 	check(l, cdp.wait_for(c, fmt.tprintf("Stopped %s", service), SESSION_WAIT), "the footer says it stopped (%q)", footer(c))
-	check(l, !wait_unit(service, "active", 2 * time.Second), "the manager says it is not active")
+	check(l, wait_unit_not(service, "active", SESSION_WAIT), "the manager says it is not active")
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")
 	check(l, cdp.key(c, "ctrl+u"), "Ctrl+U: the system's services again")
 }
@@ -177,6 +177,18 @@ wait_unit :: proc(service, want: string, within := SESSION_WAIT) -> bool {
 	for time.tick_diff(time.tick_now(), deadline) > 0 {
 		out, _ := toolbox.capture({"systemctl", "--user", "is-active", service})
 		if strings.trim_space(out) == want { return true }
+		time.sleep(SESSION_POLL)
+	}
+	return false
+}
+
+// `systemctl --user is-active` no longer says `unwanted` within the time.
+@(private = "file")
+wait_unit_not :: proc(service, unwanted: string, within := SESSION_WAIT) -> bool {
+	deadline := time.tick_add(time.tick_now(), within)
+	for time.tick_diff(time.tick_now(), deadline) > 0 {
+		out, _ := toolbox.capture({"systemctl", "--user", "is-active", service})
+		if strings.trim_space(out) != unwanted { return true }
 		time.sleep(SESSION_POLL)
 	}
 	return false
