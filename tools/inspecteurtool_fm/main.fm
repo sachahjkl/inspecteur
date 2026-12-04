@@ -1,0 +1,140 @@
+module inspecteurtool_fm
+
+// Pure-Formula project automation tool for Inspecteur using `gt:toolbox`,
+// `gt:changelog`, and `gt:site` with zero Odin.
+
+import "base:target"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "gt:site"
+import "gt:toolbox"
+
+REPOSITORY   :: "https://github.com/sachahjkl/inspecteur"
+SITE_URL     :: "https://inspecteur.froment.software/"
+VERSION_MARK :: "{{version}}"
+
+when target.OS == .Windows {
+	PROGRAM :: "build/inspecteur_fm.exe"
+} else {
+	PROGRAM :: "build/inspecteur_fm"
+}
+
+@(private)
+resolve_root :: proc(arena: ^memory.Arena) -> string {
+	cwd, ok := os.current_working_directory(arena)
+	if !ok do return "."
+	if root, found := toolbox.project_root(arena, cwd, "CHANGELOG.md"); found {
+		return root
+	}
+	return "."
+}
+
+@(private)
+inspecteur_shop :: proc() -> site.Shop {
+	return site.Shop{
+		name          = "Inspecteur",
+		icon          = "../img/logo.png",
+		product_title = "Inspecteur User License",
+		price         = "15&nbsp;&euro;",
+		price_note    = "",
+		environment   = "production",
+		client_token  = "live_65ec2d26698921b7c4a38413fb6",
+		edition       = "supporter",
+		price_id      = "pri_01m7fyapvwx2x8qa5m20sbxyjf",
+		worker        = "https://inspecteur-licence.sacha-42a.workers.dev",
+		thanks        = "https://inspecteur.froment.software/thanks/",
+		help          = "https://github.com/sachahjkl/inspecteur/issues/new",
+		register      = "Open Inspecteur's settings (Ctrl+,), the <strong>General</strong> page, <strong>Licence</strong>: paste the key, or choose the file.",
+		extension     = ".inspecteurlicence",
+		repository    = REPOSITORY,
+		seller        = site.seller_froment(),
+		code_licence  = "MIT License",
+		platform      = "Linux (Wayland) and Windows 10 / 11, x64.",
+		network       = site.NETWORK_UPDATES_ONLY,
+		stylesheet    = "../style.css",
+		home          = "../",
+		updated       = "2026-11-13",
+	}
+}
+
+@(private)
+inspecteur_site_meta :: proc(arena: ^memory.Arena, root: string) -> site.Meta {
+	m := site.meta_default("Inspecteur", SITE_URL, REPOSITORY, "What runs on your computer: processes, performance, services, startup and connections", "#0d1620", "#5be7c4")
+	m.changes, _ = path.join(arena, root, "CHANGELOG.md")
+	m.logo_file, _ = path.join(arena, root, "site/img/logo.png")
+	ld, _ := memory.arena_allocate_slice(arena, site.LD_Field, 3)
+	ld[0] = site.LD_Field{key = "applicationCategory", value = "UtilitiesApplication"}
+	ld[1] = site.LD_Field{key = "operatingSystem", value = "Linux, Windows"}
+	ld[2] = site.LD_Field{key = "license", value = "https://opensource.org/license/mit"}
+	m.ld_fields = ld
+	m.has_shop = true
+	m.shop = inspecteur_shop()
+	return m
+}
+
+@(private)
+inspecteur_downloads :: proc(arena: ^memory.Arena) -> []site.Download {
+	dl, _ := memory.arena_allocate_slice(arena, site.Download, 2)
+	dl[0] = site.Download{
+		os     = "linux",
+		label  = "Linux",
+		href   = "https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-linux-x64.tar.gz",
+		detail = "v{{version}} · x64 · .tar.gz · Wayland",
+	}
+	dl[1] = site.Download{
+		os     = "windows",
+		label  = "Windows",
+		href   = "https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-windows-x64.zip",
+		detail = "v{{version}} · Windows 10 / 11 · x64 · .zip",
+	}
+	return dl
+}
+
+@(private)
+inspecteur_project :: proc(arena: ^memory.Arena, root: string) -> toolbox.Project {
+	cl_path, _ := path.join(arena, root, "CHANGELOG.md")
+	return toolbox.Project{
+		name         = "inspecteur",
+		title        = "Inspecteur",
+		description  = "System monitor",
+		publisher    = "Froment Software",
+		repository   = REPOSITORY,
+		root         = root,
+		changelog    = cl_path,
+		version_file = "src/main.odin",
+		version_line = "APP_VERSION :: ",
+		program      = PROGRAM,
+		build_file   = "build.fm",
+		tests_dir    = "tests_fm",
+		site_dir     = "site",
+		site_meta    = inspecteur_site_meta(arena, root),
+		downloads    = inspecteur_downloads(arena),
+		version_mark = VERSION_MARK,
+		dist_dir     = "build/dist",
+	}
+}
+
+main :: proc() -> int {
+	slab, alloc_ok := os.memory_allocate(64 * 1024 * 1024)
+	if !alloc_ok {
+		toolbox.write_stderr("inspecteurtool_fm: cannot allocate working arena\n")
+		return 1
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	raw_args, args_ok := os.command_line_arguments(&arena)
+	if !args_ok || len(raw_args) < 1 {
+		toolbox.write_stderr("inspecteurtool_fm: cannot read command line arguments\n")
+		return 2
+	}
+	joined := toolbox.args_joined(&arena, raw_args[1:])
+
+	root := resolve_root(&arena)
+	proj := inspecteur_project(&arena, root)
+	commands := toolbox.standard_app_commands(&proj)
+
+	exit_code := toolbox.dispatch(&arena, "inspecteurtool_fm", commands[:], joined)
+	return int(exit_code)
+}
