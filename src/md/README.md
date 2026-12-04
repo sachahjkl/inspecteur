@@ -55,6 +55,8 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 - [infrastructure/porting.md](infrastructure/porting.md): the readers behind neutral structs, counters not rates, the
   demo as a third source, what a Windows port writes
+- [infrastructure/formula-port.md](infrastructure/formula-port.md): the pure-Formula implementation (`src_fm/`),
+  double-buffered async `/proc` snapshots, O(N) tree builder, and headless benchmarking
 - [features/processes.md](features/processes.md): what is read from `/proc` and when, the decisions on CPU %, memory,
   disk and names, the acts on a process (pidfd, what is never suspended), the Properties' reads
 - [features/apps.md](features/apps.md): an app as a desktop entry, how a process finds its app past launchers and

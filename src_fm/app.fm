@@ -1,0 +1,807 @@
+module inspecteur_fm
+
+// Pure-Formula Inspecteur immediate-mode UI:
+//   - Header summary bar (CPU%, RAM%, Swap%, process count, quick actions)
+//   - Instant fuzzy filter bar (rebuilds index only on query change)
+//   - 4 tabs: Processes (virtualized sortable data_table), Tree (sticky
+//     parent-child tree_view), Performance (120-sample CPU/RAM/Swap graphs +
+//     load average & cores), Sockets (/proc/net/tcp & /proc/net/udp table)
+//   - Right collapsible Process Detail Inspector (dock_split)
+//   - Right-click context menu, Command Palette (Ctrl+K), Settings modal
+//     (gt:prefs_page + gt:config), Shortcuts (gt:shortcuts), Toasts
+// Zero per-frame O(N) work and zero UI-thread system calls.
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "gt:base"
+import "gt:config"
+import "gt:font"
+import "gt:fsx"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:shortcuts"
+import "gt:tasks"
+import "gt:ui"
+
+TAB_PROCESSES   :: 0
+TAB_TREE        :: 1
+TAB_PERFORMANCE :: 2
+TAB_SOCKETS     :: 3
+
+REFRESH_INTERVAL_NS :: i64(1_000_000_000) // 1 second
+
+Inspecteur_App :: struct {
+	shared:             host.Shared,
+	main:               host.Host,
+	monitor:            Monitor_Store,
+
+	// Navigation & view state.
+	active_tab:         int,
+	paused:             bool,
+	synthetic_mode:     bool,
+	last_refresh_ns:    i64,
+	view_dirty:         bool,
+
+	// Instant fuzzy filter.
+	filter_edit:        ui.Line_Edit,
+	last_query_buf:     [ui.LINE_EDIT_CAPACITY]u8,
+	last_query_len:     int,
+
+	// Processes tab (virtualized data_table).
+	proc_cols:          [6]ui.Table_Column,
+	proc_table_state:   ui.Data_Table_State,
+
+	// Tree tab.
+	tree_selected:      int,
+
+	// Sockets tab (virtualized data_table).
+	sock_cols:          [6]ui.Table_Column,
+	sock_table_state:   ui.Data_Table_State,
+
+	// Right collapsible Process Detail Inspector.
+	inspector_open:     bool,
+	inspector_split:    ui.Dock_Split,
+	inspected_pid:      i32,
+
+	// Overlays & modals.
+	ctx_menu:           ui.Context_Menu,
+	ctx_pid:            i32,
+	palette:            ui.Command_Palette,
+	palette_items:      [10]ui.Command_Item,
+	settings_open:      bool,
+	prefs:              prefs_page.State,
+	cfg:                config.Store,
+	reg:                shortcuts.Registry,
+	toasts:             ui.Toast_Host,
+
+	// Recorded widget rects for deterministic headless UI testing.
+	filter_rect:        base.Rect,
+	settings_btn_rect:  base.Rect,
+	palette_btn_rect:   base.Rect,
+	inspector_btn_rect: base.Rect,
+}
+
+@(private)
+app_query_changed :: proc "contextless" (app: ^Inspecteur_App) -> bool {
+	q := ui.line_edit_string(&app.filter_edit)
+	if len(q) != app.last_query_len do return true
+	qb := transmute([]u8)q
+	for i in 0 ..< len(qb) {
+		if qb[i] != app.last_query_buf[i] do return true
+	}
+	return false
+}
+
+@(private)
+app_sync_query_cache :: proc "contextless" (app: ^Inspecteur_App) {
+	q := ui.line_edit_string(&app.filter_edit)
+	qb := transmute([]u8)q
+	n := len(qb)
+	if n > ui.LINE_EDIT_CAPACITY do n = ui.LINE_EDIT_CAPACITY
+	if n > 0 do _ = memory.bytes_copy(app.last_query_buf[:n], qb[:n])
+	app.last_query_len = n
+}
+
+app_find_process_by_pid :: proc "contextless" (app: ^Inspecteur_App, pid: i32) -> ^Process_Entry {
+	if app == nil || pid <= 0 do return nil
+	snap := monitor_active_snapshot(&app.monitor)
+	if snap == nil do return nil
+	for i in 0 ..< snap.process_count {
+		if snap.processes[i].pid == pid {
+			return &snap.processes[i]
+		}
+	}
+	return nil
+}
+
+app_selected_process :: proc "contextless" (app: ^Inspecteur_App) -> ^Process_Entry {
+	if app == nil do return nil
+	if p := app_find_process_by_pid(app, app.inspected_pid); p != nil {
+		return p
+	}
+	snap := monitor_active_snapshot(&app.monitor)
+	if snap == nil || app.monitor.visible_count == 0 do return nil
+	row := app.proc_table_state.selected_row
+	if row >= 0 && row < app.monitor.visible_count {
+		idx := app.monitor.visible_keys[row].row_index
+		if idx >= 0 && idx < snap.process_count {
+			return &snap.processes[idx]
+		}
+	}
+	return nil
+}
+
+app_rebuild_views :: proc(app: ^Inspecteur_App) {
+	if app == nil do return
+	q := ui.line_edit_string(&app.filter_edit)
+	app_sync_query_cache(app)
+	sort_col := app.proc_table_state.sort_col
+	if sort_col < 0 do sort_col = 2
+	sort_desc := app.proc_table_state.sort_dir == .Desc
+	monitor_rebuild_views(&app.monitor, q, sort_col, sort_desc)
+	app.view_dirty = false
+}
+
+// Initializes all app state (zero OS calls, zero globals).
+app_init :: proc(app: ^Inspecteur_App) {
+	if app == nil do return
+	monitor_init(&app.monitor)
+
+	app.active_tab = TAB_PROCESSES
+	app.paused = false
+	app.synthetic_mode = false
+	app.view_dirty = true
+	app.tree_selected = -1
+	app.inspector_open = false
+	app.inspector_split = ui.dock_split_make(true, 0.70, 0.45, 0.85)
+	app.inspected_pid = 0
+	app.settings_open = false
+
+	app.proc_cols = [6]ui.Table_Column{
+		{title = "PID", width = 84.0, min_width = 60.0, sortable = true, align_right = true},
+		{title = "Name", width = 230.0, min_width = 110.0, sortable = true},
+		{title = "CPU %", width = 92.0, min_width = 68.0, sortable = true, align_right = true},
+		{title = "Memory", width = 116.0, min_width = 80.0, sortable = true, align_right = true},
+		{title = "Threads", width = 86.0, min_width = 64.0, sortable = true, align_right = true},
+		{title = "State", width = 104.0, min_width = 72.0, sortable = true},
+	}
+	ui.table_state_init(&app.proc_table_state, false, nil)
+	app.proc_table_state.sort_col = 2 // CPU %
+	app.proc_table_state.sort_dir = .Desc
+
+	app.sock_cols = [6]ui.Table_Column{
+		{title = "Proto", width = 76.0, min_width = 56.0, sortable = false},
+		{title = "Local Address", width = 200.0, min_width = 120.0, sortable = false},
+		{title = "Remote Address", width = 200.0, min_width = 120.0, sortable = false},
+		{title = "State", width = 136.0, min_width = 90.0, sortable = false},
+		{title = "UID", width = 80.0, min_width = 56.0, sortable = false, align_right = true},
+		{title = "Inode", width = 120.0, min_width = 80.0, sortable = false, align_right = true},
+	}
+	ui.table_state_init(&app.sock_table_state, false, nil)
+
+	prefs_page.state_init(&app.prefs, .Dark)
+	config.store_init(&app.cfg)
+	prefs_page.register_config_defaults(&app.cfg)
+	_ = config.define_int(&app.cfg, "monitor.refresh_ms", 1000)
+
+	shortcuts.registry_init(&app.reg)
+	_ = shortcuts.registry_register(&app.reg, "pal.open", "Open Command Palette", "Ctrl+K", .Global, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "tab.procs", "Show Processes", "Ctrl+1", .Window, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "tab.tree", "Show Process Tree", "Ctrl+2", .Window, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "tab.perf", "Show Performance", "Ctrl+3", .Window, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "tab.socks", "Show Sockets", "Ctrl+4", .Window, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "mon.pause", "Pause or Resume Refresh", "Ctrl+Space", .Window, "Monitor")
+	_ = shortcuts.registry_register(&app.reg, "mon.refresh", "Refresh Snapshot Now", "F5", .Window, "Monitor")
+	_ = shortcuts.registry_register(&app.reg, "insp.toggle", "Toggle Process Inspector", "Ctrl+I", .Window, "View")
+	_ = shortcuts.registry_register(&app.reg, "settings.open", "Open Settings", "Ctrl+,", .Global, "Settings")
+	_ = shortcuts.registry_register(&app.reg, "theme.cycle", "Cycle Theme Preset", "Ctrl+Shift+L", .Global, "Appearance")
+
+	app.palette_items = [10]ui.Command_Item{
+		{id = "tab.procs", label = "Switch to Processes", shortcut = "Ctrl+1"},
+		{id = "tab.tree", label = "Switch to Process Tree", shortcut = "Ctrl+2"},
+		{id = "tab.perf", label = "Switch to Performance", shortcut = "Ctrl+3"},
+		{id = "tab.socks", label = "Switch to Network Sockets", shortcut = "Ctrl+4"},
+		{id = "mon.pause", label = "Pause or Resume Live Refresh", shortcut = "Ctrl+Space"},
+		{id = "mon.refresh", label = "Refresh Snapshot Now", shortcut = "F5"},
+		{id = "insp.toggle", label = "Toggle Process Detail Inspector", shortcut = "Ctrl+I"},
+		{id = "settings.open", label = "Open Settings", shortcut = "Ctrl+,"},
+		{id = "theme.cycle", label = "Cycle Theme Preset", shortcut = "Ctrl+Shift+L"},
+		{id = "proc.term", label = "End Selected Process (SIGTERM)", shortcut = ""},
+	}
+}
+
+// ============================================================================
+// Table Cell Callbacks (Zero Allocation, O(visible))
+// ============================================================================
+
+@(private)
+proc_table_cell :: proc "contextless" (user_data: rawptr, vis_row: int, col: int, buf: []u8) -> string {
+	app := (^Inspecteur_App)(user_data)
+	if app == nil || vis_row < 0 || vis_row >= app.monitor.visible_count do return ""
+	snap := monitor_active_snapshot(&app.monitor)
+	if snap == nil do return ""
+	idx := app.monitor.visible_keys[vis_row].row_index
+	if idx < 0 || idx >= snap.process_count do return ""
+	p := &snap.processes[idx]
+
+	arena := memory.arena_make(buf)
+	switch col {
+	case 0:
+		a := [1]format.Value{format.value(p.pid)}
+		if s, ok := format.format_arena(&arena, "{0}", a[:]); ok do return s
+	case 1:
+		return process_name(p)
+	case 2:
+		a := [1]format.Value{format.value(f64(p.cpu_pct))}
+		if s, ok := format.format_arena(&arena, "{0:.1f}%", a[:]); ok do return s
+	case 3:
+		return fsx.format_bytes(i64(p.rss_bytes), buf)
+	case 4:
+		a := [1]format.Value{format.value(p.threads)}
+		if s, ok := format.format_arena(&arena, "{0}", a[:]); ok do return s
+	case 5:
+		return process_state_label(p.state)
+	}
+	return ""
+}
+
+@(private)
+sock_table_cell :: proc "contextless" (user_data: rawptr, vis_row: int, col: int, buf: []u8) -> string {
+	app := (^Inspecteur_App)(user_data)
+	if app == nil || vis_row < 0 || vis_row >= app.monitor.socket_vis_count do return ""
+	snap := monitor_active_snapshot(&app.monitor)
+	if snap == nil do return ""
+	idx := app.monitor.socket_keys[vis_row].row_index
+	if idx < 0 || idx >= snap.socket_count do return ""
+	sk := &snap.sockets[idx]
+
+	arena := memory.arena_make(buf)
+	switch col {
+	case 0:
+		return "TCP" if sk.proto == .Tcp else "UDP"
+	case 1:
+		return format_ipv4_port(sk.local_ip, sk.local_port, buf)
+	case 2:
+		return format_ipv4_port(sk.remote_ip, sk.remote_port, buf)
+	case 3:
+		return socket_state_name(sk.proto, sk.state)
+	case 4:
+		a := [1]format.Value{format.value(sk.uid)}
+		if s, ok := format.format_arena(&arena, "{0}", a[:]); ok do return s
+	case 5:
+		a := [1]format.Value{format.value(sk.inode)}
+		if s, ok := format.format_arena(&arena, "{0}", a[:]); ok do return s
+	}
+	return ""
+}
+
+// ============================================================================
+// Performance Sparkline Renderer (120 Samples)
+// ============================================================================
+
+@(private)
+draw_metric_sparkline :: proc "contextless" (
+	s:          ^ui.State,
+	title:      string,
+	subtitle:   string,
+	ring:       ^History_Ring,
+	series:     int, // 0=cpu, 1=mem, 2=swap
+	line_color: base.Color,
+	height:     f32,
+) {
+	if s == nil || ring == nil do return
+	parent_w := s.containers[s.container_len - 1].content_rect.width
+	card_r := ui.layout_alloc(s, parent_w, height)
+	if s.draw_list == nil do return
+
+	render.draw_rounded_rect(s.draw_list, card_r, s.theme.radius_sm, s.theme.surface)
+	render.draw_border_rect(s.draw_list, card_r, s.theme.radius_sm, 1.0, s.theme.border)
+
+	fs := ui.font_size(s)
+	lh := font.font_line_height(s.font_sys, fs)
+	render.draw_text(s.draw_list, card_r.x + 10.0, card_r.y + 6.0, title, fs, s.theme.text)
+	if len(subtitle) > 0 {
+		sw, _ := font.font_measure_text(s.font_sys, subtitle, fs)
+		render.draw_text(s.draw_list, card_r.x + card_r.width - sw - 10.0, card_r.y + 6.0, subtitle, fs, s.theme.text_weak)
+	}
+
+	plot_y := card_r.y + lh + 12.0
+	plot_h := card_r.height - (lh + 20.0)
+	if plot_h < 24.0 do return
+	plot := base.Rect{x = card_r.x + 10.0, y = plot_y, width = card_r.width - 20.0, height = plot_h}
+	render.draw_rounded_rect(s.draw_list, plot, 3.0, s.theme.well)
+
+	// Reference horizontal gridlines at 25%, 50%, 75%.
+	grid_col := base.color_with_alpha(s.theme.border, 120)
+	for g in 1 ..< 4 {
+		gy := plot.y + plot.height * (f32(g) * 0.25)
+		render.draw_fill_rect(s.draw_list, base.Rect{x = plot.x + 1.0, y = gy, width = plot.width - 2.0, height = 1.0}, grid_col)
+	}
+
+	if ring.count <= 0 do return
+	fill_col := base.color_with_alpha(line_color, 52)
+	step_x := plot.width / f32(HISTORY_SAMPLES - 1)
+	bar_w := step_x if step_x >= 1.0 else 1.0
+	x_offset := f32(HISTORY_SAMPLES - ring.count) * step_x
+
+	prev_pt: base.Vec2
+	has_prev := false
+	for i in 0 ..< ring.count {
+		c_v, m_v, sw_v := history_at(ring, i)
+		val := c_v if series == 0 else (m_v if series == 1 else sw_v)
+		frac := base.clamp_f32(val / 100.0, 0.0, 1.0)
+		px := plot.x + x_offset + f32(i) * step_x
+		py := plot.y + plot.height - frac * (plot.height - 2.0) - 1.0
+		bh := (plot.y + plot.height) - py
+		if bh > 0.5 {
+			render.draw_fill_rect(s.draw_list, base.Rect{x = px, y = py, width = bar_w, height = bh}, fill_col)
+		}
+		pt := base.Vec2{x = px, y = py}
+		if has_prev {
+			render.draw_line(s.draw_list, prev_pt, pt, 1.8, line_color)
+		}
+		prev_pt = pt
+		has_prev = true
+	}
+}
+
+// ============================================================================
+// Command Dispatcher (Shortcuts, Palette, Buttons, Context Menu)
+// ============================================================================
+
+@(private)
+app_exec_command :: proc(app: ^Inspecteur_App, h: ^host.Host, cmd_id: string) {
+	s := h.state
+	if cmd_id == "pal.open" {
+		app.palette.open = !app.palette.open
+	} else if cmd_id == "tab.procs" {
+		app.active_tab = TAB_PROCESSES
+	} else if cmd_id == "tab.tree" {
+		app.active_tab = TAB_TREE
+	} else if cmd_id == "tab.perf" {
+		app.active_tab = TAB_PERFORMANCE
+	} else if cmd_id == "tab.socks" {
+		app.active_tab = TAB_SOCKETS
+	} else if cmd_id == "mon.pause" {
+		app.paused = !app.paused
+		msg := "Refresh paused" if app.paused else "Refresh resumed"
+		ui.toast_push(&app.toasts, msg, .Info, 2.2)
+	} else if cmd_id == "mon.refresh" {
+		if !app.synthetic_mode && h.shared.pool != nil {
+			if monitor_request_refresh(&app.monitor, h.shared.pool) {
+				ui.toast_push(&app.toasts, "Snapshot requested", .Info, 1.8)
+			}
+		} else {
+			app.view_dirty = true
+		}
+	} else if cmd_id == "insp.toggle" {
+		app.inspector_open = !app.inspector_open
+	} else if cmd_id == "settings.open" {
+		app.settings_open = !app.settings_open
+	} else if cmd_id == "theme.cycle" {
+		app.prefs.preset_idx = (app.prefs.preset_idx + 1) & 3
+		prefs_page.apply_to_ui(&app.prefs, s)
+		h.background = s.theme.background
+		prefs_page.sync_to_config(&app.prefs, &app.cfg)
+		ui.toast_push(&app.toasts, "Theme preset switched", .Info, 2.2)
+	} else if cmd_id == "proc.term" {
+		if p := app_selected_process(app); p != nil {
+			if app.synthetic_mode {
+				ui.toast_push(&app.toasts, "Synthetic mode: signal simulated", .Warn, 2.5)
+			} else if monitor_send_signal(p.pid, LINUX_SIGTERM) {
+				ui.toast_push(&app.toasts, "Sent SIGTERM to process", .Success, 2.5)
+			} else {
+				ui.toast_push(&app.toasts, "Signal refused or denied", .Danger, 2.8)
+			}
+		}
+	}
+}
+
+// ============================================================================
+// Process Detail Inspector Pane
+// ============================================================================
+
+@(private)
+draw_inspector_panel :: proc(app: ^Inspecteur_App, h: ^host.Host) {
+	s := h.state
+	p := app_selected_process(app)
+
+	if ui.row_begin(s, 6.0) {
+		_ = ui.label(s, "Process Inspector")
+		if ui.button(s, "insp_close", "Close", .Ghost).clicked {
+			app.inspector_open = false
+		}
+		ui.row_end(s)
+	}
+
+	if p == nil {
+		_ = ui.label(s, "Select a process to inspect.", true)
+		return
+	}
+
+	buf: [256]u8
+	rss_buf: [24]u8
+	vs_buf: [24]u8
+
+	_ = ui.label(s, process_name(p))
+
+	a1 := memory.arena_make(buf[:])
+	v1 := [3]format.Value{format.value(p.pid), format.value(p.ppid), format.value(process_state_label(p.state))}
+	if line, ok := format.format_arena(&a1, "PID {0}  |  PPID {1}  |  {2}", v1[:]); ok {
+		_ = ui.label(s, line, true)
+	}
+
+	a2 := memory.arena_make(buf[:])
+	v2 := [2]format.Value{format.value(f64(p.cpu_pct)), format.value(p.threads)}
+	if line, ok := format.format_arena(&a2, "CPU: {0:.1f}%   Threads: {1}", v2[:]); ok {
+		_ = ui.label(s, line)
+	}
+
+	rss_txt := fsx.format_bytes(i64(p.rss_bytes), rss_buf[:])
+	vs_txt := fsx.format_bytes(i64(p.vsize_bytes), vs_buf[:])
+	a3 := memory.arena_make(buf[:])
+	v3 := [2]format.Value{format.value(rss_txt), format.value(vs_txt)}
+	if line, ok := format.format_arena(&a3, "RSS: {0}   Virtual: {1}", v3[:]); ok {
+		_ = ui.label(s, line)
+	}
+
+	_ = ui.label(s, "Command:", true)
+	_ = ui.label(s, process_cmdline(p))
+
+	ui.spacer(s, ui.px(6.0))
+	if ui.row_begin(s, 6.0) {
+		if ui.button(s, "insp_copy", "Copy Cmd", .Secondary).clicked {
+			_ = platform.clipboard_set_text(&h.win, process_cmdline(p))
+			ui.toast_push(&app.toasts, "Command line copied", .Success, 2.2)
+		}
+		if ui.button(s, "insp_term", "End Task", .Secondary).clicked {
+			if app.synthetic_mode {
+				ui.toast_push(&app.toasts, "Synthetic mode: SIGTERM simulated", .Warn, 2.5)
+			} else if monitor_send_signal(p.pid, LINUX_SIGTERM) {
+				ui.toast_push(&app.toasts, "Sent SIGTERM", .Success, 2.5)
+			} else {
+				ui.toast_push(&app.toasts, "Signal refused or denied", .Danger, 2.8)
+			}
+		}
+		if ui.button(s, "insp_kill", "Kill", .Danger).clicked {
+			if app.synthetic_mode {
+				ui.toast_push(&app.toasts, "Synthetic mode: SIGKILL simulated", .Warn, 2.5)
+			} else if monitor_send_signal(p.pid, LINUX_SIGKILL) {
+				ui.toast_push(&app.toasts, "Sent SIGKILL", .Warn, 2.5)
+			} else {
+				ui.toast_push(&app.toasts, "Kill refused or denied", .Danger, 2.8)
+			}
+		}
+		ui.row_end(s)
+	}
+}
+
+// ============================================================================
+// Main Frame Builder (`host.Build_Proc`)
+// ============================================================================
+
+app_build :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^Inspecteur_App)(h.user)
+	s := h.state
+	if app == nil || s == nil do return
+
+	// 1. Non-blocking poll for completed `/proc` background snapshots.
+	if h.shared.pool != nil {
+		if monitor_poll_refresh(&app.monitor, h.shared.pool) {
+			app.view_dirty = true
+			s.want_redraw = true
+		}
+		// Periodic 1s async refresh in live interactive mode (never blocks UI).
+		if !app.synthetic_mode && !app.paused && !app.monitor.refresh_in_flight && h.shared.pool_started {
+			now_ns := platform.window_time_ns(&h.win)
+			if app.last_refresh_ns == 0 || (now_ns - app.last_refresh_ns) >= REFRESH_INTERVAL_NS {
+				if monitor_request_refresh(&app.monitor, h.shared.pool) {
+					app.last_refresh_ns = now_ns
+				}
+			}
+		}
+	}
+
+	// 2. Global keyboard shortcuts via `gt:shortcuts`.
+	for i in 0 ..< s.key_count {
+		_, cmd_id, matched := shortcuts.registry_match_event(&app.reg, s.key_events[i], .Window)
+		if matched {
+			app_exec_command(app, h, cmd_id)
+		}
+	}
+
+	// 3. Rebuild filtered/sorted views ONLY when dirty (never per frame).
+	if app.view_dirty {
+		app_rebuild_views(app)
+	}
+
+	snap := monitor_active_snapshot(&app.monitor)
+
+	if ui.column_begin(s, 6.0, 10.0) {
+		// Top summary & actions bar.
+		if ui.row_begin(s, 10.0) {
+			hdr_buf: [160]u8
+			ram_u_buf: [20]u8
+			ram_t_buf: [20]u8
+
+			cpu_val := snap.cpu_pct if snap != nil else f32(0.0)
+			ha1 := memory.arena_make(hdr_buf[:])
+			hv1 := [1]format.Value{format.value(f64(cpu_val))}
+			if cpu_lbl, ok := format.format_arena(&ha1, "CPU {0:.1f}%", hv1[:]); ok {
+				_ = ui.label(s, cpu_lbl)
+			}
+			ui.next(s, ui.Layout_Hint{width = ui.px(88.0), height = ui.px(10.0)})
+			_ = ui.progress_bar(s, cpu_val / 100.0)
+
+			mem_pct := snap.mem.mem_used_pct if snap != nil else f32(0.0)
+			ram_u := fsx.format_bytes(i64(snap.mem.mem_used_bytes if snap != nil else 0), ram_u_buf[:])
+			ram_t := fsx.format_bytes(i64(snap.mem.mem_total_bytes if snap != nil else 0), ram_t_buf[:])
+			ha2 := memory.arena_make(hdr_buf[:])
+			hv2 := [2]format.Value{format.value(ram_u), format.value(ram_t)}
+			if ram_lbl, ok := format.format_arena(&ha2, "RAM {0} / {1}", hv2[:]); ok {
+				_ = ui.label(s, ram_lbl)
+			}
+			ui.next(s, ui.Layout_Hint{width = ui.px(88.0), height = ui.px(10.0)})
+			_ = ui.progress_bar(s, mem_pct / 100.0)
+
+			proc_cnt := snap.process_count if snap != nil else 0
+			ha3 := memory.arena_make(hdr_buf[:])
+			hv3 := [1]format.Value{format.value(proc_cnt)}
+			if p_lbl, ok := format.format_arena(&ha3, "{0} procs", hv3[:]); ok {
+				_ = ui.label(s, p_lbl, true)
+			}
+
+			pause_txt := "Resume" if app.paused else "Pause"
+			if ui.button(s, "pause_btn", pause_txt, .Secondary).clicked {
+				app_exec_command(app, h, "mon.pause")
+			}
+			if ui.button(s, "ref_btn", "Refresh", .Secondary).clicked {
+				app_exec_command(app, h, "mon.refresh")
+			}
+			insp_intent := ui.Button_Intent.Primary if app.inspector_open else ui.Button_Intent.Secondary
+			insp_btn := ui.button(s, "insp_btn", "Inspector", insp_intent)
+			app.inspector_btn_rect = insp_btn.rect
+			if insp_btn.clicked {
+				app.inspector_open = !app.inspector_open
+			}
+			set_btn := ui.button(s, "set_btn", "Settings", .Secondary)
+			app.settings_btn_rect = set_btn.rect
+			if set_btn.clicked {
+				app.settings_open = !app.settings_open
+			}
+			pal_btn := ui.button(s, "pal_btn", "Ctrl+K", .Primary)
+			app.palette_btn_rect = pal_btn.rect
+			if pal_btn.clicked {
+				app.palette.open = true
+			}
+			ui.row_end(s)
+		}
+
+		// Tabs + filter row.
+		tab_labels := [4]string{"Processes", "Tree", "Performance", "Sockets"}
+		_ = ui.tabs(s, "main_tabs", tab_labels[:], &app.active_tab)
+
+		if ui.row_begin(s, 8.0) {
+			ui.next(s, ui.Layout_Hint{width = ui.px(300.0)})
+			ed_res := ui.line_edit(s, "filter_box", &app.filter_edit, "Filter by name, PID, or command...")
+			app.filter_rect = ed_res.rect
+			if ed_res.changed || app_query_changed(app) {
+				app_rebuild_views(app)
+			}
+			if app.filter_edit.length > 0 {
+				if ui.button(s, "clear_flt", "Clear", .Ghost).clicked {
+					ui.line_edit_clear(&app.filter_edit)
+					app_rebuild_views(app)
+				}
+			}
+			match_buf: [96]u8
+			ma := memory.arena_make(match_buf[:])
+			if app.active_tab == TAB_SOCKETS {
+				mv := [1]format.Value{format.value(app.monitor.socket_vis_count)}
+				if ml, ok := format.format_arena(&ma, "{0} sockets shown", mv[:]); ok {
+					_ = ui.label(s, ml, true)
+				}
+			} else {
+				mv := [1]format.Value{format.value(app.monitor.visible_count)}
+				if ml, ok := format.format_arena(&ma, "{0} shown", mv[:]); ok {
+					_ = ui.label(s, ml, true)
+				}
+			}
+			ui.row_end(s)
+		}
+
+		body_h := size.y - 148.0
+		if body_h < 180.0 do body_h = 180.0
+
+		// Main body, optionally split with collapsible right Process Detail Inspector.
+		split_active := false
+		if app.inspector_open {
+			split_active = ui.dock_split_begin(s, "main_insp_split", &app.inspector_split, body_h)
+		}
+		pane_h := body_h - 10.0 if split_active else body_h
+
+		if app.active_tab == TAB_PROCESSES {
+			tr := ui.data_table(
+				s,
+				"proc_table",
+				app.proc_cols[:],
+				app.monitor.visible_count,
+				&app.proc_table_state,
+				proc_table_cell,
+				rawptr(app),
+				22.0,
+				pane_h,
+			)
+			if tr.sort_changed {
+				app_rebuild_views(app)
+			}
+			if app.proc_table_state.selected_row >= 0 && app.proc_table_state.selected_row < app.monitor.visible_count && snap != nil {
+				idx := app.monitor.visible_keys[app.proc_table_state.selected_row].row_index
+				if idx >= 0 && idx < snap.process_count {
+					app.inspected_pid = snap.processes[idx].pid
+				}
+			}
+			if tr.double_clicked_row >= 0 && tr.double_clicked_row < app.monitor.visible_count && snap != nil {
+				idx := app.monitor.visible_keys[tr.double_clicked_row].row_index
+				if idx >= 0 && idx < snap.process_count {
+					app.inspected_pid = snap.processes[idx].pid
+					app.inspector_open = true
+				}
+			}
+			if tr.right_clicked_row >= 0 && tr.right_clicked_row < app.monitor.visible_count && snap != nil {
+				idx := app.monitor.visible_keys[tr.right_clicked_row].row_index
+				if idx >= 0 && idx < snap.process_count {
+					app.ctx_pid = snap.processes[idx].pid
+					app.inspected_pid = app.ctx_pid
+					ui.context_menu_open_at(s, &app.ctx_menu, s.mouse_pos)
+				}
+			}
+		} else if app.active_tab == TAB_TREE {
+			tr := ui.tree_view(
+				s,
+				"proc_tree",
+				app.monitor.tree_rows[:app.monitor.tree_count],
+				app.monitor.tree_idx,
+				&app.tree_selected,
+				22.0,
+				pane_h,
+			)
+			if tr.clicked_row >= 0 && tr.clicked_row < app.monitor.tree_count {
+				app.inspected_pid = app.monitor.tree_row_pids[tr.clicked_row]
+			}
+			if tr.toggled_row >= 0 && tr.toggled_row < app.monitor.tree_count {
+				tpid := app.monitor.tree_row_pids[tr.toggled_row]
+				monitor_toggle_collapsed(&app.monitor, tpid)
+				monitor_rebuild_tree(&app.monitor, ui.line_edit_string(&app.filter_edit))
+			}
+		} else if app.active_tab == TAB_PERFORMANCE {
+			// System summary strip (cores + load average + scan time).
+			perf_buf: [192]u8
+			pa := memory.arena_make(perf_buf[:])
+			cores := snap.cpu_cores if (snap != nil && snap.cpu_cores > 0) else os.processor_count()
+			if cores < 1 do cores = 1
+			l1 := f64(snap.load.load1 if snap != nil else 0.0)
+			l5 := f64(snap.load.load5 if snap != nil else 0.0)
+			l15 := f64(snap.load.load15 if snap != nil else 0.0)
+			scan_ms := f64(app.monitor.last_scan_ns) / 1_000_000.0
+			pargs := [5]format.Value{
+				format.value(cores),
+				format.value(l1),
+				format.value(l5),
+				format.value(l15),
+				format.value(scan_ms),
+			}
+			if pline, ok := format.format_arena(&pa, "Cores: {0}   |   Load Avg: {1:.2f}, {2:.2f}, {3:.2f}   |   /proc scan: {4:.2f} ms", pargs[:]); ok {
+				_ = ui.label(s, pline)
+			}
+
+			graph_h := (pane_h - 46.0) / 3.0
+			if graph_h < 76.0 do graph_h = 76.0
+
+			sub_buf: [96]u8
+			sa1 := memory.arena_make(sub_buf[:])
+			sv1 := [1]format.Value{format.value(f64(snap.cpu_pct if snap != nil else 0.0))}
+			cpu_sub, _ := format.format_arena(&sa1, "{0:.1f}%", sv1[:])
+			draw_metric_sparkline(s, "CPU Utilization (120 samples)", cpu_sub, &app.monitor.history, 0, s.theme.accent, graph_h)
+
+			mu_buf: [24]u8
+			mt_buf: [24]u8
+			mc_buf: [24]u8
+			mu := fsx.format_bytes(i64(snap.mem.mem_used_bytes if snap != nil else 0), mu_buf[:])
+			mt := fsx.format_bytes(i64(snap.mem.mem_total_bytes if snap != nil else 0), mt_buf[:])
+			mc := fsx.format_bytes(i64(snap.mem.cached_bytes if snap != nil else 0), mc_buf[:])
+			sa2 := memory.arena_make(sub_buf[:])
+			sv2 := [3]format.Value{format.value(mu), format.value(mt), format.value(mc)}
+			mem_sub, _ := format.format_arena(&sa2, "{0} / {1} (cached {2})", sv2[:])
+			draw_metric_sparkline(s, "Memory Usage", mem_sub, &app.monitor.history, 1, s.theme.good, graph_h)
+
+			su := fsx.format_bytes(i64(snap.mem.swap_used_bytes if snap != nil else 0), mu_buf[:])
+			st := fsx.format_bytes(i64(snap.mem.swap_total_bytes if snap != nil else 0), mt_buf[:])
+			sa3 := memory.arena_make(sub_buf[:])
+			sv3 := [2]format.Value{format.value(su), format.value(st)}
+			swap_sub, _ := format.format_arena(&sa3, "{0} / {1}", sv3[:])
+			draw_metric_sparkline(s, "Swap Usage", swap_sub, &app.monitor.history, 2, s.theme.warn, graph_h)
+		} else {
+			_ = ui.data_table(
+				s,
+				"sock_table",
+				app.sock_cols[:],
+				app.monitor.socket_vis_count,
+				&app.sock_table_state,
+				sock_table_cell,
+				rawptr(app),
+				22.0,
+				pane_h,
+			)
+		}
+
+		if split_active {
+			ui.dock_split_second(s)
+			draw_inspector_panel(app, h)
+			ui.dock_split_end(s)
+		}
+
+		// Right-click Context Menu on Processes table.
+		ctx_items := [5]ui.Menu_Item{
+			{id = "inspect", label = "Inspect Process", shortcut = "Enter"},
+			{id = "copy", label = "Copy Command Line", shortcut = "Ctrl+C"},
+			{separator = true},
+			{id = "term", label = "End Task (SIGTERM)", shortcut = "Del"},
+			{id = "kill", label = "Kill (SIGKILL)", shortcut = "Shift+Del"},
+		}
+		if mi, ok_m := ui.context_menu(s, "proc_ctx", &app.ctx_menu, ctx_items[:]); ok_m {
+			if mi == 0 {
+				app.inspected_pid = app.ctx_pid
+				app.inspector_open = true
+			} else if mi == 1 {
+				if p := app_find_process_by_pid(app, app.ctx_pid); p != nil {
+					_ = platform.clipboard_set_text(&h.win, process_cmdline(p))
+					ui.toast_push(&app.toasts, "Command line copied", .Success, 2.2)
+				}
+			} else if mi == 3 {
+				app.inspected_pid = app.ctx_pid
+				app_exec_command(app, h, "proc.term")
+			} else if mi == 4 {
+				if app.synthetic_mode {
+					ui.toast_push(&app.toasts, "Synthetic mode: SIGKILL simulated", .Warn, 2.5)
+				} else if monitor_send_signal(app.ctx_pid, LINUX_SIGKILL) {
+					ui.toast_push(&app.toasts, "Sent SIGKILL", .Warn, 2.5)
+				} else {
+					ui.toast_push(&app.toasts, "Kill refused or denied", .Danger, 2.8)
+				}
+			}
+		}
+
+		// Settings Modal (`gt:prefs_page` + `gt:config` + `gt:shortcuts`).
+		if ui.modal_begin(s, "settings_modal", "Settings", &app.settings_open, 560.0, 380.0) {
+			pr := prefs_page.draw(s, "insp_prefs", &app.prefs, &app.reg)
+			if pr.theme_changed {
+				h.background = s.theme.background
+				prefs_page.sync_to_config(&app.prefs, &app.cfg)
+			}
+			if pr.reset_clicked {
+				ui.toast_push(&app.toasts, "Preferences reset to defaults", .Info, 2.2)
+			}
+			if ui.row_begin(s, 8.0) {
+				if ui.button(s, "close_settings", "Close", .Primary).clicked {
+					app.settings_open = false
+				}
+				ui.row_end(s)
+			}
+			ui.modal_end(s)
+		}
+
+		// Command Palette (`Ctrl+K`).
+		if ci, ok_p := ui.command_palette(s, "insp_pal", &app.palette, app.palette_items[:]); ok_p {
+			if ci >= 0 && ci < len(app.palette_items) {
+				app_exec_command(app, h, app.palette_items[ci].id)
+			}
+		}
+
+		_ = ui.toast_host_draw(s, &app.toasts)
+		ui.column_end(s)
+	}
+}

@@ -1,0 +1,389 @@
+// host: linux
+module test_inspecteur
+
+// Strictly headless test suite for pure-Formula Inspecteur (zero OS windows).
+// Covers /proc byte parsers, live real /proc async snapshot via `gt:tasks`,
+// 5,000-process `pdq_sort` + `fuzzy_score` + O(N) sticky tree build, and full
+// headless UI rendering + synthetic keyboard/mouse interactions.
+
+import "formula:linux"
+import "formula:os"
+import "formula:threads"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:shortcuts"
+import "gt:tasks"
+import "gt:ui"
+import insp "../src_fm"
+
+// ============================================================================
+// 1. /proc/stat + Delta CPU% + 120-Sample History Ring
+// ============================================================================
+
+// run: test_proc_stat_and_history_ring() == 1
+test_proc_stat_and_history_ring :: proc() -> int {
+	sample1 := "cpu  1000 200 300 8500 0 0 0 0 0 0\ncpu0 500 100 150 4250 0 0 0 0 0 0\n"
+	sample2 := "cpu  1200 200 400 9200 0 0 0 0 0 0\ncpu0 600 100 200 4600 0 0 0 0 0 0\n"
+
+	t1, ok1 := insp.parse_proc_stat_line(sample1)
+	t2, ok2 := insp.parse_proc_stat_line(sample2)
+	if !ok1 || !ok2 do return 0
+	if t1.user != 1000 || t1.nice != 200 || t1.system != 300 || t1.idle != 8500 do return 0
+	if t1.total != 10000 || t1.active != 1500 do return 0
+	// Delta total = 1000, delta active = 300 -> exactly 30.0%.
+	pct := insp.cpu_usage_percent(t1, t2)
+	if pct < 29.9 || pct > 30.1 do return 0
+	// Non-increasing counter must clamp safely to 0.0%.
+	if insp.cpu_usage_percent(t2, t1) != 0.0 do return 0
+
+	// 120-sample circular history ring wrap-around check.
+	ring: insp.History_Ring
+	for i in 0 ..< 150 {
+		insp.history_push(&ring, f32(i), f32(i) * 0.5, f32(i) * 0.25)
+	}
+	if ring.count != insp.HISTORY_SAMPLES do return 0
+	c_old, m_old, s_old := insp.history_at(&ring, 0)
+	c_new, _, _ := insp.history_at(&ring, insp.HISTORY_SAMPLES - 1)
+	if c_old != 30.0 || m_old != 15.0 || s_old != 7.5 || c_new != 149.0 do return 0
+	return 1
+}
+
+// ============================================================================
+// 2. /proc/meminfo & /proc/loadavg Parsers
+// ============================================================================
+
+// run: test_proc_meminfo_and_loadavg() == 1
+test_proc_meminfo_and_loadavg :: proc() -> int {
+	mem_txt := "MemTotal:       16384000 kB\nMemFree:         2048000 kB\nMemAvailable:   12288000 kB\nBuffers:          100000 kB\nCached:          8192000 kB\nSwapTotal:       4096000 kB\nSwapFree:        3072000 kB\n"
+	mi, ok := insp.parse_proc_meminfo(mem_txt)
+	if !ok do return 0
+	if mi.mem_total_bytes != u64(16384000) * 1024 do return 0
+	if mi.mem_available_bytes != u64(12288000) * 1024 do return 0
+	if mi.cached_bytes != u64(8192000) * 1024 do return 0
+	if mi.mem_used_bytes != u64(4096000) * 1024 do return 0
+	if mi.mem_used_pct < 24.9 || mi.mem_used_pct > 25.1 do return 0
+	if mi.swap_total_bytes != u64(4096000) * 1024 do return 0
+	if mi.swap_used_bytes != u64(1024000) * 1024 do return 0
+	if mi.swap_used_pct < 24.9 || mi.swap_used_pct > 25.1 do return 0
+
+	la, ok_la := insp.parse_proc_loadavg("1.25 2.50 3.75 4/512 98765\n")
+	if !ok_la do return 0
+	if la.load1 < 1.24 || la.load1 > 1.26 do return 0
+	if la.load5 < 2.49 || la.load5 > 2.51 do return 0
+	if la.load15 < 3.74 || la.load15 > 3.76 do return 0
+	if la.running_tasks != 4 || la.total_tasks != 512 do return 0
+	return 1
+}
+
+// ============================================================================
+// 3. /proc/<pid>/stat (Including Spaces & Nested Parentheses in comm!)
+// ============================================================================
+
+// run: test_proc_pid_stat_spaces_and_parens() == 1
+test_proc_pid_stat_spaces_and_parens :: proc() -> int {
+	// Tricky comm with spaces AND nested parentheses.
+	tricky := "4242 (Web Content (isolated) 2) S 100 100 100 0 -1 4194304 155 0 0 0 120 45 0 0 20 0 7 0 987654 104857600 2048 18446744073709551615 0\n"
+	p: insp.Process_Entry
+	if !insp.parse_proc_pid_stat(tricky, &p) do return 0
+	if p.pid != 4242 do return 10
+	if insp.process_name(&p) != "Web Content (isolated) 2" do return 11
+	if p.state != 'S' do return 12
+	if p.ppid != 100 do return 13
+	if p.utime != 120 || p.stime != 45 do return 14
+	if p.threads != 7 do return 15
+	if p.starttime != 987654 do return 16
+	if p.vsize_bytes != 104857600 do return 17
+	if p.rss_bytes != u64(2048) * insp.PAGE_SIZE_BYTES do return 18
+
+	// Also verify statm and NUL-delimited cmdline parsers.
+	vs, rss, ok_m := insp.parse_proc_pid_statm("2616 813 750 280 0 707 0\n")
+	if !ok_m || vs != u64(2616) * 4096 || rss != u64(813) * 4096 do return 19
+
+	raw_cmd := [17]u8{'/', 'b', 'i', 'n', '/', 's', 'h', 0, '-', 'c', 0, 'e', 'c', 'h', 'o', 0, 0}
+	out_cmd: [64]u8
+	clen := insp.parse_proc_cmdline(raw_cmd[:], out_cmd[:])
+	if transmute(string)(out_cmd[:clen]) != "/bin/sh -c echo" do return 20
+	return 1
+}
+
+// ============================================================================
+// 4. /proc/net/tcp & /proc/net/udp Parsers
+// ============================================================================
+
+// run: test_proc_net_tcp_and_udp() == 1
+test_proc_net_tcp_and_udp :: proc() -> int {
+	tcp_txt := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
+		"   0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0\n" +
+		"   1: 3600007F:ADB5 01010101:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 67890 1 0\n" +
+		"   2: 00000000:0016 00000000:0000 06 00000000:00000000 00:00000000 00000000     0        0 99999 1 0\n"
+	socks: [8]insp.Socket_Entry
+	n := insp.parse_proc_net_tcp(tcp_txt, socks[:])
+	if n != 3 do return 0
+
+	buf: [32]u8
+	if insp.format_ipv4_port(socks[0].local_ip, socks[0].local_port, buf[:]) != "127.0.0.1:80" do return 10
+	if insp.socket_state_name(socks[0].proto, socks[0].state) != "LISTEN" do return 11
+	if socks[0].inode != 12345 || socks[0].uid != 0 do return 12
+
+	if insp.format_ipv4_port(socks[1].local_ip, socks[1].local_port, buf[:]) != "127.0.0.54:44469" do return 13
+	if insp.format_ipv4_port(socks[1].remote_ip, socks[1].remote_port, buf[:]) != "1.1.1.1:443" do return 14
+	if insp.socket_state_name(socks[1].proto, socks[1].state) != "ESTABLISHED" do return 15
+	if socks[1].inode != 67890 || socks[1].uid != 1000 do return 16
+
+	if insp.socket_state_name(socks[2].proto, socks[2].state) != "TIME_WAIT" do return 17
+
+	udp_txt := "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
+		"   0: 3600007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000   153        0 9754 2 0\n"
+	un := insp.parse_proc_net_udp(udp_txt, socks[:])
+	if un != 1 do return 18
+	if insp.format_ipv4_port(socks[0].local_ip, socks[0].local_port, buf[:]) != "127.0.0.54:53" do return 19
+	if insp.socket_state_name(socks[0].proto, socks[0].state) != "UNCONN" do return 20
+	return 1
+}
+
+// ============================================================================
+// 5. Live Real /proc Async Snapshot via `gt:tasks`
+// ============================================================================
+
+// run: test_live_proc_async_snapshot() == 1
+test_live_proc_async_snapshot :: proc() -> int {
+	store_bytes, ok_s := os.memory_allocate(size_of(insp.Monitor_Store))
+	if !ok_s do return 0
+	defer _ = os.memory_free(store_bytes)
+	store := (^insp.Monitor_Store)(raw_data(store_bytes))
+	insp.monitor_init(store)
+
+	pool_bytes, ok_p := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok_p do return 0
+	defer _ = os.memory_free(pool_bytes)
+	pool := (^tasks.Task_Pool)(raw_data(pool_bytes))
+
+	if !tasks.pool_start(pool, 2) do return 0
+	defer tasks.pool_stop(pool)
+	defer insp.monitor_shutdown(store, pool)
+
+	// Trigger first async `/proc` snapshot and wait with a bounded loop.
+	if !insp.monitor_request_refresh(store, pool) do return 10
+	got_first := false
+	for _ in 0 ..< 3000 {
+		if insp.monitor_poll_refresh(store, pool) {
+			got_first = true
+			break
+		}
+		threads.sleep_milliseconds(1)
+	}
+	if !got_first do return 11
+
+	snap := insp.monitor_active_snapshot(store)
+	if snap == nil || !snap.valid do return 12
+	if snap.mem.mem_total_bytes == 0 do return 13
+	if snap.process_count <= 0 do return 14
+	if snap.cpu.total == 0 do return 15
+
+	// Verify current PID appears in the live `/proc` snapshot!
+	self_pid := i32(linux.process_identifier())
+	found_self := false
+	for i in 0 ..< snap.process_count {
+		if snap.processes[i].pid == self_pid {
+			found_self = true
+			break
+		}
+	}
+	if !found_self do return 16
+
+	// Trigger a second snapshot to validate delta CPU% + history ring growth.
+	if !insp.monitor_request_refresh(store, pool) do return 17
+	got_second := false
+	for _ in 0 ..< 3000 {
+		if insp.monitor_poll_refresh(store, pool) {
+			got_second = true
+			break
+		}
+		threads.sleep_milliseconds(1)
+	}
+	if !got_second || store.history.count != 2 do return 18
+	return 1
+}
+
+// ============================================================================
+// 6. 5,000-Process `pdq_sort`, Fuzzy Filter, and O(N) Sticky Tree Build
+// ============================================================================
+
+// run: test_5000_process_sort_filter_and_tree() == 1
+test_5000_process_sort_filter_and_tree :: proc() -> int {
+	store_bytes, ok_s := os.memory_allocate(size_of(insp.Monitor_Store))
+	if !ok_s do return 0
+	defer _ = os.memory_free(store_bytes)
+	store := (^insp.Monitor_Store)(raw_data(store_bytes))
+	insp.monitor_init(store)
+
+	insp.monitor_seed_synthetic(store, 5000, 1337)
+	snap := insp.monitor_active_snapshot(store)
+	if snap.process_count != 5000 do return 10
+
+	// Sort by CPU% descending via `formula:sort.pdq_sort`.
+	insp.monitor_rebuild_views(store, "", 2, true)
+	if store.visible_count != 5000 do return 11
+	for i in 1 ..< store.visible_count {
+		if store.visible_keys[i - 1].num_key < store.visible_keys[i].num_key do return 12
+	}
+
+	// Sort by RSS descending.
+	insp.monitor_rebuild_views(store, "", 3, true)
+	for i in 1 ..< store.visible_count {
+		if store.visible_keys[i - 1].num_key < store.visible_keys[i].num_key do return 13
+	}
+
+	// Sort by PID ascending.
+	insp.monitor_rebuild_views(store, "", 0, false)
+	if snap.processes[store.visible_keys[0].row_index].pid != 1 do return 14
+	if snap.processes[store.visible_keys[4999].row_index].pid != 5000 do return 15
+
+	// Sort by Name ascending.
+	insp.monitor_rebuild_views(store, "", 1, false)
+	if store.visible_count != 5000 do return 16
+
+	// Fuzzy filter for "firefox".
+	insp.monitor_rebuild_views(store, "firefox", 2, true)
+	if store.visible_count <= 0 || store.visible_count >= 5000 do return 17
+
+	// Full unfiltered O(N) tree build + sticky parent verification.
+	insp.monitor_rebuild_views(store, "", 2, true)
+	if store.tree_count != 5000 do return 18
+	// Scroll deep into the hierarchy -> must produce sticky ancestor rows!
+	sticky := ui.tree_sticky_compute(store.tree_rows[:store.tree_count], store.tree_idx, 22.0 * 100.0, 22.0, 400.0)
+	if sticky.count < 1 do return 19
+
+	// Collapse root PID 1 -> tree shrinks to just the root row; expand -> restores 5,000 rows.
+	insp.monitor_toggle_collapsed(store, 1)
+	insp.monitor_rebuild_tree(store, "")
+	if store.tree_count != 1 do return 20
+	insp.monitor_toggle_collapsed(store, 1)
+	insp.monitor_rebuild_tree(store, "")
+	if store.tree_count != 5000 do return 21
+	return 1
+}
+
+// ============================================================================
+// 7. Strictly Headless UI Rendering & Synthetic Interactions
+// ============================================================================
+
+// run: test_headless_ui_interactions() == 1
+test_headless_ui_interactions :: proc() -> int {
+	app_bytes, ok_a := os.memory_allocate(size_of(insp.Inspecteur_App))
+	if !ok_a do return 0
+	defer _ = os.memory_free(app_bytes)
+	app := (^insp.Inspecteur_App)(raw_data(app_bytes))
+	insp.app_init(app)
+	app.synthetic_mode = true
+
+	// Verify registered shortcuts have zero conflicts.
+	conflicts: [8]shortcuts.Conflict
+	if shortcuts.registry_find_conflicts(&app.reg, conflicts[:]) != 0 do return 10
+
+	opts := host.Window_Options{
+		title    = "Inspecteur Headless Test",
+		size     = base.vec2(1280.0, 720.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, insp.app_build, rawptr(app)) do return 11
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	if app.main.win.backend != .Headless do return 12
+
+	insp.monitor_seed_synthetic(&app.monitor, 500, 777)
+	insp.app_rebuild_views(app)
+
+	// Two identical headless frames -> deterministic framebuffer checksum.
+	if !host.host_frame(&app.main) do return 13
+	sum1 := host.host_checksum(&app.main)
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 14
+	sum2 := host.host_checksum(&app.main)
+	if sum1 == 0 || sum1 != sum2 do return 15
+
+	// Switch tabs via keyboard shortcuts Ctrl+2 (Tree), Ctrl+3 (Performance), Ctrl+4 (Sockets), Ctrl+1 (Processes).
+	tab_keys := [4]base.Key{.Digit_2, .Digit_3, .Digit_4, .Digit_1}
+	expected_tabs := [4]int{insp.TAB_TREE, insp.TAB_PERFORMANCE, insp.TAB_SOCKETS, insp.TAB_PROCESSES}
+	for i in 0 ..< 4 {
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{
+			kind      = .Key_Down,
+			key       = tab_keys[i],
+			modifiers = base.Modifiers{ctrl = true},
+		})
+		if !host.host_frame(&app.main) do return 16
+		if app.active_tab != expected_tabs[i] do return 17
+	}
+
+	// Click filter box and type "form" -> visible_count must filter cleanly.
+	fx := app.filter_rect.x + 20.0
+	fy := app.filter_rect.y + app.filter_rect.height * 0.5
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(fx, fy), button = .Left})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(fx, fy), button = .Left})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'f'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'o'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'r'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'm'})
+	if !host.host_frame(&app.main) do return 18
+	if app.monitor.visible_count <= 0 || app.monitor.visible_count >= 500 do return 19
+
+	// Clear filter for table navigation test.
+	ui.line_edit_clear(&app.filter_edit)
+	insp.app_rebuild_views(app)
+	if !host.host_frame(&app.main) do return 20
+
+	// Click first table row, then press Down & Page_Down -> selected_row advances.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(120.0, 180.0), button = .Left})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(120.0, 180.0), button = .Left})
+	if !host.host_frame(&app.main) do return 21
+	row_after_click := app.proc_table_state.selected_row
+	if row_after_click < 0 do return 22
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Down})
+	if !host.host_frame(&app.main) do return 23
+	if app.proc_table_state.selected_row != row_after_click + 1 do return 24
+
+	// Right-click a row -> opens context menu; Escape closes it.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(120.0, 200.0), button = .Right})
+	if !host.host_frame(&app.main) do return 25
+	if !app.ctx_menu.open do return 26
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 27
+	if app.ctx_menu.open do return 28
+
+	// Toggle Process Detail Inspector via Ctrl+I.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .I, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 29
+	if !app.inspector_open || app.inspected_pid <= 0 do return 30
+
+	// Open Command Palette via Ctrl+K, type "Perf", press Enter -> switches to Performance tab!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .K, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 31
+	if !app.palette.open do return 32
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'P'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'e'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'r'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'f'})
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Enter})
+	if !host.host_frame(&app.main) do return 33
+	if app.palette.open || app.active_tab != insp.TAB_PERFORMANCE do return 34
+
+	// Open Settings modal via Ctrl+,, cycle theme via Ctrl+Shift+L, close with Escape.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Comma, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 35
+	if !app.settings_open do return 36
+
+	prev_preset := app.prefs.preset_idx
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .L, modifiers = base.Modifiers{ctrl = true, shift = true}})
+	if !host.host_frame(&app.main) do return 37
+	if app.prefs.preset_idx == prev_preset do return 38
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 39
+	if app.settings_open do return 40
+
+	return 1
+}

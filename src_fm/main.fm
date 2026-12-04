@@ -1,0 +1,182 @@
+module inspecteur_fm
+
+// Pure-Formula Inspecteur entry point:
+//   - `--frames=N` : strictly headless (zero OS windows) at 1280x720
+//   - `--seed=N`   : populate N synthetic processes (e.g. `--seed=5000`)
+//   - `--bench`    : run headless benchmark + live `/proc` snapshot latency probe
+//   - default      : native interactive X11/Win32 window via `gt:host` with
+//                    non-blocking `gt:tasks` `/proc` worker pool
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+DEFAULT_WIDTH  :: 1280
+DEFAULT_HEIGHT :: 720
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	headless_frames := 0
+	seed_count := 0
+	bench_mode := false
+
+	if len(args) > 1 {
+		for a in args[1:] {
+			if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					headless_frames = int(parsed)
+				}
+			} else if strings.has_prefix(a, "--seed=") {
+				if parsed, ok := strings.parse_int(a[len("--seed="):]); ok && parsed > 0 {
+					seed_count = int(parsed)
+				}
+			} else if a == "--bench" {
+				bench_mode = true
+			}
+		}
+	}
+	if bench_mode && headless_frames <= 0 {
+		headless_frames = 100
+	}
+	is_headless := headless_frames > 0 || bench_mode
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Inspecteur_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Inspecteur_App)(raw_data(app_bytes))
+	app_init(app)
+
+	opts := host.Window_Options{
+		title    = "Inspecteur (Formula)",
+		size     = base.vec2(f32(DEFAULT_WIDTH), f32(DEFAULT_HEIGHT)),
+		headless = is_headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, app_build, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	defer monitor_shutdown(&app.monitor, app.shared.pool)
+
+	live_proc_scan_us := f64(0.0)
+	live_proc_count := 0
+
+	if seed_count > 0 {
+		app.synthetic_mode = true
+		// Optionally measure a real `/proc` snapshot when `--bench` is set (strictly headless).
+		if bench_mode {
+			t_p0 := os.monotonic_nanoseconds()
+			ok_live := monitor_read_proc_snapshot(&app.monitor.snapshots[1], app.monitor.worker_scratch[:])
+			t_p1 := os.monotonic_nanoseconds()
+			if ok_live {
+				live_proc_scan_us = f64(t_p1 - t_p0) / 1000.0
+				live_proc_count = app.monitor.snapshots[1].process_count
+			}
+		}
+		monitor_seed_synthetic(&app.monitor, seed_count, 1337)
+		app_rebuild_views(app)
+	} else if is_headless {
+		// Run initial live `/proc` scan inline on the task pool (no OS windows).
+		_ = monitor_request_refresh(&app.monitor, app.shared.pool)
+		_ = tasks.pool_step_inline(app.shared.pool)
+		_ = monitor_poll_refresh(&app.monitor, app.shared.pool)
+		live_proc_scan_us = f64(app.monitor.last_scan_ns) / 1000.0
+		live_proc_count = monitor_active_snapshot(&app.monitor).process_count
+		app_rebuild_views(app)
+	} else {
+		// Interactive native mode: start background worker pool and trigger immediate async scan.
+		if tasks.pool_start(app.shared.pool, 2) {
+			app.shared.pool_started = true
+			_ = monitor_request_refresh(&app.monitor, app.shared.pool)
+		}
+	}
+
+	if is_headless {
+		vp := base.rect(0.0, 0.0, f32(DEFAULT_WIDTH), f32(DEFAULT_HEIGHT))
+		// Warmup 2 frames.
+		for _ in 0 ..< 2 {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		total_layout_ns := i64(0)
+		total_raster_ns := i64(0)
+		for f in 0 ..< headless_frames {
+			// Cycle across all 4 tabs during headless run so every view is exercised.
+			app.active_tab = f & 3
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+
+			t0 := os.monotonic_nanoseconds()
+			render.draw_list_clear(&app.main.draw_list)
+			ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+			app_build(&app.main, base.vec2(f32(DEFAULT_WIDTH), f32(DEFAULT_HEIGHT)))
+			ui.end_frame(app.main.state)
+			t1 := os.monotonic_nanoseconds()
+
+			render.framebuffer_clear(&app.main.fb, app.main.background)
+			render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+			t2 := os.monotonic_nanoseconds()
+
+			l_ns := t1 - t0
+			r_ns := t2 - t1
+			total_layout_ns += l_ns
+			total_raster_ns += r_ns
+			prefs_page.frame_ring_push(&app.prefs.diagnostics, f32(l_ns) / 1000.0, f32(r_ns) / 1000.0)
+		}
+
+		checksum := render.framebuffer_checksum(&app.main.fb)
+		layout_us := f64(total_layout_ns) / (f64(headless_frames) * 1000.0)
+		raster_us := f64(total_raster_ns) / (f64(headless_frames) * 1000.0)
+		total_us := layout_us + raster_us
+		snap := monitor_active_snapshot(&app.monitor)
+
+		out_buf: [640]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [8]format.Value{
+			format.value(headless_frames),
+			format.value(snap.process_count),
+			format.value(snap.socket_count),
+			format.value(layout_us),
+			format.value(raster_us),
+			format.value(total_us),
+			format.value(checksum),
+			format.value(live_proc_scan_us),
+		}
+		if line, ok := format.format_arena(
+			&out_arena,
+			"inspecteur_fm: {0} headless frames (1280x720, {1} procs, {2} sockets)\n  layout+draw={3:.1f} us/frame, raster={4:.1f} us/frame, total={5:.1f} us/frame\n  checksum=0x{6:016x}\n",
+			fmt_args[:],
+		); ok {
+			_ = os.write_standard_output(line)
+		}
+		if live_proc_scan_us > 0.0 {
+			lbuf: [256]u8
+			la := memory.arena_make(lbuf[:])
+			largs := [2]format.Value{format.value(live_proc_count), format.value(live_proc_scan_us / 1000.0)}
+			if lline, ok := format.format_arena(&la, "  live /proc snapshot: {0} procs in {1:.2f} ms\n", largs[:]); ok {
+				_ = os.write_standard_output(lline)
+			}
+		}
+		return 0
+	}
+
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		t0 := os.monotonic_nanoseconds()
+		if !host.host_frame(&app.main) do break
+		t1 := os.monotonic_nanoseconds()
+		prefs_page.frame_ring_push(&app.prefs.diagnostics, 0.0, f32(t1 - t0) / 1000.0)
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}
