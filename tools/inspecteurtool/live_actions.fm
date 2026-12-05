@@ -129,7 +129,7 @@ live_group_kill :: proc(l: ^Live) {
 	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") { return }
 	ps, werr := os.process_wait(child, SESSION_WAIT)
 	reaped = werr == .None && ps.exited
-	check(l, reaped && ps.exit_code == 9, "the group's first process ends by SIGKILL (code %d)", fmt.value(ps.exit_code))
+	check(l, reaped && ps.exit_code == 128 + 9, "the group's first process ends by SIGKILL (code %d)", fmt.value(ps.exit_code))
 	check(l, wait_gone(pid_a, mark_a), "and the other one too")
 	check(l, cdp.wait_for(c, label, SESSION_WAIT, gone = true), "the group goes")
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")

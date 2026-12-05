@@ -234,7 +234,7 @@ live_properties :: proc(l: ^Live) {
 	if !check(l, cdp.click_name(c, "props_end"), "End task") { return }
 	state, werr := os.process_wait(child, SESSION_WAIT)
 	reaped = werr == .None && state.exited
-	check(l, werr == .None && state.exited && state.exit_code == 15, "it ends by SIGTERM (code %d)", fmt.value(state.exit_code))
+	check(l, werr == .None && state.exited && state.exit_code == 128 + 15, "it ends by SIGTERM (code %d)", fmt.value(state.exit_code))
 	check(l, cdp.wait_for(c, "The process has ended", SESSION_WAIT), "the dialog says it ended")
 	check(l, cdp.key(c, "Escape") && cdp.wait_name(c, "props_name", SESSION_WAIT, gone = true), "Escape closes it")
 	check(l, cdp.key(c, "Escape"), "Escape clears the search")
@@ -417,7 +417,7 @@ live_send_signal :: proc(l: ^Live) {
 	if !check(l, cdp.click_text(c, "User 1 (SIGUSR1)"), "User 1 (SIGUSR1)") { return }
 	state, err := os.process_wait(child, SESSION_WAIT)
 	reaped = err == .None && state.exited
-	check(l, reaped && state.exit_code == 10, "it ends by SIGUSR1 (%d)", fmt.value(state.exit_code))
+	check(l, reaped && state.exit_code == 128 + 10, "it ends by SIGUSR1 (%d)", fmt.value(state.exit_code))
 	cdp.key(c, "Escape")
 }
 

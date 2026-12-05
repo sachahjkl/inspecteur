@@ -46,7 +46,7 @@ live_marks :: proc(l: ^Live) {
 	sa, ea := os.process_wait(a, SESSION_WAIT)
 	sb, eb := os.process_wait(b, SESSION_WAIT)
 	reaped_a, reaped_b = ea == .None && sa.exited, eb == .None && sb.exited
-	check(l, reaped_a && reaped_b && sa.exit_code == 9 && sb.exit_code == 9, "both end by SIGKILL (%d, %d)", fmt.value(sa.exit_code), fmt.value(sb.exit_code))
+	check(l, reaped_a && reaped_b && sa.exit_code == 128 + 9 && sb.exit_code == 128 + 9, "both end by SIGKILL (%d, %d)", fmt.value(sa.exit_code), fmt.value(sb.exit_code))
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")
 }
 

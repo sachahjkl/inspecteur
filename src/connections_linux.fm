@@ -95,7 +95,7 @@ read_net_kept :: proc(fd: ^i32, path: cstring, buf: []u8) -> (data: []u8, ok: bo
 sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 	socket_reader_ensure(r)
 	Net_File :: struct { path: cstring, proto: Proto, v6: bool }
-	FILES :: [4]Net_File{
+	FILES := [4]Net_File{
 		{"/proc/net/tcp", .TCP, false}, {"/proc/net/tcp6", .TCP, true}, {"/proc/net/udp", .UDP, false}, {"/proc/net/udp6", .UDP, true},
 	}
 	for f, idx in FILES {
