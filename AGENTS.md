@@ -1,18 +1,18 @@
 # inspecteur
 
-A system monitor for Linux (Wayland first), in Odin, on the `ext/gui_toolkit` submodule (collection `gt`).
+A system monitor for Linux (Wayland first) and Windows (10 / 11), in Formula, on the `ext/gui_toolkit` submodule (Trame, collections `trame` and `vendor`).
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/architecture.md](docs/architecture.md),
 [docs/development.md](docs/development.md).
 
 ## Build and test
 
-Every step is a command of `tools/inspecteurtool` (`help` lists them):
+Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `tools/inspecteurtool` once:
 
-    odin run tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -keep-executable -- <command>
+    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.o && cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 
 - `build [release]` builds `build/inspecteur` (`build.sh` / `build.bat` are shortcuts).
-- `check`: `odin check -vet`, the unit tests, THIRD-PARTY-NOTICES up to date, a release build. `live`: the real program
+- `check`: `formula check` for Linux and Windows and of `tools/inspecteurtool`, the unit tests, THIRD-PARTY-NOTICES up to date, a release build. `live`: the real program
   in a headless sway (310 checks).
 - `shots` makes the pictures of the documentation from `inspecteur --demo` (no data of the machine in them); `bench`
   measures the cold start and the CPU use at rest. `desktop_files <prefix>`: the Nix package's entry and icons.
@@ -23,15 +23,15 @@ Every step is a command of `tools/inspecteurtool` (`help` lists them):
 
 - What more than one program needs goes in gui_toolkit, generic, with its docs, test and changelog fragment; inspecteur
   then points to the toolkit's new tag.
-- A preference is a `config.Def` in `src/settings.odin` with its line in `docs/configuration.md` (a test checks it).
+- A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it).
 - Tests never touch the person's desktop: `live`, `shots` and `bench` run in a sway of their own. A test sends a signal
   only to a process it started itself, found by a mark in its command line and checked by its pid; it acts on a service,
   an autostart entry, an app's group or a desktop entry only when it made it itself (an app's group: a scope it made,
   checked to hold its own processes alone). A key that changes something is pressed only after a check that the
   selected row is the test's own (`select_child`, `select_unit`), and the test stops when that check fails.
-- Every reader of the system is in a `*_linux.odin` file behind plain structs, with its demo's counterpart in
-  `src/demo.odin`; the models and views have no Linux in them ([src/md/infrastructure/porting.md](src/md/infrastructure/porting.md)).
-- An action is a command of `COMMANDS` (`src/commands.odin`): its key, menu line and tooltip come from there.
+- Every reader of the system is in a `*_linux.fm` or `*_windows.fm` file behind plain structs, with its demo's counterpart in
+  `src/demo.fm`; the models and views have no OS checks in them ([src/md/infrastructure/porting.md](src/md/infrastructure/porting.md)).
+- An action is a command of `COMMANDS` (`src/commands.fm`): its key, menu line and tooltip come from there.
 - A picture of the documentation shows the demo only: `live`'s pictures stay in `build/live`.
 - Automation is a command of `tools/inspecteurtool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.

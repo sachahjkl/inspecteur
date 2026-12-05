@@ -1,0 +1,17 @@
+#+build !linux
+#+build !windows
+#module inspecteur
+
+// A process's details on a system not supported yet: the process is told gone, as no reader can name it.
+
+#import "std:collections"
+
+proc_cwd :: proc(pid: i32, start: u64, allocator: Allocator = context.allocator) -> (cwd: string, state: Read_State) { return "", .Gone }
+
+proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Thread_Row), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+
+proc_files :: proc(pid: i32, start: u64, out: ^collections.Array(File_Row), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+
+proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Module_Row), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+
+proc_environment :: proc(pid: i32, start: u64, out: ^collections.Array(string), allocator: Allocator = context.allocator) -> Read_State { return .Gone }

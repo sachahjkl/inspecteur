@@ -1,0 +1,23 @@
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+
+// Every preference has its line in docs/configuration.md: a setting nobody can read about does not exist for the user.
+@(test)
+every_preference_is_documented :: proc(t: ^testing.T) {
+	doc := #load("../docs/configuration.md", string)
+	for d in PREF_DEFS {
+		needle, _ := strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"})
+		testing.expectf(t, strings.contains(doc, needle), "%s is in docs/configuration.md", fmt.value(d.name))
+	}
+	for d in PREF_DEFS_AFTER {
+		needle, _ := strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"})
+		testing.expectf(t, strings.contains(doc, needle), "%s is in docs/configuration.md", fmt.value(d.name))
+	}
+	for d in OS_PREF_DEFS {
+		needle, _ := strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"})
+		testing.expectf(t, strings.contains(doc, needle), "%s is in docs/configuration.md", fmt.value(d.name))
+	}
+}

@@ -1,0 +1,41 @@
+#module inspecteur
+
+// The apps on Linux: the XDG desktop entries (applications/*.desktop under $XDG_DATA_HOME and each $XDG_DATA_DIRS) that
+// the desktop's menu shows: applications that have a window (not hidden, not run in a terminal). The folders are the
+// toolkit's (desktop.xdg_roots: the user's data folder, then the system's, as the XDG Base Directory specification says).
+
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+desktop :: #import "trame:desktop"
+
+catalog_load :: proc(c: ^Catalog) {
+	// (a folder listed twice is read once: its entries would be added twice)
+	for d in desktop.xdg_roots().data {
+		seen := false
+		for e in collections.array_alloc_slice(&c.dirs) { if e == d { seen = true } }
+		if !seen { _ = collections.array_alloc_append(&c.dirs, strings.clone_or_empty(context.allocator, d)) }
+	}
+	for d in collections.array_alloc_slice(&c.dirs) {
+		folder, _ := strings.concatenate(context.temp_allocator, []string{d, "/applications"})
+		files, err := os.read_directory_entries_err(context.temp_allocator, folder)
+		if err != .None { continue }
+		for f in files {
+			if !strings.has_suffix(f.name, ".desktop") { continue }
+			data, ok := read_file_bytes(f.fullpath, context.temp_allocator)
+			if !ok { continue }
+			catalog_add(c, strings.trim_suffix(f.name, ".desktop"), string(data))
+		}
+	}
+}
+
+// One desktop entry: an application that has a window (not hidden, not run in a terminal).
+catalog_add :: proc(c: ^Catalog, id, text: string) {
+	value :: proc(text, key: string) -> string { v, _ := desktop.entry_value(text, key); return v }
+	if value(text, "Type") != "Application" || value(text, "NoDisplay") == "true" || value(text, "Hidden") == "true" || value(text, "Terminal") == "true" { return }
+	name := value(text, "Name")
+	if name == "" { return }
+	words := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for a in desktop.exec_arguments(value(text, "Exec")) { _ = collections.array_alloc_append(&words, a.text) }
+	catalog_add_entry(c, id, desktop.unescape_value(name), value(text, "Icon"), program_of(collections.array_alloc_slice(&words)), value(text, "StartupWMClass"))
+}

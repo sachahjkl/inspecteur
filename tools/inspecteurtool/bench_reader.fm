@@ -1,0 +1,40 @@
+#module inspecteurtool
+
+// bench_reader: opt-in benchmark of the Linux /proc, machine, sockets and GPU readers and the neutral pipeline,
+// including a 5,000-process synthetic /proc tree verified against the plain reference reader.
+//
+//   inspecteurtool bench_reader [--fast]
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+run_bench_reader :: proc(args: []string) -> cli.Exit {
+	fast := false
+	for a in args {
+		if a == "--fast" { fast = true }
+	}
+	p := project()
+	if !toolbox.build_native(p, release = !fast) { return .Failed }
+	_ = os.make_directory_all(toolbox.BUILD_DIR)
+	exe := fmt.printf_alloc(context.temp_allocator, "%s/bench_reader%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
+	defs := collections.array_alloc_make(context.temp_allocator, string, 8)
+	_ = collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false))
+	opts := toolbox.Formula_Build_Options{
+		pkg             = "src",
+		out             = exe,
+		root            = toolbox.toolkit_dir(p),
+		collections     = toolbox.project_collections(p),
+		defines         = collections.array_alloc_slice(&defs),
+		release         = !fast,
+		test            = true,
+		link_native     = true,
+		link_fontconfig = target.OS == .Linux,
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	ok := toolbox.run({exe}, {env = toolbox.env_with(nil, "INSPECTEUR_BENCH=1"), echo = true})
+	return ok ? .Done : .Failed
+}

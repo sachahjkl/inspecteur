@@ -1,0 +1,29 @@
+#+build !linux
+#+build !windows
+#module inspecteur
+
+// The machine on a system not supported yet: no counters, no devices.
+
+#import "std:collections"
+
+Machine_Reader :: struct {}
+
+machine_reader_init :: proc(r: ^Machine_Reader) {}
+
+machine_reader_destroy :: proc(r: ^Machine_Reader) {}
+
+machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
+	// (the same allocator as Linux's lists: the caller never frees them)
+	c.core_total_ns = collections.array_alloc_make(context.temp_allocator, u64, 0)
+	c.core_idle_ns = collections.array_alloc_make(context.temp_allocator, u64, 0)
+	c.disks = collections.array_alloc_make(context.temp_allocator, Disk_Counters, 0)
+	c.nets = collections.array_alloc_make(context.temp_allocator, Net_Counters, 0)
+}
+
+cpu_info_read :: proc() -> (info: Cpu_Info) { return }
+
+cpu_mhz_now :: proc(cores: []f32) -> f32 { return 0 }
+
+disks_list :: proc(out: ^collections.Array(Disk_Info)) {}
+
+nets_list :: proc(out: ^collections.Array(Net_Info)) {}

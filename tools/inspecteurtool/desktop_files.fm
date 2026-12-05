@@ -1,0 +1,41 @@
+#module inspecteurtool
+
+// desktop_files: the desktop entry and the icons of a package, as `inspecteur --install` writes them for a user (the same
+// identity, actions and pictures: src/identity), under a prefix. The Nix package runs it in its installPhase.
+//
+//   inspecteurtool desktop_files <prefix>
+//     <prefix>/share/applications/inspecteur.desktop          Exec=<prefix>/bin/inspecteur
+//     <prefix>/share/icons/hicolor/<n>x<n>/apps/inspecteur.png
+
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+desktop :: #import "trame:desktop"
+identity :: #import "../../src/identity"
+
+run_desktop_files :: proc(args: []string) -> cli.Exit {
+	if len(args) != 1 { _ = os.write_standard_error("inspecteurtool desktop_files <prefix>\n"); return .Usage }
+	prefix := args[0]
+	o := desktop.Integration_Options{identity = identity.identity(), exe = fmt.printf_alloc(context.temp_allocator, "%s/bin/%s", fmt.value(prefix), fmt.value(identity.SLUG))}
+	apps := fmt.printf_alloc(context.temp_allocator, "%s/share/applications", fmt.value(prefix))
+	if !os.make_directory_all(apps) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool: %s cannot be made\n", fmt.value(apps)))
+		return .Failed
+	}
+	entry := fmt.printf_alloc(context.temp_allocator, "%s/%s.desktop", fmt.value(apps), fmt.value(identity.SLUG))
+	if !os.write_entire_file(entry, transmute([]u8)desktop.desktop_entry_text(&o)) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool: %s cannot be written\n", fmt.value(entry)))
+		return .Failed
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %s\n", fmt.value(entry)))
+	for icon in identity.ICONS {
+		dir := fmt.printf_alloc(context.temp_allocator, "%s/share/icons/hicolor/%dx%d/apps", fmt.value(prefix), fmt.value(icon.size), fmt.value(icon.size))
+		path := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(dir), fmt.value(identity.SLUG))
+		if !os.make_directory_all(dir) || !os.write_entire_file(path, icon.png) {
+			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool: %s cannot be written\n", fmt.value(path)))
+			return .Failed
+		}
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %d icons under %s/share/icons/hicolor\n", fmt.value(len(identity.ICONS)), fmt.value(prefix)))
+	return .Done
+}

@@ -9,10 +9,10 @@ Share only what means the same thing on every system:
 
 - The window chrome, sidebar, footer, theme, palette engine, settings engine, and views layout.
 - The process table widget, virtual list, sorting, filtering, selection, histories, graphs, and rate math.
-- Performance counters and graphs (`machine.odin`, `gpu.odin`, `perf_view.odin`).
-- Network sockets (`connections.odin`, `connections_view.odin`).
+- Performance counters and graphs (`machine.fm`, `gpu.fm`, `perf_view.fm`).
+- Network sockets (`connections.fm`, `connections_view.fm`).
 
-Keep every system call and every platform-divergent section in whole files chosen by Odin's build suffix (`*_linux.odin`, `*_windows.odin`, `*_other.odin`, or `#+build !windows`).
+Keep every system call and every platform-divergent section in whole files chosen by Formula's build suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`, or `#+build !windows`).
 Do not sprinkle `when ODIN_OS` checks inside shared views or models.
 Do not add descriptor tables, plugin interfaces, or lowest-common structs with fields that stay empty on one system.
 Duplicate a few lines in a platform view rather than share a wrong abstraction.
@@ -31,7 +31,7 @@ Pure decoders take byte slices, guard against truncated or hostile buffers, and 
 
 ## The demo is a third source
 
-The demo (`demo.odin`, `demo_other.odin`, `demo_windows.odin`, started with `inspecteur --demo`) is a third source behind the same procedures.
+The demo (`demo.fm`, `demo_other.fm`, `demo_windows.fm`, started with `inspecteur --demo`) is a third source behind the same procedures.
 Documentation screenshots use the demo so they contain no data from the host machine.
 
 ## Windows calls
@@ -51,7 +51,7 @@ A dump of a process that has not finished starting, or that changes while it is 
 
 ## Systems without a port
 
-macOS (`darwin`) keeps `*_other.odin` stubs (`#+build !linux` and `#+build !windows`) so cross-target checks catch missing symbols and broken portable code.
+macOS (`darwin`) keeps `*_other.fm` stubs (`#+build !linux` and `#+build !windows`) so cross-target checks catch missing symbols and broken portable code.
 The stubs return empty lists, `proc_reader_init` returns false, and actions return `NOT_AVAILABLE`.
 
 ## Why platform-specific views exist
@@ -60,21 +60,21 @@ Four sections differ fundamentally between Linux and Windows:
 
 - **Services**: Linux uses systemd over D-Bus with System and User managers, unit files, and `journald`.
   Windows uses the Service Control Manager (`advapi32.dll`) with one machine database, shared `svchost.exe` service groups, kernel and file-system drivers, Pause and Continue states, four startup types (including Automatic Delayed), Protected Process Light (PPL) services, and the Windows Event Log (`wevtapi.dll`).
-  `services_windows.odin` and `services_view_windows.odin` model SCM directly instead of faking a `User` manager or systemd unit states.
+  `services_windows.fm` and `services_view_windows.fm` model SCM directly instead of faking a `User` manager or systemd unit states.
 - **Startup**: Linux uses XDG `.desktop` files and user systemd targets.
   Windows uses the `HKCU` `Run` key, the two `HKLM` ones (its 64-bit and its 32-bit WOW64 view; a user's `Software` has one view), User and Common Startup folders (`.lnk` shortcuts), Task Scheduler logon tasks, and the 12-byte `StartupApproved` registry binary state that Windows Task Manager reads and writes.
-  `startup_windows.odin` and `startup_view_windows.odin` read and toggle all of these directly.
+  `startup_windows.fm` and `startup_view_windows.fm` read and toggle all of these directly.
 - **Properties**: Linux shows `/proc/<pid>/fd`, memory maps, and `nice`.
   Windows processes have kernel handles (where querying a synchronous named pipe hangs without timeout protection), GDI and USER object counts, token integrity levels, elevation status, PPL protection, critical-process flags, thread wait reasons, Wait Chain Traversal (deadlock analysis), Efficiency Mode (EcoQoS), UWP package identities, `svchost` service groups, and 64-bit plus WOW64 32-bit PEBs.
-  `props_windows.odin` and `props_view_windows.odin` expose these natively in a Security and Resources tab, a Handles tab, and a Wait Chain view.
+  `props_windows.fm` and `props_view_windows.fm` expose these natively in a Security and Resources tab, a Handles tab, and a Wait Chain view.
 - **Information**: Linux reads `/etc/os-release`, `uname`, `/sys/class/dmi/id`, `pci.ids`, and `statfs`.
   Windows reads the Registry version keys (handling Windows 11 build numbers), SMBIOS tables (`GetSystemFirmwareTable`), DXGI adapters, NTFS/ReFS volumes, display EDID from the Registry, and battery design-versus-full capacity via `IOCTL_BATTERY_QUERY_INFORMATION`.
-  `information_windows.odin` and `information_view_windows.odin` show Windows terms (Build, Edition, Privilege, Pagefile, Volumes) instead of Linux terms (Kernel, Swap, Desktop).
+  `information_windows.fm` and `information_view_windows.fm` show Windows terms (Build, Edition, Privilege, Pagefile, Volumes) instead of Linux terms (Kernel, Swap, Desktop).
 
 Process actions, columns, and commands also split cleanly:
 
-- `columns_windows.odin` adds Windows columns (`Commit`, `Handles`, `Session`, `Integrity`, `Efficiency`, `Package`) and displays Windows priority classes (`Realtime`, `High`, `Above normal`, `Normal`, `Below normal`, `Idle`) instead of POSIX nice numbers.
-- `acts_windows.odin` acts through one door, `win_open_for_act`: it verifies `(pid, creation_time)` on the opened `HANDLE`, refuses critical and protected (PPL) processes with the reason, and keeps that handle open until the one that acts is there. Windows gives a PID again only once no handle is open on its process. An unknown start time, or a protection that cannot be read, is a refusal.
+- `columns_windows.fm` adds Windows columns (`Commit`, `Handles`, `Session`, `Integrity`, `Efficiency`, `Package`) and displays Windows priority classes (`Realtime`, `High`, `Above normal`, `Normal`, `Below normal`, `Idle`) instead of POSIX nice numbers.
+- `acts_windows.fm` acts through one door, `win_open_for_act`: it verifies `(pid, creation_time)` on the opened `HANDLE`, refuses critical and protected (PPL) processes with the reason, and keeps that handle open until the one that acts is there. Windows gives a PID again only once no handle is open on its process. An unknown start time, or a protection that cannot be read, is a refusal.
 - End task asks the visible windows to close. A process with no window is terminated; one whose windows do not take the message (an elevated one's) is not.
 - Windows keeps the PID of a parent that ended and gives it again. `procs_read` drops a parent that started after its child (`winapi.true_parent`): End process tree, the groups and the guard of the ancestors rest on it.
 - A thread suspended while it waits in the kernel keeps its wait reason: the suspend counts of the threads (`ThreadSuspendCount`) tell a suspended process. The act decides on them, on a handle it holds, one act at a time; when they cannot be read it does nothing. The table checks those known as suspended, and a few others at each reading.
@@ -82,33 +82,33 @@ Process actions, columns, and commands also split cleanly:
 - With several processor groups the affinity is the process's default CPU sets, by their ids (`GetSystemCpuSetInformation`), never a mask.
 - A service that running services need is not stopped, nor are they: the SCM refuses and the footer names them. An act waits (30 s at most) for the state it asked for.
 - A File's name is asked on a raw thread with a bound: the query of a synchronous pipe may never answer, and neither a join nor the close of its handle may wait for it. A stuck thread owns its block; at most 16 are stuck at once.
-- `commands_windows.odin` omits POSIX signals and systemd-only commands, and adds Efficiency Mode, Wait Chain analysis, SCM Pause/Continue, SCM startup types, and Event Log controls.
+- `commands_windows.fm` omits POSIX signals and systemd-only commands, and adds Efficiency Mode, Wait Chain analysis, SCM Pause/Continue, SCM startup types, and Event Log controls.
 
 ## Windows port file table
 
 | File | Responsibility |
 |---|---|
-| `src/winapi/layouts.odin` | NT/Win32 binary struct layouts with `#assert` checks on `size_of` and `offset_of` (`amd64`, `arm64`, WOW64) |
-| `src/winapi/decode.odin` | Pure decoders: `SYSTEM_PROCESS_INFORMATION`, processor performance, handles, PEB64/PEB32, TCP/UDP tables, `StartupApproved`, SMBIOS, EDID, `.lnk`, Task XML, PDH GPU instances, `svchost -k`, buffer growth |
-| `src/system_windows.odin` | Priority classes, elevation check, verified process handle open, process safety checks, UTF-16 helpers, dynamic DLL loaders |
-| `src/processes_windows.odin` | Single `NtQuerySystemInformation(SystemProcessInformation)` call into a reused growing buffer; one-time cached `proc_facts` per `(pid, creation_time)`; SID and `svchost` caches |
-| `src/columns_windows.odin` | Windows process table columns and `Proc_Extra` formatting and sorting |
-| `src/acts_windows.odin` | Verified-handle End Task, Kill, Suspend/Resume, Priority, Efficiency Mode (EcoQoS), and Affinity |
-| `src/menu_windows.odin` | Windows process context menu items (Efficiency Mode, Wait Chain) |
-| `src/apps_windows.odin` | Start Menu `.lnk` app catalog and native `.exe`/`.lnk` icon loading via `desktop.file_icon` |
-| `src/window_list_windows.odin` | Off-UI-thread `EnumWindows` with `DWMWA_CLOAKED` filter and `SetForegroundWindow` activation |
-| `src/machine_windows.odin` | Processor-group-aware `SystemProcessorPerformanceInformation` and its sum, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `EnumPageFiles`, `GetLogicalProcessorInformationEx`, `CallNtPowerInformation`, IOCTL disks, `GetAdaptersAddresses` + `GetIfTable2` |
-| `src/gpu_windows.odin` | DXGI adapter enumeration and VRAM, PDH GPU Engine and GPU Process Memory counters for all vendors, optional `nvml.dll` |
-| `src/connections_windows.odin` | `GetExtendedTcpTable` and `GetExtendedUdpTable` (IPv4 and IPv6) with reused growing buffer and cached process start times |
-| `src/services_windows.odin`, `src/services_view_windows.odin` | Service Control Manager reader/actions (`advapi32.dll`), `svchost` groups, drivers filter, Pause/Continue, startup types, PPL refusal, Windows Event Log (`wevtapi.dll`) pane and detached window |
-| `src/startup_windows.odin`, `src/startup_view_windows.odin` | `HKCU` Run, `HKLM` Run (64-bit and 32-bit), User/Common Startup folders, Task Scheduler logon XML tasks, `StartupApproved` binary toggle |
-| `src/props_windows.odin`, `src/props_view_windows.odin` | General, History, Security & Resources (integrity, elevation, PPL, critical, privileges, GDI/USER), Threads & Wait Chain Traversal, safe Handles, Modules (64-bit + WOW64), Environment (PEB64 + PEB32) |
-| `src/information_windows.odin`, `src/information_view_windows.odin` | Windows edition/build/elevation, SMBIOS, CPU, Memory/Pagefile, DXGI GPUs, NTFS/ReFS volumes, displays + EDID, batteries + health |
-| `src/session_windows.odin` | `dwm.exe` display-server guard in the current session |
-| `src/dump_windows.odin` | `MiniDumpWriteDump` (`dbghelp.dll`) on a worker thread using a verified handle |
-| `src/commands_windows.odin` | Windows command enum, `COMMANDS` table, palette choices, and dispatch |
-| `src/settings_windows.odin` | Windows-specific preferences (`services.filter`, `services.eventlog_level`, `services.eventlog_follow`) |
-| `src/demo_windows.odin` | Windows demo data for Services, Startup, Properties, and Information |
+| `src/winapi/layouts.fm` | NT/Win32 binary struct layouts with `#assert` checks on `size_of` and `offset_of` (`amd64`, `arm64`, WOW64) |
+| `src/winapi/decode.fm` | Pure decoders: `SYSTEM_PROCESS_INFORMATION`, processor performance, handles, PEB64/PEB32, TCP/UDP tables, `StartupApproved`, SMBIOS, EDID, `.lnk`, Task XML, PDH GPU instances, `svchost -k`, buffer growth |
+| `src/system_windows.fm` | Priority classes, elevation check, verified process handle open, process safety checks, UTF-16 helpers, dynamic DLL loaders |
+| `src/processes_windows.fm` | Single `NtQuerySystemInformation(SystemProcessInformation)` call into a reused growing buffer; one-time cached `proc_facts` per `(pid, creation_time)`; SID and `svchost` caches |
+| `src/columns_windows.fm` | Windows process table columns and `Proc_Extra` formatting and sorting |
+| `src/acts_windows.fm` | Verified-handle End Task, Kill, Suspend/Resume, Priority, Efficiency Mode (EcoQoS), and Affinity |
+| `src/menu_windows.fm` | Windows process context menu items (Efficiency Mode, Wait Chain) |
+| `src/apps_windows.fm` | Start Menu `.lnk` app catalog and native `.exe`/`.lnk` icon loading via `desktop.file_icon` |
+| `src/window_list_windows.fm` | Off-UI-thread `EnumWindows` with `DWMWA_CLOAKED` filter and `SetForegroundWindow` activation |
+| `src/machine_windows.fm` | Processor-group-aware `SystemProcessorPerformanceInformation` and its sum, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `EnumPageFiles`, `GetLogicalProcessorInformationEx`, `CallNtPowerInformation`, IOCTL disks, `GetAdaptersAddresses` + `GetIfTable2` |
+| `src/gpu_windows.fm` | DXGI adapter enumeration and VRAM, PDH GPU Engine and GPU Process Memory counters for all vendors, optional `nvml.dll` |
+| `src/connections_windows.fm` | `GetExtendedTcpTable` and `GetExtendedUdpTable` (IPv4 and IPv6) with reused growing buffer and cached process start times |
+| `src/services_windows.fm`, `src/services_view_windows.fm` | Service Control Manager reader/actions (`advapi32.dll`), `svchost` groups, drivers filter, Pause/Continue, startup types, PPL refusal, Windows Event Log (`wevtapi.dll`) pane and detached window |
+| `src/startup_windows.fm`, `src/startup_view_windows.fm` | `HKCU` Run, `HKLM` Run (64-bit and 32-bit), User/Common Startup folders, Task Scheduler logon XML tasks, `StartupApproved` binary toggle |
+| `src/props_windows.fm`, `src/props_view_windows.fm` | General, History, Security & Resources (integrity, elevation, PPL, critical, privileges, GDI/USER), Threads & Wait Chain Traversal, safe Handles, Modules (64-bit + WOW64), Environment (PEB64 + PEB32) |
+| `src/information_windows.fm`, `src/information_view_windows.fm` | Windows edition/build/elevation, SMBIOS, CPU, Memory/Pagefile, DXGI GPUs, NTFS/ReFS volumes, displays + EDID, batteries + health |
+| `src/session_windows.fm` | `dwm.exe` display-server guard in the current session |
+| `src/dump_windows.fm` | `MiniDumpWriteDump` (`dbghelp.dll`) on a worker thread using a verified handle |
+| `src/commands_windows.fm` | Windows command enum, `COMMANDS` table, palette choices, and dispatch |
+| `src/settings_windows.fm` | Windows-specific preferences (`services.filter`, `services.eventlog_level`, `services.eventlog_follow`) |
+| `src/demo_windows.fm` | Windows demo data for Services, Startup, Properties, and Information |
 
 ## Refused alternatives on Windows
 

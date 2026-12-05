@@ -2,7 +2,7 @@
 
 ## The bus, not systemctl
 
-The services come from systemd's managers over D-Bus, through the toolkit's own client (`gt:dbus`, no libdbus, no
+The services come from systemd's managers over D-Bus, through the toolkit's own client (`trame:dbus`, no libdbus, no
 `systemctl` started): `ListUnits` and `ListUnitFiles`, then `MainPID` and `MemoryCurrent` of each running service, all
 asked before any answer is read. Start, Stop and Restart are `StartUnit`, `StopUnit` and `RestartUnit`; Enable and
 Disable are `EnableUnitFiles` and `DisableUnitFiles`, then `Reload`, as `systemctl` does.
@@ -27,8 +27,8 @@ when nothing else changed in it.
 - The journal's last entries come from `journalctl -u <unit> -n 1000 -o json` (`-b`: this boot): the journal's own
   program reads journald's files. They are read on a thread of their own: when another service is selected, and every
   2 s while it is followed.
-- A `Journal_View` (journal.odin) holds one service's reading, its list and its search. The details have one; each
-  journal on its own (journal_window.odin: the view `journal`, an instance per service) has its own. Their readings are
+- A `Journal_View` (journal.fm) holds one service's reading, its list and its search. The details have one; each
+  journal on its own (journal_window.fm: the view `journal`, an instance per service) has its own. Their readings are
   posted to the main window; the views' windows are built right after each of its frames, so they show what came.
 
 ## Stop and Restart are asked first

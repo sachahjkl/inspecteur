@@ -1,0 +1,117 @@
+#module inspecteurtool
+
+// build, test, check: the toolkit's (toolbox.build_commands), on inspecteur's toolbox.Project.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+#if target.OS == .Windows {
+	PROGRAM :: "build/inspecteur.exe"
+} else {
+	PROGRAM :: "build/inspecteur"
+}
+REPOSITORY :: "https://github.com/sachahjkl/inspecteur"
+CHANGELOG  :: "CHANGELOG.md"
+
+// What a build on Linux needs: POSIX threads for std:threads.
+@(private = "file")
+LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
+
+// (one thread: the tests that build a window's interface each take the toolkit's one test session)
+TESTS := [2]toolbox.Test_Package{
+	{path = "src", one_thread = true},
+	{path = "src/winapi"},
+}
+
+CHECKS := [2]toolbox.Build_Check{check_no_target_os, check_winapi_targets}
+
+// The texts' catalogues: i18n/<language>.txt, against the texts of src.
+I18N_DIRS := [1]string{"src"}
+I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
+
+// What inspecteur's project is to this tool and to the toolkit's commands, and what Windows shows of it.
+project :: proc() -> toolbox.Project {
+	return {
+		name = "inspecteur", repository = REPOSITORY, changelog = CHANGELOG,
+		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
+		linux_defines = LINUX_DEFINES[:],
+		systems = {.Windows, .Linux},
+		// (live, shots and bench drive the release build over CDP: Devtools; only the icons inspecteur names: Lucide_Subset)
+		features = {.Devtools, .Lucide_Subset},
+		// (what opens the window gives the prompt back; the rest waits, an unknown command too: its usage and its exit code 2.
+		// --pref is not named: it goes with a console command as with the window)
+		launcher = {default_rule = "wait", others = "(none),--section,--demo,--setup", refuses_exit = 2},
+		title = "Inspecteur", description = "System monitor",
+		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
+	}
+}
+
+// (notices: the archive ships THIRD-PARTY-NOTICES, so check keeps it up to date)
+build_options :: proc() -> toolbox.Build_Options {
+	p := project()
+	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:], notices = true}
+}
+
+// `prepare`: builds the native library (and Windows resource/launcher/Agility SDK) so CI can cache it right away.
+run_prepare :: proc(args: []string) -> cli.Exit {
+	if len(args) > 0 { _ = os.write_standard_error("inspecteurtool prepare\n"); return .Usage }
+	return toolbox.ended(toolbox.build_native(project(), release = true))
+}
+
+// Reads a file into `allocator`, returning (bytes, true) on success.
+@(private)
+tool_read_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	f, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&f)
+	out := collections.array_alloc_make(allocator, u8)
+	buf: [4096]u8
+	for {
+		n, rok := os.file_read_handle(&f, buf[:])
+		if !rok { collections.array_alloc_destroy(&out); return nil, false }
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, buf[:n]) { collections.array_alloc_destroy(&out); return nil, false }
+	}
+	return collections.array_alloc_slice(&out), true
+}
+
+// Enforces porting.md's architectural rule: platform differences live in whole per-OS files selected by build suffixes,
+// never in `#if target.OS` branches sprinkled inside src/.
+check_no_target_os :: proc(_: toolbox.Project) -> bool {
+	entries, err := os.read_directory_entries_err(context.temp_allocator, "src")
+	if err != .None { _ = os.write_standard_error("check: cannot read src/\n"); return false }
+	ok := true
+	for e in entries {
+		if e.type == .Directory || !strings.has_suffix(e.name, ".fm") { continue }
+		path := fmt.printf_alloc(context.temp_allocator, "src/%s", fmt.value(e.name))
+		data, r_ok := tool_read_file(context.temp_allocator, path)
+		if !r_ok { continue }
+		text := string(data)
+		line_no := 0
+		for line in strings.split_lines_iterator(&text) {
+			line_no += 1
+			if strings.contains(line, "target.OS") || strings.contains(line, "ODIN_OS") {
+				_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "%s:%d: use a per-OS file suffix instead of target.OS\n", fmt.value(path), fmt.value(line_no)))
+				ok = false
+			}
+		}
+	}
+	return ok
+}
+
+// Verifies src/winapi pure ABI layout #asserts across Linux and Windows targets.
+check_winapi_targets :: proc(_: toolbox.Project) -> bool {
+	targets := [2]string{"windows", "linux"}
+	for t in targets {
+		if !toolbox.formula_check({pkg = "src/winapi", target = t}, {echo = true}) {
+			return false
+		}
+	}
+	return true
+}

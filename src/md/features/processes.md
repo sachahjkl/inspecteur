@@ -56,7 +56,7 @@ them: in a pid namespace (a container) pid 2 and its children are programs, and 
   wrapper's `.firefox-wrapped` is shown as `firefox`.
 - **The tree** (`processes.view = tree`): a filter shows the processes it finds and their lines of parents.
 
-## Acts on a process (menu.odin, acts.odin)
+## Acts on a process (menu.fm, acts.fm)
 
 - **A pid freed and given again is never signalled.** The toolkit's `process.signal_process` pins the pid with a pidfd,
   reads the process's start time again, and signals through the pidfd only when it is the same, even between the check
@@ -70,7 +70,7 @@ them: in a pid namespace (a container) pid 2 and its children are programs, and 
 - Suspend or resume reads the process's state at that moment, not the last sample's.
 - End process tree uses the last sample's parents.
 
-## Several rows (menu.odin, section.odin)
+## Several rows (menu.fm, section.fm)
 
 Every table (Processes, Services, Startup, Connections) selects several rows by the toolkit's rules: click, Ctrl+click,
 Shift+click, Ctrl+Shift+click, Shift and the moves, Ctrl+A where the list has the keyboard. The rows are selected by
@@ -95,7 +95,7 @@ their ids, so a new sample or reading keeps them.
   holds whatever the process had in memory. Without gcore, or when `kernel.yama.ptrace_scope` refuses, the footer says
   so.
 
-## Properties (props.odin)
+## Properties (props.fm)
 
 The dialog reads only the tab shown: when it opens, when another tab is shown, and every 3 seconds while the process
 lives. A reading opens the process's `/proc/<pid>` folder once, checks the start time through it, and reads every file

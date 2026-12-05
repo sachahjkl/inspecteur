@@ -1,0 +1,120 @@
+#+build !windows
+#module inspecteur
+
+// A journal shown: the details and journal entries of one service, read in a tasks.Job on the toolkit's chores
+// (journalctl and the manager's properties take a while), whose reading comes back to the window that shows it by
+// ui.post, with its list, its selection and its search. The Services section's details have one (it follows the selected
+// service); each journal on its own has its own (journal_window.fm), for the service it was opened for.
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+
+Journal_View :: struct {
+	job:         tasks.Job,
+	bus:         Service_Bus,      // the job's own
+	demo:        ^Demo,            // not nil: the readings are the demo's
+	state:       ^ui.State,        // the window a reading is posted to (its build takes it)
+	mutex:       sync.Mutex,
+	ask:         struct { manager: Manager, name: [SERVICE_NAME_MAX]u8, name_len: int, boot: bool },   // under the mutex
+	details:     ^Unit_Details,    // the window's
+	serial:      int,              // counts the readings taken (what is shown follows it)
+	// the entries the level and the search keep, and the counts of the levels: made again when the reading, the level
+	// or the search changes (journal_shown), not at each frame
+	shown:       collections.Array(int),
+	shown_ids:   collections.Array(u64),     // their ids in the list (journal_entry_id)
+	shown_of:    int,              // the reading they are of (serial; -1: none yet)
+	shown_level: Journal_Level,
+	shown_query: string,           // owned
+	errors, warnings: int,
+	next:        time.Tick,        // when the followed journal is read again
+	vl:          ui.Virtual_List,  // the entries
+	shown_for:   u64,              // the service the list was put at the end for
+	last:        u64,              // the newest entry's id when the list was last built (a new one: back to the end)
+	search:      ui.Line_Edit,     // its own search (Ctrl+J)
+	search_key:  ui.Key,
+}
+
+// A reading, and the view it is for.
+@(private = "file")
+Journal_Reading :: struct {
+	view:    ^Journal_View,
+	details: ^Unit_Details,
+}
+
+// `state`: the window that shows the view (its build takes the readings).
+journal_view_init :: proc(v: ^Journal_View, demo: ^Demo, state: ^ui.State) {
+	v.demo, v.state = demo, state
+	v.job = {work = journal_view_work, data = v}
+	v.shown_of = -1
+}
+
+// Once no reading is under way (journal_view_busy): the window's posts were taken or dropped with it.
+journal_view_destroy :: proc(v: ^Journal_View) {
+	service_bus_close(&v.bus)
+	unit_details_free(v.details)
+	collections.array_alloc_destroy(&v.shown)
+	collections.array_alloc_destroy(&v.shown_ids)
+	mem.allocator_free_string(context.allocator, v.shown_query)
+	ui.vlist_destroy(&v.vl)
+	ui.line_edit_destroy(&v.search)
+	v^ = {}
+}
+
+// Asks for the details and the journal of the service `name` of `manager` (of this boot alone when `boot`).
+journal_view_ask :: proc(v: ^Journal_View, manager: Manager, name: string, boot: bool) {
+	sync.mutex_lock(&v.mutex)
+	v.ask.manager = manager
+	v.ask.name_len = copy(v.ask.name[:], name)
+	v.ask.boot = boot
+	sync.mutex_unlock(&v.mutex)
+	tasks.job_ask(ui.chores(), &v.job)
+}
+
+// Whether a reading is asked or under way.
+journal_view_busy :: proc(v: ^Journal_View) -> bool { return tasks.job_busy(ui.chores(), &v.job) }
+
+@(private = "file")
+journal_view_work :: proc(data: rawptr) {
+	v := (^Journal_View)(data)
+	sync.mutex_lock(&v.mutex)
+	ask := v.ask
+	sync.mutex_unlock(&v.mutex)
+	d := mem.allocator_new(context.allocator, Unit_Details)
+	a := os.growing_arena_allocator(&d.arena)
+	d.journal = collections.array_alloc_make(a, Journal_Entry, 0)
+	d.manager = ask.manager
+	d.boot = ask.boot
+	d.name = strings.clone_or_empty(a, string(ask.name[:ask.name_len]))
+	d.tasks, d.cpu_ns = DETAIL_UNKNOWN, DETAIL_UNKNOWN
+	if v.demo != nil { demo_unit_details(v.demo, d, a) } else { unit_details_read(&v.bus, d, a) }
+	r := mem.allocator_new(context.allocator, Journal_Reading)
+	r^ = {view = v, details = d}
+	if !ui.post(v.state, journal_view_posted, r) {
+		unit_details_free(d)
+		mem.allocator_free_ptr(context.allocator, r)
+	}
+}
+
+// On the window's thread: the reading becomes the view's.
+@(private = "file")
+journal_view_posted :: proc(data: rawptr, _: u64) {
+	r := (^Journal_Reading)(data)
+	v := r.view
+	unit_details_free(v.details)
+	v.details = r.details
+	v.serial += 1
+	mem.allocator_free_ptr(context.allocator, r)
+}
+
+@(private = "file")
+unit_details_free :: proc(d: ^Unit_Details) {
+	if d == nil { return }
+	os.growing_arena_destroy(&d.arena)
+	mem.allocator_free_ptr(context.allocator, d)
+}

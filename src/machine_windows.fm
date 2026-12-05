@@ -1,0 +1,668 @@
+#module inspecteur
+
+// Windows machine counters, CPU topology/frequency, physical disks, and network adapters:
+// - CPU: each logical processor across processor groups (>64 CPUs), and their sum:
+//   NtQuerySystemInformationEx / NtQuerySystemInformation (SystemProcessorPerformanceInformation).
+// - Memory & system handles: GlobalMemoryStatusEx + GetPerformanceInfo; page files: EnumPageFiles.
+// - Topology & caches: GetLogicalProcessorInformationEx (RelationAll) + CentralProcessor\0 registry.
+// - Live frequencies: CallNtPowerInformation(ProcessorInformation) from powrprof.dll.
+// - Physical disks: IOCTL_STORAGE_QUERY_PROPERTY + DeviceSeekPenaltyDescriptor +
+//   IOCTL_DISK_GET_DRIVE_GEOMETRY_EX + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS + IOCTL_DISK_PERFORMANCE.
+// - Network adapters & byte counters: GetAdaptersAddresses + GetIfTable2 / FreeMibTable.
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+address :: #import "std:net/address"
+#import "std:strings"
+#import "std:sync"
+win :: #import "std:sys/windows"
+winapi :: #import "winapi"
+
+@(private = "file") IOCTL_DISK_PERFORMANCE               :: win.DWORD(0x00070020)
+@(private = "file") IOCTL_DISK_GET_DRIVE_GEOMETRY_EX     :: win.DWORD(0x000700A0)
+@(private = "file") IOCTL_STORAGE_QUERY_PROPERTY         :: win.DWORD(0x002D1400)
+@(private = "file") IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS :: win.DWORD(0x00560000)
+
+@(private = "file") IF_TYPE_ETHERNET_CSMACD   :: u32(6)
+@(private = "file") IF_TYPE_SOFTWARE_LOOPBACK :: u32(24)
+@(private = "file") IF_TYPE_PPP               :: u32(23)
+@(private = "file") IF_TYPE_IEEE80211         :: u32(71)
+@(private = "file") IF_TYPE_TUNNEL            :: u32(131)
+
+@(private = "file") WIN_AF_UNSPEC :: u32(0)
+@(private = "file") WIN_AF_INET4  :: u16(2)
+@(private = "file") WIN_AF_INET6  :: u16(23)
+@(private = "file") WIN_GAA_SKIP_ANYCAST    :: u32(0x0002)
+@(private = "file") WIN_GAA_SKIP_MULTICAST  :: u32(0x0004)
+@(private = "file") WIN_GAA_SKIP_DNS_SERVER :: u32(0x0008)
+@(private = "file") WIN_IF_OPER_STATUS_UP   :: i32(1)
+
+@(private = "file")
+WIN_MEMORYSTATUSEX :: struct {
+	dwLength:                win.DWORD,
+	dwMemoryLoad:            win.DWORD,
+	ullTotalPhys:            win.DWORDLONG,
+	ullAvailPhys:            win.DWORDLONG,
+	ullTotalPageFile:        win.DWORDLONG,
+	ullAvailPageFile:        win.DWORDLONG,
+	ullTotalVirtual:         win.DWORDLONG,
+	ullAvailVirtual:         win.DWORDLONG,
+	ullAvailExtendedVirtual: win.DWORDLONG,
+}
+#assert(size_of(WIN_MEMORYSTATUSEX) == 64)
+
+@(private = "file")
+WIN_PERFORMANCE_INFORMATION :: struct {
+	cb:                win.DWORD,
+	CommitTotal:       win.SIZE_T,
+	CommitLimit:       win.SIZE_T,
+	CommitPeak:        win.SIZE_T,
+	PhysicalTotal:     win.SIZE_T,
+	PhysicalAvailable: win.SIZE_T,
+	SystemCache:       win.SIZE_T,
+	KernelTotal:       win.SIZE_T,
+	KernelPaged:       win.SIZE_T,
+	KernelNonpaged:    win.SIZE_T,
+	PageSize:          win.SIZE_T,
+	HandleCount:       win.DWORD,
+	ProcessCount:      win.DWORD,
+	ThreadCount:       win.DWORD,
+}
+#assert(size_of(WIN_PERFORMANCE_INFORMATION) == 104)
+
+@(private = "file")
+WIN_SOCKADDR :: struct {
+	sa_family: u16,
+	sa_data:   [14]u8,
+}
+
+@(private = "file")
+WIN_SOCKADDR_IN :: struct {
+	sin_family: u16,
+	sin_port:   u16,
+	sin_addr:   [4]u8,
+	sin_zero:   [8]u8,
+}
+#assert(size_of(WIN_SOCKADDR_IN) == 16)
+
+@(private = "file")
+WIN_SOCKADDR_IN6 :: struct {
+	sin6_family:   u16,
+	sin6_port:     u16,
+	sin6_flowinfo: u32,
+	sin6_addr:     [16]u8,
+	sin6_scope_id: u32,
+}
+#assert(size_of(WIN_SOCKADDR_IN6) == 28)
+
+@(private = "file")
+WIN_SOCKET_ADDRESS :: struct {
+	lpSockaddr:      ^WIN_SOCKADDR,
+	iSockaddrLength: win.INT,
+}
+
+@(private = "file")
+WIN_IP_ADAPTER_UNICAST_ADDRESS_LH :: struct {
+	Alignment:          u64,
+	Next:               ^WIN_IP_ADAPTER_UNICAST_ADDRESS_LH,
+	Address:            WIN_SOCKET_ADDRESS,
+	PrefixOrigin:       i32,
+	SuffixOrigin:       i32,
+	DadState:           i32,
+	ValidLifetime:      u32,
+	PreferredLifetime:  u32,
+	LeaseLifetime:      u32,
+	OnLinkPrefixLength: u8,
+}
+
+@(private = "file")
+WIN_IP_ADAPTER_ADDRESSES :: struct {
+	Alignment:              u64,
+	Next:                   ^WIN_IP_ADAPTER_ADDRESSES,
+	AdapterName:            cstring,
+	FirstUnicastAddress:    ^WIN_IP_ADAPTER_UNICAST_ADDRESS_LH,
+	FirstAnycastAddress:    rawptr,
+	FirstMulticastAddress:  rawptr,
+	FirstDnsServerAddress:  rawptr,
+	DnsSuffix:              [^]u16,
+	Description:            [^]u16,
+	FriendlyName:           [^]u16,
+	PhysicalAddress:        [8]u8,
+	PhysicalAddressLength:  u32,
+	Flags:                  u32,
+	MTU:                    u32,
+	IfType:                 u32,
+	OperStatus:             i32,
+	Ipv6IfIndex:            u32,
+	ZoneIndices:            [16]u32,
+	FirstPrefix:            rawptr,
+	TransmitLinkSpeed:      u64,
+	ReceiveLinkSpeed:       u64,
+	FirstWinsServerAddress: rawptr,
+	FirstGatewayAddress:    rawptr,
+	Ipv4Metric:             u32,
+	Ipv6Metric:             u32,
+	Luid:                   u64,
+	Dhcpv4Server:           WIN_SOCKET_ADDRESS,
+	CompartmentId:          u32,
+	NetworkGuid:            win.GUID,
+	ConnectionType:         i32,
+	TunnelType:             i32,
+	Dhcpv6Server:           WIN_SOCKET_ADDRESS,
+	Dhcpv6ClientDuid:       [130]u8,
+	Dhcpv6ClientDuidLength: u32,
+	Dhcpv6Iaid:             u32,
+	FirstDnsSuffix:         rawptr,
+}
+
+@(private = "file")
+Win_Mach_Procs :: struct {
+	GetSystemTimes:                   proc "system" (idle, kernel, user: ^win.FILETIME) -> win.BOOL,
+	GetTickCount64:                   proc "system" () -> u64,
+	GlobalMemoryStatusEx:             proc "system" (ms: ^WIN_MEMORYSTATUSEX) -> win.BOOL,
+	GetPerformanceInfo:               proc "system" (pi: ^WIN_PERFORMANCE_INFORMATION, cb: win.DWORD) -> win.BOOL,
+	EnumPageFilesW:                   proc "system" (cb: proc "system" (ctx: rawptr, info: ^winapi.ENUM_PAGE_FILE_INFORMATION64, name: [^]u16) -> win.BOOL, ctx: rawptr) -> win.BOOL,
+	GetLogicalProcessorInformationEx: proc "system" (rel: u32, buf: rawptr, ret_len: ^win.DWORD) -> win.BOOL,
+	GetLogicalDriveStringsW:          proc "system" (buf_len: win.DWORD, buf: [^]u16) -> win.DWORD,
+	CallNtPowerInformation:           proc "system" (level: u32, in_buf: rawptr, in_len: u32, out_buf: rawptr, out_len: u32) -> i32,
+	GetIfTable2:                      proc "system" (table: ^rawptr) -> u32,
+	FreeMibTable:                     proc "system" (mem_ptr: rawptr),
+	GetAdaptersAddresses:             proc "system" (family: u32, flags: u32, reserved: rawptr, addrs: ^WIN_IP_ADAPTER_ADDRESSES, size: ^u32) -> u32,
+}
+
+@(private = "file") win_mach_once: sync.Once
+@(private = "file") win_mach_procs: Win_Mach_Procs
+
+@(private = "file")
+win_mach :: proc() -> ^Win_Mach_Procs {
+	sync.once_do(&win_mach_once, proc() {
+		if k32 := win.GetModuleHandleW(win.L("kernel32.dll")); k32 != nil {
+			win_proc(&win_mach_procs.GetSystemTimes,                   k32, "GetSystemTimes")
+			win_proc(&win_mach_procs.GetTickCount64,                   k32, "GetTickCount64")
+			win_proc(&win_mach_procs.GlobalMemoryStatusEx,             k32, "GlobalMemoryStatusEx")
+			win_proc(&win_mach_procs.GetPerformanceInfo,               k32, "K32GetPerformanceInfo")
+			win_proc(&win_mach_procs.GetLogicalProcessorInformationEx, k32, "GetLogicalProcessorInformationEx")
+			win_proc(&win_mach_procs.GetLogicalDriveStringsW,          k32, "GetLogicalDriveStringsW")
+			win_proc(&win_mach_procs.EnumPageFilesW,                   k32, "K32EnumPageFilesW")
+		}
+		if pp := win_system_library("powrprof.dll"); pp != nil {
+			win_proc(&win_mach_procs.CallNtPowerInformation, pp, "CallNtPowerInformation")
+		}
+		if ip := win_system_library("iphlpapi.dll"); ip != nil {
+			win_proc(&win_mach_procs.GetIfTable2,          ip, "GetIfTable2")
+			win_proc(&win_mach_procs.FreeMibTable,         ip, "FreeMibTable")
+			win_proc(&win_mach_procs.GetAdaptersAddresses, ip, "GetAdaptersAddresses")
+		}
+	})
+	return &win_mach_procs
+}
+
+@(private = "file")
+Win_Page_Files :: struct { total, used: u64 }   // pages
+
+@(private = "file")
+win_page_file_cb :: proc "system" (ctx: rawptr, info: ^winapi.ENUM_PAGE_FILE_INFORMATION64, name: [^]u16) -> win.BOOL {
+	sum := (^Win_Page_Files)(ctx)
+	sum.total += info.TotalSize
+	sum.used += info.TotalInUse
+	return win.TRUE
+}
+
+Machine_Reader :: struct {
+	perf_buf:    []u8,     // reused buffer for SystemProcessorPerformanceInformation
+	perf_status: u32,      // the last call's NTSTATUS, and the bytes it asked and gave (a failure says why)
+	perf_asked, perf_given: u32,
+	drives:      [32]bool, // physical drives discovered in last probe
+	drive_ticks: int,
+}
+
+machine_reader_init :: proc(r: ^Machine_Reader) {
+	r.perf_buf = win_bytes(64 * size_of(winapi.SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION), context.allocator)
+}
+
+machine_reader_destroy :: proc(r: ^Machine_Reader) {
+	mem.allocator_free_slice(context.allocator, r.perf_buf)
+	r^ = {}
+}
+
+machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
+	c.core_total_ns = collections.array_alloc_make(context.temp_allocator, u64, 16)
+	c.core_idle_ns  = collections.array_alloc_make(context.temp_allocator, u64, 16)
+	c.disks         = collections.array_alloc_make(context.temp_allocator, Disk_Counters, 8)
+	c.nets          = collections.array_alloc_make(context.temp_allocator, Net_Counters, 8)
+	c.has_load      = false
+	c.has_pressure  = false
+
+	m := win_mach()
+	d := win_dyn()
+
+	// The machine's total is the sum of the processors', every group's (GetSystemTimes may tell its own group alone): the
+	// total and the processes' share of it are then of the same processors.
+	win_read_per_core_times(r, c)
+	for i in 0 ..< c.core_total_ns.count {
+		c.cpu_total_ns += c.core_total_ns.data[i]
+		c.cpu_idle_ns  += c.core_idle_ns.data[i]
+	}
+	if c.cpu_total_ns == 0 && m.GetSystemTimes != nil {
+		idle_ft, kern_ft, user_ft: win.FILETIME
+		if m.GetSystemTimes(&idle_ft, &kern_ft, &user_ft) {
+			idle := winapi.ticks_to_ns(i64(win_filetime_u64(idle_ft)))
+			kern := winapi.ticks_to_ns(i64(win_filetime_u64(kern_ft)))   // (the idle time is in it)
+			user := winapi.ticks_to_ns(i64(win_filetime_u64(user_ft)))
+			c.cpu_idle_ns  = idle
+			c.cpu_total_ns = max(kern, idle) + user
+		}
+	}
+
+	// Boot time and uptime.
+	if d.NtQuerySystemInformation != nil {
+		tod: winapi.SYSTEM_TIMEOFDAY_INFORMATION
+		ret: u32
+		if d.NtQuerySystemInformation(WIN_NT_SYSTEM_TIMEOFDAY_INFO, &tod, size_of(tod), &ret) == winapi.STATUS_SUCCESS {
+			c.boot_time = winapi.filetime_to_unix_sec(tod.BootTime)
+		}
+	}
+	if m.GetTickCount64 != nil {
+		c.uptime = f64(m.GetTickCount64()) / 1000.0
+	}
+
+	// Memory and global handle count.
+	ms := WIN_MEMORYSTATUSEX{dwLength = size_of(WIN_MEMORYSTATUSEX)}
+	if m.GlobalMemoryStatusEx != nil && m.GlobalMemoryStatusEx(&ms) {
+		c.mem.total        = u64(ms.ullTotalPhys)
+		c.mem.available    = u64(ms.ullAvailPhys)
+		c.mem.free         = u64(ms.ullAvailPhys)
+		c.mem.commit_limit = u64(ms.ullTotalPageFile)
+		if ms.ullTotalPageFile >= ms.ullAvailPageFile {
+			c.mem.committed = u64(ms.ullTotalPageFile - ms.ullAvailPageFile)
+		}
+	}
+	pi := WIN_PERFORMANCE_INFORMATION{cb = size_of(WIN_PERFORMANCE_INFORMATION)}
+	if m.GetPerformanceInfo != nil && m.GetPerformanceInfo(&pi, size_of(pi)) {
+		ps := u64(pi.PageSize)
+		c.handles = u64(pi.HandleCount)
+		if pi.PhysicalTotal > 0 { c.mem.total = u64(pi.PhysicalTotal) * ps }
+		c.mem.available    = u64(pi.PhysicalAvailable) * ps
+		c.mem.free         = c.mem.available
+		c.mem.cached       = u64(pi.SystemCache) * ps
+		c.mem.reclaimable  = u64(pi.KernelPaged) * ps      // Paged pool
+		c.mem.buffers      = u64(pi.KernelNonpaged) * ps   // Non-paged pool
+		c.mem.committed    = u64(pi.CommitTotal) * ps
+		c.mem.commit_limit = u64(pi.CommitLimit) * ps
+	}
+	// (the page files themselves: the commit limit less the memory is not their size, nor the commit their use)
+	if m.EnumPageFilesW != nil && pi.PageSize > 0 {
+		sum: Win_Page_Files
+		if m.EnumPageFilesW(win_page_file_cb, &sum) {
+			c.mem.swap_total = sum.total * u64(pi.PageSize)
+			c.mem.swap_free = (sum.total - min(sum.used, sum.total)) * u64(pi.PageSize)
+		}
+	}
+
+	// Physical disk I/O counters via IOCTL_DISK_PERFORMANCE.
+	if r.drive_ticks % DEVICES_EVERY == 0 {
+		win_probe_physical_drives(&r.drives)
+	}
+	r.drive_ticks += 1
+	for n in 0 ..< len(r.drives) {
+		if !r.drives[n] { continue }
+		if dc, ok := win_disk_perf(n); ok { _ = collections.array_alloc_append(&c.disks, dc) }
+	}
+
+	// Network interface byte counters via GetIfTable2.
+	if m.GetIfTable2 != nil && m.FreeMibTable != nil {
+		tbl: rawptr
+		if m.GetIfTable2(&tbl) == 0 && tbl != nil {
+			defer m.FreeMibTable(tbl)
+			hdr := (^winapi.MIB_IF_TABLE2_HEADER)(tbl)
+			// Bound decoded slice to header + reported entries.
+			count := min(int(hdr.NumEntries), 4096)
+			total_bytes := size_of(winapi.MIB_IF_TABLE2_HEADER) + count * size_of(winapi.MIB_IF_ROW2)
+			raw := ([^]u8)(tbl)[:total_bytes]
+			decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_If_Counter, count)
+			if winapi.decode_if_table2(raw, &decoded, context.temp_allocator) {
+				for nic in collections.array_alloc_slice(&decoded) {
+					_ = collections.array_alloc_append(&c.nets, Net_Counters{name = nic.alias, rx = nic.rx, tx = nic.tx})
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+win_read_per_core_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
+	d := win_dyn()
+	groups := d.GetActiveProcessorGroupCount != nil ? int(d.GetActiveProcessorGroupCount()) : 1
+	if groups > 1 && d.NtQuerySystemInformationEx != nil {
+		for g in 0 ..< groups {
+			// (a group that cannot be read: not the others alone, whose processors would have its numbers)
+			if !win_read_group_times(r, c, g, true) {
+				collections.array_alloc_clear(&c.core_total_ns)
+				collections.array_alloc_clear(&c.core_idle_ns)
+				break
+			}
+		}
+		if c.core_total_ns.count > 0 { return }
+	}
+	_ = win_read_group_times(r, c, 0, false)
+}
+
+// The processors of one group (`grouped`), or of this thread's. The kernel refuses (STATUS_INFO_LENGTH_MISMATCH) a length
+// that is not a multiple of the entry's size, a longer one too: the length given is rounded down to one. A group has 64
+// processors at most, so the buffer (processor_performance_length) never grows.
+@(private = "file")
+win_read_group_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters, group: int, grouped: bool) -> bool {
+	d := win_dyn()
+	length := winapi.processor_performance_length(len(r.perf_buf))
+	if length == 0 { return false }
+	r.perf_asked, r.perf_given = u32(length), 0
+	if grouped {
+		gid := u16(group)
+		r.perf_status = d.NtQuerySystemInformationEx(WIN_NT_SYSTEM_PERF_INFO, &gid, size_of(gid), raw_data(r.perf_buf), u32(length), &r.perf_given)
+	} else {
+		if d.NtQuerySystemInformation == nil { return false }
+		r.perf_status = d.NtQuerySystemInformation(WIN_NT_SYSTEM_PERF_INFO, raw_data(r.perf_buf), u32(length), &r.perf_given)
+	}
+	if r.perf_status != winapi.STATUS_SUCCESS { return false }
+	decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Cpu_Time, 64)
+	winapi.decode_processor_performance(r.perf_buf[:min(int(r.perf_given), length)], &decoded)
+	for ct in collections.array_alloc_slice(&decoded) {
+		_ = collections.array_alloc_append(&c.core_total_ns, ct.total_ns)
+		_ = collections.array_alloc_append(&c.core_idle_ns, ct.idle_ns)
+	}
+	return decoded.count > 0
+}
+
+@(private = "file")
+win_open_physical_drive :: proc(n: int) -> win.HANDLE {
+	path := win.utf8_to_wstring(fmt.printf_alloc(context.temp_allocator, "\\\\.\\PhysicalDrive%d", fmt.value(n)), context.temp_allocator)
+	h := win.CreateFileW(path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
+	if h == win.INVALID_HANDLE_VALUE { return nil }
+	return h
+}
+
+@(private = "file")
+win_probe_physical_drives :: proc(drives: ^[32]bool) {
+	drives^ = {}
+	misses := 0
+	for n in 0 ..< len(drives) {
+		h := win_open_physical_drive(n)
+		if h != nil {
+			drives[n] = true
+			_ = win.CloseHandle(h)
+			misses = 0
+		} else {
+			misses += 1
+			if n >= 8 && misses >= 4 { break }
+		}
+	}
+}
+
+@(private = "file")
+win_disk_perf :: proc(n: int) -> (dc: Disk_Counters, ok: bool) {
+	h := win_open_physical_drive(n)
+	if h == nil { return }
+	defer _ = win.CloseHandle(h)
+	perf: winapi.DISK_PERFORMANCE
+	got: win.DWORD
+	if !DeviceIoControl(h, IOCTL_DISK_PERFORMANCE, nil, 0, &perf, size_of(perf), &got, nil) { return }
+	if got < size_of(winapi.DISK_PERFORMANCE) { return }
+	// (the time it was not idle: the reads' and the writes' times overlap, and sum to more than the time that went)
+	busy_ticks := max(perf.QueryTime - perf.IdleTime, 0)
+	return Disk_Counters{
+		name          = fmt.printf_alloc(context.temp_allocator, "PhysicalDrive%d", fmt.value(n)),
+		read_bytes    = u64(max(perf.BytesRead, 0)),
+		written_bytes = u64(max(perf.BytesWritten, 0)),
+		busy_ms       = u64(busy_ticks / 10_000), // 100ns ticks -> milliseconds
+	}, true
+}
+
+// Reads static CPU model, socket/core/logical counts, base MHz, and L1-L3 caches.
+cpu_info_read :: proc() -> (info: Cpu_Info) {
+	if model, ok := win_reg_read_string(win.HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString"); ok {
+		info.model = strings.clone_or_empty(context.allocator, strings.trim_space(model))
+	}
+	if mhz, ok := win_reg_read_dword(win.HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "~MHz"); ok {
+		info.base_mhz = f32(mhz)
+	}
+
+	d := win_dyn()
+	if d.GetActiveProcessorCount != nil {
+		// 0xFFFF = ALL_PROCESSOR_GROUPS
+		info.logical = int(d.GetActiveProcessorCount(0xFFFF))
+	}
+
+	m := win_mach()
+	if m.GetLogicalProcessorInformationEx != nil {
+		RelationAll :: u32(0xFFFF)
+		need: win.DWORD
+		_ = m.GetLogicalProcessorInformationEx(RelationAll, nil, &need)
+		if need > 0 && need < 16 * 1024 * 1024 {
+			buf := win_bytes(int(need))
+			if m.GetLogicalProcessorInformationEx(RelationAll, raw_data(buf), &need) {
+				off := 0
+				limit := min(int(need), len(buf))
+				for off + 8 <= limit {
+					rel, sz: u32
+					_ = mem.bytes_copy(mem.ptr_to_bytes(&rel), buf[off:off + 4])
+					_ = mem.bytes_copy(mem.ptr_to_bytes(&sz), buf[off + 4:off + 8])
+					if sz < 8 || off + int(sz) > limit { break }
+					switch rel {
+					case 0: // RelationProcessorCore
+						info.cores += 1
+					case 2: // RelationCache
+						// CACHE_RELATIONSHIP begins at off + 8: Level(u8, +0), Assoc(u8, +1), LineSize(u16, +2), CacheSize(u32, +4).
+						if sz >= 16 {
+							lvl := buf[off + 8]
+							csz: u32
+							_ = mem.bytes_copy(mem.ptr_to_bytes(&csz), buf[off + 12:off + 16])
+							if lvl >= 1 && lvl <= 4 { info.cache[lvl - 1] += u64(csz) }
+						}
+					case 3: // RelationProcessorPackage
+						info.sockets += 1
+					}
+					off += int(sz)
+				}
+			}
+		}
+	}
+	if info.sockets == 0 && info.logical > 0 { info.sockets = 1 }
+	if info.cores == 0 { info.cores = info.logical }
+	return
+}
+
+// Reads current per-logical-processor frequency via CallNtPowerInformation(ProcessorInformation).
+cpu_mhz_now :: proc(cores: []f32) -> f32 {
+	m := win_mach()
+	if m.CallNtPowerInformation == nil || len(cores) == 0 { return 0 }
+	buf := mem.allocator_make_slice(context.temp_allocator, winapi.PROCESSOR_POWER_INFORMATION, len(cores))
+	ProcessorInformation :: u32(11)
+	if m.CallNtPowerInformation(ProcessorInformation, nil, 0, raw_data(buf), u32(len(buf) * size_of(winapi.PROCESSOR_POWER_INFORMATION))) != 0 {
+		return 0
+	}
+	sum: f32
+	n := 0
+	for p, i in buf {
+		if i >= len(cores) { break }
+		cores[i] = f32(p.CurrentMhz)
+		if p.CurrentMhz > 0 { sum += f32(p.CurrentMhz); n += 1 }
+	}
+	return n > 0 ? sum / f32(n) : 0
+}
+
+// Lists physical disks with model, SSD/NVMe/HDD/Removable classification, capacity, and mounted drive letters.
+disks_list :: proc(out: ^collections.Array(Disk_Info)) {
+	// Map physical disk number -> drive letters ("C:\", "D:\").
+	mounts_by_disk := collections.map_alloc_make(context.temp_allocator, u32, collections.Array(string), 8)
+	m := win_mach()
+	if m.GetLogicalDriveStringsW != nil {
+		wbuf: [512]u16
+		n := m.GetLogicalDriveStringsW(len(wbuf), &wbuf[0])
+		if n > 0 && int(n) < len(wbuf) {
+			i := 0
+			for i < int(n) && wbuf[i] != 0 {
+				start := i
+				for i < int(n) && wbuf[i] != 0 { i += 1 }
+				drive := win_utf16_to_utf8(wbuf[start:i], context.temp_allocator)
+				i += 1
+				if len(drive) < 2 { continue }
+				// Open volume path "\\.\C:" without trailing backslash.
+				vol_path := win.utf8_to_wstring(fmt.printf_alloc(context.temp_allocator, "\\\\.\\%s", fmt.value(drive[:2])), context.temp_allocator)
+				vh := win.CreateFileW(vol_path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
+				if vh == win.INVALID_HANDLE_VALUE { continue }
+				ebuf: [256]u8
+				got: win.DWORD
+				if DeviceIoControl(vh, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, &ebuf[0], size_of(ebuf), &got, nil) &&
+					got >= size_of(winapi.VOLUME_DISK_EXTENTS_HEADER) {
+					hdr: winapi.VOLUME_DISK_EXTENTS_HEADER
+					_ = mem.bytes_copy(mem.ptr_to_bytes(&hdr), ebuf[:size_of(hdr)])
+					avail := (int(got) - size_of(winapi.VOLUME_DISK_EXTENTS_HEADER)) / size_of(winapi.DISK_EXTENT)
+					for k in 0 ..< min(int(hdr.NumberOfDiskExtents), avail) {
+						ext: winapi.DISK_EXTENT
+						off := size_of(winapi.VOLUME_DISK_EXTENTS_HEADER) + k * size_of(winapi.DISK_EXTENT)
+						_ = mem.bytes_copy(mem.ptr_to_bytes(&ext), ebuf[off:off + size_of(ext)])
+						list, _ := collections.map_alloc_get(&mounts_by_disk, ext.DiskNumber)
+						if list.allocator.procedure == nil { list = collections.array_alloc_make(context.temp_allocator, string, 0) }
+						dup := false
+						for existing in collections.array_alloc_slice(&list) { if existing == drive { dup = true; break } }
+						if !dup { _ = collections.array_alloc_append(&list, drive) }
+						_ = collections.map_alloc_set(&mounts_by_disk, ext.DiskNumber, list)
+					}
+				}
+				_ = win.CloseHandle(vh)
+			}
+		}
+	}
+
+	StoragePropertyQuery :: struct {
+		PropertyId: u32,
+		QueryType:  u32,
+		Additional: [1]u8,
+	}
+
+	misses := 0
+	for n in 0 ..< 32 {
+		h := win_open_physical_drive(n)
+		if h == nil {
+			misses += 1
+			if n >= 8 && misses >= 4 { break }
+			continue
+		}
+		misses = 0
+		defer _ = win.CloseHandle(h)
+
+		// Capacity (IOCTL_DISK_GET_LENGTH_INFO wants read access to the disk, which a standard user has not).
+		geometry: [64]u64   // (DISK_GEOMETRY_EX has a variable end)
+		cap_bytes: i64
+		got: win.DWORD
+		if DeviceIoControl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, &geometry[0], size_of(geometry), &got, nil) && got >= size_of(winapi.DISK_GEOMETRY_EX_HEAD) {
+			cap_bytes = (^winapi.DISK_GEOMETRY_EX_HEAD)(&geometry[0]).DiskSize
+		}
+
+		// Model, bus type, removability via StorageDeviceProperty.
+		q := StoragePropertyQuery{PropertyId = 0, QueryType = 0}
+		sbuf: [1024]u8
+		desc: winapi.Decoded_Storage_Device
+		has_desc := false
+		if DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, size_of(q), &sbuf[0], size_of(sbuf), &got, nil) && got >= size_of(winapi.STORAGE_DEVICE_DESCRIPTOR_HEADER) {
+			desc, has_desc = winapi.decode_storage_device_descriptor(sbuf[:int(got)], context.temp_allocator)
+		}
+
+		// Seek penalty (SSD vs HDD) via StorageDeviceSeekPenaltyProperty (7).
+		sq := StoragePropertyQuery{PropertyId = 7, QueryType = 0}
+		sp: winapi.DEVICE_SEEK_PENALTY_DESCRIPTOR
+		has_seek := DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &sq, size_of(sq), &sp, size_of(sp), &got, nil) &&
+			got >= size_of(winapi.DEVICE_SEEK_PENALTY_DESCRIPTOR)
+
+		model := desc.product
+		if desc.vendor != "" && desc.product != "" && !strings.has_prefix(desc.product, desc.vendor) {
+			model = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(desc.vendor), fmt.value(desc.product))
+		} else if model == "" {
+			model = desc.vendor
+		}
+		kind := has_desc ? winapi.disk_kind_from_properties(desc.bus_type, desc.removable, bool(has_seek), sp.IncursSeekPenalty != 0) : "Disk"
+		mounts, _ := collections.map_alloc_get(&mounts_by_disk, u32(n))
+		_ = collections.array_alloc_append(out, Disk_Info{
+			name     = fmt.printf_alloc(context.temp_allocator, "PhysicalDrive%d", fmt.value(n)),
+			model    = model,
+			kind     = kind,
+			capacity = u64(max(cap_bytes, 0)),
+			mounts   = collections.array_alloc_slice(&mounts),
+		})
+	}
+}
+
+// Lists network adapters via GetAdaptersAddresses with friendly name, link kind, MAC, speed, and IPv4/IPv6 addresses.
+nets_list :: proc(out: ^collections.Array(Net_Info)) {
+	m := win_mach()
+	if m.GetAdaptersAddresses == nil { return }
+	flags := WIN_GAA_SKIP_ANYCAST | WIN_GAA_SKIP_MULTICAST | WIN_GAA_SKIP_DNS_SERVER
+	size := u32(32 * 1024)
+	buf := win_bytes(int(size))
+	rc := m.GetAdaptersAddresses(WIN_AF_UNSPEC, flags, nil, (^WIN_IP_ADAPTER_ADDRESSES)(raw_data(buf)), &size)
+	if rc == u32(WIN_ERROR_BUFFER_OVERFLOW) && size > 0 {
+		buf = win_bytes(int(size))
+		rc = m.GetAdaptersAddresses(WIN_AF_UNSPEC, flags, nil, (^WIN_IP_ADAPTER_ADDRESSES)(raw_data(buf)), &size)
+	}
+	if rc != 0 { return }
+
+	ip_buf: [64]u8
+	for cur := (^WIN_IP_ADAPTER_ADDRESSES)(raw_data(buf)); cur != nil; cur = cur.Next {
+		if cur.IfType == IF_TYPE_SOFTWARE_LOOPBACK { continue }
+		name := cur.FriendlyName != nil ? win_wstr_to_utf8(cur.FriendlyName, 256, context.temp_allocator) : ""
+		if name == "" { continue }
+
+		kind := "Virtual"
+		switch cur.IfType {
+		case IF_TYPE_ETHERNET_CSMACD: kind = "Ethernet"
+		case IF_TYPE_IEEE80211:       kind = "Wi-Fi"
+		case IF_TYPE_TUNNEL, IF_TYPE_PPP: kind = "Tunnel"
+		}
+
+		mac := ""
+		if cur.PhysicalAddressLength == 6 {
+			a := cur.PhysicalAddress
+			mac = fmt.printf_alloc(context.temp_allocator, "%02x:%02x:%02x:%02x:%02x:%02x",
+				fmt.value(a[0]), fmt.value(a[1]), fmt.value(a[2]), fmt.value(a[3]), fmt.value(a[4]), fmt.value(a[5]))
+		}
+
+		up := cur.OperStatus == WIN_IF_OPER_STATUS_UP
+		link_bps := max(cur.TransmitLinkSpeed, cur.ReceiveLinkSpeed)
+		speed_mbps := 0
+		// Ignore sentinel ~u64(0) reported by disconnected/virtual adapters.
+		if up && link_bps > 0 && link_bps < (~u64(0)) / 2 {
+			speed_mbps = int(link_bps / 1_000_000)
+		}
+
+		v4 := collections.array_alloc_make(context.temp_allocator, string, 2)
+		v6 := collections.array_alloc_make(context.temp_allocator, string, 2)
+		for ua := cur.FirstUnicastAddress; ua != nil; ua = ua.Next {
+			sa := ua.Address.lpSockaddr
+			if sa == nil { continue }
+			if sa.sa_family == WIN_AF_INET4 && ua.Address.iSockaddrLength >= size_of(WIN_SOCKADDR_IN) {
+				sin := (^WIN_SOCKADDR_IN)(sa)
+				if txt, ferr := address.format_ip(ip_buf[:], address.Ip4(sin.sin_addr)); ferr == .None {
+					_ = collections.array_alloc_append(&v4, strings.clone_or_empty(context.temp_allocator, txt))
+				}
+			} else if sa.sa_family == WIN_AF_INET6 && ua.Address.iSockaddrLength >= size_of(WIN_SOCKADDR_IN6) {
+				sin6 := (^WIN_SOCKADDR_IN6)(sa)
+				if txt, ferr := address.format_ip(ip_buf[:], address.Ip6(sin6.sin6_addr)); ferr == .None {
+					_ = collections.array_alloc_append(&v6, strings.clone_or_empty(context.temp_allocator, txt))
+				}
+			}
+		}
+		addrs := collections.array_alloc_make(context.temp_allocator, string, v4.count + v6.count)
+		for a in collections.array_alloc_slice(&v4) { _ = collections.array_alloc_append(&addrs, a) }
+		for a in collections.array_alloc_slice(&v6) { _ = collections.array_alloc_append(&addrs, a) }
+
+		_ = collections.array_alloc_append(out, Net_Info{
+			name       = name,
+			kind       = kind,
+			mac        = mac,
+			up         = up,
+			speed_mbps = speed_mbps,
+			addrs      = collections.array_alloc_slice(&addrs),
+		})
+	}
+}

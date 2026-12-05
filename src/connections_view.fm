@@ -1,0 +1,124 @@
+#module inspecteur
+
+// The Connections section (connections.fm): a table of the sockets and their processes. Its bar, a row's menu and the
+// keys (commands.fm) act on the processes of the sockets selected: End task, Kill (after a confirmation), Copy address
+// (the remote address, else the local one); and on the cursor's: Open in Processes (the process, selected there).
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+#import "trame:ui"
+
+build_connections :: proc(app: ^App, em: f32) {
+	c := &app.connections
+	if c.rows.table.query != app.query { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
+	note := c.read ? fmt.printf_alloc(context.temp_allocator, i18n.tr(c.sockets.count, "%d socket, %d listening or open", "%d sockets, %d listening or open"), fmt.value(c.sockets.count), fmt.value(c.listening_or_open)) : i18n.tr("Reading…")
+	section_bar(app, i18n.tr("Connections"), note, em, connections_actions)
+	ev := section_table_build(&c.rows, c.read ? i18n.tr("No socket.") : "")
+	if ev.sorted { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
+	if ev.sorted || ev.resized || ev.moved { section_layout_save(&c.rows, &app.prefs, "connections") }
+	section_header_menu(&c.rows, ev, "connections", em)
+	if ev.activated && cmd_can(app, .Socket_Open) { connection_reveal(app) }
+	if ev.menu { connections_menu_open(app, ev.menu_at) }
+	connections_menu(app, em)
+}
+
+// The selected socket, when there is one.
+selected_socket :: proc(app: ^App) -> (s: Socket, ok: bool) {
+	i := ui.table_selected(&app.connections.rows.table)
+	if i < 0 || i >= app.connections.sockets.count { return }
+	return app.connections.sockets.data[i], true
+}
+
+@(private = "file")
+connections_actions :: proc(app: ^App, em: f32) {
+	cmd_button(app, "end_task", lucide.X, .Socket_End_Task, em)
+	cmd_button(app, "kill", lucide.ZAP, .Socket_Kill, em)
+	vrule(em)
+	cmd_button(app, "open_process", lucide.LAYOUT_LIST, .Socket_Open, em)
+	cmd_button(app, "copy_address", lucide.COPY, .Socket_Copy, em)
+}
+
+CONNECTIONS_MENU :: "inspecteur_connection_menu"
+
+connections_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
+	if _, ok := selected_socket(app); !ok { return }
+	ui.menu_open(CONNECTIONS_MENU, pos, from_keyboard = from_keyboard)
+}
+
+@(private = "file")
+connections_menu :: proc(app: ^App, em: f32) {
+	if ui.menu(CONNECTIONS_MENU) {
+		s, ok := selected_socket(app)
+		if !ok { ui.menu_close(); return }
+		_ = s
+		cmd_item(app, .Socket_End_Task)
+		cmd_item(app, .Socket_Kill)
+		ui.menu_separator()
+		cmd_item(app, .Socket_Open)
+		cmd_item(app, .Socket_Copy)
+	}
+}
+
+// The processes of the sockets selected, each once (a process holds many sockets), those still running; `gone`: the pid
+// of a socket's process that has ended (0: none).
+sockets_chosen :: proc(app: ^App) -> (c: Chosen, gone: i32) {
+	seen := collections.map_alloc_make(context.temp_allocator, i32, bool, 16)
+	for r in selected_rows(&app.connections.rows.table) {
+		if r >= app.connections.sockets.count { continue }
+		s := app.connections.sockets.data[r]
+		if s.pid <= 0 || collections.map_alloc_has(&seen, s.pid) { continue }
+		collections.map_alloc_set(&seen, s.pid, true)
+		p := find_proc(&app.sampler, s.pid, s.start)
+		if p == nil { gone = s.pid; continue }
+		collections.array_alloc_append(&c.targets, Target{p.pid, p.start})
+		if c.targets.count == 1 { c.name = fmt.printf_alloc(context.allocator, i18n.tr("%s (PID %d)"), fmt.value(p.name), fmt.value(p.pid)) }
+	}
+	if c.targets.count > 1 {
+		mem.allocator_free_string(context.allocator, c.name)
+		c.name = fmt.printf_alloc(context.allocator, i18n.tr(c.targets.count, "%d processes", "%d processes"), fmt.value(c.targets.count))
+	}
+	return
+}
+
+// End task on the processes of the sockets selected; Kill asks first, as in the Processes section, and so does End
+// task on several: once, naming their count.
+connection_signal :: proc(app: ^App, kill: bool) {
+	c, gone := sockets_chosen(app)
+	defer chosen_free(&c)
+	if c.targets.count == 0 {
+		if gone > 0 { say(app, i18n.tr("PID %d has ended already"), fmt.value(gone)) }
+		return
+	}
+	switch {
+	case kill:                confirm_ask(app, c, .Kill)
+	case c.targets.count > 1: confirm_ask(app, c, .Terminate)
+	case:                     signal_or_confirm(app, &c, .Terminate)
+	}
+}
+
+connection_reveal :: proc(app: ^App) {
+	s, ok := selected_socket(app)
+	if !ok || s.pid <= 0 { return }
+	if !processes_reveal(app, s.pid, s.start) { say(app, i18n.tr("PID %d has ended"), fmt.value(s.pid)) }
+}
+
+// The addresses of the sockets selected (the remote one, else the local one), a line each.
+connection_copy :: proc(app: ^App) {
+	lines := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for r in selected_rows(&app.connections.rows.table) {
+		if r >= app.connections.sockets.count { continue }
+		s := app.connections.sockets.data[r]
+		text := remote_text(s)
+		if text == "" { text = endpoint_text(s.local, s.lport, s.v6) }
+		collections.array_alloc_append(&lines, text)
+	}
+	if lines.count == 0 { return }
+	text, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&lines), "\n")
+	platform.set_clipboard(app.main.win, text)
+	announce(app, i18n.tr("Copied"), lines.count == 1 ? text : fmt.printf_alloc(context.temp_allocator, i18n.tr(lines.count, "%d address", "%d addresses"), fmt.value(lines.count)))
+}

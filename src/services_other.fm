@@ -1,0 +1,18 @@
+#+build !linux
+#+build !windows
+#module inspecteur
+
+#import "std:collections"
+i18n :: #import "trame:i18n"
+
+// The services on a system not supported yet: none, and the list says why.
+
+Service_Bus :: struct {}
+
+service_bus_close :: proc(b: ^Service_Bus) {}
+
+services_read :: proc(b: ^Service_Bus, m: Manager, out: ^collections.Array(Service), a: Allocator) -> (problem: string) { return i18n.tr(NOT_AVAILABLE) }
+
+service_act :: proc(b: ^Service_Bus, m: Manager, action: Service_Action, name: string) -> (failure: string) { return i18n.tr(NOT_AVAILABLE) }
+
+unit_details_read :: proc(b: ^Service_Bus, d: ^Unit_Details, a: Allocator) {}

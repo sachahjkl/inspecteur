@@ -1,0 +1,303 @@
+#module inspecteur
+
+// What starts with the session on Linux:
+//
+// - The XDG autostart entries (the Desktop Application Autostart Specification): the .desktop files of
+//   $XDG_CONFIG_HOME/autostart, then of each $XDG_CONFIG_DIRS/autostart; a file of the user's folder hides the system's
+//   of the same name. An entry is off with Hidden=true or X-GNOME-Autostart-enabled=false; OnlyShowIn and NotShowIn
+//   name the desktops ($XDG_CURRENT_DESKTOP) it starts in. Turning a system's entry off writes the user's copy of it
+//   with Hidden=true, as the specification says; turning it on again takes that copy away when nothing else changed in
+//   it.
+// - The user's systemd services that the session's targets (default.target, graphical-session.target) want: those whose
+//   unit file says so in [Install] (on when enabled), and those the targets want otherwise (static). They are turned on
+//   and off with EnableUnitFiles and DisableUnitFiles on the user's manager (the session bus).
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+dbus :: #import "trame:dbus"
+desktop :: #import "trame:desktop"
+#import "trame:platform"
+i18n :: #import "trame:i18n"
+
+// The targets of a session: a service they want starts with it.
+SESSION_TARGETS :: [2]string{"default.target", "graphical-session.target"}
+
+Startup_Bus :: struct {
+	conn: ^dbus.Conn,   // the session bus (the user's service manager)
+}
+
+startup_bus_close :: proc(b: ^Startup_Bus) {
+	if b.conn != nil { dbus.conn_close(b.conn) }
+	b.conn = nil
+}
+
+@(private = "file")
+startup_conn :: proc(b: ^Startup_Bus) -> ^dbus.Conn {
+	if b.conn != nil && !dbus.conn_alive(b.conn) {
+		dbus.conn_close(b.conn)
+		b.conn = nil
+	}
+	if b.conn == nil { b.conn = dbus.connect_bus(.Session, os.heap_allocator()) }
+	return b.conn
+}
+
+// The user's autostart folder ($XDG_CONFIG_HOME/autostart).
+@(private = "file")
+autostart_user_dir :: proc() -> string {
+	res, _ := strings.concatenate(context.temp_allocator, []string{platform.user_dir(.Config, "", context.temp_allocator), "/autostart"})
+	return res
+}
+
+// The autostart folders, the most important first: the user's, then the system's (the toolkit's configuration roots,
+// desktop.xdg_roots: $XDG_CONFIG_HOME, then each $XDG_CONFIG_DIRS, /etc/xdg without it).
+autostart_dirs :: proc(roots: desktop.Xdg_Roots) -> []string {
+	out := collections.array_alloc_make(context.temp_allocator, string, len(roots.config))
+	for d in roots.config {
+		p, _ := strings.concatenate(context.temp_allocator, []string{d, "/autostart"})
+		_ = collections.array_alloc_append(&out, p)
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// Everything that starts with the session into `out`, its texts in `a`. Returns what could not be read (temporary).
+startup_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item), a: Allocator) -> (problem: string) {
+	autostart_read(out, a)
+	return user_services_read(b, out, a)
+}
+
+@(private = "file")
+autostart_read :: proc(out: ^collections.Array(Startup_Item), a: Allocator) {
+	seen := collections.map_alloc_make(context.temp_allocator, string, bool, 64)
+	// (the desktops' names in lower case: an entry's are compared without case)
+	roots := desktop.xdg_roots()
+	desktops := roots.desktops
+	for dir in autostart_dirs(roots) {
+		fis, err := os.read_directory_entries_err(context.temp_allocator, dir)
+		if err != .None { continue }
+		for fi in fis {
+			if !strings.has_suffix(fi.name, ".desktop") || collections.map_alloc_has(&seen, fi.name) { continue }
+			_ = collections.map_alloc_set(&seen, fi.name, true)
+			path, _ := strings.concatenate(context.temp_allocator, []string{dir, "/", fi.name})
+			data, ok := read_file_bytes(path, context.temp_allocator)
+			if !ok { continue }
+			e := autostart_entry(string(data), desktops)
+			if !e.application { continue }
+			status := i18n.tr("Enabled")
+			if !e.enabled { status = i18n.tr("Disabled") } else if !e.in_desktop { status = i18n.tr("Not in this desktop") }
+			_ = collections.array_alloc_append(out, Startup_Item{
+				kind = .Autostart, id = strings.clone_or_empty(a, fi.name), name = strings.clone_or_empty(a, e.name != "" ? e.name : fi.name),
+				command = strings.clone_or_empty(a, e.exec), icon = strings.clone_or_empty(a, e.icon), path = strings.clone_or_empty(a, path),
+				enabled = e.enabled, status = strings.clone_or_empty(a, status), can_toggle = true,
+			})
+		}
+	}
+}
+
+// What an autostart entry says.
+Autostart_Entry :: struct {
+	name, exec, icon: string,
+	application:      bool,   // Type=Application (or no Type)
+	enabled:          bool,   // not Hidden, not X-GNOME-Autostart-enabled=false
+	in_desktop:       bool,   // OnlyShowIn and NotShowIn let it start in one of `desktops`
+}
+
+autostart_entry :: proc(text: string, desktops: []string) -> (e: Autostart_Entry) {
+	g :: "Desktop Entry"
+	e.name = unit_file_value(text, g, "Name")
+	e.exec = unit_file_value(text, g, "Exec")
+	e.icon = unit_file_value(text, g, "Icon")
+	kind := unit_file_value(text, g, "Type")
+	e.application = kind == "" || kind == "Application"
+	e.enabled = unit_file_value(text, g, "Hidden") != "true" && unit_file_value(text, g, "X-GNOME-Autostart-enabled") != "false"
+	listed :: proc(list: string, desktops: []string) -> bool {
+		for d in strings.split_alloc(context.temp_allocator, list, ";") {
+			if d == "" { continue }
+			for cur in desktops { if strings.equal_fold(d, cur) { return true } }
+		}
+		return false
+	}
+	e.in_desktop = true
+	if only := unit_file_value(text, g, "OnlyShowIn"); only != "" { e.in_desktop = listed(only, desktops) }
+	if not := unit_file_value(text, g, "NotShowIn"); not != "" && listed(not, desktops) { e.in_desktop = false }
+	return
+}
+
+@(private = "file")
+user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item), a: Allocator) -> (problem: string) {
+	c := startup_conn(b)
+	if c == nil { return i18n.tr("The user's service manager cannot be reached (no session bus): its services are not listed.") }
+	states := collections.map_alloc_make(context.temp_allocator, string, string, 256)   // name -> unit file state
+	paths := collections.map_alloc_make(context.temp_allocator, string, string, 256)
+	msg, ok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "ListUnitFiles", "", nil)
+	if !ok { return i18n.tr("The user's service manager does not list its services.") }
+	r := dbus.msg_reader(&msg)
+	end := dbus.r_array_begin(&r, "(ss)")
+	for r.pos < end && !r.err {
+		dbus.r_align_entry(&r)
+		path, state := dbus.r_string(&r), dbus.r_string(&r)
+		name := filepath.base_name(path)
+		if !strings.has_suffix(name, ".service") || strings.has_suffix(name, "@.service") { continue }
+		key := strings.clone_or_empty(context.temp_allocator, name)
+		_ = collections.map_alloc_set(&states, key, strings.clone_or_empty(context.temp_allocator, state))
+		_ = collections.map_alloc_set(&paths, key, strings.clone_or_empty(context.temp_allocator, path))
+	}
+	// what the session's targets want now (static services, links made by other tools)
+	wanted := collections.map_alloc_make(context.temp_allocator, string, bool, 64)
+	for target in SESSION_TARGETS {
+		w := dbus.body_writer()
+		dbus.w_string(&w, target)
+		umsg, uok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "GetUnit", "s", collections.array_alloc_slice(&w.buf))
+		if !uok { continue }
+		ur := dbus.msg_reader(&umsg)
+		unit_path := strings.clone_or_empty(context.temp_allocator, dbus.r_string(&ur))
+		pw := dbus.body_writer()
+		dbus.w_string(&pw, "org.freedesktop.systemd1.Unit")
+		dbus.w_string(&pw, "Wants")
+		pmsg, pok := dbus.call(c, SYSTEMD_DEST, unit_path, "org.freedesktop.DBus.Properties", "Get", "ss", collections.array_alloc_slice(&pw.buf))
+		if !pok { continue }
+		pr := dbus.msg_reader(&pmsg)
+		if dbus.r_variant_sig(&pr) != "as" { continue }
+		wend := dbus.r_array_begin(&pr, "s")
+		for pr.pos < wend && !pr.err {
+			name := dbus.r_string(&pr)
+			if strings.has_suffix(name, ".service") {
+				_ = collections.map_alloc_set(&wanted, strings.clone_or_empty(context.temp_allocator, name), true)
+			}
+		}
+	}
+	for e in paths.entries {
+		if e.state != .Occupied { continue }
+		name, path := e.key, e.value
+		state := collections.map_alloc_get_or_zero(&states, name)
+		data, rok := read_file_bytes(path, context.temp_allocator)
+		if !rok { continue }
+		text := string(data)
+		install, _ := strings.join(context.temp_allocator, []string{unit_file_value(text, "Install", "WantedBy"), unit_file_value(text, "Install", "RequiredBy")}, " ")
+		by_install := false
+		for target in SESSION_TARGETS { if strings.contains(install, target) { by_install = true } }
+		in_wanted := collections.map_alloc_has(&wanted, name)
+		if !by_install && !in_wanted { continue }
+		// (on: a session's target wants it now, or its file is enabled; a masked service never starts)
+		on := (in_wanted || state == "enabled" || state == "enabled-runtime") && state != "masked" && state != "masked-runtime"
+		// (what its [Install] section lets EnableUnitFiles and DisableUnitFiles do)
+		toggles := by_install && (state == "enabled" || state == "enabled-runtime" || state == "disabled" || state == "linked" || state == "linked-runtime")
+		description := unit_file_value(text, "Unit", "Description")
+		_ = collections.array_alloc_append(out, Startup_Item{
+			kind = .User_Service, id = strings.clone_or_empty(a, name), name = strings.clone_or_empty(a, description != "" ? description : name),
+			command = strings.clone_or_empty(a, exec_command(unit_file_value(text, "Service", "ExecStart"))), path = strings.clone_or_empty(a, path),
+			enabled = on, status = strings.clone_or_empty(a, unit_status(state, on)), can_toggle = toggles,
+		})
+	}
+	return ""
+}
+
+// An ExecStart= without its prefixes ("-", "@", ":", "+", "!": how systemd runs it, not what it runs).
+exec_command :: proc(exec: string) -> string {
+	s := exec
+	for len(s) > 0 && strings.index_byte("-@:+!", s[0]) >= 0 { s = s[1:] }
+	return s
+}
+
+// What the Status column says of a user service: whether it starts with the session; a masked one never can.
+@(private = "file")
+unit_status :: proc(state: string, on: bool) -> string {
+	if state == "masked" || state == "masked-runtime" { return i18n.tr("Masked") }
+	return on ? i18n.tr("Enabled") : i18n.tr("Disabled")
+}
+
+// Turns an entry or a service on or off. Returns "" when it is done, else why not (temporary).
+startup_set_enabled :: proc(b: ^Startup_Bus, kind: Startup_Kind, id: string, on: bool) -> (failure: string) {
+	switch kind {
+	case .Autostart:    return autostart_set_enabled(id, on)
+	case .User_Service:
+		c := startup_conn(b)
+		if c == nil { return i18n.tr("the user's service manager cannot be reached") }
+		return unit_act(c, on ? .Enable : .Disable, id)
+	}
+	return ""
+}
+
+// The user's copy of the entry `id`: Hidden=true to turn it off; on, Hidden and X-GNOME-Autostart-enabled=false go,
+// and a copy that says the same as the system's entry goes with them.
+@(private = "file")
+autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
+	if strings.contains(id, "/") || !strings.has_suffix(id, ".desktop") { return i18n.tr("not an autostart entry") }
+	user_dir := autostart_user_dir()
+	user_path, _ := strings.concatenate(context.temp_allocator, []string{user_dir, "/", id})
+	system_text := ""
+	has_system := false
+	// (the system's folders: every one but the user's, which comes first)
+	dirs := autostart_dirs(desktop.xdg_roots())
+	for d in dirs[min(1, len(dirs)):] {
+		cand, _ := strings.concatenate(context.temp_allocator, []string{d, "/", id})
+		if data, ok := read_file_bytes(cand, context.temp_allocator); ok {
+			system_text, has_system = string(data), true
+			break
+		}
+	}
+	text := system_text
+	has_user := false
+	if data, ok := read_file_bytes(user_path, context.temp_allocator); ok { text, has_user = string(data), true }
+	if !has_user && !has_system { return i18n.tr("its file is gone") }
+	if on {
+		text = desktop_entry_set(text, "Hidden", "")
+		if unit_file_value(text, "Desktop Entry", "X-GNOME-Autostart-enabled") == "false" { text = desktop_entry_set(text, "X-GNOME-Autostart-enabled", "") }
+		if has_system && text == system_text {
+			if has_user && os.remove(user_path) != .None { return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot remove %s"), fmt.value(user_path)) }
+			return ""
+		}
+		if has_system && unit_file_value(text, "Desktop Entry", "Hidden") == "" && unit_file_value(system_text, "Desktop Entry", "Hidden") == "true" {
+			text = desktop_entry_set(text, "Hidden", "false")   // (the system's entry is off: the user's copy says on)
+		}
+	} else {
+		text = desktop_entry_set(text, "Hidden", "true")
+	}
+	_ = os.make_directory_all(user_dir)   // (an error when it is there already: the write says what matters)
+	// (a file beside it, then renamed over it: the session never reads a half-written entry)
+	temp, _ := strings.concatenate(context.temp_allocator, []string{user_path, ".inspecteur-new"})
+	if !os.write_entire_file(temp, transmute([]u8)text) { return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot write %s"), fmt.value(temp)) }
+	if os.rename_err(temp, user_path) != .None {
+		_ = os.remove(temp)
+		return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot write %s"), fmt.value(user_path))
+	}
+	return ""
+}
+
+// The text of a desktop entry with `key` set to `value` in its [Desktop Entry] group ("" takes the key away): the line
+// replaced where it is, else added at the end of the group. The rest is kept as it is.
+desktop_entry_set :: proc(text, key, value: string) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	in_group, done := false, false
+	put :: proc(b: ^strings.Allocator_Builder, key, value: string) {
+		if value != "" {
+			_ = strings.allocator_builder_append_string(b, key)
+			_ = strings.allocator_builder_append_byte(b, '=')
+			_ = strings.allocator_builder_append_string(b, value)
+			_ = strings.allocator_builder_append_byte(b, '\n')
+		}
+	}
+	rest := text
+	for line in strings.split_lines_iterator(&rest) {
+		t := strings.trim_space(line)
+		if len(t) > 0 && t[0] == '[' {
+			if in_group && !done { put(&b, key, value); done = true }
+			in_group = t == "[Desktop Entry]"
+			_ = strings.allocator_builder_append_string(&b, line)
+			_ = strings.allocator_builder_append_byte(&b, '\n')
+			continue
+		}
+		if in_group {
+			if eq := strings.index_byte(t, '='); eq >= 0 && strings.trim_space(t[:eq]) == key {
+				if !done { put(&b, key, value); done = true }
+				continue
+			}
+		}
+		_ = strings.allocator_builder_append_string(&b, line)
+		_ = strings.allocator_builder_append_byte(&b, '\n')
+	}
+	if in_group && !done { put(&b, key, value) }
+	return strings.allocator_builder_to_string(&b)
+}

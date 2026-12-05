@@ -1,4 +1,4 @@
-# Apps (apps.odin, processes.odin)
+# Apps (apps.fm, processes.fm)
 
 ## What an app is
 

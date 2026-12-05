@@ -1,0 +1,86 @@
+#module inspecteur
+
+#import "std:collections"
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+rates_are_differences_over_the_time :: proc(t: ^testing.T) {
+	testing.expect_value(t, rate_of(1000, 3000, 2), f64(1000.0))
+	testing.expect_value(t, rate_of(3000, 1000, 2), f64(0.0))   // (a counter that went back was reset)
+	testing.expect_value(t, rate_of(1000, 3000, 0), f64(0.0))
+	testing.expect_value(t, busy_percent(1000, 500, 2000, 750), f32(75))   // 1000 more, 250 of them idle
+	testing.expect_value(t, busy_percent(1000, 500, 1000, 500), f32(0))
+	testing.expect_value(t, busy_percent(1000, 500, 2000, 2000), f32(0))   // (more idle than time: none busy)
+}
+
+// A process is the pair (pid, start): the same pid with another start is a new process, which has no rates yet.
+@(test)
+a_pid_used_again_is_a_new_process :: proc(t: ^testing.T) {
+	s: Sampler   // (no facts: a process is named by its comm)
+	defer sampler_destroy(&s)
+	SECOND :: 1_000_000_000
+	procs_merge(&s, []Proc_Counters{{pid = 90001, start = 100, comm = "a", cpu_ns = 0, io_known = true}}, nil, 0, 0, nil)
+	testing.expect_value(t, s.procs.count, 1)
+	procs_merge(&s, []Proc_Counters{{pid = 90001, start = 100, comm = "a", cpu_ns = SECOND / 2, io_read = 4096, io_known = true}}, nil, 1, 4 * SECOND, nil)
+	testing.expect_value(t, s.procs.data[0].cpu, f32(12.5))   // half a second of four
+	testing.expect_value(t, s.procs.data[0].read_rate, f64(4096.0))
+	procs_merge(&s, []Proc_Counters{{pid = 90001, start = 200, comm = "b", cpu_ns = 3 * SECOND, io_read = 99999, io_known = true}}, nil, 1, 4 * SECOND, nil)
+	testing.expect_value(t, s.procs.data[0].name, "b")
+	testing.expect_value(t, s.procs.data[0].cpu, f32(0))
+	testing.expect_value(t, s.procs.data[0].read_rate, f64(0.0))
+	// a process that went stays ENDED_KEEP_NS, ended and at rest, then is gone; one whose io is not known has no rate
+	T :: i64(100 * SECOND)
+	procs_merge(&s, []Proc_Counters{{pid = 90002, start = 5, comm = "c", io_known = false}}, nil, 1, 4 * SECOND, nil, now_ns = T)
+	testing.expect_value(t, s.procs.count, 2)
+	testing.expect(t, s.procs.data[0].ended && s.procs.data[0].cpu == 0, "the process that went is kept, ended, its rates at 0")
+	testing.expect_value(t, s.procs.data[1].pid, i32(90002))
+	testing.expect(t, !s.procs.data[1].io_known)
+	procs_merge(&s, []Proc_Counters{{pid = 90002, start = 5, comm = "c", io_known = false}}, nil, 1, 4 * SECOND, nil, now_ns = T + ENDED_KEEP_NS)
+	testing.expect_value(t, s.procs.count, 1)
+	testing.expect_value(t, s.procs.data[0].pid, i32(90002))
+}
+
+// A process that comes after the first sample is new (born_ns); those of the first sample were there before.
+@(test)
+a_process_that_comes_is_new :: proc(t: ^testing.T) {
+	s: Sampler
+	defer sampler_destroy(&s)
+	s.samples = 1
+	procs_merge(&s, []Proc_Counters{{pid = 90010, start = 1, comm = "old"}}, nil, 0, 0, nil, now_ns = 10)
+	testing.expect_value(t, s.procs.data[0].born_ns, i64(0))
+	s.samples = 2
+	procs_merge(&s, []Proc_Counters{{pid = 90010, start = 1, comm = "old"}, {pid = 90011, start = 2, comm = "new"}}, nil, 1, 1, nil, now_ns = 20)
+	testing.expect_value(t, s.procs.data[0].born_ns, i64(0))
+	testing.expect_value(t, s.procs.data[1].born_ns, i64(20))
+}
+
+// The disks and the interfaces listed again: one plugged in comes, one taken away goes, one that stays keeps its history.
+@(test)
+devices_come_and_go :: proc(t: ^testing.T) {
+	m: Machine
+	defer machine_destroy(&m)
+	counters :: proc(read, busy, rx: u64) -> (c: Machine_Counters) {
+		c.disks = collections.array_alloc_make(context.temp_allocator, Disk_Counters, 0)
+		c.nets = collections.array_alloc_make(context.temp_allocator, Net_Counters, 0)
+		collections.array_alloc_append(&c.disks, Disk_Counters{"sda", read, 0, busy})
+		collections.array_alloc_append(&c.nets, Net_Counters{"eth0", rx, 0})
+		return
+	}
+	devices_merge(&m, []Disk_Info{{name = "sda", kind = "HDD", capacity = 100}}, []Net_Info{{name = "eth0", kind = "Ethernet"}})
+	machine_take(&m, counters(0, 0, 0), 0, true)
+	machine_take(&m, counters(2048, 500, 1000), 1, true)
+	testing.expect_value(t, m.disks.data[0].read_rate, f64(2048.0))
+	testing.expect_value(t, m.disks.data[0].active, f32(50))
+	testing.expect_value(t, m.nets.data[0].rx_rate, f64(1000.0))
+	testing.expect_value(t, len(ui.value_history_values(&m.disks.data[0].read_hist)), 1)
+	devices_merge(&m, []Disk_Info{{name = "sdb", kind = "SSD"}, {name = "sda", kind = "HDD"}}, nil)
+	testing.expect_value(t, m.disks.count, 2)
+	testing.expect_value(t, m.disks.data[0].name, "sda")
+	testing.expect_value(t, len(ui.value_history_values(&m.disks.data[0].read_hist)), 1)
+	testing.expect_value(t, m.nets.count, 0)
+	devices_merge(&m, []Disk_Info{{name = "sdb", kind = "SSD"}}, nil)
+	testing.expect_value(t, m.disks.count, 1)
+	testing.expect_value(t, m.disks.data[0].name, "sdb")
+	testing.expect(t, !m.disks.data[0].seen, "a disk new to the list has no rate until its second reading")
+}

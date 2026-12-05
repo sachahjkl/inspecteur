@@ -9,9 +9,10 @@
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit").
+    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Real flake input so inspecteur reuses its cached
+    # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/a35b7fe0a0df9eba2489127500ade45b36335122";
+      url = "github:sachahjkl/trame/77ac7805d4126a07fba56c55dc8bcf42f671433c";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -32,23 +33,8 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    odin = pkgs.stdenv.mkDerivation {
-      pname = "odin";
-      version = "dev-2026-11a";
-      src = pkgs.fetchurl {
-        url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-linux-amd64-dev-2026-11a.tar.gz";
-        sha256 = "65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618";
-      };
-      nativeBuildInputs = [pkgs.makeWrapper];
-      dontBuild = true;
-      dontStrip = true;
-      dontPatchELF = true;
-      installPhase = ''
-        mkdir -p $out/lib/odin $out/bin
-        cp -r . $out/lib/odin
-        makeWrapper $out/lib/odin/odin $out/bin/odin --set-default ODIN_ROOT $out/lib/odin/ --prefix PATH : ${lib.makeBinPath [pkgs.clang pkgs.lld]}
-      '';
-    };
+    inherit (gui_toolkit.packages.${system}) formula;
+    trameNative = gui_toolkit.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -61,18 +47,14 @@
       fontconfig
       freetype
       dbus
-      curl # gt:http opens libcurl at run time: the updates, and the live check's DevTools WebSocket
+      curl # trame:http opens libcurl at run time: the updates, and the live check's DevTools WebSocket
     ];
 
-    # APP_VERSION of src/main.odin
+    # APP_VERSION of src/main.fm
     version = let
-      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.odin));
+      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.fm));
     in
-      builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
-
-    # The toolkit's prebuilt Rust native library, reused straight from gui_toolkit's cached .#native derivation on
-    # https://cache.froment.software so neither inspecteur nor its dev shell compiles Cargo.
-    gt-native = gui_toolkit.packages.${system}.native;
+      builtins.head (builtins.match ''APP_VERSION +:: "([^"]+)".*'' line);
 
     # inspecteur, built from this tree as a release is: inspecteurtool build release.
     inspecteur = pkgs.stdenv.mkDerivation {
@@ -80,38 +62,43 @@
       inherit version;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./src
-          ./tools/inspecteurtool
-          ./assets
-          ./i18n
-          ./docs/configuration.md
-          ./odin.version
-          ./LICENSE
-          ./THIRD-PARTY-NOTICES
-          ./README.md
-          ./CHANGELOG.md
-        ];
+        fileset =
+          lib.fileset.difference (lib.fileset.unions [
+            ./src
+            ./tools/inspecteurtool
+            ./assets
+            ./i18n
+            ./docs/configuration.md
+            ./LICENSE
+            ./THIRD-PARTY-NOTICES
+            ./README.md
+            ./CHANGELOG.md
+          ])
+          ./src/md;
       };
-      # (the toolkit from its input; GT_NATIVE_PREBUILT hands tk build_native the cached .#native library directly)
+      # (the toolkit from its input; TRAME_NATIVE_PREBUILT hands trame build_native the cached .#native library directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
 
-      GT_NATIVE_PREBUILT = gt-native;
-      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook];
+      TRAME_NATIVE_PREBUILT = trameNative;
+      nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
       runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
 
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool
+        formula build --emit-obj \
+          --collection trame=ext/gui_toolkit/src \
+          --collection vendor=ext/gui_toolkit/vendor \
+          tools/inspecteurtool -o build/inspecteurtool.o
+        cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool
+        rm -f build/inspecteurtool.o
         ./build/inspecteurtool build release
         runHook postBuild
       '';
@@ -145,7 +132,8 @@
     };
   in {
     packages.${system} = {
-      inherit inspecteur gt-native odin;
+      inherit inspecteur formula;
+      trame-native = trameNative;
       default = inspecteur;
     };
     apps.${system}.default = {
@@ -161,14 +149,15 @@
     devShells.${system}.default = pkgs.mkShell {
       # (sway: inspecteurtool live and bench)
       # (dbus: sway starts its session bus with dbus-run-session; the one of the system would load the shell's libdbus)
-      packages = [odin] ++ (with pkgs; [cargo rustc sway dbus]) ++ preCommitCheck.enabledPackages;
+      packages = [formula] ++ (with pkgs; [clang lld libwebp sway dbus]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
           export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-          export GT_NATIVE_PREBUILT=${gt-native}
+          export TRAME_NATIVE_PREBUILT=${trameNative}
+          export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
         '';
     };
   };

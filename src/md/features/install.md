@@ -1,6 +1,6 @@
 # The install's choices
 
-Inspecteur installs itself with gui_toolkit's setup (`src/setup.odin`, the toolkit's docs/setup.md). Its own boxes are
+Inspecteur installs itself with gui_toolkit's setup (`src/setup.fm`, the toolkit's docs/setup.md). Its own boxes are
 the parts of the integration that it offers: each box is tied to its part, so with an install there it shows what the
 system has, and what is ticked is what Install writes.
 
@@ -14,13 +14,13 @@ system has, and what is ticked is what Install writes.
   `Part.Task_Manager` does the work; its reasons are in gui_toolkit's src/md/features/default-task-manager.md and
   install-scope.md. Linux has no system task manager and no shortcut that the system owns: no box.
 
-The words of the task manager's box are Windows' (`SETUP_TASK_MANAGER_WORDS`, system_windows.odin): Task Manager is a
+The words of the task manager's box are Windows' (`SETUP_TASK_MANAGER_WORDS`, system_windows.fm): Task Manager is a
 name of that system.
 
 ## A start from Task Manager
 
 Windows starts the Debugger of taskmgr.exe, the install for everyone, with taskmgr's path and options after it.
-`main.odin` calls `setup.task_manager_start` before anything else: taskmgr's arguments are taken away, and the start
+`main.fm` calls `setup.task_manager_start` before anything else: taskmgr's arguments are taken away, and the start
 is the plain one.
 
 - Elevated (an administrator's Ctrl+Shift+Esc: Windows elevates taskmgr.exe with no prompt), Inspecteur is restricted by

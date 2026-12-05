@@ -1,0 +1,227 @@
+#+build !windows
+#module inspecteur
+
+// The Startup section's model: what starts with the user's session, whether it is on, and turning it on or off. The
+// system's side is startup_linux.fm (the XDG autostart entries and the user's systemd services that the session's
+// targets want): startup_read lists, startup_set_enabled turns one on or off. Both run in a tasks.Job on the toolkit's
+// chores, whose reading comes back to the window by ui.post: they read files and ask the user's service manager. The list
+// is read when the section is shown, on F5 and after a change.
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+lucide :: #import "trame:lucide"
+tasks :: #import "trame:tasks"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+Startup_Kind :: enum u8 { Autostart, User_Service }
+
+STARTUP_KIND_TEXT := [Startup_Kind]string{.Autostart = i18n.later("Autostart entry"), .User_Service = i18n.later("User service")}
+
+Startup_Item :: struct {
+	kind:       Startup_Kind,
+	id:         string,   // the entry's file name (foo.desktop), the service's name (foo.service)
+	name:       string,
+	command:    string,
+	icon:       string,   // an icon's name (an autostart entry's Icon=), "" for none
+	path:       string,   // the file it comes from
+	enabled:    bool,
+	status:     string,   // what the Status column says: Enabled, Disabled, Not in this desktop, Static...
+	can_toggle: bool,     // it can be turned on and off from here
+}
+
+// A reading: all of its texts in its arena.
+Startup_List :: struct {
+	arena:   os.Growing_Arena,
+	items:   collections.Array(Startup_Item),
+	problem: string,   // what could not be read (the user's service manager), "" when all was
+	// the change this reading follows, and what came of it
+	changed: bool,
+	on:      bool,
+	names:   []string,   // the items it was asked for
+	failure: string,     // the first that failed, "name: why"; "" when all were done
+	failures: int,
+	on_count: int,     // the items on (counted when the window takes it)
+}
+
+// An item to turn on or off: the heap's strings while the window asks, the reading's arena's once the worker takes it.
+Startup_Change :: struct {
+	kind: Startup_Kind,
+	id, name: string,
+}
+
+// What the window asks the job (under the startup's mutex).
+@(private = "file")
+Startup_Ask :: struct {
+	change: bool,
+	on:     bool,
+	items:  collections.Array(Startup_Change),   // the heap's
+}
+
+Startup :: struct {
+	job:     tasks.Job,
+	bus:     Startup_Bus,      // the job's own (startup_linux.fm)
+	demo:    ^Demo,            // not nil: the items are the demo's
+	state:   ^ui.State,        // the window a reading is posted to
+	mutex:   sync.Mutex,
+	ask:     Startup_Ask,      // under the mutex
+	list:    ^Startup_List,    // the window's
+	rows:    Section_Table,
+	pending: bool,             // a change asked and not answered yet
+	asked:   bool,
+}
+
+STARTUP_COLUMNS := [5]ui.Table_Column{
+	{title = i18n.later("Name"), width = 0},
+	{title = i18n.later("Command"), width = 18, weak = true},
+	{title = i18n.later("Type"), width = 11},   // (its longest kind whole, in French too)
+	{title = i18n.later("Status"), width = 10},
+	{title = i18n.later("File"), width = 18, weak = true},
+}
+
+startup_init :: proc(s: ^Startup, app: ^App) {
+	section_table_init(&s.rows, app, STARTUP_COLUMNS[:])
+	section_layout_load(&s.rows, &app.prefs, "startup")
+	s.demo = app.demo
+	s.state = &app.main.state
+	s.job = {work = startup_work, data = s}
+}
+
+// After the chores stopped (no reading runs).
+startup_destroy :: proc(s: ^Startup) {
+	ask_changes_free(&s.ask.items)
+	startup_bus_close(&s.bus)
+	startup_list_free(s.list)
+	section_table_destroy(&s.rows)
+}
+
+@(private = "file")
+startup_list_free :: proc(l: ^Startup_List) {
+	if l == nil { return }
+	os.growing_arena_destroy(&l.arena)
+	mem.allocator_free_ptr(context.allocator, l)
+}
+
+// Asks for a reading, after turning each of `items` on or off when `change` is set.
+startup_ask :: proc(app: ^App, change := false, items: []Startup_Item = nil, on := false) {
+	s := &app.startup
+	s.asked = true
+	sync.mutex_lock(&s.mutex)
+	if change {
+		s.ask.change, s.ask.on = true, on
+		ask_changes_free(&s.ask.items)
+		heap := os.heap_allocator()
+		s.ask.items = collections.array_alloc_make(heap, Startup_Change, len(items))
+		for it in items { collections.array_alloc_append(&s.ask.items, Startup_Change{it.kind, strings.clone_or_empty(heap, it.id), strings.clone_or_empty(heap, it.name)}) }
+	}
+	sync.mutex_unlock(&s.mutex)
+	tasks.job_ask(ui.chores(), &s.job)
+}
+
+@(private = "file")
+ask_changes_free :: proc(items: ^collections.Array(Startup_Change)) {
+	heap := os.heap_allocator()
+	for it in collections.array_alloc_slice(items) {
+		mem.allocator_free_string(heap, it.id)
+		mem.allocator_free_string(heap, it.name)
+	}
+	collections.array_alloc_destroy(items)
+	items^ = {}
+}
+
+@(private = "file")
+startup_work :: proc(data: rawptr) {
+	s := (^Startup)(data)
+	l := mem.allocator_new(context.allocator, Startup_List)
+	// (the reading's texts in its arena; the bus's connection keeps the heap: it outlives the reading)
+	a := os.growing_arena_allocator(&l.arena)
+	sync.mutex_lock(&s.mutex)
+	change, on := s.ask.change, s.ask.on
+	asked := mem.allocator_make_slice(a, Startup_Change, s.ask.items.count)
+	for it, i in collections.array_alloc_slice(&s.ask.items) { asked[i] = {it.kind, strings.clone_or_empty(a, it.id), strings.clone_or_empty(a, it.name)} }
+	ask_changes_free(&s.ask.items)
+	s.ask.change = false
+	sync.mutex_unlock(&s.mutex)
+	l.items = collections.array_alloc_make(a, Startup_Item, 0)
+	if change {
+		l.changed, l.on = true, on
+		l.names = mem.allocator_make_slice(a, string, len(asked))
+		for it, i in asked {
+			l.names[i] = it.name
+			why := s.demo != nil ? DEMO_REFUSED : startup_set_enabled(&s.bus, it.kind, it.id, on)
+			if why == "" { continue }
+			if l.failures == 0 { l.failure, _ = strings.concatenate(a, []string{it.name, ": ", why}) }
+			l.failures += 1
+		}
+	}
+	l.problem = strings.clone_or_empty(a, s.demo != nil ? demo_startup_read(s.demo, &l.items, a) : startup_read(&s.bus, &l.items, a))
+	if !ui.post(s.state, startup_posted, l) { startup_list_free(l) }
+}
+
+// On the window's thread: a new reading becomes the rows; what a change came to is said.
+@(private = "file")
+startup_posted :: proc(data: rawptr, _: u64) {
+	l := (^Startup_List)(data)
+	app := the_app
+	if app == nil { startup_list_free(l); return }
+	s := &app.startup
+	startup_list_free(s.list)
+	s.list = l
+	for it in collections.array_alloc_slice(&l.items) { if it.enabled { l.on_count += 1 } }
+	if l.changed {
+		s.pending = false
+		n := len(l.names)
+		switch {
+		case l.failures == 0 && n == 1: say(app, l.on ? i18n.tr("Enabled %s: it starts with the session") : i18n.tr("Disabled %s: it no longer starts with the session"), fmt.value(l.names[0]))
+		case l.failures == 0 && l.on:   say(app, i18n.tr(n, "Enabled %d item: it starts with the session", "Enabled %d items: they start with the session"), fmt.value(n))
+		case l.failures == 0:           say(app, i18n.tr(n, "Disabled %d item: it no longer starts with the session", "Disabled %d items: they no longer start with the session"), fmt.value(n))
+		case l.failures == 1:           say(app, "%s", fmt.value(l.failure))
+		case:                           say(app, i18n.tr(l.failures - 1, "%s (and %d other failed)", "%s (and %d others failed)"), fmt.value(l.failure), fmt.value(l.failures - 1))
+		}
+	}
+	startup_rows(app)
+}
+
+startup_rows :: proc(app: ^App) {
+	s := &app.startup
+	st := &s.rows
+	section_rows_reset(st, len(STARTUP_COLUMNS))
+	if s.list != nil {
+		for it in collections.array_alloc_slice(&s.list.items) {
+			icon := Row_Icon{app = it.icon, glyph = it.kind == .Autostart ? lucide.POWER : lucide.SETTINGS}
+			kind := i18n.tr(STARTUP_KIND_TEXT[it.kind])
+			// (the row's identity from the English: the selection is kept whatever the language)
+			id_str, _ := strings.concatenate(context.temp_allocator, []string{STARTUP_KIND_TEXT[it.kind], it.id})
+			search_str, _ := strings.join(context.temp_allocator, []string{it.name, it.id, it.command, it.status, kind}, " ")
+			section_row(st, name_id(id_str), search_str, icon, it.enabled ? .Normal : .Dim)
+			ui.table_data_cell(&st.data, it.name)
+			ui.table_data_cell(&st.data, command_shown(it.command))
+			ui.table_data_cell(&st.data, kind)
+			ui.table_data_cell(&st.data, it.status)
+			ui.table_data_cell(&st.data, it.path)
+		}
+	}
+	ui.table_apply(&st.table, &st.data, app.query)
+}
+
+// A command as the table shows it: its program by its name when its path is long ("/nix/store/…-foo-1.2/bin/foo -x" is
+// "foo -x"); the whole command is in the tooltip and Copy command.
+command_shown :: proc(command: string) -> string {
+	first, rest := command, ""
+	if sp := strings.index_byte(command, ' '); sp >= 0 { first, rest = command[:sp], command[sp:] }
+	slash := strings.last_index_byte(first, '/')
+	if slash < 0 || !strings.has_prefix(first, "/nix/store/") { return command }
+	res, _ := strings.concatenate(context.temp_allocator, []string{first[slash + 1:], rest})
+	return res
+}
+
+selected_startup :: proc(app: ^App) -> (it: Startup_Item, ok: bool) {
+	s := &app.startup
+	i := ui.table_selected(&s.rows.table)
+	if s.list == nil || i < 0 || i >= s.list.items.count { return }
+	return s.list.items.data[i], true
+}

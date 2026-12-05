@@ -1,0 +1,259 @@
+#+build linux
+#module inspecteurtool
+
+// bench: how fast a release build starts and how little it costs at rest, in a sway nobody sees (session.fm) that
+// draws with the GPU (its Vulkan renderer), as a desktop does: inspecteur then draws on the GPU too. (On sway's CPU
+// renderer, live's, it would draw with Mesa's software Vulkan: other numbers.)
+//
+//   inspecteurtool bench [seconds]     (default 10: the time its CPU use is measured over)
+
+#import "std:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
+strconv :: #import "std:text/strconv"
+#import "std:threads"
+cdp :: #import "trame:cdp"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+BENCH_DIR    :: "build/bench"
+BENCH_STARTS :: 3
+BENCH_SETTLE :: 2 * time.Second   // after the first frame, before the CPU is measured
+CLOCK_TICKS  :: 100               // USER_HZ: the unit of /proc/<pid>/stat's times
+
+@(private)
+sleep_dur :: proc(d: time.Duration) {
+	ms := i64(d / time.Millisecond)
+	if ms < 1 { ms = 1 }
+	threads.sleep_milliseconds(ms)
+}
+
+run_bench :: proc(args: []string) -> cli.Exit {
+	seconds := 10
+	software := false
+	no_build := false
+	for a in args {
+		switch a {
+		case "--software": software = true
+		case "--no-build": no_build = true
+		case:
+			if v, ok := strconv.parse_int(a, 10); ok { seconds = v }
+		}
+	}
+	if !no_build && !toolbox.program_build(build_options(), release = true) { return .Failed }
+	renderer := software ? "pixman" : "vulkan"
+	starts: [BENCH_STARTS]f64
+	for k in 0 ..< BENCH_STARTS {
+		s: toolbox.Program_Session
+		if why := session_start(&s, BENCH_DIR, {"--first-frame"}, renderer = renderer); why != "" {
+			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool bench: %s\n", fmt.value(why)))
+			toolbox.program_session_stop(&s)
+			return .Failed
+		}
+		ms, detail, ok := first_frame_ms(&s)
+		if !ok {
+			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool bench: no first frame (%s)\n", fmt.value(s.log)))
+			toolbox.program_session_stop(&s)
+			return .Failed
+		}
+		starts[k] = ms
+		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "start %d: first frame after %.1f ms (in the process, ms: %s)\n", fmt.value(k + 1), fmt.value(ms), fmt.value(detail)))
+		output := strings.clone_or_empty(context.temp_allocator, s.log)
+		if k == BENCH_STARTS - 1 {
+			rest(&s, seconds, "at rest")
+			// (the sections that read on threads of their own, shown: what they cost while they are on the screen)
+			Section_Key :: struct { key, name: string }
+			for section in ([2]Section_Key{{"ctrl+4", "Services"}, {"ctrl+6", "Connections"}}) {
+				if show(&s, section.key) { rest(&s, seconds, fmt.printf_alloc(context.temp_allocator, "%s shown", fmt.value(section.name))) }
+			}
+			// (on a workspace nobody sees: the compositor shows none of its pictures)
+			if show(&s, "ctrl+1") && toolbox.run({"swaymsg", "-q", "-s", s.sway.ipc, "workspace", "away"}) {
+				rest(&s, seconds, "on a hidden workspace")
+				_ = toolbox.run({"swaymsg", "-q", "-s", s.sway.ipc, "workspace", "1"})
+				rest(&s, seconds, "shown again")
+			}
+		}
+		toolbox.program_session_stop(&s)
+		if k == BENCH_STARTS - 1 {
+			// (what the program measured of itself, written as it ended)
+			data, _ := tool_read_file(context.temp_allocator, output)
+			if i := strings.index_string(string(data), "costs: "); i >= 0 {
+				lines := strings.split_lines_alloc(context.temp_allocator, string(data)[i:])
+				if len(lines) > 0 {
+					_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "%s\n", fmt.value(strings.trim_space(lines[0]))))
+				}
+			}
+		}
+	}
+	slice.sort(starts[:])
+	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "cold start: %.1f ms (median of %d; %.1f to %.1f)\n",
+		fmt.value(starts[BENCH_STARTS / 2]), fmt.value(BENCH_STARTS), fmt.value(starts[0]), fmt.value(starts[BENCH_STARTS - 1])))
+	_ = os.remove_tree(BENCH_DIR)
+	return .Done
+}
+
+// The milliseconds from the start of the process to its first frame (its line "first-frame <unix ns>").
+@(private = "file")
+first_frame_ms :: proc(s: ^toolbox.Program_Session) -> (ms: f64, detail: string, ok: bool) {
+	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
+	for time.tick_diff(os.tick_now(), deadline) > 0 {
+		data, _ := tool_read_file(context.temp_allocator, s.log)
+		text := string(data)
+		if i := strings.index_string(text, "first-frame "); i >= 0 {
+			line := text[i + len("first-frame "):]
+			if j := strings.index_byte(line, '\n'); j >= 0 {
+				line = line[:j]
+				end := strings.index_byte(line, ' ')
+				if end < 0 { end = len(line) }
+				ns, parsed := strconv.parse_i64(line[:end], 10)
+				if !parsed { return }
+				return f64(ns - s.started._nsec) / 1e6, strings.trim_space(line[end:]), true
+			}
+		}
+		sleep_dur(10 * time.Millisecond)
+	}
+	return
+}
+
+// Presses `key` in the window (a section's shortcut).
+@(private = "file")
+show :: proc(s: ^toolbox.Program_Session, key: string) -> bool {
+	c, why := toolbox.program_session_connect(s)
+	if why != "" { return false }
+	defer cdp.close(&c)
+	return cdp.key(&c, key)
+}
+
+// The CPU use of the window over `seconds`, nobody touching it, and its memory. `what`: what the window shows.
+@(private = "file")
+rest :: proc(s: ^toolbox.Program_Session, seconds: int, what: string) {
+	sleep_dur(BENCH_SETTLE)
+	pid := int(s.program.pid)
+	b0 := metrics_reset(s)
+	t0, _ := ticks_of(pid)
+	threads0 := thread_ticks(pid)
+	sleep_dur(time.Duration(seconds) * time.Second)
+	t1, rss := ticks_of(pid)
+	threads1 := thread_ticks(pid)
+	b1, mline := metrics_read(s)
+	share := 100 * f64(t1 - t0) / CLOCK_TICKS / f64(seconds)
+	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "%s: %.2f%% of one core over %d s (%d ticks), %d builds, %.1f MB resident%s\n",
+		fmt.value(what), fmt.value(share), fmt.value(seconds), fmt.value(t1 - t0), fmt.value(b1 - b0 - 1), fmt.value(f64(rss) / (1024 * 1024)), fmt.value(mline)))
+	// where it went: each thread that used some
+	for e in threads1.entries {
+		if e.state != .Occupied { continue }
+		tid, after := e.key, e.value
+		prev, has_prev := collections.map_alloc_get(&threads0, tid)
+		d := after.ticks - (has_prev ? prev.ticks : 0)
+		if d > 0 {
+			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  thread %d %s: %d ticks\n", fmt.value(tid), fmt.value(after.name), fmt.value(d)))
+		}
+	}
+}
+
+@(private = "file")
+metrics_reset :: proc(s: ^toolbox.Program_Session) -> int {
+	c, why := toolbox.program_session_connect(s)
+	if why != "" { return 0 }
+	defer cdp.close(&c)
+	r, rok := cdp.call(&c, "Toolkit.metrics", `{"reset":true}`)
+	if !rok { return 0 }
+	obj, is_obj := r.(json.Object)
+	if !is_obj { return 0 }
+	n, _ := cdp.integer(json.object_get(&obj, "build") or_else nil)
+	return n
+}
+
+@(private = "file")
+metrics_read :: proc(s: ^toolbox.Program_Session) -> (build: int, summary: string) {
+	c, why := toolbox.program_session_connect(s)
+	if why != "" { return 0, "" }
+	defer cdp.close(&c)
+	r, rok := cdp.call(&c, "Toolkit.metrics")
+	if !rok { return 0, "" }
+	obj, is_obj := r.(json.Object)
+	if !is_obj { return 0, "" }
+	build, _ = cdp.integer(json.object_get(&obj, "build") or_else nil)
+	b50, l50: f64
+	if bm_v, bm_ok := json.object_get(&obj, "buildMs"); bm_ok {
+		if bm, ok := bm_v.(json.Object); ok { b50 = cdp.number(json.object_get(&bm, "p50") or_else nil) }
+	}
+	if lm_v, lm_ok := json.object_get(&obj, "layoutMs"); lm_ok {
+		if lm, ok := lm_v.(json.Object); ok { l50 = cdp.number(json.object_get(&lm, "p50") or_else nil) }
+	}
+	if dmg_v, dmg_ok := json.object_get(&obj, "damage"); dmg_ok {
+		if dmg, ok := dmg_v.(json.Object); ok {
+			share := cdp.number(json.object_get(&dmg, "drawnShare") or_else nil)
+			part, _ := cdp.integer(json.object_get(&dmg, "partial") or_else nil)
+			summary = fmt.printf_alloc(context.temp_allocator, " (build %.2f ms, layout %.2f ms, damage %.1f%% partial=%d)", fmt.value(b50), fmt.value(l50), fmt.value(share * 100), fmt.value(part))
+		}
+	}
+	if summary == "" {
+		summary = fmt.printf_alloc(context.temp_allocator, " (build %.2f ms, layout %.2f ms)", fmt.value(b50), fmt.value(l50))
+	}
+	if fr, fok := cdp.call(&c, "Toolkit.frames"); fok {
+		if fobj, ok := fr.(json.Object); ok {
+			if arr_v, a_has := json.object_get(&fobj, "frames"); a_has {
+				if arr, aok := arr_v.(json.Array); aok && arr.count > 0 {
+					sb := strings.allocator_builder_make(context.temp_allocator)
+					items := json.array_slice(&arr)
+					start := max(0, len(items) - 16)
+					for item, idx in items[start:] {
+						fms := 0.0
+						if fo, f_ok := item.(json.Object); f_ok {
+							fms = cdp.number(json.object_get(&fo, "frameMs") or_else nil)
+						}
+						fmt.printf_builder(&sb, "%s%.0f", fmt.value(idx == 0 ? "" : ","), fmt.value(fms))
+					}
+					summary = fmt.printf_alloc(context.temp_allocator, "%s frameMs=[%s]", fmt.value(summary), fmt.value(strings.allocator_builder_to_string(&sb)))
+				}
+			}
+		}
+	}
+	return
+}
+
+@(private = "file")
+Thread_Ticks :: struct { name: string, ticks: u64 }
+
+// Each thread of a process: its name and its CPU ticks.
+@(private = "file")
+thread_ticks :: proc(pid: int) -> collections.Map(int, Thread_Ticks) {
+	out := collections.map_alloc_make(context.temp_allocator, int, Thread_Ticks, 16)
+	tasks, err := os.read_directory_entries_err(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "/proc/%d/task", fmt.value(pid)))
+	if err != .None { return out }
+	for t in tasks {
+		tid := strconv.parse_int(t.name, 10) or_else 0
+		ticks, _ := ticks_of(pid, tid)
+		name, _ := tool_read_file(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "/proc/%d/task/%d/comm", fmt.value(pid), fmt.value(tid)))
+		_ = collections.map_alloc_set(&out, tid, Thread_Ticks{strings.trim_space(string(name)), ticks})
+	}
+	return out
+}
+
+// user + system CPU ticks and resident bytes of a process (of one of its threads: tid).
+@(private = "file")
+ticks_of :: proc(pid: int, tid: int = 0) -> (ticks: u64, rss: u64) {
+	path := tid > 0 ? fmt.printf_alloc(context.temp_allocator, "/proc/%d/task/%d/stat", fmt.value(pid), fmt.value(tid)) : fmt.printf_alloc(context.temp_allocator, "/proc/%d/stat", fmt.value(pid))
+	data, ok := tool_read_file(context.temp_allocator, path)
+	if !ok { return }
+	text := string(data)
+	rp := strings.last_index_byte(text, ')')
+	if rp < 0 || rp + 1 >= len(text) { return }
+	rest := text[rp + 1:]
+	field := 3
+	for word in strings.fields_iterator(&rest) {
+		switch field {
+		case 14, 15: ticks += u64(strconv.parse_uint(word, 10) or_else 0)
+		case 24:
+			rss = u64(strconv.parse_uint(word, 10) or_else 0) * 4096
+			return
+		}
+		field += 1
+	}
+	return
+}

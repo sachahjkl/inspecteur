@@ -2,7 +2,7 @@
 
 inspecteur's palette is gui_toolkit's, the one every program has (its intent: gui_toolkit's
 `src/md/features/palette.md`; its API: `docs/palette.md`). inspecteur gives it sources and acts on the choices of its
-own. The code is `src/commands.odin` (the commands) and `src/go_to.odin` (Go to).
+own. The code is `src/commands.fm` (the commands) and `src/go_to.fm` (Go to).
 
 ## The sources
 
@@ -23,9 +23,9 @@ form, Enter on its value runs it.
 
 | Command | Its argument | Its list | What it does |
 |---|---|---|---|
-| Send a signal | `signal` | `SIGNAL_ITEMS` (menu.odin) | `signal_selected`: the rows selected, with the guards of the row's menu |
-| Set the priority | `priority` | `PRIORITIES` (system_linux.odin) | `set_priority` on the process selected (not an app's row) |
-| Refresh speed | `period` | `REFRESH_SPEEDS` (view.odin) | `refresh_speed_set`: the period, written; the refresh resumes |
+| Send a signal | `signal` | `SIGNAL_ITEMS` (menu.fm) | `signal_selected`: the rows selected, with the guards of the row's menu |
+| Set the priority | `priority` | `PRIORITIES` (system_linux.fm) | `set_priority` on the process selected (not an app's row) |
+| Refresh speed | `period` | `REFRESH_SPEEDS` (view.fm) | `refresh_speed_set`: the period, written; the refresh resumes |
 
 - **Each list is the program's table, given by `Palette_Commands_Options.choices`** (`command_choices`), not copied
   into `config.Def.choices`: the menus and the form read one table, and PRIORITIES is the system's file's. An
@@ -84,7 +84,7 @@ acts on.
   name by reflection (`Palette_Commands_Options.names`); the toolkit removed that option, and the explicit string makes
   a rename of the enum visible in the diff instead of a silent loss of stored data. The case changed once
   (`Show_Processes` became `show_processes`), as the id rule asks: the memory of choices made before starts again.
-  `the_command_ids` (commands_test.odin) checks every id with `ui.command_ids_check`.
+  `the_command_ids` (commands_test.fm) checks every id with `ui.command_ids_check`.
 - **The person's keys: one `ui.Keymap` for the process** (`app.keymap`), read by the main window
   (`ui.keymap_use`), known from `COMMANDS` before the first frame, kept in the settings by `prefs_page.standard_watch`.
   Ctrl+Enter on a command in the palette sets a key, Alt+Enter an alias (gui_toolkit's `src/md/features/keymap.md`).

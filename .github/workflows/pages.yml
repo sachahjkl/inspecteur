@@ -29,12 +29,16 @@ jobs:
         with:
           submodules: recursive
       - uses: actions/configure-pages@v5
-      - uses: ./.github/actions/setup-odin-linux
-      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends webp   # (cwebp: the pictures in WebP, site build)
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
       - run: |
-          mkdir -p build
-          odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool
-          build/inspecteurtool site build site _site
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.o
+            cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool
+            rm -f build/inspecteurtool.o
+            ./build/inspecteurtool site build site _site
+          '
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

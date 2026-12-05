@@ -1,0 +1,335 @@
+#+build linux
+#module inspecteurtool
+
+// live: the real program against a real compositor that nobody sees (session.fm), driven over the DevTools protocol
+// as a person would: the rows are there, a search finds one process, a header sorts and sorts back, the row's menu, the
+// tabs, then End task and Kill on processes this test started itself (`sleep` with a mark of its own in its command
+// line, searched for, and checked by its pid before any key is pressed). Each wait is for a condition, with a bound.
+//
+//   inspecteurtool live [--keep]     (--keep: build/live stays, with the logs and the window's pictures)
+
+#import "std:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+strconv :: #import "std:text/strconv"
+cdp :: #import "trame:cdp"
+cli :: #import "trame:cli"
+tk_process :: #import "trame:process"
+toolbox :: #import "trame:toolbox"
+
+LIVE_DIR :: "build/live"
+
+Live :: struct {
+	using session: toolbox.Program_Session,
+	c:             cdp.Client,
+	failures:      int,
+	checks:        int,
+}
+
+check :: proc(l: ^Live, ok: bool, what: string, args: ..fmt.Value) -> bool {
+	l.checks += 1
+	msg := fmt.printf_alloc(context.temp_allocator, what, ..args)
+	if ok {
+		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  ok    %s\n", fmt.value(msg)))
+	} else {
+		l.failures += 1
+		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  FAIL  %s\n", fmt.value(msg)))
+	}
+	return ok
+}
+
+@(private)
+fmt_ints :: proc(xs: []int) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	_ = strings.allocator_builder_append_byte(&b, '[')
+	for v, i in xs {
+		if i > 0 { _ = strings.allocator_builder_append_string(&b, ", ") }
+		fmt.printf_builder(&b, "%d", fmt.value(v))
+	}
+	_ = strings.allocator_builder_append_byte(&b, ']')
+	return strings.allocator_builder_to_string(&b)
+}
+
+run_live :: proc(args: []string) -> cli.Exit {
+	keep := len(args) > 0 && args[0] == "--keep"
+	if !toolbox.program_build(build_options()) { return .Failed }
+	l: Live
+	if why := session_start(&l.session, LIVE_DIR, user_bus = true, setup = true, own_cache = true, files = live_app_files()); why != "" {
+		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool live: %s\n", fmt.value(why)))
+		toolbox.program_session_stop(&l.session)
+		return .Failed
+	}
+	dir := strings.clone_or_empty(context.temp_allocator, l.dir)
+	output := strings.clone_or_empty(context.temp_allocator, l.log)
+	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "live: inspecteur runs in a headless sway (%s)\n", fmt.value(dir)))
+	why: string
+	l.c, why = toolbox.program_session_connect(&l.session)
+	if check(&l, why == "", "the window serves the DevTools protocol%s", fmt.value(why != "" ? fmt.printf_alloc(context.temp_allocator, " (%s)", fmt.value(why)) : "")) {
+		live_window(&l)
+		cdp.close(&l.c)
+	}
+	code := toolbox.program_session_stop(&l.session)
+	check(&l, code == 0, "inspecteur closed: it ends, with 0 (%d)", fmt.value(code))
+	log, _ := tool_read_file(context.temp_allocator, output)
+	problem := log_problem(string(log))
+	check(&l, problem == "", "inspecteur wrote no error, no panic (%s)%s", fmt.value(output), fmt.value(problem != "" ? fmt.printf_alloc(context.temp_allocator, ": %q", fmt.value(problem)) : ""))
+	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "live: %d checks, %d failed\n", fmt.value(l.checks), fmt.value(l.failures)))
+	if !keep && l.failures == 0 { _ = os.remove_tree(dir) }
+	return toolbox.ended(l.failures == 0)
+}
+
+@(private = "file")
+live_window :: proc(l: ^Live) {
+	c := &l.c
+	live_setup_offer(l)
+	check(l, cdp.wait_for(c, "Background processes", SESSION_WAIT), "the table has its sections")
+	pids := column_numbers(c, "c1")
+	check(l, len(pids) >= 10, "the table has rows (%d in view)", fmt.value(len(pids)))
+	check(l, wait_named_contains(c, "counts", "background processes"), "the bar counts the apps and the background processes")
+
+	// sorting: PID from the lowest, then from the highest (in each section: at most one turn between the two)
+	check(l, cdp.click_name(c, "hd_1"), "click the PID header")
+	cdp.wait_idle(c, SESSION_WAIT)
+	up := column_numbers(c, "c1")
+	check(l, turns(up, ascending = true) <= 1, "the rows go by PID, lowest first (%d turns)", fmt.value(turns(up, true)))
+	check(l, cdp.click_name(c, "hd_1"), "click it again")
+	cdp.wait_idle(c, SESSION_WAIT)
+	down := column_numbers(c, "c1")
+	check(l, turns(down, ascending = false) <= 1, "the rows go by PID, highest first (%d turns)", fmt.value(turns(down, false)))
+
+	// the Services, Connections and Information sections (live_sections.fm), the Performance section, the columns,
+	// the theme (live_more.fm)
+	live_services(l)
+	live_startup(l)
+	live_connections(l)
+	live_information(l)
+	live_performance(l)
+	check(l, cdp.click_name(c, "side_1"), "the Processes section")   // (by name: the filter's hint, "Filter processes...", says the word too)
+	check(l, cdp.wait_for(c, "Background processes", SESSION_WAIT), "its table is there")
+	live_columns(l)
+	live_theme(l)
+
+	// a process of this test: found by the search, its menu, End task. A key that sends a signal is pressed only once
+	// the selected row is this child's (select_child); whatever fails, the child is reaped or killed by this test.
+	child, mark, started := start_child("1")
+	if !check(l, started, "start sleep %s, a child of this test", fmt.value(mark)) { return }
+	reaped := false
+	defer if !reaped { _ = os.process_kill(child); _, _ = os.process_wait(child, SESSION_WAIT) }
+	pid := fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(child.pid))
+	check(l, cdp.type_text(c, mark), "type its mark")
+	check(l, cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "Selected: sleep, PID %s", fmt.value(pid)), SESSION_WAIT), "the search selects it (PID %s)", fmt.value(pid))
+	shown := column_numbers(c, "c1")
+	check(l, len(shown) >= 1 && len(shown) <= 2 && contains_int(shown, int(child.pid)), "the search leaves the other processes out (%s)", fmt.value(fmt_ints(shown)))
+	// the filter has the keyboard and text: Delete is the field's (at the end of its text, it erases nothing)
+	check(l, cdp.key(c, "Delete"), "Delete in the filter")
+	cdp.wait_idle(c, SESSION_WAIT)
+	check(l, wait_state(int(child.pid), 'S') && cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "Selected: sleep, PID %s", fmt.value(pid)), SESSION_WAIT), "it is the filter's: the child still sleeps, still selected")
+	// the filter by the pid alone finds it too
+	check(l, cdp.key(c, "Escape") && cdp.type_text(c, pid), "filter by its PID, %s", fmt.value(pid))
+	check(l, cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "Selected: sleep, PID %s", fmt.value(pid)), SESSION_WAIT), "the PID selects it")
+	check(l, cdp.key(c, "Escape") && cdp.type_text(c, mark), "filter by its mark again")
+	check(l, cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "Selected: sleep, PID %s", fmt.value(pid)), SESSION_WAIT), "it is selected")
+	at := pid_cell(c, pid)
+	_, mok := cdp.call(c, "Toolkit.click", fmt.printf_alloc(context.temp_allocator, `{"name":"c1","index":%d,"button":"right"}`, fmt.value(max(at, 0))))
+	check(l, at >= 0 && mok && cdp.wait_for(c, "Copy command line", SESSION_WAIT), "a right click on its row opens the row's menu")
+	check(l, cdp.key(c, "Escape") && cdp.wait_for(c, "Copy command line", SESSION_WAIT, gone = true), "Escape closes it")
+	if !select_child(l, pid) { return }
+	if !check(l, cdp.key(c, "Delete"), "Delete") { return }
+	state, err := os.process_wait(child, SESSION_WAIT)
+	reaped = err == .None && state.exited
+	check(l, reaped && state.exit_code == 15, "it ends by SIGTERM (exited %v, code %d)", fmt.value(state.exited), fmt.value(state.exit_code))
+	check(l, cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "PID %s", fmt.value(pid)), SESSION_WAIT, gone = true), "its row goes")
+
+	// another one: Shift+Delete asks, Kill kills
+	check(l, cdp.key(c, "Escape"), "Escape clears the search")
+	if !live_kill(l) { return }
+	live_send_signal(l)
+
+	live_marks(l)
+	live_end_tree(l)
+	live_affinity_dump(l)
+	live_view_keys(l)
+	live_properties(l)
+	live_guards(l)
+	live_pin(l)
+	live_diagnosis(l)
+	live_access_denied(l)
+	live_group_kill(l)
+	live_commands(l)
+	live_setup(l)
+	live_settings(l)
+	live_one_copy(l)
+	live_app_window(l)
+	live_mission(l)
+	live_restart(l)
+
+	// a picture of the window, for the person who runs the test (build/live, kept with --keep or a failure: it shows
+	// the machine's own processes, so it is not one of the documentation's pictures)
+	check(l, cdp.key(c, "Escape"), "Escape clears the search")
+	check(l, cdp.key(c, "ctrl+2") && click_header(c, "CPU"), "sort by CPU")
+	cdp.wait_for(c, "Background processes", SESSION_WAIT)
+	cdp.wait_idle(c, SESSION_WAIT)
+	check(l, cdp.shot(c, fmt.printf_alloc(context.temp_allocator, "%s/window.png", fmt.value(l.dir))), "a picture in %s", fmt.value(l.dir))
+}
+
+// The first line of the log that says something went wrong: a panic, a failed assertion, a signal, or inspecteur's own
+// "inspecteur: ..." ("" when there is none).
+@(private = "file")
+log_problem :: proc(log: string) -> string {
+	rest := log
+	for line in strings.split_lines_iterator(&rest) {
+		low := strings.to_lower_alloc(context.temp_allocator, line)
+		for mark in ([4]string{"panic", "assertion", "segmentation", "runtime error"}) {
+			if strings.contains(low, mark) { return line }
+		}
+		if strings.has_prefix(line, "inspecteur: ") { return line }
+	}
+	return ""
+}
+
+// A box named `name` comes to hold `text`.
+wait_named_contains :: proc(c: ^cdp.Client, name, text: string) -> bool {
+	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
+	for time.tick_diff(os.tick_now(), deadline) > 0 {
+		for b in cdp.find_name(c, name) { if strings.contains(b.text, text) { return true } }
+		sleep_dur(SESSION_POLL)
+	}
+	return false
+}
+
+// A second child: Shift+Delete asks first, Kill kills it. False: the test cannot go on safely.
+@(private = "file")
+live_kill :: proc(l: ^Live) -> bool {
+	c := &l.c
+	child, mark, started := start_child("2")
+	if !check(l, started, "start sleep %s", fmt.value(mark)) { return false }
+	reaped := false
+	defer if !reaped { _ = os.process_kill(child); _, _ = os.process_wait(child, SESSION_WAIT) }
+	pid := fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(child.pid))
+	check(l, cdp.type_text(c, mark), "type its mark")
+	check(l, cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "Selected: sleep, PID %s", fmt.value(pid)), SESSION_WAIT), "the search selects it (PID %s)", fmt.value(pid))
+	if !select_child(l, pid) { return false }
+	if !check(l, cdp.key(c, "shift+Delete"), "Shift+Delete") { return false }
+	if !check(l, cdp.wait_for(c, fmt.printf_alloc(context.temp_allocator, "Kill sleep (PID %s)?", fmt.value(pid)), SESSION_WAIT), "the kill is asked first, of PID %s", fmt.value(pid)) { return false }
+	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") { return false }
+	state, err := os.process_wait(child, SESSION_WAIT)
+	reaped = err == .None && state.exited
+	check(l, reaped && state.exit_code == 9, "it ends by SIGKILL (exited %v, code %d)", fmt.value(state.exited), fmt.value(state.exit_code))
+	return true
+}
+
+// Clicks the PID cell of the test's child (which gives the list the keyboard: the filter then keeps no key), then
+// checks that the row selected, as the accessibility tree says, is "sleep, PID <pid>". Nothing that sends a signal is
+// pressed when this fails.
+select_child :: proc(l: ^Live, pid: string) -> bool {
+	c := &l.c
+	at := wait_pid_cell(c, pid)
+	if !check(l, at >= 0, "its PID cell is in view") { return false }
+	_, ok := cdp.call(c, "Toolkit.click", fmt.printf_alloc(context.temp_allocator, `{"name":"c1","index":%d}`, fmt.value(at)))
+	if !check(l, ok, "click its PID cell") { return false }
+	cdp.wait_idle(c, SESSION_WAIT)
+	want := fmt.printf_alloc(context.temp_allocator, "sleep, PID %s", fmt.value(pid))
+	got := selected_row_name(c)
+	return check(l, got == want, "the row selected is the test's child (%q)", fmt.value(got))
+}
+
+// pid_cell's, waited for until READER_WAIT: a process the test just started is listed at the next sample.
+wait_pid_cell :: proc(c: ^cdp.Client, pid: string) -> int {
+	deadline := time.tick_add(os.tick_now(), READER_WAIT)
+	for {
+		if at := pid_cell(c, pid); at >= 0 || time.tick_diff(os.tick_now(), deadline) <= 0 { return at }
+		sleep_dur(SESSION_POLL)
+	}
+}
+
+pid_cell :: proc(c: ^cdp.Client, pid: string) -> int {
+	at := -1
+	for b, i in cdp.find_name(c, "c1") { if b.text == pid { at = i } }
+	return at
+}
+
+// The accessible name of the list's selected row ("" when none is selected), from the accessibility tree.
+selected_row_name :: proc(c: ^cdp.Client) -> string {
+	res, ok := cdp.call(c, "Accessibility.queryAXTree", `{"role":"listboxoption"}`)
+	if !ok { return "" }
+	root, is_obj := res.(json.Object)
+	if !is_obj { return "" }
+	nodes_v, has_nodes := json.object_get(&root, "nodes")
+	if !has_nodes { return "" }
+	nodes, is_arr := nodes_v.(json.Array)
+	if !is_arr { return "" }
+	for n in json.array_slice(&nodes) {
+		node, nok := n.(json.Object)
+		if !nok { continue }
+		props_v, has_props := json.object_get(&node, "properties")
+		if !has_props { continue }
+		props, pok_arr := props_v.(json.Array)
+		if !pok_arr { continue }
+		for p in json.array_slice(&props) {
+			prop, pok := p.(json.Object)
+			if !pok || cdp.str(json.object_get(&prop, "name") or_else nil) != "selected" { continue }
+			v_val, has_v := json.object_get(&prop, "value")
+			if !has_v { continue }
+			v, vok := v_val.(json.Object)
+			if !vok { continue }
+			if b, bok := (json.object_get(&v, "value") or_else nil).(json.Boolean); bok && bool(b) {
+				if nv, has_n := json.object_get(&node, "name"); has_n {
+					if name_obj, name_ok := nv.(json.Object); name_ok {
+						return cdp.str(json.object_get(&name_obj, "value") or_else nil)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// Clicks the column's title that says `title` (a box named t inside the box named header: the sidebar's meters have
+// titles named t too).
+click_header :: proc(c: ^cdp.Client, title: string) -> bool {
+	headers := cdp.find_name(c, "header")
+	if len(headers) != 1 { return false }
+	h := headers[0]
+	for b, i in cdp.find_name(c, "t") {
+		if b.text == title && b.y >= h.y && b.y + b.h <= h.y + h.h + 1 {
+			_, ok := cdp.call(c, "Toolkit.click", fmt.printf_alloc(context.temp_allocator, `{"name":"t","index":%d}`, fmt.value(i)))
+			return ok
+		}
+	}
+	return false
+}
+
+// `sleep` with a mark in its command line that no other process has: this test's pid and `n`.
+start_child :: proc(n: string) -> (p: os.Process, mark: string, ok: bool) {
+	mark = fmt.printf_alloc(context.temp_allocator, "300.%d%s", fmt.value(os.get_pid()), fmt.value(n))
+	child, err := tk_process.start({command = {"sleep", mark}})
+	return child, mark, err == .None
+}
+
+// The numbers of a column's cells in view, top to bottom (the boxes named `name`).
+column_numbers :: proc(c: ^cdp.Client, name: string) -> []int {
+	boxes := cdp.find_name(c, name)
+	out := collections.array_alloc_make(context.temp_allocator, int)
+	for b in boxes {
+		if n, ok := strconv.parse_int(b.text, 10); ok { _ = collections.array_alloc_append(&out, n) }
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// How many times a list turns against the order.
+turns :: proc(xs: []int, ascending: bool) -> int {
+	n := 0
+	for i in 1 ..< len(xs) {
+		if ascending && xs[i] < xs[i - 1] { n += 1 }
+		if !ascending && xs[i] > xs[i - 1] { n += 1 }
+	}
+	return n
+}
+
+contains_int :: proc(xs: []int, x: int) -> bool {
+	for v in xs { if v == x { return true } }
+	return false
+}

@@ -2,7 +2,7 @@
 
 Mission Control's Health panel draws the machine's CPU as a heart monitor's trace: one beat per CPU sample, as high
 as the processors were busy, the newest at the right. Code: `mission_health` and `pulse_draw` in
-`src/mission_control.odin`.
+`src/mission_control.fm`.
 
 ## Why it moves between samples
 

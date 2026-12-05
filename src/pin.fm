@@ -1,0 +1,73 @@
+#module inspecteur
+
+// Pinned apps and processes: kept in a section of their own above the others, whatever the sort (processes.table_rows).
+// A row is pinned by its name: an app's (its desktop entry's), a process's (its command's), so a program pinned once
+// stays pinned when it starts again. processes.pinned keeps the names.
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+
+// The name a selected row is pinned by: its app's for a group and for a process of one (the Pinned section holds what
+// the others list at their top: apps and background processes; a process's name pinned inside a group showed nowhere),
+// its process's otherwise ("" for none).
+pin_name :: proc(app: ^App) -> string {
+	r, ok := selected_row(app)
+	if !ok { return "" }
+	t := &app.table
+	switch r.kind {
+	case .App:     return app.catalog.entries.data[t.groups.data[r.index].entry].name
+	case .Process:
+		if int(r.index) < t.owner.count {
+			if o := t.owner.data[r.index]; o >= 0 { return app.catalog.entries.data[app.sampler.procs.data[o].entry].name }
+		}
+		return app.sampler.procs.data[r.index].name
+	case .Section:
+	}
+	return ""
+}
+
+// The pinned names from the preference (each its own copy, the map's keys).
+pins_load :: proc(t: ^Table, list: string) {
+	pins_clear(t)
+	rest := list
+	for name in strings.split_iterator(&rest, ",") {
+		n := strings.trim_space(name)
+		if n != "" && !collections.map_alloc_has(&t.pinned, n) {
+			collections.map_alloc_set(&t.pinned, strings.clone_or_empty(context.allocator, n), true)
+		}
+	}
+}
+
+pins_clear :: proc(t: ^Table) {
+	for e in t.pinned.entries {
+		if e.state != .Occupied { continue }
+		mem.allocator_free_string(context.allocator, e.key)
+	}
+	collections.map_alloc_clear(&t.pinned)
+}
+
+// Pins the selected row, or unpins it; kept in processes.pinned.
+pin_switch :: proc(app: ^App) {
+	name := pin_name(app)
+	if name == "" { return }
+	t := &app.table
+	pinned := !collections.map_alloc_get_or_zero(&t.pinned, name)
+	if pinned {
+		collections.map_alloc_set(&t.pinned, strings.clone_or_empty(context.allocator, name), true)
+	} else if collections.map_alloc_has(&t.pinned, name) {
+		key, _ := collections.map_alloc_delete_key_kv(&t.pinned, name)
+		mem.allocator_free_string(context.allocator, key)
+	}
+	names := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for e in t.pinned.entries {
+		if e.state != .Occupied { continue }
+		collections.array_alloc_append(&names, e.key)
+	}
+	joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&names), ",")
+	pref_set(&app.prefs, "processes.pinned", joined)
+	rows_again(app)
+	say(app, pinned ? i18n.tr("%s is pinned over the others") : i18n.tr("%s is unpinned"), fmt.value(name))
+}

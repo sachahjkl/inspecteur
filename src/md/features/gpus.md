@@ -1,4 +1,4 @@
-# The GPUs (gpu.odin, gpu_linux.odin)
+# The GPUs (gpu.fm, gpu_linux.fm)
 
 NVML (NVIDIA's library) for NVIDIA, amdgpu's files for AMD, the name for Intel. The GPUs are read on a thread of their
 own, every 2 s.

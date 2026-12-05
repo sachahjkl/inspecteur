@@ -1,8 +1,8 @@
 name: CI
 
 # Every push to master and every pull request:
-# - Linux: inspecteurtool check (odin check -vet for Linux, Windows and macOS, unit tests, release build), then inspecteurtool live.
-# - Windows: inspecteurtool.exe check (odin check -vet, src and src/winapi unit tests on live Win32/NT APIs, release build, console launcher and icon resource check).
+# - Linux: inspecteurtool check (formula check for Linux and Windows, unit tests, release build), then inspecteurtool live.
+# - Windows: inspecteurtool.exe check (formula check, src and src/winapi unit tests on live Win32/NT APIs, release build, console launcher and icon resource check).
 on:
   push:
     branches: [master]
@@ -19,8 +19,8 @@ permissions:
 
 jobs:
   linux:
-    # the flake's development shell (nix develop), as on a developer's machine: Odin, sway, Mesa's lavapipe, and
-    # gui_toolkit's prebuilt .#native (GT_NATIVE_PREBUILT), all from the binary caches — zero Cargo compilation.
+    # the flake's development shell (nix develop), as on a developer's machine: Formula, sway, Mesa's lavapipe, and
+    # gui_toolkit's prebuilt .#native (TRAME_NATIVE_PREBUILT), all from the binary caches — zero Cargo compilation.
     # On the runner itself, not in a container: the live test reads the system's processes and its systemd services,
     # and sway will not start as root.
     name: Linux x64
@@ -31,10 +31,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: DeterminateSystems/nix-installer-action@v16
-      - uses: Mic92/niks3-action@v1
-        with:
-          server-url: https://cache.froment.software
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
 
       # (the shell's dbus reads its session bus's configuration where NixOS keeps it, /etc/dbus-1, which this runner does not
       # have: a session bus of its own for sway's dbus-run-session)
@@ -56,14 +53,24 @@ jobs:
           </busconfig>
           EOF
 
+      # (Vulkan's drivers are in /run/opengl-driver on NixOS: here, Mesa's software one from the flake's nixpkgs)
+      - name: lavapipe
+        run: |
+          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
+          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+
       - name: inspecteurtool check, live
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool -vet
-            build/inspecteurtool check
-            build/inspecteurtool live --keep
+            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.o
+            cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool
+            rm -f build/inspecteurtool.o
+            ./build/inspecteurtool check
+            ./build/inspecteurtool live --keep
           '
 
       - uses: actions/upload-artifact@v4
@@ -85,42 +92,44 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./ext/gui_toolkit/.github/actions/setup-odin
+      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
 
       - name: Restore Direct3D 12 runtime cache
         id: d3d12-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
-      - name: Build inspecteurtool and runtime assets
+      - name: Build inspecteurtool, runtime assets, and check
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/inspecteurtool -collection:gt=ext/gui_toolkit/src -out:build/inspecteurtool.exe -vet
+          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/inspecteurtool.exe prepare
+          lld-link build/inspecteurtool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/inspecteurtool.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/inspecteurtool.obj
+          ./build/inspecteurtool.exe prepare
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build/inspecteurtool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Save Direct3D 12 runtime cache
-        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
-        uses: actions/cache/save@v4
+        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
         with:
           path: |
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
-
-      - name: inspecteurtool check
-        shell: pwsh
-        run: |
-          build/inspecteurtool.exe check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1,0 +1,235 @@
+#module inspecteur
+
+// The preferences: one registry (trame:config). The user's file is $XDG_CONFIG_HOME/FromentSoftware/Inspecteur/prefs; `--pref name=value`
+// overrides a preference for one run. The look, the text, the scrolling, the input, the delays, the rendering, the
+// updates and the messages are the toolkit's standard settings (prefs_page.standard_register, gui_toolkit
+// docs/settings.md); inspecteur's own come after them, each with its line in docs/configuration.md (settings_test.fm
+// checks it).
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+config :: #import "trame:config"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
+
+// The technical name (the binary, the package, the instance's socket, the URLs); APP_TITLE is the name a person reads.
+APP_NAME  :: "inspecteur"
+APP_TITLE :: "Inspecteur"
+// The program's folders: its vendor's, then its own (gui_toolkit src/md/features/folders.md). The runtime folder keeps
+// APP_NAME, so an older and a newer copy still meet there.
+APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
+
+// inspecteur's own texts in other languages (i18n/, written by `inspecteurtool i18n fr`); the toolkit's come with it.
+PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
+
+// inspecteur's identity in the standard settings: its theme and its name. The rest is the toolkit's, as in its other
+// programs (prefs_page.STANDARD_DEFAULTS; update.base_url empty: the repository's latest release, updates.fm).
+@(private = "file")
+standard_defaults :: proc() -> prefs_page.Standard_Defaults {
+	d := prefs_page.STANDARD_DEFAULTS
+	d.theme, d.app_name = "Graphite", APP_TITLE
+	// (tables of numbers: striped and ruled, so that a line reads across)
+	d.values = ROWS_DEFAULTS[:]
+	return d
+}
+
+@(rodata)
+ROWS_DEFAULTS := [2]prefs_page.Standard_Value{{prefs_page.ROWS_ZEBRA_PREF, "true"}, {prefs_page.ROWS_RULES_PREF, "true"}}
+
+// The index of processes.columns in PREF_DEFS (its default is the columns shown by default: processes.fm).
+PREF_COLUMNS :: 0
+
+PREF_DEFS := [9]config.Def{
+	{name = "processes.columns", description = "The columns of the Processes table besides the name, apart by commas: pid, ppid, user, state, nice, cpu, cpu_graph (the CPU of the last 30 seconds), memory (private memory), resident, gpu (the share of a GPU's time: NVIDIA's), gpu_memory, read, write, threads, started, command, executable. A right click on the table's header (or Ctrl+Shift+C) changes them.", kind = .String, default = {s = "pid,user,cpu,cpu_graph,memory,read,write,threads"}, hidden = true},
+	{name = "processes.widths", description = "The widths of the columns that were resized, in ems, apart by commas (pid=6,command=30). Dragging the line before a column's title changes them.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "processes.order", description = "The order of the Processes table's columns after the name, apart by commas (cpu,pid,user). Dragging a column's title sideways changes it.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "processes.sort", description = "The column the processes are sorted by (one of processes.columns, or name; none: by PID, as they are read). A click on a title sorts by it, a second the other way, a third gives none.", kind = .String, default = {s = "name"}, hidden = true},
+	{name = "processes.descending", description = "Sort from the largest (or from Z) down.", kind = .Bool, default = {b = false}, hidden = true},
+	{name = "processes.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the processes and the machine are read again, in milliseconds: a point of the Performance section's graphs each time. The title bar's refresh menu (Ctrl+Shift+R) changes it."), kind = .Int, default = {i = 1000}, min = 250, max = 10_000, bounded = true, value_kind = .Duration, unit = .Millisecond, tags = []string{"speed", "interval", "update", "period"}},
+	{name = "processes.view", title = i18n.later("View"), description = i18n.later("How the processes are listed: apps, the apps' groups and the background processes; tree, every process under its parent. Ctrl+T switches them."), kind = .String, default = {s = "apps"}, choices = []string{"apps", "tree"}, choice_labels = []string{i18n.later("Apps"), i18n.later("Tree")}, tags = []string{"tree", "apps", "group"}},
+	{name = "processes.pinned", description = "The apps and processes pinned over the others, by name, apart by commas. Alt+P pins or unpins the selected row.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "processes.summary", title = i18n.later("Summary"), description = i18n.later("Show the summary of the machine over the Processes table: CPU, memory, disks, network, GPU, temperature and pressure, each with its last minute. Ctrl+B shows or hides it."), kind = .Bool, default = {b = true}, tags = []string{"header", "overview"}},
+}
+
+// (after the services' preferences, which each system has of its own: OS_PREF_DEFS, settings_other.fm and
+// settings_windows.fm. The order is the order they are listed in.)
+PREF_DEFS_AFTER := [10]config.Def{
+	{name = "startup.widths", description = "The widths of the Startup table's columns that were resized, in ems (command=24).", kind = .String, default = {s = ""}, hidden = true},
+	{name = "startup.order", description = "The order of the Startup table's columns, apart by commas (name,status,command).", kind = .String, default = {s = ""}, hidden = true},
+	{name = "startup.sort", description = "The column the startup items are sorted by (name, command, type, status, file), a - before it for Z first.", kind = .String, default = {s = "name"}, hidden = true},
+	{name = "connections.widths", description = "The widths of the Connections table's columns that were resized, in ems (remote_address=20).", kind = .String, default = {s = ""}, hidden = true},
+	{name = "connections.order", description = "The order of the Connections table's columns, apart by commas (process,state,remote_address).", kind = .String, default = {s = ""}, hidden = true},
+	{name = "connections.sort", description = "The column the sockets are sorted by (process, pid, protocol, local_address, remote_address, state), a - before it for the largest (or Z) first.", kind = .String, default = {s = "process"}, hidden = true},
+	{name = "connections.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the sockets are read again while Connections or Mission Control is shown, in milliseconds. A reading goes through every process's open files: a longer period costs less."), kind = .Int, default = {i = 3000}, min = 1000, max = 60_000, bounded = true, value_kind = .Duration, unit = .Millisecond, tags = []string{"network", "sockets", "speed", "interval"}},
+	{name = "services.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the services are read again while their section is shown, in milliseconds."), kind = .Int, default = {i = 3000}, min = 1000, max = 60_000, bounded = true, value_kind = .Duration, unit = .Millisecond},
+	{name = "view.section", description = "The section shown at the start: the one shown last (mission control, processes, performance, services, startup, connections, information). --section shows another.", kind = .String, default = {s = "processes"}, hidden = true},
+	{name = "performance.cpu_view", description = "The CPU's page in Performance: one graph for all the processors (overall), or one per logical processor (logical). Ctrl+G switches them.", kind = .String, default = {s = "overall"}, choices = []string{"overall", "logical"}, hidden = true},
+}
+
+// The look of a table's rows (the toolkit's appearance.rows): every list of the window takes it at each build.
+rows_look :: proc(app: ^App, vl: ^ui.Virtual_List) {
+	vl.zebra, vl.rules = app.settings.rows.zebra, app.settings.rows.rules
+}
+
+// The standard preferences inspecteur reads by name and the toolkit gives no constant for.
+ZOOM_PREF :: "appearance.zoom"
+
+// The values the program reads, copied out of the registry (prefs_read).
+Settings :: struct {
+	refresh_ms:     int,
+	tree:           bool,                    // processes.view = tree
+	summary:        bool,                    // processes.summary
+	pinned:         string,                  // owned: processes.pinned as written
+	extra:          Settings_Extra,
+	services_ms:    int,                     // services.refresh_ms
+	connections_ms: int,                     // connections.refresh_ms
+	columns:        string,                  // owned: processes.columns, .widths, .order, .sort as written
+	order:          string,
+	widths:         string,
+	sort:           string,
+	descending:     bool,
+	look:           prefs_page.Appearance,   // appearance.theme, mode, finish, glow, font_size (owned)
+	rows:           prefs_page.Rows_Look,    // appearance.rows.zebra, rules
+	system_title:   bool,                    // window.system_title
+	zoom:           f32,                     // appearance.zoom
+}
+
+prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	res, _ := strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"})
+	return res
+}
+
+// The user's own themes, beside the preferences (prefs_page.Themes_File).
+themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	res, _ := strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"})
+	return res
+}
+
+// The registry with the user's file and `args`' --pref read in. Returns the arguments that are not preferences.
+prefs_open :: proc(p: ^config.Prefs, args: []string) -> (rest: []string, problems: []string) {
+	p^ = config.prefs_make()
+	// (the descriptions that name the program live as long as the registry: the process's)
+	prefs_page.standard_register(p, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults())
+	config.register(p, PREF_DEFS[:])
+	config.register(p, OS_PREF_DEFS[:])
+	config.register(p, PREF_DEFS_AFTER[:])
+	prefs_page.changelog_register(p)   // (the version last started: What's new after an update)
+	_, file_problems := config.load_file(p, prefs_file(), .User)
+	rest_arr, problems_arr := config.apply_args(p, args, context.temp_allocator)
+	collections.array_alloc_append_slice(&problems_arr, collections.array_alloc_slice(&file_problems))
+	return collections.array_alloc_slice(&rest_arr), collections.array_alloc_slice(&problems_arr)
+}
+
+prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {
+	s.refresh_ms = int(config.int_of(p, "processes.refresh_ms"))
+	s.tree = config.string_of(p, "processes.view") == "tree"
+	s.summary = config.bool_of(p, "processes.summary")
+	s.pinned = strings.clone_or_empty(allocator, config.string_of(p, "processes.pinned"))
+	settings_read_os(p, &s)
+	s.services_ms = int(config.int_of(p, "services.refresh_ms"))
+	s.connections_ms = int(config.int_of(p, "connections.refresh_ms"))
+	s.columns = strings.clone_or_empty(allocator, config.string_of(p, "processes.columns"))
+	s.widths = strings.clone_or_empty(allocator, config.string_of(p, "processes.widths"))
+	s.sort = strings.clone_or_empty(allocator, config.string_of(p, "processes.sort"))
+	s.order = strings.clone_or_empty(allocator, config.string_of(p, "processes.order"))
+	s.descending = config.bool_of(p, "processes.descending")
+	s.look = prefs_page.appearance_read(p, allocator)
+	s.rows = prefs_page.rows_look(p)
+	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
+	s.zoom = f32(config.float_of(p, ZOOM_PREF))
+	return
+}
+
+settings_free :: proc(s: ^Settings) {
+	prefs_page.appearance_destroy(&s.look)
+	mem.allocator_free_string(context.allocator, s.columns)
+	mem.allocator_free_string(context.allocator, s.widths)
+	mem.allocator_free_string(context.allocator, s.sort)
+	mem.allocator_free_string(context.allocator, s.order)
+	mem.allocator_free_string(context.allocator, s.pinned)
+	s^ = {}
+}
+
+// Sets a preference to `value`: what the window changes (the columns, the theme's version) is there at the next start
+// (the loop's writer writes the user's file: config.user_writer_save). False: the value is refused.
+pref_set :: proc(p: ^config.Prefs, name, value: string) -> bool {
+	return config.set_from_string(p, name, value, .User) == .None
+}
+
+// The table's columns from the settings: those shown, their widths, the sort.
+table_layout_load :: proc(t: ^Table, s: Settings) {
+	table_columns_init(t)
+	shown := columns_of(s.columns)
+	for c in Column { t.layout.shown[int(c)] = c == .Name || c in shown }
+	ui.table_widths_apply(&t.layout, column_keys(), s.widths)
+	ui.table_order_apply(&t.layout, column_keys(), s.order)
+	t.layout.sort = int(Column.Name)
+	if c, ok := column_of(s.sort); ok && t.layout.shown[int(c)] { t.layout.sort = int(c) }
+	t.layout.descending = s.descending
+	if s.sort == "none" { t.layout.sort, t.layout.descending = ui.TABLE_UNSORTED, false }
+}
+
+// The table's columns as the preferences write them: those shown, the widths that were changed, their order, the sort.
+Layout_Values :: struct { columns, widths, order, sort: string, descending: bool }
+
+table_layout_values :: proc(t: ^Table) -> (v: Layout_Values) {
+	shown := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for c in Column {
+		if c != .Name && t.layout.shown[int(c)] { collections.array_alloc_append(&shown, COLUMN_KEYS[c]) }
+	}
+	sort := "none"
+	if c, sorted := table_sort(t); sorted { sort = COLUMN_KEYS[c] }
+	joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&shown), ",")
+	return {joined, ui.table_widths_text(&t.layout, column_keys()), ui.table_order_text(&t.layout, column_keys()), sort, t.layout.descending}
+}
+
+// The columns' names in the preferences, in the order of Column (temporary allocator).
+column_keys :: proc() -> []string {
+	out := mem.allocator_make_slice(context.temp_allocator, string, len(Column))
+	for c in Column { out[int(c)] = COLUMN_KEYS[c] }
+	return out
+}
+
+// A section's table (Services, Startup, Connections): its widths, its columns' order and its sort from
+// `<section>.widths`, `<section>.order` and `<section>.sort`. Its columns' names are their titles in lower case, spaces
+// as '_' (section_column_keys).
+section_layout_load :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
+	t := &st.table
+	keys := section_column_keys(st.columns)
+	ui.table_widths_apply(&t.layout, keys, config.string_of(p, fmt.printf_alloc(context.temp_allocator, "%s.widths", fmt.value(section))))
+	ui.table_order_apply(&t.layout, keys, config.string_of(p, fmt.printf_alloc(context.temp_allocator, "%s.order", fmt.value(section))))
+	ui.table_sort_apply(&t.layout, keys, config.string_of(p, fmt.printf_alloc(context.temp_allocator, "%s.sort", fmt.value(section))))
+}
+
+// A section's table's widths, columns' order and sort, into the preferences.
+section_layout_save :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
+	t := &st.table
+	keys := section_column_keys(st.columns)
+	_ = config.set_from_string(p, fmt.printf_alloc(context.temp_allocator, "%s.widths", fmt.value(section)), ui.table_widths_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.printf_alloc(context.temp_allocator, "%s.order", fmt.value(section)), ui.table_order_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.printf_alloc(context.temp_allocator, "%s.sort", fmt.value(section)), ui.table_sort_text(&t.layout, keys), .User)
+}
+
+// "Remote address" is remote_address (temporary allocator).
+section_column_keys :: proc(columns: []ui.Table_Column) -> []string {
+	out := mem.allocator_make_slice(context.temp_allocator, string, len(columns))
+	for c, i in columns {
+		low := strings.to_lower_alloc(context.temp_allocator, c.title)
+		out[i], _ = strings.replace_all(context.temp_allocator, low, " ", "_")
+	}
+	return out
+}
+
+// The table's columns into the preferences.
+table_layout_save :: proc(t: ^Table, p: ^config.Prefs) {
+	v := table_layout_values(t)
+	_ = config.set_from_string(p, "processes.columns", v.columns, .User)
+	_ = config.set_from_string(p, "processes.widths", v.widths, .User)
+	_ = config.set_from_string(p, "processes.order", v.order, .User)
+	_ = config.set_from_string(p, "processes.sort", v.sort, .User)
+	_ = config.set_from_string(p, "processes.descending", v.descending ? "true" : "false", .User)
+}

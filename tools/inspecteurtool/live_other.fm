@@ -1,0 +1,22 @@
+#+build !linux
+#module inspecteurtool
+
+// Non-Linux stubs for the headless sway commands (live, shots, bench).
+
+#import "std:os"
+cli :: #import "trame:cli"
+
+run_live :: proc(_: []string) -> cli.Exit {
+	_ = os.write_standard_error("inspecteurtool live: headless sway sessions run on Linux only; run `inspecteurtool check` here\n")
+	return .Failed
+}
+
+run_shots :: proc(_: []string) -> cli.Exit {
+	_ = os.write_standard_error("inspecteurtool shots: headless sway screenshot capture runs on Linux only\n")
+	return .Failed
+}
+
+run_bench :: proc(_: []string) -> cli.Exit {
+	_ = os.write_standard_error("inspecteurtool bench: headless sway benchmarks run on Linux only\n")
+	return .Failed
+}

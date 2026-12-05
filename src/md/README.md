@@ -12,9 +12,9 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   reading posted to it.
 - Every reader is a `tasks.Job` on the toolkit's chores; its reading is new memory of its own, posted with `ui.post` and
   taken at the next build. The GPUs have a thread of their own (every 2 s).
-- Each section has a model, an OS reader (`*_linux.odin` or `*_windows.odin`), and a view. Platform-divergent sections (Services, Startup, Properties, Information, process commands and columns) use dedicated per-OS model and view files rather than forcing one system into the shape of another ([infrastructure/porting.md](infrastructure/porting.md)). The demo (`--demo`) is a third source behind the same procedures.
-- Every action is a command of `COMMANDS` (`src/commands.odin`); every dialog and panel is a toolkit view
-  (`src/views.odin`). A command that asks one value takes it in the palette's form; a button names the command it runs
+- Each section has a model, an OS reader (`*_linux.fm` or `*_windows.fm`), and a view. Platform-divergent sections (Services, Startup, Properties, Information, process commands and columns) use dedicated per-OS model and view files rather than forcing one system into the shape of another ([infrastructure/porting.md](infrastructure/porting.md)). The demo (`--demo`) is a third source behind the same procedures.
+- Every action is a command of `COMMANDS` (`src/commands.fm`); every dialog and panel is a toolkit view
+  (`src/views.fm`). A command that asks one value takes it in the palette's form; a button names the command it runs
   ([features/palette.md](features/palette.md)).
 
 ## State machines
