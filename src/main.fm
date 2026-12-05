@@ -47,6 +47,11 @@ tab_of :: proc(name: string) -> (Tab, bool) {
 }
 
 main :: proc() {
+	temp_arena: os.Growing_Arena
+	defer os.growing_arena_destroy(&temp_arena)
+	_ctx := context
+	_ctx.temp_allocator = os.growing_arena_allocator(&temp_arena)
+	context = _ctx
 	cli.exit(run(len(os.args) > 1 ? os.args[1:] : nil))
 }
 
