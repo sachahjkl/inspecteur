@@ -69,6 +69,7 @@
             ./assets
             ./i18n
             ./docs/configuration.md
+            ./flake.nix
             ./LICENSE
             ./THIRD-PARTY-NOTICES
             ./README.md
