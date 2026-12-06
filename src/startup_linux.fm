@@ -258,7 +258,7 @@ autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
 	_ = os.make_directory_all(user_dir)   // (an error when it is there already: the write says what matters)
 	// (a file beside it, then renamed over it: the session never reads a half-written entry)
 	temp, _ := strings.concatenate([]string{user_path, ".inspecteur-new"}, context.temp_allocator)
-	if !os.write_entire_file(temp, transmute([]u8)text) { return fmt.temp(i18n.tr("cannot write {}"), temp) }
+	if os.write_entire_file(temp, transmute([]u8)text) != .None { return fmt.temp(i18n.tr("cannot write {}"), temp) }
 	if os.rename(temp, user_path) != .None {
 		_ = os.remove(temp)
 		return fmt.temp(i18n.tr("cannot write {}"), user_path)

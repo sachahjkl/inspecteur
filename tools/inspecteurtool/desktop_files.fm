@@ -18,12 +18,12 @@ run_desktop_files :: proc(args: []string) -> cli.Exit {
 	prefix := args[0]
 	o := desktop.Integration_Options{identity = identity.identity(), exe = fmt.temp("{}/bin/{}", prefix, identity.SLUG)}
 	apps := fmt.temp("{}/share/applications", prefix)
-	if !os.make_directory_all(apps) {
+	if os.make_directory_all(apps) != .None {
 		_ = os.write_standard_error(fmt.temp("inspecteurtool: {} cannot be made\n", apps))
 		return .Failed
 	}
 	entry := fmt.temp("{}/{}.desktop", apps, identity.SLUG)
-	if !os.write_entire_file(entry, transmute([]u8)desktop.desktop_entry_text(&o)) {
+	if os.write_entire_file(entry, transmute([]u8)desktop.desktop_entry_text(&o)) != .None {
 		_ = os.write_standard_error(fmt.temp("inspecteurtool: {} cannot be written\n", entry))
 		return .Failed
 	}
@@ -31,7 +31,7 @@ run_desktop_files :: proc(args: []string) -> cli.Exit {
 	for icon in identity.ICONS {
 		dir := fmt.temp("{}/share/icons/hicolor/{}x{}/apps", prefix, icon.size, icon.size)
 		path := fmt.temp("{}/{}.png", dir, identity.SLUG)
-		if !os.make_directory_all(dir) || !os.write_entire_file(path, icon.png) {
+		if os.make_directory_all(dir) != .None || os.write_entire_file(path, icon.png) != .None {
 			_ = os.write_standard_error(fmt.temp("inspecteurtool: {} cannot be written\n", path))
 			return .Failed
 		}
