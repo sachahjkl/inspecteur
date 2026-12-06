@@ -12,23 +12,23 @@ mem :: #import "std:memory"
 // their count; a new sample that adds a process keeps the selection on its processes.
 @(test)
 the_acts_take_every_process_selected :: proc(t: ^testing.T) {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
 	defer catalog_destroy(&app.catalog)
 	defer table_destroy(&app.table)
-	defer collections.array_alloc_destroy(&app.sampler.procs)
+	defer collections.destroy(&app.sampler.procs)
 	defer ui.vlist_destroy(&app.vl)
 	app.vl.multi = true
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 22, ppid = 1, entry = -1, name = "c", search = "c", start = 1})
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 23, ppid = 1, entry = -1, name = "d", search = "d", start = 1})
+	collections.append(&app.sampler.procs, Proc{pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
+	collections.append(&app.sampler.procs, Proc{pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
+	collections.append(&app.sampler.procs, Proc{pid = 22, ppid = 1, entry = -1, name = "c", search = "c", start = 1})
+	collections.append(&app.sampler.procs, Proc{pid = 23, ppid = 1, entry = -1, name = "d", search = "d", start = 1})
 	table_columns_init(&app.table)
-	table_group(&app.table, collections.array_alloc_slice(&app.sampler.procs))
+	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	table_rows(&app.table, &app.sampler, &app.catalog)
 	// (the process rows in the order shown: the background section's four, one after the other)
-	at := collections.array_alloc_make(context.temp_allocator, int, 0)
-	for r, i in collections.array_alloc_slice(&app.table.rows) { if r.kind == .Process { collections.array_alloc_append(&at, i) } }
+	at := collections.array_make(int, 0, context.temp_allocator)
+	for r, i in collections.to_slice(&app.table.rows) { if r.kind == .Process { collections.append(&at, i) } }
 	if !testing.expect_value(t, at.count, 4) { return }
 	pid_at :: proc(app: ^App, row: int) -> i32 { return app.sampler.procs.data[app.table.rows.data[row].index].pid }
 	want := [3]i32{pid_at(app, at.data[0]), pid_at(app, at.data[1]), pid_at(app, at.data[3])}
@@ -60,8 +60,8 @@ the_acts_take_every_process_selected :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.name, "3 processes")
 
 	// a sample with one more process: the rows again, the same three chosen, the cursor on the last clicked
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 19, ppid = 1, entry = -1, name = "e", search = "e", start = 1})
-	table_group(&app.table, collections.array_alloc_slice(&app.sampler.procs))
+	collections.append(&app.sampler.procs, Proc{pid = 19, ppid = 1, entry = -1, name = "e", search = "e", start = 1})
+	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	rows_again(app)
 	again, ok2 := chosen_of_selection(app, whole = false)
 	defer chosen_free(&again)

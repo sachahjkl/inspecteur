@@ -62,7 +62,7 @@ App :: struct {
 	app_icons:   collections.Map(string, Icon),   // the apps' icons by name (apps.fm)
 	logo:        Icon,                       // Inspecteur's own row in Apps (assets/logo_64.png)
 	table:       Table,
-	next_sample: time.Tick,
+	next_sample: time.Monotonic_Instant,
 	paused:      bool,                       // the refresh is paused (Ctrl+Space): nothing is read but on F5
 	held:        bool,                       // Ctrl is held: the refresh waits for its release, as in Windows' Task Manager (view_build)
 	refresh_rect: ui.Rect,                   // its button in the title bar, as last laid out (the menu opens under it)
@@ -137,8 +137,8 @@ the_app: ^App
 
 // False when the window does not open.
 app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
 	the_app = app
 	defer the_app = nil
 	app.prefs = prefs^
@@ -157,10 +157,10 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	defer if opts.demo { demo_destroy(&demo) }
 
 	// the processes are read while the window opens: its first frame shows them (sampling_attach)
-	t_main := os.tick_now()
+	t_main := time.monotonic_now()
 	machine_init(&app.machine, app.demo)
 	sampling_init(&app.sampling, app.demo)
-	if app.demo != nil { demo_preroll(app.demo, app, os.tick_now().nanoseconds) }
+	if app.demo != nil { demo_preroll(app.demo, app, i64(time.monotonic_now())) }
 	app.sampling.themes = app.themes_file.path   // (not the preroll's, which runs on this thread)
 	table_layout_load(&app.table, app.settings)
 	app.table.tree = app.settings.tree
@@ -170,7 +170,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	app.cpu_grid = config.string_of(&app.prefs, "performance.cpu_view") == "logical"
 	sample_ask(app)
 
-	t_read := os.tick_now()
+	t_read := time.monotonic_now()
 	platform.set_app_id(APP_NAME)
 	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title}, view_build, app) {
 		log.error("no window")
@@ -235,24 +235,22 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	app.setup_due = opts.setup
 	if opts.owns { one_copy_serve(app, opts.owner) }
 
-	t_window := os.tick_now()
+	t_window := time.monotonic_now()
 	// (the window as it was left: its size, maximized or not; its place too where the system lets a program set it)
 	prefs_page.placement_restore(&app.placement, &app.prefs, win)
 	platform.show_window(win)
 	host.host_frame(h)
 	if opts.first_frame {
 		// (a tool reads it: the end of the first frame, then where the time went since main)
-		ms :: proc(a, b: time.Tick) -> f64 { return time.duration_milliseconds(os.tick_diff(a, b)) }
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "first-frame %d read %.1f window %.1f frame %.1f (draw %.1f, present %.1f)\n",
-			fmt.value(time.time_to_unix_nano(time.now())), fmt.value(ms(t_main, t_read)), fmt.value(ms(t_read, t_window)),
-			fmt.value(ms(t_window, os.tick_now())), fmt.value(time.duration_milliseconds(h.times.draw)), fmt.value(time.duration_milliseconds(h.times.present))))
+		ms :: proc(a, b: time.Monotonic_Instant) -> f64 { return time.duration_milliseconds(time.monotonic_diff(a, b)) }
+		_ = os.write_standard_output(fmt.temp("first-frame {} read {:.1f} window {:.1f} frame {:.1f} (draw {:.1f}, present {:.1f})\n", time.instant_to_unix_nanoseconds(time.instant_now()), ms(t_main, t_read), ms(t_read, t_window), ms(t_window, time.monotonic_now()), time.duration_milliseconds(h.times.draw), time.duration_milliseconds(h.times.present)))
 	}
 	// (the views' windows are the main window's: host_frame builds them right after each of its frames, so they show
 	// what that frame took; hosts_wait counts them)
 	hosts := [1]^host.Host{h}
 	for !platform.is_closed(win) {
 		timer := readings_wait(app, hosts[:])
-		if !app.paused && !app.held && os.tick_diff(app.next_sample, os.tick_now()) >= 0 { sample_ask(app) }
+		if !app.paused && !app.held && time.monotonic_diff(app.next_sample, time.monotonic_now()) >= 0 { sample_ask(app) }
 		if !app.paused && !app.held {
 			services_tick(app)
 			connections_tick(app)
@@ -261,14 +259,14 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 		updates_follow(app)
 		// (a reading asked shows nothing yet: its frame comes with it)
 		if timer && !frame_due(app, hosts[:]) {
-			mem.allocator_free_all(context.temp_allocator)
+			mem.free_all(context.temp_allocator)
 			continue
 		}
 
-		t_frame := os.tick_now()
+		t_frame := time.monotonic_now()
 		host.host_frame(h)
 		zoom_follow(app)
-		app.frame_time += os.tick_since(t_frame)
+		app.frame_time += time.monotonic_since(t_frame)
 		app.frames += 1
 		// (the window's place kept as it moves: a crash or an update's restart finds it; never the demo's)
 		if app.demo == nil { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
@@ -279,8 +277,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 
 	if opts.first_frame {
 		mean :: proc(d: time.Duration, n: int) -> f64 { return n > 0 ? time.duration_milliseconds(d) / f64(n) : 0 }
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "costs: %d samples, %.2f ms each; %d frames, %.2f ms each\n",
-			fmt.value(app.refreshes), fmt.value(mean(app.refresh_time, app.refreshes)), fmt.value(app.frames), fmt.value(mean(app.frame_time, app.frames))))
+		_ = os.write_standard_output(fmt.temp("costs: {} samples, {:.2f} ms each; {} frames, {:.2f} ms each\n", app.refreshes, mean(app.refresh_time, app.refreshes), app.frames, mean(app.frame_time, app.frames)))
 	}
 	if app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, win) }
 	prefs_page.placement_keeper_destroy(&app.placement)
@@ -293,7 +290,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	devtools.stop(app.devtools)
 	one_copy_stop(app)
 	app_windows_clear(app)
-	collections.array_alloc_destroy(&app.windows)
+	collections.destroy(&app.windows)
 	prefs_page.updates_stop(&app.updates)
 	// (the chores have stopped: no task of theirs holds the themes file or the licence's store)
 	prefs_page.themes_file_destroy(&app.themes_file)
@@ -304,7 +301,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	information_destroy(&app.information)
 	services_destroy(&app.services)
 	startup_destroy(&app.startup)
-	mem.allocator_free_string(context.allocator, app.query)
+	mem.free(app.query, context.allocator)
 	icons_destroy(&app.app_icons, &app.shared.r)
 	if app.logo.ok { render.destroy_texture(&app.shared.r, app.logo.tex) }
 	prefs_page.install_end(&app.install)   // (and the vendor's mark)
@@ -325,15 +322,15 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	ranking_destroy(&app.ranking)
 	sampling_destroy(&app.sampling)
 	machine_destroy(&app.machine)
-	mem.allocator_free_string(context.allocator, app.status)
+	mem.free(app.status, context.allocator)
 	row_menu_destroy(&app.menu)
-	for u in app.own_units { mem.allocator_free_string(context.allocator, u) }
-	mem.allocator_free_slice(context.allocator, app.own_units)
+	for u in app.own_units { mem.free(u, context.allocator) }
+	mem.free(app.own_units, context.allocator)
 	props_destroy(&app.props)
 	for &vl in app.props_lists { ui.vlist_destroy(&vl) }
 	palette_list_destroy(&app.palette_list)
 	ui.shortcuts_sheet_destroy(&app.sheet)
-	collections.array_alloc_destroy(&app.sheet_commands)
+	collections.destroy(&app.sheet_commands)
 	settings_free(&app.settings)
 	prefs_page.standard_unwatch(&app.standard)
 	// (after the watch, whose writer of keys.custom it calls, and after the window and the palette that read it)
@@ -356,12 +353,12 @@ rows_again :: proc(app: ^App) {
 	table_rows(&app.table, &app.sampler, &app.catalog)
 	app.vl.sel = -1
 	if keep != 0 {
-		for id, i in collections.array_alloc_slice(&app.table.ids) { if id == keep { app.vl.sel = i; break } }
+		for id, i in collections.to_slice(&app.table.ids) { if id == keep { app.vl.sel = i; break } }
 	}
 	// a search with nothing selected selects its first process (a row of its own, not an app's): a process that came
 	// after the search was typed gets selected when a sample brings it
 	if app.vl.sel < 0 && app.table.query != "" {
-		for r, i in collections.array_alloc_slice(&app.table.rows) { if r.kind == .Process { select_row(app, i); break } }
+		for r, i in collections.to_slice(&app.table.rows) { if r.kind == .Process { select_row(app, i); break } }
 	}
 }
 
@@ -369,7 +366,7 @@ rows_again :: proc(app: ^App) {
 tab_show :: proc(app: ^App, tab: Tab) {
 	if app.tab == tab { return }
 	app.tab = tab
-	pref_set(&app.prefs, "view.section", strings.to_lower_alloc(context.temp_allocator, TAB_LABELS[tab]))
+	pref_set(&app.prefs, "view.section", (strings.to_lower(TAB_LABELS[tab], context.temp_allocator) or_else ""))
 	section_first_show(app)
 	if tab == .Performance { gpus_want(app) }
 }
@@ -422,7 +419,7 @@ row_process :: proc(app: ^App, r: Row) -> (p: ^Proc, ok: bool) {
 // reading is under way: it wakes the window when it is in).
 until_sample :: proc(app: ^App) -> int {
 	if app.paused || app.held || app.sampling.asked { return max(int) }   // (Ctrl's release wakes the window)
-	return max(int(time.duration_milliseconds(os.tick_diff(os.tick_now(), app.next_sample))) + 1, 1)
+	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.next_sample))) + 1, 1)
 }
 
 // The soonest background polling timer across samples, services, connections and journals (max(int) when none is due).
@@ -440,10 +437,10 @@ readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 	due := poll_due_ms(app)
 	timer = due < max(int) && (wake == 0 || due < wake)
 	ms := timer ? due : wake
-	began := os.tick_now()
+	began := time.monotonic_now()
 	platform.wait_event(app.main.win, ms)
 	for h in hosts { h.slept = !h.word_due }
-	return timer && os.tick_since(began) >= time.Duration(ms) * time.Millisecond
+	return timer && time.monotonic_since(began) >= time.Duration(ms) * time.Millisecond
 }
 
 // Whether the window or a view's window has a frame to make: input, what moves or settles, a posted reading, a wake of
@@ -451,7 +448,7 @@ readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 @(private = "file")
 frame_due :: proc(app: ^App, hosts: []^host.Host) -> bool {
 	if platform.is_closed(app.main.win) || ui.view_window_due(&app.main.state) { return true }
-	for v in collections.array_alloc_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) { return true } }
+	for v in collections.to_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) { return true } }
 	now, _ := host.hosts_due(hosts)
 	return now
 }
@@ -463,7 +460,7 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	app := (^App)(h.user)
 	// (applied only when it changes, or the system goes light or dark: a palette applied starts a cross-fade)
 	choice := prefs_page.appearance_choice(app.settings.look)
-	if ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) { platform.set_dark_title(h.win, !app.theme_shown.light) }
+	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) { platform.set_dark_title(h.win, !app.theme_shown.light) }
 	// (in a window the user is not in, the search's caret neither shows nor blinks: at rest, one frame per sample)
 	bp.inactive = !h.win.active
 	// (the toolkit's zoom: Ctrl+wheel, Ctrl+=, Ctrl+-, Ctrl+0; zoom_follow keeps it)
@@ -479,9 +476,9 @@ announce :: proc(app: ^App, title: string, body := "") {
 }
 
 // Shows a message in the status bar for a few seconds.
-say :: proc(app: ^App, format: string, args: ..fmt.Value) {
-	mem.allocator_free_string(context.allocator, app.status)
-	app.status = fmt.printf_alloc(context.allocator, format, ..args)
+say :: proc(app: ^App, format: string, args: ..any) {
+	mem.free(app.status, context.allocator)
+	app.status = fmt.to_string(format, ..args, allocator = context.allocator)
 	app.status_until = ui.now_ms() + STATUS_SHOWN_MS
 	ui.wake_within(&app.main.state, STATUS_SHOWN_MS + 1)
 }

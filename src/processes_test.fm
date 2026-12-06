@@ -29,7 +29,7 @@ apps_take_their_children :: proc(t: ^testing.T) {
 	table_group(&tb, procs)
 	testing.expect_value(t, tb.groups.count, 2)
 	testing.expect_value(t, tb.background.count, 2)
-	for g in collections.array_alloc_slice(&tb.groups) {
+	for g in collections.to_slice(&tb.groups) {
 		roots := group_roots(&tb, g)
 		switch g.entry {
 		case 0:

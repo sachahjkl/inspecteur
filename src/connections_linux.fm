@@ -42,13 +42,13 @@ socket_reader_destroy :: proc(r: ^Socket_Reader) {
 		if r.proc_dir >= 0 { _ = linux.close(r.proc_dir) }
 		for fd in r.net_fds { if fd >= 0 { _ = linux.close(fd) } }
 	}
-	collections.map_alloc_destroy(&r.owners)
-	collections.map_alloc_destroy(&r.unowned)
-	collections.map_alloc_destroy(&r.need)
-	mem.allocator_free_slice(context.allocator, r.buf)
-	mem.allocator_free_slice(context.allocator, r.dents)
-	collections.array_alloc_destroy(&r.pids)
-	collections.array_alloc_destroy(&r.found)
+	collections.destroy(&r.owners)
+	collections.destroy(&r.unowned)
+	collections.destroy(&r.need)
+	mem.free(r.buf, context.allocator)
+	mem.free(r.dents, context.allocator)
+	collections.destroy(&r.pids)
+	collections.destroy(&r.found)
 	r^ = {}
 }
 
@@ -59,8 +59,8 @@ socket_reader_ensure :: proc(r: ^Socket_Reader) {
 		r.proc_dir = -1
 		r.net_fds = {-1, -1, -1, -1}
 	}
-	if r.buf == nil { r.buf = mem.allocator_make_slice(context.allocator, u8, NET_FILE_MAX) }
-	if r.dents == nil { r.dents = mem.allocator_make_slice(context.allocator, u8, 64 * 1024) }
+	if r.buf == nil { r.buf = (mem.make_slice(u8, NET_FILE_MAX, context.allocator) or_else nil) }
+	if r.dents == nil { r.dents = (mem.make_slice(u8, 64 * 1024, context.allocator) or_else nil) }
 	if r.proc_dir < 0 {
 		if fd, err := linux.open("/proc", {.DIRECTORY, .CLOEXEC}); err == .NONE { r.proc_dir = fd }
 	}
@@ -103,20 +103,20 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 			parse_net_sockets(string(data), f.proto, f.v6, out)
 		}
 	}
-	collections.map_alloc_clear(&r.need)
-	out_slice := collections.array_alloc_slice(out)
+	collections.clear(&r.need)
+	out_slice := collections.to_slice(out)
 	for s in out_slice {
-		if s.key != 0 && !collections.map_alloc_has(&r.owners, s.key) && !collections.map_alloc_has(&r.unowned, s.key) {
-			_ = collections.map_alloc_set(&r.need, s.key, true)
+		if s.key != 0 && !collections.has(&r.owners, s.key) && !collections.has(&r.unowned, s.key) {
+			_ = collections.set(&r.need, s.key, true)
 		}
 	}
 	if r.skipped >= OWNER_SCAN_EVERY || (r.need.count > 0 && r.owners.count == 0 && r.unowned.count == 0) {
 		owners_scan(r, incremental = false)
 		r.skipped = 0
-		collections.map_alloc_clear(&r.unowned)
+		collections.clear(&r.unowned)
 		for s in out_slice {
-			if s.key != 0 && !collections.map_alloc_has(&r.owners, s.key) {
-				_ = collections.map_alloc_set(&r.unowned, s.key, true)
+			if s.key != 0 && !collections.has(&r.owners, s.key) {
+				_ = collections.set(&r.unowned, s.key, true)
 			}
 		}
 	} else if r.need.count > 0 {
@@ -124,14 +124,14 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 		owners_scan(r, incremental = true)
 		for e in r.need.entries {
 			if e.state != .Occupied { continue }
-			_ = collections.map_alloc_set(&r.unowned, e.key, true)
+			_ = collections.set(&r.unowned, e.key, true)
 		}
 		r.skipped += 1
 	} else {
 		r.skipped += 1
 	}
 	for &s in out_slice {
-		if o, ok := collections.map_alloc_get(&r.owners, s.key); ok && s.key != 0 { s.pid, s.start = o.pid, o.start }
+		if o, ok := collections.get(&r.owners, s.key); ok && s.key != 0 { s.pid, s.start = o.pid, o.start }
 	}
 }
 
@@ -159,9 +159,9 @@ socket_pid_path :: proc(dst: []u8, pid: i32, suffix: string) -> cstring {
 // Every process's socket inodes (the processes the user can read).
 @(private = "file")
 owners_scan :: proc(r: ^Socket_Reader, incremental: bool) {
-	if !incremental { collections.map_alloc_clear(&r.owners) }
+	if !incremental { collections.clear(&r.owners) }
 	if r.proc_dir < 0 { return }
-	collections.array_alloc_clear(&r.pids)
+	collections.clear(&r.pids)
 	if _, err := linux.lseek(r.proc_dir, 0, .SET); err != .NONE { return }
 	for {
 		n, e := linux.getdents(r.proc_dir, r.dents)
@@ -176,11 +176,11 @@ owners_scan :: proc(r: ^Socket_Reader, incremental: bool) {
 				if b < '0' || b > '9' { valid = false; break }
 				pid = pid * 10 + i32(b - '0')
 			}
-			if valid && pid > 0 { _ = collections.array_alloc_append(&r.pids, pid) }
+			if valid && pid > 0 { _ = collections.append(&r.pids, pid) }
 		}
 	}
 	// Ascending pid order guarantees deterministic lowest-pid ownership for sockets shared after a fork.
-	pids_slice := collections.array_alloc_slice(&r.pids)
+	pids_slice := collections.to_slice(&r.pids)
 	slice.sort(pids_slice)
 
 	link: [64]u8
@@ -191,7 +191,7 @@ owners_scan :: proc(r: ^Socket_Reader, incremental: bool) {
 		// Open <pid>/fd first: kernel threads and other users' processes fail here in one syscall without touching stat.
 		dfd, err := linux.openat(r.proc_dir, socket_pid_path(pb[:], pid, "/fd"), {.DIRECTORY, .CLOEXEC})
 		if err != .NONE { continue }
-		collections.array_alloc_clear(&r.found)
+		collections.clear(&r.found)
 		for {
 			n, derr := linux.getdents(dfd, r.dents)
 			if derr != .NONE || n <= 0 { break }
@@ -204,8 +204,8 @@ owners_scan :: proc(r: ^Socket_Reader, incremental: bool) {
 				if lerr != .NONE || k < 10 { continue }
 				if link[0] != 's' || string(link[:8]) != "socket:[" || link[k - 1] != ']' { continue }
 				if inode, ok := parse_ascii_u64(string(link[8:k - 1])); ok {
-					if !incremental || collections.map_alloc_has(&r.need, inode) {
-						_ = collections.array_alloc_append(&r.found, inode)
+					if !incremental || collections.has(&r.need, inode) {
+						_ = collections.append(&r.found, inode)
 					}
 				}
 			}
@@ -217,11 +217,11 @@ owners_scan :: proc(r: ^Socket_Reader, incremental: bool) {
 				_ = linux.close(sfd)
 				if sre == .NONE && sn > 0 {
 					if st, pok := parse_stat(string(stat_buf[:sn])); pok {
-						for inode in collections.array_alloc_slice(&r.found) {
-							if !collections.map_alloc_has(&r.owners, inode) {
-								_ = collections.map_alloc_set(&r.owners, inode, Owner{pid, st.start})
+						for inode in collections.to_slice(&r.found) {
+							if !collections.has(&r.owners, inode) {
+								_ = collections.set(&r.owners, inode, Owner{pid, st.start})
 							}
-							if incremental { _ = collections.map_alloc_delete_key(&r.need, inode) }
+							if incremental { _ = collections.remove(&r.need, inode) }
 						}
 					}
 				}
@@ -270,7 +270,7 @@ parse_net_sockets :: proc(text: string, proto: Proto, v6: bool, out: ^collection
 		ino, ino_ok := parse_ascii_u64(w9)
 		if !ino_ok { continue }
 		s.key = ino
-		_ = collections.array_alloc_append(out, s)
+		_ = collections.append(out, s)
 	}
 }
 

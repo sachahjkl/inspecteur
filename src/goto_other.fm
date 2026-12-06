@@ -28,7 +28,7 @@ Go_To_Service_Job :: struct {
 
 // A service's id in the palette: its manager and its name ("system/sshd.service").
 go_to_service_id :: proc(manager: Manager, name: string, allocator: Allocator = context.temp_allocator) -> string {
-	return fmt.printf_alloc(allocator, "%s/%s", fmt.value(MANAGER_KEYS[manager]), fmt.value(name))
+	return fmt.to_string("{}/{}", MANAGER_KEYS[manager], name, allocator = allocator)
 }
 
 go_to_service_parse :: proc(id: string) -> (manager: Manager, name: string, ok: bool) {
@@ -43,13 +43,13 @@ go_to_service_parse :: proc(id: string) -> (manager: Manager, name: string, ok: 
 // The services of the last reading (its manager's), copied for the chore.
 go_to_services_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
-	job := mem.allocator_new(context.allocator, Go_To_Service_Job)
+	job := (mem.new(Go_To_Service_Job, context.allocator) or_else nil)
 	job.q = q
 	al := ui.palette_answer_allocator(&job.answer)
-	job.group = strings.clone_or_empty(al, i18n.tr("Services"))
+	job.group = (strings.clone(i18n.tr("Services"), al) or_else "")
 	if l := app.services.list; l != nil {
-		job.lines = mem.allocator_make_slice(al, Go_To_Service_Line, l.units.count)
-		for u, i in collections.array_alloc_slice(&l.units) { job.lines[i] = {name = strings.clone_or_empty(al, u.name), about = strings.clone_or_empty(al, u.description), manager = l.manager} }
+		job.lines = (mem.make_slice(Go_To_Service_Line, l.units.count, al) or_else nil)
+		for u, i in collections.to_slice(&l.units) { job.lines[i] = {name = (strings.clone(u.name, al) or_else ""), about = (strings.clone(u.description, al) or_else ""), manager = l.manager} }
 	}
 	ui.task(&app.main.state, go_to_services_work, go_to_services_done, job, go_to_services_lost)
 }
@@ -58,7 +58,7 @@ go_to_services_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: 
 go_to_services_work :: proc(data: rawptr) {
 	job := (^Go_To_Service_Job)(data)
 	al := ui.palette_answer_allocator(&job.answer)
-	items := mem.allocator_make_slice(al, ui.Palette_Item, len(job.lines))
+	items := (mem.make_slice(ui.Palette_Item, len(job.lines), al) or_else nil)
 	for l, i in job.lines {
 		items[i] = {id = go_to_service_id(l.manager, l.name, al), title = l.name, detail = l.about, icon = lucide.SETTINGS, group = job.group}
 	}
@@ -69,7 +69,7 @@ go_to_services_work :: proc(data: rawptr) {
 go_to_services_done :: proc(data: rawptr, _: u64) {
 	job := (^Go_To_Service_Job)(data)
 	_ = ui.palette_answer(job.q, &job.answer)
-	mem.allocator_free_ptr(context.allocator, job)
+	mem.free(job, context.allocator)
 }
 
 @(private = "file")
@@ -77,7 +77,7 @@ go_to_services_lost :: proc(data: rawptr) {
 	job := (^Go_To_Service_Job)(data)
 	ui.palette_answer_free(&job.answer)
 	ui.palette_question_drop(job.q)
-	mem.allocator_free_ptr(context.allocator, job)
+	mem.free(job, context.allocator)
 }
 
 go_to_service_chosen :: proc(app: ^App, id: string) {

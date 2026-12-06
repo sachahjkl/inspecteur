@@ -16,26 +16,26 @@ identity :: #import "../../src/identity"
 run_desktop_files :: proc(args: []string) -> cli.Exit {
 	if len(args) != 1 { _ = os.write_standard_error("inspecteurtool desktop_files <prefix>\n"); return .Usage }
 	prefix := args[0]
-	o := desktop.Integration_Options{identity = identity.identity(), exe = fmt.printf_alloc(context.temp_allocator, "%s/bin/%s", fmt.value(prefix), fmt.value(identity.SLUG))}
-	apps := fmt.printf_alloc(context.temp_allocator, "%s/share/applications", fmt.value(prefix))
+	o := desktop.Integration_Options{identity = identity.identity(), exe = fmt.temp("{}/bin/{}", prefix, identity.SLUG)}
+	apps := fmt.temp("{}/share/applications", prefix)
 	if !os.make_directory_all(apps) {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool: %s cannot be made\n", fmt.value(apps)))
+		_ = os.write_standard_error(fmt.temp("inspecteurtool: {} cannot be made\n", apps))
 		return .Failed
 	}
-	entry := fmt.printf_alloc(context.temp_allocator, "%s/%s.desktop", fmt.value(apps), fmt.value(identity.SLUG))
+	entry := fmt.temp("{}/{}.desktop", apps, identity.SLUG)
 	if !os.write_entire_file(entry, transmute([]u8)desktop.desktop_entry_text(&o)) {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool: %s cannot be written\n", fmt.value(entry)))
+		_ = os.write_standard_error(fmt.temp("inspecteurtool: {} cannot be written\n", entry))
 		return .Failed
 	}
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %s\n", fmt.value(entry)))
+	_ = os.write_standard_output(fmt.temp("wrote {}\n", entry))
 	for icon in identity.ICONS {
-		dir := fmt.printf_alloc(context.temp_allocator, "%s/share/icons/hicolor/%dx%d/apps", fmt.value(prefix), fmt.value(icon.size), fmt.value(icon.size))
-		path := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(dir), fmt.value(identity.SLUG))
+		dir := fmt.temp("{}/share/icons/hicolor/{}x{}/apps", prefix, icon.size, icon.size)
+		path := fmt.temp("{}/{}.png", dir, identity.SLUG)
 		if !os.make_directory_all(dir) || !os.write_entire_file(path, icon.png) {
-			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool: %s cannot be written\n", fmt.value(path)))
+			_ = os.write_standard_error(fmt.temp("inspecteurtool: {} cannot be written\n", path))
 			return .Failed
 		}
 	}
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %d icons under %s/share/icons/hicolor\n", fmt.value(len(identity.ICONS)), fmt.value(prefix)))
+	_ = os.write_standard_output(fmt.temp("wrote {} icons under {}/share/icons/hicolor\n", len(identity.ICONS), prefix))
 	return .Done
 }

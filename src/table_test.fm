@@ -17,33 +17,33 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 		{pid = 20, ppid = 1, entry = -1, name = "daemon", search = "daemon --x", private = 500, cpu = 9},
 		{pid = 21, ppid = 1, entry = -1, name = "cron", search = "cron", private = 50, cpu = 0},
 	}
-	s := Sampler{procs = collections.array_alloc_make(context.temp_allocator, Proc, 0)}
-	collections.array_alloc_append_slice(&s.procs, procs)
+	s := Sampler{procs = collections.array_make(Proc, 0, context.temp_allocator)}
+	collections.append_slice(&s.procs, procs)
 	tb: Table
 	defer table_destroy(&tb)
 	table_columns_init(&tb)
-	table_group(&tb, collections.array_alloc_slice(&s.procs))
+	table_group(&tb, collections.to_slice(&s.procs))
 	testing.expect_value(t, tb.groups.data[0].private, u64(1000))   // the group's private memory: its two processes'
 
 	// by memory, the largest first: the group, then the background by their own
 	tb.layout.sort, tb.layout.descending = int(Column.Memory), true
 	table_rows(&tb, &s, &c)
-	kinds := collections.array_alloc_make(context.temp_allocator, Row_Kind, 0)
-	pids := collections.array_alloc_make(context.temp_allocator, i32, 0)
-	for r in collections.array_alloc_slice(&tb.rows) {
-		collections.array_alloc_append(&kinds, r.kind)
-		if r.kind == .Process { collections.array_alloc_append(&pids, s.procs.data[r.index].pid) }
+	kinds := collections.array_make(Row_Kind, 0, context.temp_allocator)
+	pids := collections.array_make(i32, 0, context.temp_allocator)
+	for r in collections.to_slice(&tb.rows) {
+		collections.append(&kinds, r.kind)
+		if r.kind == .Process { collections.append(&pids, s.procs.data[r.index].pid) }
 	}
 	testing.expect_value(t, tb.rows.count, 5)   // Apps, the group (closed: helper is in it), Background, two processes
 	testing.expect_value(t, kinds.data[1], Row_Kind.App)
 	testing.expect(t, pids.count == 2 && pids.data[0] == 20 && pids.data[1] == 21, "the background by memory: 20, 21")
 	// the group open: its processes under it, by memory too
-	collections.map_alloc_set(&tb.expanded, tb.groups.data[0].key, true)
+	collections.set(&tb.expanded, tb.groups.data[0].key, true)
 	table_rows(&tb, &s, &c)
 	testing.expect_value(t, tb.rows.count, 7)
 	testing.expect_value(t, s.procs.data[tb.rows.data[2].index].pid, i32(11))
 	testing.expect_value(t, s.procs.data[tb.rows.data[3].index].pid, i32(10))
-	collections.map_alloc_delete_key(&tb.expanded, tb.groups.data[0].key)
+	collections.remove(&tb.expanded, tb.groups.data[0].key)
 
 	// the filter: a name finds a group's process (the group opens), a pid's first digits find a process
 	tb.query = "help"
@@ -117,7 +117,7 @@ no_key_does_two_things :: proc(t: ^testing.T) {
 		return -1
 	}
 	for a in Cmd {
-		testing.expectf(t, COMMANDS[a].label != "" && COMMANDS[a].group != "", "%s has a label and a group", fmt.value(COMMANDS[a].id))
+		testing.expectf(t, COMMANDS[a].label != "" && COMMANDS[a].group != "", "{} has a label and a group", COMMANDS[a].id)
 		for b in Cmd {
 			if a >= b { continue }
 			pa, pb := place(a), place(b)
@@ -125,7 +125,7 @@ no_key_does_two_things :: proc(t: ^testing.T) {
 			if (pa == -2) != (pb == -2) { continue }           // (the dialog takes the keys while it is open)
 			for ka in COMMANDS[a].keys {
 				for kb in COMMANDS[b].keys {
-					if ka.key != .None && ka == kb { testing.expectf(t, false, "%s and %s share a key", fmt.value(COMMANDS[a].id), fmt.value(COMMANDS[b].id)) }
+					if ka.key != .None && ka == kb { testing.expectf(t, false, "{} and {} share a key", COMMANDS[a].id, COMMANDS[b].id) }
 				}
 			}
 		}

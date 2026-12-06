@@ -32,7 +32,7 @@ Journal_View :: struct {
 	shown_level: Journal_Level,
 	shown_query: string,           // owned
 	errors, warnings: int,
-	next:        time.Tick,        // when the followed journal is read again
+	next:        time.Monotonic_Instant,        // when the followed journal is read again
 	vl:          ui.Virtual_List,  // the entries
 	shown_for:   u64,              // the service the list was put at the end for
 	last:        u64,              // the newest entry's id when the list was last built (a new one: back to the end)
@@ -58,9 +58,9 @@ journal_view_init :: proc(v: ^Journal_View, demo: ^Demo, state: ^ui.State) {
 journal_view_destroy :: proc(v: ^Journal_View) {
 	service_bus_close(&v.bus)
 	unit_details_free(v.details)
-	collections.array_alloc_destroy(&v.shown)
-	collections.array_alloc_destroy(&v.shown_ids)
-	mem.allocator_free_string(context.allocator, v.shown_query)
+	collections.destroy(&v.shown)
+	collections.destroy(&v.shown_ids)
+	mem.free(v.shown_query, context.allocator)
 	ui.vlist_destroy(&v.vl)
 	ui.line_edit_destroy(&v.search)
 	v^ = {}
@@ -85,19 +85,19 @@ journal_view_work :: proc(data: rawptr) {
 	sync.mutex_lock(&v.mutex)
 	ask := v.ask
 	sync.mutex_unlock(&v.mutex)
-	d := mem.allocator_new(context.allocator, Unit_Details)
-	a := os.growing_arena_allocator(&d.arena)
-	d.journal = collections.array_alloc_make(a, Journal_Entry, 0)
+	d := (mem.new(Unit_Details, context.allocator) or_else nil)
+	a := arena_allocator(&d.arena)
+	d.journal = collections.array_make(Journal_Entry, 0, a)
 	d.manager = ask.manager
 	d.boot = ask.boot
-	d.name = strings.clone_or_empty(a, string(ask.name[:ask.name_len]))
+	d.name = (strings.clone(string(ask.name[:ask.name_len]), a) or_else "")
 	d.tasks, d.cpu_ns = DETAIL_UNKNOWN, DETAIL_UNKNOWN
 	if v.demo != nil { demo_unit_details(v.demo, d, a) } else { unit_details_read(&v.bus, d, a) }
-	r := mem.allocator_new(context.allocator, Journal_Reading)
+	r := (mem.new(Journal_Reading, context.allocator) or_else nil)
 	r^ = {view = v, details = d}
 	if !ui.post(v.state, journal_view_posted, r) {
 		unit_details_free(d)
-		mem.allocator_free_ptr(context.allocator, r)
+		mem.free(r, context.allocator)
 	}
 }
 
@@ -109,12 +109,12 @@ journal_view_posted :: proc(data: rawptr, _: u64) {
 	unit_details_free(v.details)
 	v.details = r.details
 	v.serial += 1
-	mem.allocator_free_ptr(context.allocator, r)
+	mem.free(r, context.allocator)
 }
 
 @(private = "file")
 unit_details_free :: proc(d: ^Unit_Details) {
 	if d == nil { return }
-	os.growing_arena_destroy(&d.arena)
-	mem.allocator_free_ptr(context.allocator, d)
+	mem.destroy(&d.arena)
+	mem.free(d, context.allocator)
 }

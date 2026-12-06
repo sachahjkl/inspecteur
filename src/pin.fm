@@ -35,8 +35,8 @@ pins_load :: proc(t: ^Table, list: string) {
 	rest := list
 	for name in strings.split_iterator(&rest, ",") {
 		n := strings.trim_space(name)
-		if n != "" && !collections.map_alloc_has(&t.pinned, n) {
-			collections.map_alloc_set(&t.pinned, strings.clone_or_empty(context.allocator, n), true)
+		if n != "" && !collections.has(&t.pinned, n) {
+			collections.set(&t.pinned, (strings.clone(n, context.allocator) or_else ""), true)
 		}
 	}
 }
@@ -44,9 +44,9 @@ pins_load :: proc(t: ^Table, list: string) {
 pins_clear :: proc(t: ^Table) {
 	for e in t.pinned.entries {
 		if e.state != .Occupied { continue }
-		mem.allocator_free_string(context.allocator, e.key)
+		mem.free(e.key, context.allocator)
 	}
-	collections.map_alloc_clear(&t.pinned)
+	collections.clear(&t.pinned)
 }
 
 // Pins the selected row, or unpins it; kept in processes.pinned.
@@ -54,20 +54,20 @@ pin_switch :: proc(app: ^App) {
 	name := pin_name(app)
 	if name == "" { return }
 	t := &app.table
-	pinned := !collections.map_alloc_get_or_zero(&t.pinned, name)
+	pinned := !(collections.get(&t.pinned, name) or_else {})
 	if pinned {
-		collections.map_alloc_set(&t.pinned, strings.clone_or_empty(context.allocator, name), true)
-	} else if collections.map_alloc_has(&t.pinned, name) {
-		key, _ := collections.map_alloc_delete_key_kv(&t.pinned, name)
-		mem.allocator_free_string(context.allocator, key)
+		collections.set(&t.pinned, (strings.clone(name, context.allocator) or_else ""), true)
+	} else if collections.has(&t.pinned, name) {
+		key, _, _ := collections.remove_kv(&t.pinned, name)
+		mem.free(key, context.allocator)
 	}
-	names := collections.array_alloc_make(context.temp_allocator, string, 0)
+	names := collections.array_make(string, 0, context.temp_allocator)
 	for e in t.pinned.entries {
 		if e.state != .Occupied { continue }
-		collections.array_alloc_append(&names, e.key)
+		collections.append(&names, e.key)
 	}
-	joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&names), ",")
+	joined, _ := strings.join(collections.to_slice(&names), ",", context.temp_allocator)
 	pref_set(&app.prefs, "processes.pinned", joined)
 	rows_again(app)
-	say(app, pinned ? i18n.tr("%s is pinned over the others") : i18n.tr("%s is unpinned"), fmt.value(name))
+	say(app, pinned ? i18n.tr("{} is pinned over the others") : i18n.tr("{} is unpinned"), name)
 }

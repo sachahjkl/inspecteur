@@ -106,14 +106,14 @@ build_cell_extra :: proc(app: ^App, t: ^Table, c: Column, r: Row, p: Proc, g: ^G
 		dim = true
 	case .Handles:
 		v := g != nil ? g.extra.handles : p.extra.handles
-		text = fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(v))
+		text = fmt.temp("{}", v)
 	case .Session:
-		text = fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.extra.session_id))
+		text = fmt.temp("{}", p.extra.session_id)
 		dim = true
 	case .Integrity:
 		text = integrity_label(p.extra.integrity)
 		if p.extra.elevated && text != "" {
-			text = fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(text), fmt.value(i18n.tr("Admin")))
+			text = fmt.temp("{} ({})", text, i18n.tr("Admin"))
 		}
 		dim = p.extra.integrity != .System && p.extra.integrity != .Protected
 	case .Efficiency:

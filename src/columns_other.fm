@@ -47,7 +47,7 @@ sort_group_extra :: proc(it: ^Sort_Item, sort: Column, g: Group, root: ^Proc) ->
 sort_value_extra :: proc(it: ^Sort_Item, c: Column, p: ^Proc) {}
 
 nice_cell_text :: proc(nice: i8) -> string {
-	return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(nice))
+	return fmt.temp("{}", nice)
 }
 
 build_cell_extra :: proc(app: ^App, t: ^Table, c: Column, r: Row, p: Proc, g: ^Group, weak: bool, tip: ^string) {}

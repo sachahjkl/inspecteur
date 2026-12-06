@@ -7,6 +7,7 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+mem :: #import "std:memory"
 #import "std:os"
 ascii :: #import "trame:ascii"
 cli :: #import "trame:cli"
@@ -47,12 +48,13 @@ tab_of :: proc(name: string) -> (Tab, bool) {
 }
 
 main :: proc() {
-	temp_arena: os.Growing_Arena
-	defer os.growing_arena_destroy(&temp_arena)
+	temp_arena := mem.growing_arena_make(os.page_allocator())
+	defer mem.destroy(&temp_arena)
 	_ctx := context
-	_ctx.temp_allocator = os.growing_arena_allocator(&temp_arena)
+	_ctx.temp_allocator = mem.allocator(&temp_arena)
 	context = _ctx
-	cli.exit(run(len(os.args) > 1 ? os.args[1:] : nil))
+	args, _ := os.command_line_arguments(context.temp_allocator)
+	cli.exit(run(len(args) > 1 ? args[1:] : nil))
 }
 
 run :: proc(given_args: []string) -> cli.Exit {
@@ -63,18 +65,18 @@ run :: proc(given_args: []string) -> cli.Exit {
 	// (once, before anything reads the folders: the preferences just below, the log, the licence, the views' memory;
 	// no log is open yet, so a problem goes to stderr)
 	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteur: the folders were not all moved to %s: %s\n", fmt.value(APP_FOLDER), fmt.value(why)))
+		_ = os.write_standard_error(fmt.temp("inspecteur: the folders were not all moved to {}: {}\n", APP_FOLDER, why))
 	}
 	prefs: config.Prefs
 	given, problems := prefs_open(&prefs, all_args)
 	defer config.prefs_destroy(&prefs)
 	for p in problems {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteur: %s\n", fmt.value(p)))
+		_ = os.write_standard_error(fmt.temp("inspecteur: {}\n", p))
 	}
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
 	cmd, rest := setup.command_of(given[:])
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
-	args := collections.array_alloc_slice(&rest)
+	args := collections.to_slice(&rest)
 	verb := len(args) > 0 ? args[0] : ""
 	switch verb {
 	case "", "--first-frame", "--section", "--demo":
@@ -90,7 +92,7 @@ run :: proc(given_args: []string) -> cli.Exit {
 				i += 1
 				tab, ok := tab_of(args[i])
 				if !ok {
-					_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteur: no section %s\n", fmt.value(args[i])))
+					_ = os.write_standard_error(fmt.temp("inspecteur: no section {}\n", args[i]))
 					return .Usage
 				}
 				opts.tab = tab
@@ -112,15 +114,11 @@ run :: proc(given_args: []string) -> cli.Exit {
 		for name in config.sorted_names(&prefs) {
 			r := config.ref_of(&prefs, name)
 			e := config.entry(&prefs, r)
-			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "%s = %s%s\n    %s\n",
-				fmt.value(name),
-				fmt.value(config.value_string(&prefs, r)),
-				fmt.value(config.is_default(&prefs, r) ? "" : "   (changed)"),
-				fmt.value(e.def.description)))
+			_ = os.write_standard_output(fmt.temp("{} = {}{}\n    {}\n", name, config.value_string(&prefs, r), config.is_default(&prefs, r) ? "" : "   (changed)", e.def.description))
 		}
 		return .Done
 	case "version", "--version":
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "inspecteur %s\n", fmt.value(APP_VERSION)))
+		_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
 		return .Done
 	case "help", "-h", "--help":
 		_ = os.write_standard_output(USAGE)

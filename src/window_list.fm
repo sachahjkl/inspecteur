@@ -22,16 +22,16 @@ App_Window :: struct {
 DEMO_WINDOWS :: 4
 
 app_windows_clear :: proc(app: ^App) {
-	for w in collections.array_alloc_slice(&app.windows) { mem.allocator_free_string(context.allocator, w.title) }
-	collections.array_alloc_clear(&app.windows)
+	for w in collections.to_slice(&app.windows) { mem.free(w.title, context.allocator) }
+	collections.clear(&app.windows)
 }
 
 // The windows of the desktop entry `entry` (temp memory); none for -1.
 windows_of :: proc(app: ^App, entry: int) -> []App_Window {
-	out := collections.array_alloc_make(context.temp_allocator, App_Window, 0)
-	if entry < 0 { return collections.array_alloc_slice(&out) }
-	for w in collections.array_alloc_slice(&app.windows) { if w.entry == entry { collections.array_alloc_append(&out, w) } }
-	return collections.array_alloc_slice(&out)
+	out := collections.array_make(App_Window, 0, context.temp_allocator)
+	if entry < 0 { return collections.to_slice(&out) }
+	for w in collections.to_slice(&app.windows) { if w.entry == entry { collections.append(&out, w) } }
+	return collections.to_slice(&out)
 }
 
 // The desktop entry of a row: an app's, or a process's own.
@@ -45,6 +45,6 @@ row_entry :: proc(app: ^App, r: Row) -> int {
 
 // The tooltip of a row's window button: the window it shows, or how many there are.
 window_tip :: proc(list: []App_Window) -> string {
-	if len(list) == 1 { return fmt.printf_alloc(context.temp_allocator, i18n.tr("Show its window: %s"), fmt.value(list[0].title)) }
-	return fmt.printf_alloc(context.temp_allocator, i18n.tr(len(list), "Show its windows (%d), one after the other", "Show its windows (%d), one after the other"), fmt.value(len(list)))
+	if len(list) == 1 { return fmt.temp(i18n.tr("Show its window: {}"), list[0].title) }
+	return fmt.temp(i18n.tr(len(list), "Show its windows ({}), one after the other", "Show its windows ({}), one after the other"), len(list))
 }

@@ -63,21 +63,21 @@ act_start :: proc(app: ^App, a: ^Act) {
 }
 
 act_new :: proc(kind: Act_Kind, name: string) -> ^Act {
-	a := mem.allocator_new(context.allocator, Act)
+	a := (mem.new(Act, context.allocator) or_else nil)
 	a.kind = kind
-	a.name = strings.clone_or_empty(context.allocator, name)
-	a.targets = collections.array_alloc_make(context.allocator, Target, 0)
-	a.owners = collections.array_alloc_make(context.allocator, string, 0)
+	a.name = (strings.clone(name, context.allocator) or_else "")
+	a.targets = collections.array_make(Target, 0, context.allocator)
+	a.owners = collections.array_make(string, 0, context.allocator)
 	return a
 }
 
 @(private = "file")
 act_free :: proc(a: ^Act) {
-	mem.allocator_free_string(context.allocator, a.name)
-	collections.array_alloc_destroy(&a.targets)
-	collections.array_alloc_destroy(&a.owners)
-	mem.allocator_free_string(context.allocator, a.refusal_detail)
-	mem.allocator_free_ptr(context.allocator, a)
+	mem.free(a.name, context.allocator)
+	collections.destroy(&a.targets)
+	collections.destroy(&a.owners)
+	mem.free(a.refusal_detail, context.allocator)
+	mem.free(a, context.allocator)
 }
 
 @(private = "file")
@@ -214,11 +214,11 @@ win_cpu_sets :: proc() -> []winapi.Decoded_Cpu_Set {
 	if need == 0 || need > 1 << 20 { return nil }
 	buf := win_bytes(int(need))
 	if !d.GetSystemCpuSetInformation(raw_data(buf), need, &need, win.GetCurrentProcess(), 0) { return nil }
-	sizes := mem.allocator_make_slice(context.temp_allocator, int, int(d.GetActiveProcessorGroupCount()))
+	sizes := (mem.make_slice(int, int(d.GetActiveProcessorGroupCount()), context.temp_allocator) or_else nil)
 	for &s, g in sizes { s = int(d.GetActiveProcessorCount(u16(g))) }
-	out := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Cpu_Set, 0)
+	out := collections.array_make(winapi.Decoded_Cpu_Set, 0, context.temp_allocator)
 	winapi.decode_cpu_sets(buf[:min(int(need), len(buf))], sizes, &out)
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 @(private = "file")
@@ -243,7 +243,7 @@ win_act_affinity_read :: proc(pid: i32, start: u64) -> (set: process.Cpu_Set, re
 		ids: []u32
 		req: u32
 		if !d.GetProcessDefaultCpuSets(h, nil, 0, &req) && req > 0 {
-			ids = mem.allocator_make_slice(context.temp_allocator, u32, int(req))
+			ids = (mem.make_slice(u32, int(req), context.temp_allocator) or_else nil)
 			if !d.GetProcessDefaultCpuSets(h, raw_data(ids), req, &req) {
 				res, err = win_failed()
 				return {}, res, err
@@ -276,15 +276,15 @@ win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res
 
 	if win_groups() > 1 {
 		if d.SetProcessDefaultCpuSets == nil { return .Unsupported, 0, .None, "" }
-		ids := collections.array_alloc_make(context.temp_allocator, u32, 64)
+		ids := collections.array_make(u32, 64, context.temp_allocator)
 		all := win_cpu_sets()
 		for c in all {
-			if c.index < process.CPU_SET_MAX && process.cpu_set_has(set, c.index) { _ = collections.array_alloc_append(&ids, c.id) }
+			if c.index < process.CPU_SET_MAX && process.cpu_set_has(set, c.index) { _ = collections.append(&ids, c.id) }
 		}
 		if ids.count == 0 { return .Failed, 0, .None, "" }
 		// (every processor: no default set, as a process that was never limited)
-		if ids.count == len(all) { collections.array_alloc_clear(&ids) }
-		id_slice := collections.array_alloc_slice(&ids)
+		if ids.count == len(all) { collections.clear(&ids) }
+		id_slice := collections.to_slice(&ids)
 		if !d.SetProcessDefaultCpuSets(h, len(id_slice) > 0 ? raw_data(id_slice) : nil, u32(len(id_slice))) { res, err = win_failed() }
 		return
 	}
@@ -301,8 +301,8 @@ win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res
 @(private = "file")
 act_work :: proc(data: rawptr) {
 	a := (^Act)(data)
-	targets := collections.array_alloc_slice(&a.targets)
-	owners := collections.array_alloc_slice(&a.owners)
+	targets := collections.to_slice(&a.targets)
+	owners := collections.to_slice(&a.owners)
 	switch a.kind {
 	case .Signal:
 		force := a.sig == .Kill
@@ -314,8 +314,8 @@ act_work :: proc(data: rawptr) {
 			} else if r != .Gone {
 				a.result, a.errno, a.refusal = r, e, ref
 				if det != "" {
-					mem.allocator_free_string(context.allocator, a.refusal_detail)
-					a.refusal_detail = strings.clone_or_empty(context.allocator, det)
+					mem.free(a.refusal_detail, context.allocator)
+					a.refusal_detail = (strings.clone(det, context.allocator) or_else "")
 				}
 				if i < len(owners) { a.owner = owners[i] }
 			}
@@ -332,7 +332,7 @@ act_work :: proc(data: rawptr) {
 			a.sent = 1
 		} else if r != .Gone {
 			a.result, a.errno, a.refusal = r, e, ref
-			if det != "" { a.refusal_detail = strings.clone_or_empty(context.allocator, det) }
+			if det != "" { a.refusal_detail = (strings.clone(det, context.allocator) or_else "") }
 		}
 	case .Priority:
 		r, e, ref, det := win_act_priority(targets[0].pid, targets[0].start, a.nice)
@@ -351,8 +351,8 @@ act_work :: proc(data: rawptr) {
 @(private = "file")
 act_keep :: proc(a: ^Act, r: process.Act_Result, e: int, refusal: Refusal_Kind, detail: string) {
 	a.result, a.errno, a.refusal = r, e, refusal
-	mem.allocator_free_string(context.allocator, a.refusal_detail)
-	a.refusal_detail = strings.clone_or_empty(context.allocator, detail)
+	mem.free(a.refusal_detail, context.allocator)
+	a.refusal_detail = (strings.clone(detail, context.allocator) or_else "")
 }
 
 // Says why Windows' own processes are not touched. False: nothing was refused.
@@ -360,8 +360,8 @@ act_keep :: proc(a: ^Act, r: process.Act_Result, e: int, refusal: Refusal_Kind, 
 refusal_said :: proc(app: ^App, a: ^Act) -> bool {
 	switch a.refusal {
 	case .None:      return false
-	case .Critical:  say(app, i18n.tr("Refused: %s is a critical Windows process (ending it crashes the system)"), fmt.value(a.name))
-	case .Protected: say(app, i18n.tr("Refused: %s is a protected process (%s)"), fmt.value(a.name), fmt.value(a.refusal_detail))
+	case .Critical:  say(app, i18n.tr("Refused: {} is a critical Windows process (ending it crashes the system)"), a.name)
+	case .Protected: say(app, i18n.tr("Refused: {} is a protected process ({})"), a.name, a.refusal_detail)
 	}
 	return true
 }
@@ -373,51 +373,51 @@ act_done :: proc(data: rawptr, _: u64) {
 	app := the_app
 	if app == nil { return }
 	if a.kind != .Signal && a.kind != .Suspend && refusal_said(app, a) { return }
-	targets := collections.array_alloc_slice(&a.targets)
+	targets := collections.to_slice(&a.targets)
 	switch a.kind {
 	case .Signal, .Suspend: signal_said(app, a)
 	case .Priority:
 		#partial switch a.result {
 		case .Gone:
-			say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
+			say(app, i18n.tr("{} has ended already"), a.name)
 		case .Done:
-			say(app, i18n.tr("%s now runs at %s"), fmt.value(a.name), fmt.value(priority_text(a.nice)))
+			say(app, i18n.tr("{} now runs at {}"), a.name, priority_text(a.nice))
 			if p := find_proc(&app.sampler, targets[0].pid, targets[0].start); p != nil { p.nice = a.nice }
 			sample_soon(app)
 		case .Denied:
-			say(app, i18n.tr("Access denied: %s"), fmt.value(i18n.tr(PRIORITY_DENIED)))
+			say(app, i18n.tr("Access denied: {}"), i18n.tr(PRIORITY_DENIED))
 		case:
-			say(app, i18n.tr("The priority of %s cannot be changed"), fmt.value(a.name))
+			say(app, i18n.tr("The priority of {} cannot be changed"), a.name)
 		}
 	case .Efficiency:
 		#partial switch a.result {
 		case .Gone:
-			say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
+			say(app, i18n.tr("{} has ended already"), a.name)
 		case .Done:
 			if p := find_proc(&app.sampler, targets[0].pid, targets[0].start); p != nil {
 				p.extra.efficiency = a.efficiency_on
 				p.nice = a.efficiency_on ? 19 : 0
 			}
-			say(app, a.efficiency_on ? i18n.tr("Efficiency mode enabled for %s") : i18n.tr("Efficiency mode disabled for %s"), fmt.value(a.name))
+			say(app, a.efficiency_on ? i18n.tr("Efficiency mode enabled for {}") : i18n.tr("Efficiency mode disabled for {}"), a.name)
 			sample_soon(app)
 		case .Denied:
-			say(app, i18n.tr("Access denied: run Inspecteur as an administrator to change Efficiency mode for %s"), fmt.value(a.name))
+			say(app, i18n.tr("Access denied: run Inspecteur as an administrator to change Efficiency mode for {}"), a.name)
 		case:
-			say(app, i18n.tr("Efficiency mode cannot be changed for %s"), fmt.value(a.name))
+			say(app, i18n.tr("Efficiency mode cannot be changed for {}"), a.name)
 		}
 	case .Affinity_Read:
 		#partial switch a.result {
 		case .Done:   affinity_show(app, targets[0], a.name, a.set)
-		case .Gone:   say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
-		case .Denied: say(app, i18n.tr("Access denied: run Inspecteur as an administrator to read the affinity of %s"), fmt.value(a.name))
-		case:         say(app, i18n.tr("The affinity of %s cannot be read"), fmt.value(a.name))
+		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Denied: say(app, i18n.tr("Access denied: run Inspecteur as an administrator to read the affinity of {}"), a.name)
+		case:         say(app, i18n.tr("The affinity of {} cannot be read"), a.name)
 		}
 	case .Affinity_Set:
 		#partial switch a.result {
-		case .Done:   say(app, i18n.tr("%s runs on %s now"), fmt.value(a.name), fmt.value(cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX))))
-		case .Gone:   say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
-		case .Denied: say(app, i18n.tr("Access denied: only its owner, or %s, may change the affinity of %s"), fmt.value(ADMIN), fmt.value(a.name))
-		case:         say(app, i18n.tr("The affinity of %s cannot be changed"), fmt.value(a.name))
+		case .Done:   say(app, i18n.tr("{} runs on {} now"), a.name, cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX)))
+		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Denied: say(app, i18n.tr("Access denied: only its owner, or {}, may change the affinity of {}"), ADMIN, a.name)
+		case:         say(app, i18n.tr("The affinity of {} cannot be changed"), a.name)
 		}
 	}
 }
@@ -428,8 +428,8 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		switch a.guard {
 		case .None:
 		case .Self:           say(app, i18n.tr("Inspecteur does not suspend itself: nothing could resume it"))
-		case .Ancestor:       say(app, i18n.tr("%s runs Inspecteur: suspended, it would stop Inspecteur too"), fmt.value(a.name))
-		case .Display_Server: say(app, i18n.tr("%s draws the desktop: suspended, it would freeze every window, this one too"), fmt.value(a.name))
+		case .Ancestor:       say(app, i18n.tr("{} runs Inspecteur: suspended, it would stop Inspecteur too"), a.name)
+		case .Display_Server: say(app, i18n.tr("{} draws the desktop: suspended, it would freeze every window, this one too"), a.name)
 		}
 		return
 	}
@@ -439,27 +439,27 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	}
 	switch {
 	case a.kind == .Suspend && a.result == .Failed && a.suspension == .Frozen:
-		say(app, i18n.tr("Windows itself suspended %s: it resumes when it is shown"), fmt.value(a.name))
+		say(app, i18n.tr("Windows itself suspended {}: it resumes when it is shown"), a.name)
 	case a.kind == .Suspend && a.result == .Failed && a.suspension == .Unknown:
-		say(app, i18n.tr("Nothing was done: whether %s is suspended cannot be read"), fmt.value(a.name))
+		say(app, i18n.tr("Nothing was done: whether {} is suspended cannot be read"), a.name)
 	case a.result == .Denied:
-		say(app, i18n.tr("Access denied for %s: run Inspecteur as an administrator (protected system processes remain blocked)"), fmt.value(a.name))
+		say(app, i18n.tr("Access denied for {}: run Inspecteur as an administrator (protected system processes remain blocked)"), a.name)
 	case a.result != .Done:
-		say(app, i18n.tr("%s cannot be changed (error %d)"), fmt.value(a.name), fmt.value(a.errno))
+		say(app, i18n.tr("{} cannot be changed (error {})"), a.name, a.errno)
 	case a.sent > 0:
 		#partial switch a.sig {
-		case .Kill:     say(app, i18n.tr("Killed %s"), fmt.value(a.name))
-		case .Stop:     say(app, i18n.tr("Suspended %s"), fmt.value(a.name))
-		case .Continue: say(app, i18n.tr("Resumed %s"), fmt.value(a.name))
-		case:           say(app, a.closed_window ? i18n.tr("Asked %s to close its window") : i18n.tr("Ended %s"), fmt.value(a.name))
+		case .Kill:     say(app, i18n.tr("Killed {}"), a.name)
+		case .Stop:     say(app, i18n.tr("Suspended {}"), a.name)
+		case .Continue: say(app, i18n.tr("Resumed {}"), a.name)
+		case:           say(app, a.closed_window ? i18n.tr("Asked {} to close its window") : i18n.tr("Ended {}"), a.name)
 		}
 	case:
-		say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
+		say(app, i18n.tr("{} has ended already"), a.name)
 	}
 	if a.sent == 0 { return }
 	#partial switch a.sig {
 	case .Stop, .Continue:
-		for t in collections.array_alloc_slice(&a.targets) {
+		for t in collections.to_slice(&a.targets) {
 			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped : .Sleeping }
 		}
 	}

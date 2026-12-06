@@ -72,7 +72,7 @@ gpu_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot, wanted: bool) {
 	for i in 0 ..< r.nvidia_n {
 		slot := cstr_of(r.nvidia[i][:])
 		if pci_asleep(slot) { asleep = true }
-		if read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/power/control", fmt.value(PCI_DEVICES), fmt.value(slot))) == "auto" { always_on = false }
+		if read_text(fmt.temp("{}/{}/power/control", PCI_DEVICES, slot)) == "auto" { always_on = false }
 	}
 	open := r.nvidia_n > 0 && !asleep && (wanted || always_on)
 	if open && !r.nv.ok {
@@ -110,7 +110,7 @@ nvidia_list :: proc(r: ^Gpu_Reader) {
 	r.listed = true
 	for slot in pci_display_slots() {
 		if r.nvidia_n >= GPU_MAX { break }
-		if read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/vendor", fmt.value(PCI_DEVICES), fmt.value(slot))) != PCI_VENDOR_NVIDIA { continue }
+		if read_text(fmt.temp("{}/{}/vendor", PCI_DEVICES, slot)) != PCI_VENDOR_NVIDIA { continue }
 		copy(r.nvidia[r.nvidia_n][:], transmute([]u8)slot)
 		r.nvidia_n += 1
 	}
@@ -118,17 +118,17 @@ nvidia_list :: proc(r: ^Gpu_Reader) {
 
 // The PCI slots of the display controllers (class 0x03), in order (temporary allocator).
 pci_display_slots :: proc() -> []string {
-	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	out := collections.array_make(string, 0, context.temp_allocator)
 	for name in list_dir(PCI_DEVICES) {
-		class := strconv.parse_u64(strings.trim_prefix(read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/class", fmt.value(PCI_DEVICES), fmt.value(name))), "0x"), 16) or_else 0
-		if class >> 16 == PCI_CLASS_DISPLAY { _ = collections.array_alloc_append(&out, name) }
+		class := strconv.parse_u64(strings.trim_prefix(read_text(fmt.temp("{}/{}/class", PCI_DEVICES, name)), "0x"), 16) or_else 0
+		if class >> 16 == PCI_CLASS_DISPLAY { _ = collections.append(&out, name) }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // Whether the PCI device sleeps (runtime power management): reading it would wake it.
 pci_asleep :: proc(slot: string) -> bool {
-	return read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/power/runtime_status", fmt.value(PCI_DEVICES), fmt.value(slot))) == "suspended"
+	return read_text(fmt.temp("{}/{}/power/runtime_status", PCI_DEVICES, slot)) == "suspended"
 }
 
 @(private = "file")
@@ -305,8 +305,8 @@ drm_list :: proc(r: ^Gpu_Reader) {
 	r.drm_n = 0
 	for card in 0 ..< 8 {
 		if r.drm_n >= GPU_MAX { return }
-		dir := fmt.printf_alloc(context.temp_allocator, "/sys/class/drm/card%d/device", fmt.value(card))
-		vendor := read_text(fmt.printf_alloc(context.temp_allocator, "%s/vendor", fmt.value(dir)))
+		dir := fmt.temp("/sys/class/drm/card{}/device", card)
+		vendor := read_text(fmt.temp("{}/vendor", dir))
 		if vendor == "" { continue }
 		vname: string
 		switch vendor {
@@ -317,8 +317,8 @@ drm_list :: proc(r: ^Gpu_Reader) {
 		c := &r.drm_cards[r.drm_n]
 		c.card = card
 		c.vendor = vname
-		name := read_text(fmt.printf_alloc(context.temp_allocator, "%s/product_name", fmt.value(dir)))
-		if name == "" { name = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s GPU (card%d)"), fmt.value(vname), fmt.value(card)) }
+		name := read_text(fmt.temp("{}/product_name", dir))
+		if name == "" { name = fmt.temp(i18n.tr("{} GPU (card{})"), vname, card) }
 		c.name_len = copy(c.name[:], transmute([]u8)name)
 		r.drm_n += 1
 	}
@@ -330,14 +330,14 @@ drm_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 	r.drm_age = (r.drm_age + 1) % DRM_LIST_EVERY
 	for &c in r.drm_cards[:r.drm_n] {
 		if snap.count >= GPU_MAX { return }
-		dir := fmt.printf_alloc(context.temp_allocator, "/sys/class/drm/card%d/device", fmt.value(c.card))
+		dir := fmt.temp("/sys/class/drm/card{}/device", c.card)
 		g := Gpu_Read{vendor = c.vendor, name = c.name, name_len = c.name_len}
 		if c.vendor == "AMD" {
-			g.asleep = read_text(fmt.printf_alloc(context.temp_allocator, "%s/power/runtime_status", fmt.value(dir))) == "suspended"
+			g.asleep = read_text(fmt.temp("{}/power/runtime_status", dir)) == "suspended"
 			if !g.asleep {
-				if v, ok := strconv.parse_f64(read_text(fmt.printf_alloc(context.temp_allocator, "%s/gpu_busy_percent", fmt.value(dir)))); ok { g.util, g.has_util = f32(v), true }
-				used, uok := strconv.parse_u64(read_text(fmt.printf_alloc(context.temp_allocator, "%s/mem_info_vram_used", fmt.value(dir))), 10)
-				total, tok := strconv.parse_u64(read_text(fmt.printf_alloc(context.temp_allocator, "%s/mem_info_vram_total", fmt.value(dir))), 10)
+				if v, ok := strconv.parse_f64(read_text(fmt.temp("{}/gpu_busy_percent", dir))); ok { g.util, g.has_util = f32(v), true }
+				used, uok := strconv.parse_u64(read_text(fmt.temp("{}/mem_info_vram_used", dir)), 10)
+				total, tok := strconv.parse_u64(read_text(fmt.temp("{}/mem_info_vram_total", dir)), 10)
 				if uok && tok { g.mem_used, g.mem_total, g.has_mem = used, total, true }
 			}
 		}

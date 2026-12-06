@@ -61,7 +61,7 @@ commands_keys :: proc(app: ^App, field_keeps: bool, window_only := false) {
 		cmd := COMMANDS[c]
 		if field_keeps {
 			// (the keys are a slice that COMMANDS shares: a copy is edited, never the table)
-			cmd.keys = slice.clone_or_nil(context.temp_allocator, cmd.keys)
+			cmd.keys = (slice.clone(cmd.keys, context.temp_allocator) or_else nil)
 			for &ch in cmd.keys { if editing_chord(ch) { ch = {} } }
 		}
 		if ui.command_pressed(cmd, !cmd_can(app, c)) { cmd_run(app, c) }
@@ -83,7 +83,7 @@ window_keys :: proc(app: ^App) {
 // whose pictures must not depend on what the user chose.
 palette_choices_file :: proc(app: ^App) -> string {
 	if app.demo != nil { return "" }
-	res, _ := strings.concatenate(context.temp_allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"})
+	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, context.temp_allocator)
 	return res
 }
 
@@ -109,30 +109,30 @@ palette_list_keep :: proc(app: ^App) {
 	l := &app.palette_list
 	made := l.version == 0 || l.tab != app.tab
 	if made {
-		collections.array_alloc_clear(&l.cmds)
-		collections.array_alloc_clear(&l.table)
+		collections.clear(&l.cmds)
+		collections.clear(&l.table)
 		for c in Cmd {
 			// (the Properties' commands act in their view)
 			if cmd_is_props(c) { continue }
 			if t, ok := cmd_tab(c).?; ok && t != app.tab { continue }
-			collections.array_alloc_append(&l.cmds, c)
-			collections.array_alloc_append(&l.table, COMMANDS[c])
+			collections.append(&l.cmds, c)
+			collections.append(&l.table, COMMANDS[c])
 		}
-		_ = collections.array_alloc_resize(&l.disabled, l.cmds.count)
+		_ = collections.resize(&l.disabled, l.cmds.count)
 		l.tab = app.tab
 	}
 	if can := palette_can(app); made || can != l.can {
 		l.can = can
-		for c, i in collections.array_alloc_slice(&l.cmds) { l.disabled.data[i] = !cmd_can(app, c) }
+		for c, i in collections.to_slice(&l.cmds) { l.disabled.data[i] = !cmd_can(app, c) }
 		l.version += 1
 	}
-	ui.palette_commands(&app.palette, collections.array_alloc_slice(&l.table), collections.array_alloc_slice(&l.disabled), {version = l.version, choices = command_choices, user = app})
+	ui.palette_commands(&app.palette, collections.to_slice(&l.table), collections.to_slice(&l.disabled), {version = l.version, choices = command_choices, user = app})
 }
 
 palette_list_destroy :: proc(l: ^Palette_List) {
-	collections.array_alloc_destroy(&l.cmds)
-	collections.array_alloc_destroy(&l.table)
-	collections.array_alloc_destroy(&l.disabled)
+	collections.destroy(&l.cmds)
+	collections.destroy(&l.table)
+	collections.destroy(&l.disabled)
 	l^ = {}
 }
 
@@ -165,11 +165,11 @@ palette_settings_add :: proc(app: ^App) {
 // does not change, and the sheet translates the labels itself. Its address stays, so the sheet needs no version.
 shortcuts_open :: proc(app: ^App) {
 	if app.sheet_commands.count == 0 {
-		for c in Cmd { if cmd_tab(c) == nil && !cmd_is_props(c) { collections.array_alloc_append(&app.sheet_commands, COMMANDS[c]) } }
-		for c in Cmd { if _, ok := cmd_tab(c).?; ok { collections.array_alloc_append(&app.sheet_commands, COMMANDS[c]) } }
-		for c in Cmd { if cmd_is_props(c) { collections.array_alloc_append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_tab(c) == nil && !cmd_is_props(c) { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if _, ok := cmd_tab(c).?; ok { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_is_props(c) { collections.append(&app.sheet_commands, COMMANDS[c]) } }
 	}
-	ui.shortcuts_sheet_open(&app.sheet, collections.array_alloc_slice(&app.sheet_commands))
+	ui.shortcuts_sheet_open(&app.sheet, collections.to_slice(&app.sheet_commands))
 }
 
 // The theme's version: light after dark, dark after light; from the system's, the other one than the system's.
@@ -198,12 +198,12 @@ THEME_OF_BOTH :: "Silver"
 // way to THEME_OF_BOTH: the choice is seen, and the footer says why the theme changed.
 mode_set :: proc(app: ^App, mode: ui.Theme_Mode) {
 	look_set(app, prefs_page.MODE_PREF, THEME_MODE_KEYS[mode])
-	def, _, ok := ui.theme_find(collections.array_alloc_slice(&app.themes_file.all), app.settings.look.theme)
+	def, _, ok := ui.theme_find(collections.to_slice(&app.themes_file.all), app.settings.look.theme)
 	lacks := ok && (def.versions == .Dark_Only && mode == .Light || def.versions == .Light_Only && mode == .Dark)
 	if lacks {
-		old := strings.clone_or_empty(context.temp_allocator, app.settings.look.theme)
+		old := (strings.clone(app.settings.look.theme, context.temp_allocator) or_else "")
 		look_set(app, prefs_page.THEME_PREF, THEME_OF_BOTH)
-		say(app, mode == .Light ? i18n.tr("Light colours: %s has no light version, %s has") : i18n.tr("Dark colours: %s has no dark version, %s has"), fmt.value(old), fmt.value(THEME_OF_BOTH))
+		say(app, mode == .Light ? i18n.tr("Light colours: {} has no light version, {} has") : i18n.tr("Dark colours: {} has no dark version, {} has"), old, THEME_OF_BOTH)
 		return
 	}
 	#partial switch mode {

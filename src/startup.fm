@@ -36,7 +36,7 @@ Startup_Item :: struct {
 
 // A reading: all of its texts in its arena.
 Startup_List :: struct {
-	arena:   os.Growing_Arena,
+	arena:   mem.Growing_Arena,
 	items:   collections.Array(Startup_Item),
 	problem: string,   // what could not be read (the user's service manager), "" when all was
 	// the change this reading follows, and what came of it
@@ -102,8 +102,8 @@ startup_destroy :: proc(s: ^Startup) {
 @(private = "file")
 startup_list_free :: proc(l: ^Startup_List) {
 	if l == nil { return }
-	os.growing_arena_destroy(&l.arena)
-	mem.allocator_free_ptr(context.allocator, l)
+	mem.destroy(&l.arena)
+	mem.free(l, context.allocator)
 }
 
 // Asks for a reading, after turning each of `items` on or off when `change` is set.
@@ -115,8 +115,8 @@ startup_ask :: proc(app: ^App, change := false, items: []Startup_Item = nil, on 
 		s.ask.change, s.ask.on = true, on
 		ask_changes_free(&s.ask.items)
 		heap := os.heap_allocator()
-		s.ask.items = collections.array_alloc_make(heap, Startup_Change, len(items))
-		for it in items { collections.array_alloc_append(&s.ask.items, Startup_Change{it.kind, strings.clone_or_empty(heap, it.id), strings.clone_or_empty(heap, it.name)}) }
+		s.ask.items = collections.array_make(Startup_Change, len(items), heap)
+		for it in items { collections.append(&s.ask.items, Startup_Change{it.kind, (strings.clone(it.id, heap) or_else ""), (strings.clone(it.name, heap) or_else "")}) }
 	}
 	sync.mutex_unlock(&s.mutex)
 	tasks.job_ask(ui.chores(), &s.job)
@@ -125,40 +125,40 @@ startup_ask :: proc(app: ^App, change := false, items: []Startup_Item = nil, on 
 @(private = "file")
 ask_changes_free :: proc(items: ^collections.Array(Startup_Change)) {
 	heap := os.heap_allocator()
-	for it in collections.array_alloc_slice(items) {
-		mem.allocator_free_string(heap, it.id)
-		mem.allocator_free_string(heap, it.name)
+	for it in collections.to_slice(items) {
+		mem.free(it.id, heap)
+		mem.free(it.name, heap)
 	}
-	collections.array_alloc_destroy(items)
+	collections.destroy(items)
 	items^ = {}
 }
 
 @(private = "file")
 startup_work :: proc(data: rawptr) {
 	s := (^Startup)(data)
-	l := mem.allocator_new(context.allocator, Startup_List)
+	l := (mem.new(Startup_List, context.allocator) or_else nil)
 	// (the reading's texts in its arena; the bus's connection keeps the heap: it outlives the reading)
-	a := os.growing_arena_allocator(&l.arena)
+	a := arena_allocator(&l.arena)
 	sync.mutex_lock(&s.mutex)
 	change, on := s.ask.change, s.ask.on
-	asked := mem.allocator_make_slice(a, Startup_Change, s.ask.items.count)
-	for it, i in collections.array_alloc_slice(&s.ask.items) { asked[i] = {it.kind, strings.clone_or_empty(a, it.id), strings.clone_or_empty(a, it.name)} }
+	asked := (mem.make_slice(Startup_Change, s.ask.items.count, a) or_else nil)
+	for it, i in collections.to_slice(&s.ask.items) { asked[i] = {it.kind, (strings.clone(it.id, a) or_else ""), (strings.clone(it.name, a) or_else "")} }
 	ask_changes_free(&s.ask.items)
 	s.ask.change = false
 	sync.mutex_unlock(&s.mutex)
-	l.items = collections.array_alloc_make(a, Startup_Item, 0)
+	l.items = collections.array_make(Startup_Item, 0, a)
 	if change {
 		l.changed, l.on = true, on
-		l.names = mem.allocator_make_slice(a, string, len(asked))
+		l.names = (mem.make_slice(string, len(asked), a) or_else nil)
 		for it, i in asked {
 			l.names[i] = it.name
 			why := s.demo != nil ? DEMO_REFUSED : startup_set_enabled(&s.bus, it.kind, it.id, on)
 			if why == "" { continue }
-			if l.failures == 0 { l.failure, _ = strings.concatenate(a, []string{it.name, ": ", why}) }
+			if l.failures == 0 { l.failure, _ = strings.concatenate([]string{it.name, ": ", why}, a) }
 			l.failures += 1
 		}
 	}
-	l.problem = strings.clone_or_empty(a, s.demo != nil ? demo_startup_read(s.demo, &l.items, a) : startup_read(&s.bus, &l.items, a))
+	l.problem = (strings.clone(s.demo != nil ? demo_startup_read(s.demo, &l.items, a) : startup_read(&s.bus, &l.items, a), a) or_else "")
 	if !ui.post(s.state, startup_posted, l) { startup_list_free(l) }
 }
 
@@ -171,16 +171,16 @@ startup_posted :: proc(data: rawptr, _: u64) {
 	s := &app.startup
 	startup_list_free(s.list)
 	s.list = l
-	for it in collections.array_alloc_slice(&l.items) { if it.enabled { l.on_count += 1 } }
+	for it in collections.to_slice(&l.items) { if it.enabled { l.on_count += 1 } }
 	if l.changed {
 		s.pending = false
 		n := len(l.names)
 		switch {
-		case l.failures == 0 && n == 1: say(app, l.on ? i18n.tr("Enabled %s: it starts with the session") : i18n.tr("Disabled %s: it no longer starts with the session"), fmt.value(l.names[0]))
-		case l.failures == 0 && l.on:   say(app, i18n.tr(n, "Enabled %d item: it starts with the session", "Enabled %d items: they start with the session"), fmt.value(n))
-		case l.failures == 0:           say(app, i18n.tr(n, "Disabled %d item: it no longer starts with the session", "Disabled %d items: they no longer start with the session"), fmt.value(n))
-		case l.failures == 1:           say(app, "%s", fmt.value(l.failure))
-		case:                           say(app, i18n.tr(l.failures - 1, "%s (and %d other failed)", "%s (and %d others failed)"), fmt.value(l.failure), fmt.value(l.failures - 1))
+		case l.failures == 0 && n == 1: say(app, l.on ? i18n.tr("Enabled {}: it starts with the session") : i18n.tr("Disabled {}: it no longer starts with the session"), l.names[0])
+		case l.failures == 0 && l.on:   say(app, i18n.tr(n, "Enabled {} item: it starts with the session", "Enabled {} items: they start with the session"), n)
+		case l.failures == 0:           say(app, i18n.tr(n, "Disabled {} item: it no longer starts with the session", "Disabled {} items: they no longer start with the session"), n)
+		case l.failures == 1:           say(app, "{}", l.failure)
+		case:                           say(app, i18n.tr(l.failures - 1, "{} (and {} other failed)", "{} (and {} others failed)"), l.failure, l.failures - 1)
 		}
 	}
 	startup_rows(app)
@@ -191,12 +191,12 @@ startup_rows :: proc(app: ^App) {
 	st := &s.rows
 	section_rows_reset(st, len(STARTUP_COLUMNS))
 	if s.list != nil {
-		for it in collections.array_alloc_slice(&s.list.items) {
+		for it in collections.to_slice(&s.list.items) {
 			icon := Row_Icon{app = it.icon, glyph = it.kind == .Autostart ? lucide.POWER : lucide.SETTINGS}
 			kind := i18n.tr(STARTUP_KIND_TEXT[it.kind])
 			// (the row's identity from the English: the selection is kept whatever the language)
-			id_str, _ := strings.concatenate(context.temp_allocator, []string{STARTUP_KIND_TEXT[it.kind], it.id})
-			search_str, _ := strings.join(context.temp_allocator, []string{it.name, it.id, it.command, it.status, kind}, " ")
+			id_str, _ := strings.concatenate([]string{STARTUP_KIND_TEXT[it.kind], it.id}, context.temp_allocator)
+			search_str, _ := strings.join([]string{it.name, it.id, it.command, it.status, kind}, " ", context.temp_allocator)
 			section_row(st, name_id(id_str), search_str, icon, it.enabled ? .Normal : .Dim)
 			ui.table_data_cell(&st.data, it.name)
 			ui.table_data_cell(&st.data, command_shown(it.command))
@@ -215,7 +215,7 @@ command_shown :: proc(command: string) -> string {
 	if sp := strings.index_byte(command, ' '); sp >= 0 { first, rest = command[:sp], command[sp:] }
 	slash := strings.last_index_byte(first, '/')
 	if slash < 0 || !strings.has_prefix(first, "/nix/store/") { return command }
-	res, _ := strings.concatenate(context.temp_allocator, []string{first[slash + 1:], rest})
+	res, _ := strings.concatenate([]string{first[slash + 1:], rest}, context.temp_allocator)
 	return res
 }
 

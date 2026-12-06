@@ -13,16 +13,16 @@ time :: #import "std:temporal"
 testkit :: #import "trame:testkit"
 
 @(private = "file")
-bench_printfln :: proc(pattern: string, args: ..fmt.Value) {
-	line := fmt.printf_alloc(context.temp_allocator, pattern, ..args)
+bench_printfln :: proc(pattern: string, args: ..any) {
+	line := fmt.temp(pattern, ..args)
 	_ = os.write_standard_output(line)
 	_ = os.write_standard_output("\n")
 }
 
 @(private = "file")
 tracking_reset :: proc(tr: ^testkit.Tracking_Allocator) {
-	collections.map_alloc_clear(&tr.allocation_map)
-	collections.array_alloc_clear(&tr.bad_free_array)
+	collections.clear(&tr.allocation_map)
+	collections.clear(&tr.bad_free_array)
 	tr.total_allocation_count = 0
 	tr.total_memory_allocated = 0
 	tr.current_memory_allocated = 0
@@ -39,7 +39,7 @@ thread_cpu_ns :: proc() -> i64 {
 @(private = "file")
 median_f64 :: proc(vals: []f64) -> f64 {
 	if len(vals) == 0 { return 0 }
-	cp := slice.clone_or_nil(context.temp_allocator, vals)
+	cp := (slice.clone(vals, context.temp_allocator) or_else nil)
 	slice.sort(cp)
 	return cp[len(cp) / 2]
 }
@@ -53,35 +53,30 @@ proc_stats_total :: proc(s: Proc_Read_Stats, include_fstats := true) -> int {
 //   inspecteurtool bench_reader
 @(test)
 bench_readers_and_neutral :: proc(t: ^testing.T) {
-	if os.get_env(context.temp_allocator, "INSPECTEUR_BENCH") == "" { return }
+	if os.get_env("INSPECTEUR_BENCH", context.temp_allocator) == "" { return }
 
 	RUNS :: 11
-	bench_printfln("\n=== REAL SYSTEM READERS (median of %d runs) ===", fmt.value(RUNS))
+	bench_printfln("\n=== REAL SYSTEM READERS (median of {} runs) ===", RUNS)
 
 	pr: Proc_Reader
 	testing.expect(t, proc_reader_init(&pr))
 	defer proc_reader_destroy(&pr)
 
 	wall, cpu: [RUNS]f64
-	out := collections.array_alloc_make(context.allocator, Proc_Counters, 1024)
-	defer collections.array_alloc_destroy(&out)
+	out := collections.array_make(Proc_Counters, 1024, context.allocator)
+	defer collections.destroy(&out)
 
 	// Cold first sample (discovers kthreads, opens kept user descriptors, populates io_denied)
 	{
-		t0 := os.tick_now()
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		procs_read(&pr, &out)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
+		t1 := time.monotonic_now()
 		io_known_n := 0
-		for c in collections.array_alloc_slice(&out) { if c.io_known { io_known_n += 1 } }
-		bench_printfln("Real /proc: total_pids=%d user_procs=%d kthreads=%d io_known=%d io_denied=%d kept_fds=%d/%d",
-			fmt.value(pr.pids.count), fmt.value(out.count), fmt.value(pr.pids.count - out.count), fmt.value(io_known_n),
-			fmt.value(pr.io_denied.count), fmt.value(pr.kept_fds), fmt.value(pr.fd_budget))
-		bench_printfln("procs_read (cold 1st):   wall=%.3f ms  cpu=%.3f ms  syscalls=%d (open=%d read=%d pread=%d close=%d getdents=%d pidfd=%d epoll=%d)",
-			fmt.value(time.duration_milliseconds(os.tick_diff(t0, t1))), fmt.value(f64(c1 - c0) / 1e6), fmt.value(proc_stats_total(pr.stats)),
-			fmt.value(pr.stats.opens), fmt.value(pr.stats.reads), fmt.value(pr.stats.preads), fmt.value(pr.stats.closes),
-			fmt.value(pr.stats.getdents), fmt.value(pr.stats.pidfds), fmt.value(pr.stats.epoll_waits))
+		for c in collections.to_slice(&out) { if c.io_known { io_known_n += 1 } }
+		bench_printfln("Real /proc: total_pids={} user_procs={} kthreads={} io_known={} io_denied={} kept_fds={}/{}", pr.pids.count, out.count, pr.pids.count - out.count, io_known_n, pr.io_denied.count, pr.kept_fds, pr.fd_budget)
+		bench_printfln("procs_read (cold 1st):   wall={:.3f} ms  cpu={:.3f} ms  syscalls={} (open={} read={} pread={} close={} getdents={} pidfd={} epoll={})", time.duration_milliseconds(time.monotonic_diff(t0, t1)), f64(c1 - c0) / 1e6, proc_stats_total(pr.stats), pr.stats.opens, pr.stats.reads, pr.stats.preads, pr.stats.closes, pr.stats.getdents, pr.stats.pidfds, pr.stats.epoll_waits)
 	}
 
 	temp_track, heap_track: testkit.Tracking_Allocator
@@ -91,61 +86,54 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 	defer testkit.tracking_allocator_destroy(&temp_track)
 
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&out)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		collections.clear(&out)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		procs_read(&pr, &out)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
 	{
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&out)
+		mem.free_all(context.temp_allocator)
+		collections.clear(&out)
 		push_context(allocator = testkit.tracking_allocator(&heap_track), temp_allocator = testkit.tracking_allocator(&temp_track)) {
 			procs_read(&pr, &out)
 		}
 	}
-	bench_printfln("procs_read (steady):     wall=%.3f ms  cpu=%.3f ms  syscalls=%d (open=%d read=%d pread=%d close=%d getdents=%d epoll=%d)  heap=%d (%d B)  temp=%d (%d B)",
-		fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(proc_stats_total(pr.stats)),
-		fmt.value(pr.stats.opens), fmt.value(pr.stats.reads), fmt.value(pr.stats.preads), fmt.value(pr.stats.closes),
-		fmt.value(pr.stats.getdents), fmt.value(pr.stats.epoll_waits),
-		fmt.value(heap_track.total_allocation_count), fmt.value(heap_track.total_memory_allocated),
-		fmt.value(temp_track.total_allocation_count), fmt.value(temp_track.total_memory_allocated))
+	bench_printfln("procs_read (steady):     wall={:.3f} ms  cpu={:.3f} ms  syscalls={} (open={} read={} pread={} close={} getdents={} epoll={})  heap={} ({} B)  temp={} ({} B)", median_f64(wall[:]), median_f64(cpu[:]), proc_stats_total(pr.stats), pr.stats.opens, pr.stats.reads, pr.stats.preads, pr.stats.closes, pr.stats.getdents, pr.stats.epoll_waits, heap_track.total_allocation_count, heap_track.total_memory_allocated, temp_track.total_allocation_count, temp_track.total_memory_allocated)
 
 	// The plain reader (the algorithm before the kept descriptors), on the same processes
-	plain := collections.array_alloc_make(context.allocator, Proc_Counters, 1024)
-	defer collections.array_alloc_destroy(&plain)
+	plain := collections.array_make(Proc_Counters, 1024, context.allocator)
+	defer collections.destroy(&plain)
 	plain_calls := 0
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&plain)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		collections.clear(&plain)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		plain_calls = plain_procs_read("/proc", pr.page_bytes, &plain)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("plain reader:            wall=%.3f ms  cpu=%.3f ms  syscalls=%d",
-		fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(plain_calls))
+	bench_printfln("plain reader:            wall={:.3f} ms  cpu={:.3f} ms  syscalls={}", median_f64(wall[:]), median_f64(cpu[:]), plain_calls)
 
 	// proc_facts on all live user processes (cold startup cost)
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
-		for c in collections.array_alloc_slice(&out) { _ = proc_facts(&pr, c) }
+		for c in collections.to_slice(&out) { _ = proc_facts(&pr, c) }
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("proc_facts (all %d):    wall=%.3f ms  cpu=%.3f ms",
-		fmt.value(out.count), fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])))
+	bench_printfln("proc_facts (all {}):    wall={:.3f} ms  cpu={:.3f} ms", out.count, median_f64(wall[:]), median_f64(cpu[:]))
 
 	// machine_read
 	mr: Machine_Reader
@@ -153,72 +141,66 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 	defer machine_reader_destroy(&mr)
 	mc: Machine_Counters
 	machine_read(&mr, &mc) // warmup (opens kept fds + lists hwmon)
-	bench_printfln("Machine sensors: temp_n=%d core_file_n=%d pm_cores=%d has_pressure=%s no_throttle=%s",
-		fmt.value(mr.temp_n), fmt.value(mr.core_file_n), fmt.value(mr.pm.cores),
-		fmt.value(mc.has_pressure ? "true" : "false"), fmt.value(mr.no_throttle ? "true" : "false"))
+	bench_printfln("Machine sensors: temp_n={} core_file_n={} pm_cores={} has_pressure={} no_throttle={}", mr.temp_n, mr.core_file_n, mr.pm.cores, mc.has_pressure ? "true" : "false", mr.no_throttle ? "true" : "false")
 
 	{
 		tracking_reset(&heap_track)
 		tracking_reset(&temp_track)
 		for i in 0 ..< RUNS {
-			mem.allocator_free_all(context.temp_allocator)
+			mem.free_all(context.temp_allocator)
 			mc = {}
-			t0 := os.tick_now()
+			t0 := time.monotonic_now()
 			c0 := thread_cpu_ns()
 			machine_read(&mr, &mc)
 			c1 := thread_cpu_ns()
-			t1 := os.tick_now()
-			wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+			t1 := time.monotonic_now()
+			wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 			cpu[i] = f64(c1 - c0) / 1e6
 		}
 		{
-			mem.allocator_free_all(context.temp_allocator)
+			mem.free_all(context.temp_allocator)
 			mc = {}
 			push_context(allocator = testkit.tracking_allocator(&heap_track), temp_allocator = testkit.tracking_allocator(&temp_track)) {
 				machine_read(&mr, &mc)
 			}
 		}
-		bench_printfln("machine_read:            wall=%.3f ms  cpu=%.3f ms  heap=%d (%d B)  temp=%d (%d B)",
-			fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])),
-			fmt.value(heap_track.total_allocation_count), fmt.value(heap_track.total_memory_allocated),
-			fmt.value(temp_track.total_allocation_count), fmt.value(temp_track.total_memory_allocated))
+		bench_printfln("machine_read:            wall={:.3f} ms  cpu={:.3f} ms  heap={} ({} B)  temp={} ({} B)", median_f64(wall[:]), median_f64(cpu[:]), heap_track.total_allocation_count, heap_track.total_memory_allocated, temp_track.total_allocation_count, temp_track.total_memory_allocated)
 	}
 
 	// disks_list + nets_list (run every 10 samples)
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		d := collections.array_alloc_make(context.temp_allocator, Disk_Info, 0)
-		n := collections.array_alloc_make(context.temp_allocator, Net_Info, 0)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		d := collections.array_make(Disk_Info, 0, context.temp_allocator)
+		n := collections.array_make(Net_Info, 0, context.temp_allocator)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		disks_list(&d)
 		nets_list(&n)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("disks_list + nets_list:  wall=%.3f ms  cpu=%.3f ms", fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])))
+	bench_printfln("disks_list + nets_list:  wall={:.3f} ms  cpu={:.3f} ms", median_f64(wall[:]), median_f64(cpu[:]))
 
 	// sockets_read: full scan, incremental (1 unknown owned inode), cached
 	sr: Socket_Reader
 	defer socket_reader_destroy(&sr)
-	socks := collections.array_alloc_make(context.allocator, Socket, 0)
-	defer collections.array_alloc_destroy(&socks)
+	socks := collections.array_make(Socket, 0, context.allocator)
+	defer collections.destroy(&socks)
 	for i in 0 ..< 5 {
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&socks)
+		mem.free_all(context.temp_allocator)
+		collections.clear(&socks)
 		sr.skipped = OWNER_SCAN_EVERY
-		t0 := os.tick_now()
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		sockets_read(&sr, &socks)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("sockets_read (full %d): wall=%.3f ms  cpu=%.3f ms  owners=%d",
-		fmt.value(socks.count), fmt.value(median_f64(wall[:5])), fmt.value(median_f64(cpu[:5])), fmt.value(sr.owners.count))
+	bench_printfln("sockets_read (full {}): wall={:.3f} ms  cpu={:.3f} ms  owners={}", socks.count, median_f64(wall[:5]), median_f64(cpu[:5]), sr.owners.count)
 
 	// Pick one real owned inode to measure incremental single-inode lookup
 	sample_inode: u64
@@ -227,57 +209,55 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 	}
 	if sample_inode != 0 {
 		for i in 0 ..< 5 {
-			mem.allocator_free_all(context.temp_allocator)
-			collections.array_alloc_clear(&socks)
-			_ = collections.map_alloc_delete_key(&sr.owners, sample_inode)
-			_ = collections.map_alloc_delete_key(&sr.unowned, sample_inode)
+			mem.free_all(context.temp_allocator)
+			collections.clear(&socks)
+			_ = collections.remove(&sr.owners, sample_inode)
+			_ = collections.remove(&sr.unowned, sample_inode)
 			sr.skipped = 0
-			t0 := os.tick_now()
+			t0 := time.monotonic_now()
 			c0 := thread_cpu_ns()
 			sockets_read(&sr, &socks)
 			c1 := thread_cpu_ns()
-			t1 := os.tick_now()
-			wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+			t1 := time.monotonic_now()
+			wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 			cpu[i] = f64(c1 - c0) / 1e6
 		}
-		bench_printfln("sockets_read (incr 1):   wall=%.3f ms  cpu=%.3f ms", fmt.value(median_f64(wall[:5])), fmt.value(median_f64(cpu[:5])))
+		bench_printfln("sockets_read (incr 1):   wall={:.3f} ms  cpu={:.3f} ms", median_f64(wall[:5]), median_f64(cpu[:5]))
 	}
 
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&socks)
+		mem.free_all(context.temp_allocator)
+		collections.clear(&socks)
 		sr.skipped = 0
-		t0 := os.tick_now()
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		sockets_read(&sr, &socks)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("sockets_read (cached):   wall=%.3f ms  cpu=%.3f ms", fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])))
+	bench_printfln("sockets_read (cached):   wall={:.3f} ms  cpu={:.3f} ms", median_f64(wall[:]), median_f64(cpu[:]))
 
 	// gpu_read: with and without what each process uses. Opt-in: it opens the driver's library (NVML)
-	if os.get_env(context.temp_allocator, "INSPECTEUR_BENCH_GPU") != "" {
+	if os.get_env("INSPECTEUR_BENCH_GPU", context.temp_allocator) != "" {
 		gr: Gpu_Reader
 		defer gpu_reader_close(&gr)
 		snap: Gpu_Snapshot
 		gpu_read(&gr, &snap, false) // warmup
 		for procs in ([2]bool{true, false}) {
 			for i in 0 ..< 5 {
-				mem.allocator_free_all(context.temp_allocator)
+				mem.free_all(context.temp_allocator)
 				snap = {want_procs = procs}
-				t0 := os.tick_now()
+				t0 := time.monotonic_now()
 				c0 := thread_cpu_ns()
 				gpu_read(&gr, &snap, false)
 				c1 := thread_cpu_ns()
-				t1 := os.tick_now()
-				wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+				t1 := time.monotonic_now()
+				wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 				cpu[i] = f64(c1 - c0) / 1e6
 			}
-			bench_printfln("gpu_read (want_procs=%s): wall=%.3f ms  cpu=%.3f ms  gpus=%d procs=%d",
-				fmt.value(procs ? "true " : "false"), fmt.value(median_f64(wall[:5])), fmt.value(median_f64(cpu[:5])),
-				fmt.value(snap.count), fmt.value(snap.proc_count))
+			bench_printfln("gpu_read (want_procs={}): wall={:.3f} ms  cpu={:.3f} ms  gpus={} procs={}", procs ? "true " : "false", median_f64(wall[:5]), median_f64(cpu[:5]), snap.count, snap.proc_count)
 		}
 	}
 
@@ -288,21 +268,21 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 	defer catalog_destroy(&cat)
 	for k in 0 ..< 20 {
 		catalog_add_entry(&cat,
-			fmt.printf_alloc(context.temp_allocator, "org.app.app%d", fmt.value(k)),
-			fmt.printf_alloc(context.temp_allocator, "App %d", fmt.value(k)),
+			fmt.temp("org.app.app{}", k),
+			fmt.temp("App {}", k),
 			"",
-			fmt.printf_alloc(context.temp_allocator, "app%d", fmt.value(k)),
+			fmt.temp("app{}", k),
 			"")
 	}
-	counters := mem.allocator_make_slice(context.allocator, Proc_Counters, N)
-	defer mem.allocator_free_slice(context.allocator, counters)
-	facts := mem.allocator_make_slice(context.allocator, Proc_Facts, N)
-	defer mem.allocator_free_slice(context.allocator, facts)
+	counters := (mem.make_slice(Proc_Counters, N, context.allocator) or_else nil)
+	defer mem.free(counters, context.allocator)
+	facts := (mem.make_slice(Proc_Facts, N, context.allocator) or_else nil)
+	defer mem.free(facts, context.allocator)
 	for i in 0 ..< N {
 		pid := i32(i + 1)
 		ppid := i == 0 ? i32(0) : i32(i % 50 == 0 ? 1 : (i / 50) * 50 + 1)
 		app_idx := i % 50 == 0 && (i / 50) < 20 ? (i / 50) : -1
-		name := app_idx >= 0 ? fmt.printf_alloc(context.allocator, "app%d", fmt.value(app_idx)) : fmt.printf_alloc(context.allocator, "worker-%d", fmt.value(i))
+		name := app_idx >= 0 ? fmt.to_string("app{}", app_idx, allocator = context.allocator) : fmt.to_string("worker-{}", i, allocator = context.allocator)
 		counters[i] = {
 			pid = pid, ppid = ppid, start = u64(1000 + i), comm = name,
 			cpu_ns = u64(i) * 1_000_000, threads = i32(1 + i % 8), state = .Sleeping,
@@ -311,7 +291,7 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 		}
 		facts[i] = {name = name, cmdline = name, exe = "/usr/bin/worker", user = "alex", read = true}
 	}
-	defer for f in facts { mem.allocator_free_string(context.allocator, f.name) }
+	defer for f in facts { mem.free(f.name, context.allocator) }
 
 	s: Sampler
 	defer sampler_destroy(&s)
@@ -323,75 +303,72 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 	procs_merge(&s, counters, facts, 0, 0, &cat, true, 1_000_000_000)
 
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
+		mem.free_all(context.temp_allocator)
 		for &c, k in counters { c.cpu_ns += u64(k % 17) * 100_000 }
-		t0 := os.tick_now()
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		procs_merge(&s, counters, nil, 1.0, 16_000_000_000, &cat, true, i64(i + 2) * 1_000_000_000)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("procs_merge (5000):      wall=%.3f ms  cpu=%.3f ms", fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])))
+	bench_printfln("procs_merge (5000):      wall={:.3f} ms  cpu={:.3f} ms", median_f64(wall[:]), median_f64(cpu[:]))
 
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
-		table_group(&tb, collections.array_alloc_slice(&s.procs))
+		table_group(&tb, collections.to_slice(&s.procs))
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("table_group (5000):      wall=%.3f ms  cpu=%.3f ms  groups=%d bg=%d",
-		fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(tb.groups.count), fmt.value(tb.background.count))
+	bench_printfln("table_group (5000):      wall={:.3f} ms  cpu={:.3f} ms  groups={} bg={}", median_f64(wall[:]), median_f64(cpu[:]), tb.groups.count, tb.background.count)
 
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		table_rows(&tb, &s, &cat)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("table_rows apps (5000):  wall=%.3f ms  cpu=%.3f ms  rows=%d",
-		fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(tb.rows.count))
+	bench_printfln("table_rows apps (5000):  wall={:.3f} ms  cpu={:.3f} ms  rows={}", median_f64(wall[:]), median_f64(cpu[:]), tb.rows.count)
 
 	tb.tree = true
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		table_rows(&tb, &s, &cat)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("table_rows tree (5000):  wall=%.3f ms  cpu=%.3f ms  rows=%d",
-		fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(tb.rows.count))
+	bench_printfln("table_rows tree (5000):  wall={:.3f} ms  cpu={:.3f} ms  rows={}", median_f64(wall[:]), median_f64(cpu[:]), tb.rows.count)
 	tb.tree = false
 
-	fake_app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free(context.allocator, fake_app)
+	fake_app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(fake_app, context.allocator)
 	fake_app.sampler = s
 	defer fake_app.sampler = {}
 	defer ranking_destroy(&fake_app.ranking)
 	for i in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		ranking_make(fake_app)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[i] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[i] = f64(c1 - c0) / 1e6
 	}
-	bench_printfln("ranking_make (5000):     wall=%.3f ms  cpu=%.3f ms", fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])))
+	bench_printfln("ranking_make (5000):     wall={:.3f} ms  cpu={:.3f} ms", median_f64(wall[:]), median_f64(cpu[:]))
 
 	// Churn memory test: 200 samples x 200 short-lived processes = 40,000 processes
 	bench_printfln("\n=== CHURN MEMORY TEST (200 samples x 200 short procs = 40,000 procs) ===")
@@ -405,34 +382,30 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 		defer table_destroy(&ct)
 		table_columns_init(&ct)
 
-		batch := collections.array_alloc_make(context.allocator, Proc_Counters, 400)
-		defer collections.array_alloc_destroy(&batch)
-		bfacts := collections.array_alloc_make(context.allocator, Proc_Facts, 400)
-		defer collections.array_alloc_destroy(&bfacts)
+		batch := collections.array_make(Proc_Counters, 400, context.allocator)
+		defer collections.destroy(&batch)
+		bfacts := collections.array_make(Proc_Facts, 400, context.allocator)
+		defer collections.destroy(&bfacts)
 
 		for step in 0 ..< 200 {
-			mem.allocator_free_all(context.temp_allocator)
-			collections.array_alloc_clear(&batch); collections.array_alloc_clear(&bfacts)
+			mem.free_all(context.temp_allocator)
+			collections.clear(&batch); collections.clear(&bfacts)
 			for p in 0 ..< 100 {
-				_ = collections.array_alloc_append(&batch, Proc_Counters{pid = i32(p + 1), ppid = 1, start = 1, comm = "steady", cpu_ns = u64(step) * 1000, threads = 1, private = 1024 * 1024})
-				_ = collections.array_alloc_append(&bfacts, Proc_Facts{name = "steady", cmdline = "steady --run", user = "alex", read = step == 0})
+				_ = collections.append(&batch, Proc_Counters{pid = i32(p + 1), ppid = 1, start = 1, comm = "steady", cpu_ns = u64(step) * 1000, threads = 1, private = 1024 * 1024})
+				_ = collections.append(&bfacts, Proc_Facts{name = "steady", cmdline = "steady --run", user = "alex", read = step == 0})
 			}
 			base_pid := i32(1000 + (step % 10) * 200)
 			for p in 0 ..< 200 {
 				pid := base_pid + i32(p)
-				_ = collections.array_alloc_append(&batch, Proc_Counters{pid = pid, ppid = 1, start = u64(100 + step * 1000 + p), comm = "short", cpu_ns = 100, threads = 1, private = 4096})
-				_ = collections.array_alloc_append(&bfacts, Proc_Facts{name = "short", cmdline = "short --tmp", user = "alex", read = true})
+				_ = collections.append(&batch, Proc_Counters{pid = pid, ppid = 1, start = u64(100 + step * 1000 + p), comm = "short", cpu_ns = 100, threads = 1, private = 4096})
+				_ = collections.append(&bfacts, Proc_Facts{name = "short", cmdline = "short --tmp", user = "alex", read = true})
 			}
 			now_ns := i64(step + 1) * 1_000_000_000
-			procs_merge(&cs, collections.array_alloc_slice(&batch), collections.array_alloc_slice(&bfacts), 1.0, 16_000_000_000, nil, true, now_ns)
-			table_group(&ct, collections.array_alloc_slice(&cs.procs))
+			procs_merge(&cs, collections.to_slice(&batch), collections.to_slice(&bfacts), 1.0, 16_000_000_000, nil, true, now_ns)
+			table_group(&ct, collections.to_slice(&cs.procs))
 			table_rows(&ct, &cs, &cat)
 			if step == 10 || step == 50 || step == 199 {
-				bench_printfln("  step %3d: procs=%d  live_mem=%d KiB  peak_mem=%d KiB  total_allocs=%d",
-					fmt.value(step), fmt.value(cs.procs.count),
-					fmt.value(mem_track.current_memory_allocated / 1024),
-					fmt.value(mem_track.peak_memory_allocated / 1024),
-					fmt.value(mem_track.total_allocation_count))
+				bench_printfln("  step {:3d}: procs={}  live_mem={} KiB  peak_mem={} KiB  total_allocs={}", step, cs.procs.count, mem_track.current_memory_allocated / 1024, mem_track.peak_memory_allocated / 1024, mem_track.total_allocation_count)
 			}
 		}
 	}
@@ -442,28 +415,28 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 //   inspecteurtool bench_reader
 @(test)
 bench_synthetic_5000 :: proc(t: ^testing.T) {
-	if os.get_env(context.temp_allocator, "INSPECTEUR_BENCH") == "" { return }
+	if os.get_env("INSPECTEUR_BENCH", context.temp_allocator) == "" { return }
 
 	RUNS :: 7
 	USER_N :: 4000
 	KTHREAD_N :: 1000
 	SYNTH_FDS :: 4 * USER_N
-	root := fmt.printf_alloc(context.allocator, "%s/inspecteur-bench-5000-%d", fmt.value(synth_dir()), fmt.value(os.get_pid()))
-	defer mem.allocator_free_string(context.allocator, root)
-	_ = os.remove_tree(root)
+	root := fmt.to_string("{}/inspecteur-bench-5000-{}", synth_dir(), os.pid(), allocator = context.allocator)
+	defer mem.free(root, context.allocator)
+	_ = os.remove_all(root)
 	_ = os.make_directory_all(root)
 	defer {
 		for i in 0 ..< USER_N {
-			if i % 10 == 0 { _ = os.chmod(fmt.printf_alloc(context.temp_allocator, "%s/%d/io", fmt.value(root), fmt.value(2000 + i)), {.Read_User, .Write_User}) }
+			if i % 10 == 0 { _ = os.chmod(fmt.temp("{}/{}/io", root, 2000 + i), {.Read_User, .Write_User}) }
 		}
-		_ = os.remove_tree(root)
+		_ = os.remove_all(root)
 	}
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/stat", fmt.value(root)), transmute([]u8)string("cpu  100 0 50 850 0 0 0 0 0 0\nbtime 1700000000\n"))
+	_ = os.write_entire_file(fmt.temp("{}/stat", root), transmute([]u8)string("cpu  100 0 50 850 0 0 0 0 0 0\nbtime 1700000000\n"))
 
 	// Build 1,000 kernel threads (pids 2..1001) + 4,000 user processes (pids 2000..5999)
 	synth_write_proc(root, 2, 0, "kthreadd", 'S', PF_KTHREAD, 0, 1, 0, 1, 10, 0, 0, 0, 0, write_statm = false, write_io = false)
 	for i in 1 ..< KTHREAD_N {
-		synth_write_proc(root, i32(2 + i), 2, fmt.printf_alloc(context.temp_allocator, "kworker/%d:0", fmt.value(i % 16)), 'I', PF_KTHREAD, u64(i), 0, 0, 1, u64(10 + i), 0, 0, 0, 0, write_statm = false, write_io = false)
+		synth_write_proc(root, i32(2 + i), 2, fmt.temp("kworker/{}:0", i % 16), 'I', PF_KTHREAD, u64(i), 0, 0, 1, u64(10 + i), 0, 0, 0, 0, write_statm = false, write_io = false)
 	}
 	for i in 0 ..< USER_N {
 		pid := i32(2000 + i)
@@ -471,17 +444,16 @@ bench_synthetic_5000 :: proc(t: ^testing.T) {
 		switch i % 20 {
 		case 0: comm = "Web (Content) 1"
 		case 1: comm = "line\nbreak (x)"
-		case:   comm = fmt.printf_alloc(context.temp_allocator, "worker-%d", fmt.value(i))
+		case:   comm = fmt.temp("worker-{}", i)
 		}
 		synth_write_proc(root, pid, i == 0 ? 1 : 2000, comm, 'S', 0, u64(i * 3), u64(i), i8(i % 20 - 10), i32(1 + i % 8),
 			u64(500 + i), u64(100 + i % 500), u64(20 + i % 80), u64(i * 4096), u64(i * 1024),
 			chmod_io_0 = (i % 10 == 0))
 	}
 	// Vanished process directory (no stat)
-	_ = os.make_directory_all(fmt.printf_alloc(context.temp_allocator, "%s/99999", fmt.value(root)))
+	_ = os.make_directory_all(fmt.temp("{}/99999", root))
 
-	bench_printfln("\n=== SYNTHETIC 5,000-PROCESS /PROC BENCHMARK (median of %d runs, %d user + %d kthreads) ===",
-		fmt.value(RUNS), fmt.value(USER_N), fmt.value(KTHREAD_N))
+	bench_printfln("\n=== SYNTHETIC 5,000-PROCESS /PROC BENCHMARK (median of {} runs, {} user + {} kthreads) ===", RUNS, USER_N, KTHREAD_N)
 
 	temp_track, heap_track: testkit.Tracking_Allocator
 	testkit.tracking_allocator_init(&heap_track, context.allocator)
@@ -489,40 +461,37 @@ bench_synthetic_5000 :: proc(t: ^testing.T) {
 	testkit.tracking_allocator_init(&temp_track, context.temp_allocator)
 	defer testkit.tracking_allocator_destroy(&temp_track)
 
-	want := collections.array_alloc_make(context.allocator, Proc_Counters, USER_N)
-	defer collections.array_alloc_destroy(&want)
-	got := collections.array_alloc_make(context.allocator, Proc_Counters, USER_N)
-	defer collections.array_alloc_destroy(&got)
+	want := collections.array_make(Proc_Counters, USER_N, context.allocator)
+	defer collections.destroy(&want)
+	got := collections.array_make(Proc_Counters, USER_N, context.allocator)
+	defer collections.destroy(&got)
 	wall, cpu: [RUNS]f64
 	plain_syscalls := 0
 
 	// 1. Plain reference reader
 	for r in 0 ..< RUNS {
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&want)
-		t0 := os.tick_now()
+		mem.free_all(context.temp_allocator)
+		collections.clear(&want)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		plain_syscalls = plain_procs_read(root, PAGE_BYTES_USUAL, &want)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		wall[r] = time.duration_milliseconds(os.tick_diff(t0, t1))
+		t1 := time.monotonic_now()
+		wall[r] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 		cpu[r] = f64(c1 - c0) / 1e6
 	}
 	{
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&want)
+		mem.free_all(context.temp_allocator)
+		collections.clear(&want)
 		push_context(allocator = testkit.tracking_allocator(&heap_track), temp_allocator = testkit.tracking_allocator(&temp_track)) {
 			plain_syscalls = plain_procs_read(root, PAGE_BYTES_USUAL, &want)
 		}
 	}
 	testing.expect_value(t, want.count, USER_N)
 	// Preserve reference comm strings across temp_allocator resets in the benchmark loops below.
-	for &w in collections.array_alloc_slice(&want) { w.comm = strings.clone_or_empty(context.allocator, w.comm) }
-	defer for w in collections.array_alloc_slice(&want) { mem.allocator_free_string(context.allocator, w.comm) }
-	bench_printfln("plain_procs_read (5000):        wall=%.3f ms  cpu=%.3f ms  syscalls=%d  heap=%d (%d B)  temp=%d (%d B)",
-		fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(plain_syscalls),
-		fmt.value(heap_track.total_allocation_count), fmt.value(heap_track.total_memory_allocated),
-		fmt.value(temp_track.total_allocation_count), fmt.value(temp_track.total_memory_allocated))
+	for &w in collections.to_slice(&want) { w.comm = (strings.clone(w.comm, context.allocator) or_else "") }
+	defer for w in collections.to_slice(&want) { mem.free(w.comm, context.allocator) }
+	bench_printfln("plain_procs_read (5000):        wall={:.3f} ms  cpu={:.3f} ms  syscalls={}  heap={} ({} B)  temp={} ({} B)", median_f64(wall[:]), median_f64(cpu[:]), plain_syscalls, heap_track.total_allocation_count, heap_track.total_memory_allocated, temp_track.total_allocation_count, temp_track.total_memory_allocated)
 
 	// 2. Optimized Proc_Reader with every descriptor kept (a tmpfs file keeps no kernel page)
 	{
@@ -531,44 +500,37 @@ bench_synthetic_5000 :: proc(t: ^testing.T) {
 		defer proc_reader_destroy(&pr)
 
 		// Cold first sample + exact equality check
-		collections.array_alloc_clear(&got)
-		t0 := os.tick_now()
+		collections.clear(&got)
+		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
 		procs_read(&pr, &got)
 		c1 := thread_cpu_ns()
-		t1 := os.tick_now()
-		expect_counters_equal(t, collections.array_alloc_slice(&got), collections.array_alloc_slice(&want), "synth5000 kept cold")
-		bench_printfln("procs_read kept (5000, cold):   wall=%.3f ms  cpu=%.3f ms  syscalls=%d  kept_fds=%d",
-			fmt.value(time.duration_milliseconds(os.tick_diff(t0, t1))), fmt.value(f64(c1 - c0) / 1e6),
-			fmt.value(proc_stats_total(pr.stats)), fmt.value(pr.kept_fds))
+		t1 := time.monotonic_now()
+		expect_counters_equal(t, collections.to_slice(&got), collections.to_slice(&want), "synth5000 kept cold")
+		bench_printfln("procs_read kept (5000, cold):   wall={:.3f} ms  cpu={:.3f} ms  syscalls={}  kept_fds={}", time.duration_milliseconds(time.monotonic_diff(t0, t1)), f64(c1 - c0) / 1e6, proc_stats_total(pr.stats), pr.kept_fds)
 
 		for r in 0 ..< RUNS {
-			mem.allocator_free_all(context.temp_allocator)
-			collections.array_alloc_clear(&got)
-			t0 = os.tick_now()
+			mem.free_all(context.temp_allocator)
+			collections.clear(&got)
+			t0 = time.monotonic_now()
 			c0 = thread_cpu_ns()
 			procs_read(&pr, &got)
 			c1 = thread_cpu_ns()
-			t1 = os.tick_now()
-			wall[r] = time.duration_milliseconds(os.tick_diff(t0, t1))
+			t1 = time.monotonic_now()
+			wall[r] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 			cpu[r] = f64(c1 - c0) / 1e6
 		}
-		expect_counters_equal(t, collections.array_alloc_slice(&got), collections.array_alloc_slice(&want), "synth5000 kept steady")
+		expect_counters_equal(t, collections.to_slice(&got), collections.to_slice(&want), "synth5000 kept steady")
 		tracking_reset(&heap_track)
 		tracking_reset(&temp_track)
 		{
-			mem.allocator_free_all(context.temp_allocator)
-			collections.array_alloc_clear(&got)
+			mem.free_all(context.temp_allocator)
+			collections.clear(&got)
 			push_context(allocator = testkit.tracking_allocator(&heap_track), temp_allocator = testkit.tracking_allocator(&temp_track)) {
 				procs_read(&pr, &got)
 			}
 		}
-		bench_printfln("procs_read kept (5000, steady): wall=%.3f ms  cpu=%.3f ms  syscalls=%d (+%d tmpfs fstats; open=%d read=%d pread=%d close=%d)  heap=%d (%d B)  temp=%d (%d B)",
-			fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])),
-			fmt.value(proc_stats_total(pr.stats, include_fstats = false)), fmt.value(pr.stats.fstats),
-			fmt.value(pr.stats.opens), fmt.value(pr.stats.reads), fmt.value(pr.stats.preads), fmt.value(pr.stats.closes),
-			fmt.value(heap_track.total_allocation_count), fmt.value(heap_track.total_memory_allocated),
-			fmt.value(temp_track.total_allocation_count), fmt.value(temp_track.total_memory_allocated))
+		bench_printfln("procs_read kept (5000, steady): wall={:.3f} ms  cpu={:.3f} ms  syscalls={} (+{} tmpfs fstats; open={} read={} pread={} close={})  heap={} ({} B)  temp={} ({} B)", median_f64(wall[:]), median_f64(cpu[:]), proc_stats_total(pr.stats, include_fstats = false), pr.stats.fstats, pr.stats.opens, pr.stats.reads, pr.stats.preads, pr.stats.closes, heap_track.total_allocation_count, heap_track.total_memory_allocated, temp_track.total_allocation_count, temp_track.total_memory_allocated)
 	}
 
 	// 3. Optimized Proc_Reader with fd_budget=0 (single-read fallback without kept fds)
@@ -577,34 +539,30 @@ bench_synthetic_5000 :: proc(t: ^testing.T) {
 		testing.expect(t, proc_reader_init_root(&pr0, root, fd_budget = 0))
 		defer proc_reader_destroy(&pr0)
 
-		collections.array_alloc_clear(&got)
+		collections.clear(&got)
 		procs_read(&pr0, &got) // warmup io_denied
-		expect_counters_equal(t, collections.array_alloc_slice(&got), collections.array_alloc_slice(&want), "synth5000 budget=0")
+		expect_counters_equal(t, collections.to_slice(&got), collections.to_slice(&want), "synth5000 budget=0")
 		for r in 0 ..< RUNS {
-			mem.allocator_free_all(context.temp_allocator)
-			collections.array_alloc_clear(&got)
-			t0 := os.tick_now()
+			mem.free_all(context.temp_allocator)
+			collections.clear(&got)
+			t0 := time.monotonic_now()
 			c0 := thread_cpu_ns()
 			procs_read(&pr0, &got)
 			c1 := thread_cpu_ns()
-			t1 := os.tick_now()
-			wall[r] = time.duration_milliseconds(os.tick_diff(t0, t1))
+			t1 := time.monotonic_now()
+			wall[r] = time.duration_milliseconds(time.monotonic_diff(t0, t1))
 			cpu[r] = f64(c1 - c0) / 1e6
 		}
 		tracking_reset(&heap_track)
 		tracking_reset(&temp_track)
 		{
-			mem.allocator_free_all(context.temp_allocator)
-			collections.array_alloc_clear(&got)
+			mem.free_all(context.temp_allocator)
+			collections.clear(&got)
 			push_context(allocator = testkit.tracking_allocator(&heap_track), temp_allocator = testkit.tracking_allocator(&temp_track)) {
 				procs_read(&pr0, &got)
 			}
 		}
-		bench_printfln("procs_read budget=0 (5000):     wall=%.3f ms  cpu=%.3f ms  syscalls=%d (open=%d read=%d close=%d)  heap=%d (%d B)  temp=%d (%d B)",
-			fmt.value(median_f64(wall[:])), fmt.value(median_f64(cpu[:])), fmt.value(proc_stats_total(pr0.stats)),
-			fmt.value(pr0.stats.opens), fmt.value(pr0.stats.reads), fmt.value(pr0.stats.closes),
-			fmt.value(heap_track.total_allocation_count), fmt.value(heap_track.total_memory_allocated),
-			fmt.value(temp_track.total_allocation_count), fmt.value(temp_track.total_memory_allocated))
+		bench_printfln("procs_read budget=0 (5000):     wall={:.3f} ms  cpu={:.3f} ms  syscalls={} (open={} read={} close={})  heap={} ({} B)  temp={} ({} B)", median_f64(wall[:]), median_f64(cpu[:]), proc_stats_total(pr0.stats), pr0.stats.opens, pr0.stats.reads, pr0.stats.closes, heap_track.total_allocation_count, heap_track.total_memory_allocated, temp_track.total_allocation_count, temp_track.total_memory_allocated)
 	}
 
 	// 4. Churn 500 processes on the 5,000-process tree (remove + spawn + PID reuse) and verify exactness + fd/map cleanup.
@@ -612,30 +570,29 @@ bench_synthetic_5000 :: proc(t: ^testing.T) {
 		pr: Proc_Reader
 		testing.expect(t, proc_reader_init_root(&pr, root, fd_budget = SYNTH_FDS))
 		defer proc_reader_destroy(&pr)
-		collections.array_alloc_clear(&got)
+		collections.clear(&got)
 		procs_read(&pr, &got)
 		fds_before := pr.kept_fds
 
 		for i in 0 ..< 250 {
 			pid := i32(2000 + i)
-			if i % 10 == 0 { _ = os.chmod(fmt.printf_alloc(context.temp_allocator, "%s/%d/io", fmt.value(root), fmt.value(pid)), {.Read_User, .Write_User}) }
-			_ = os.remove_tree(fmt.printf_alloc(context.temp_allocator, "%s/%d", fmt.value(root), fmt.value(pid)))
+			if i % 10 == 0 { _ = os.chmod(fmt.temp("{}/{}/io", root, pid), {.Read_User, .Write_User}) }
+			_ = os.remove_all(fmt.temp("{}/{}", root, pid))
 		}
 		for i in 0 ..< 250 {
 			// Reuse first 100 PIDs with new start times, and spawn 150 fresh PIDs
 			pid := i < 100 ? i32(2000 + i) : i32(7000 + i)
-			synth_write_proc(root, pid, 2000, fmt.printf_alloc(context.temp_allocator, "churn-%d", fmt.value(i)), 'R', 0, u64(i), 1, 0, 1, u64(90000 + i), 80, 10, 512, 256)
+			synth_write_proc(root, pid, 2000, fmt.temp("churn-{}", i), 'R', 0, u64(i), 1, 0, 1, u64(90000 + i), 80, 10, 512, 256)
 		}
-		mem.allocator_free_all(context.temp_allocator)
-		collections.array_alloc_clear(&got)
+		mem.free_all(context.temp_allocator)
+		collections.clear(&got)
 		procs_read(&pr, &got)
-		want_churn := collections.array_alloc_make(context.temp_allocator, Proc_Counters, USER_N)
+		want_churn := collections.array_make(Proc_Counters, USER_N, context.temp_allocator)
 		_ = plain_procs_read(root, PAGE_BYTES_USUAL, &want_churn)
-		expect_counters_equal(t, collections.array_alloc_slice(&got), collections.array_alloc_slice(&want_churn), "synth5000 after churn")
+		expect_counters_equal(t, collections.to_slice(&got), collections.to_slice(&want_churn), "synth5000 after churn")
 		testing.expect_value(t, pr.kept.count, USER_N)
-		testing.expectf(t, pr.kept_fds <= SYNTH_FDS && pr.kept_fds <= fds_before + 100,
-			"kept_fds unbounded after churn: before=%d after=%d", fmt.value(fds_before), fmt.value(pr.kept_fds))
+		testing.expectf(t, pr.kept_fds <= SYNTH_FDS && pr.kept_fds <= fds_before + 100, "kept_fds unbounded after churn: before={} after={}", fds_before, pr.kept_fds)
 		// Clean up spawned 7000+ dirs before defer
-		for i in 100 ..< 250 { _ = os.remove_tree(fmt.printf_alloc(context.temp_allocator, "%s/%d", fmt.value(root), fmt.value(7000 + i))) }
+		for i in 100 ..< 250 { _ = os.remove_all(fmt.temp("{}/{}", root, 7000 + i)) }
 	}
 }

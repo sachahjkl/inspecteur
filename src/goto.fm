@@ -62,7 +62,7 @@ go_to_add :: proc(app: ^App) {
 
 // A process's id in the palette: its identity, the pid and its start.
 go_to_process_id :: proc(pid: i32, start: u64, allocator: Allocator = context.temp_allocator) -> string {
-	return fmt.printf_alloc(allocator, "%d:%d", fmt.value(pid), fmt.value(start))
+	return fmt.to_string("{}:{}", pid, start, allocator = allocator)
 }
 
 go_to_process_parse :: proc(id: string) -> (pid: i32, start: u64, ok: bool) {
@@ -78,21 +78,21 @@ go_to_process_parse :: proc(id: string) -> (pid: i32, start: u64, ok: bool) {
 @(private = "file")
 go_to_processes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
-	job := mem.allocator_new(context.allocator, Go_To_Proc_Job)
+	job := (mem.new(Go_To_Proc_Job, context.allocator) or_else nil)
 	job.q = q
 	al := ui.palette_answer_allocator(&job.answer)
-	job.group, job.pid_fmt = strings.clone_or_empty(al, i18n.tr("Processes")), strings.clone_or_empty(al, i18n.tr("PID %d"))
-	lines := collections.array_alloc_make(al, Go_To_Proc_Line, app.sampler.procs.count)
-	for &pr in collections.array_alloc_slice(&app.sampler.procs) {
+	job.group, job.pid_fmt = (strings.clone(i18n.tr("Processes"), al) or_else ""), (strings.clone(i18n.tr("PID {}"), al) or_else "")
+	lines := collections.array_make(Go_To_Proc_Line, app.sampler.procs.count, al)
+	for &pr in collections.to_slice(&app.sampler.procs) {
 		if pr.ended { continue }
-		collections.array_alloc_append(&lines, Go_To_Proc_Line{
+		collections.append(&lines, Go_To_Proc_Line{
 			pid = pr.pid, start = pr.start,
-			name = strings.clone_or_empty(al, pr.name),
-			about = strings.clone_or_empty(al, pr.user),
-			unit = strings.clone_or_empty(al, pr.unit),
+			name = (strings.clone(pr.name, al) or_else ""),
+			about = (strings.clone(pr.user, al) or_else ""),
+			unit = (strings.clone(pr.unit, al) or_else ""),
 		})
 	}
-	job.lines = collections.array_alloc_slice(&lines)
+	job.lines = collections.to_slice(&lines)
 	ui.task(&app.main.state, go_to_proc_work, go_to_proc_done, job, go_to_proc_lost)
 }
 
@@ -100,17 +100,17 @@ go_to_processes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q:
 go_to_proc_work :: proc(data: rawptr) {
 	job := (^Go_To_Proc_Job)(data)
 	al := ui.palette_answer_allocator(&job.answer)
-	items := mem.allocator_make_slice(al, ui.Palette_Item, len(job.lines))
+	items := (mem.make_slice(ui.Palette_Item, len(job.lines), al) or_else nil)
 	for l, i in job.lines {
-		pid := fmt.printf_alloc(al, job.pid_fmt, fmt.value(l.pid))
+		pid := fmt.to_string(job.pid_fmt, l.pid, allocator = al)
 		detail := pid
 		if l.about != "" {
-			joined, _ := strings.concatenate(al, []string{pid, "  ·  ", l.about})
+			joined, _ := strings.concatenate([]string{pid, "  ·  ", l.about}, al)
 			detail = joined
 		}
 		tags: []string
 		if l.unit != "" {
-			tags = mem.allocator_make_slice(al, string, 1)
+			tags = (mem.make_slice(string, 1, al) or_else nil)
 			tags[0] = l.unit
 		}
 		items[i] = {id = go_to_process_id(l.pid, l.start, al), title = l.name, detail = detail, icon = lucide.LAYOUT_LIST, group = job.group, tags = tags}
@@ -122,7 +122,7 @@ go_to_proc_work :: proc(data: rawptr) {
 go_to_proc_done :: proc(data: rawptr, _: u64) {
 	job := (^Go_To_Proc_Job)(data)
 	_ = ui.palette_answer(job.q, &job.answer)
-	mem.allocator_free_ptr(context.allocator, job)
+	mem.free(job, context.allocator)
 }
 
 @(private = "file")
@@ -130,14 +130,14 @@ go_to_proc_lost :: proc(data: rawptr) {
 	job := (^Go_To_Proc_Job)(data)
 	ui.palette_answer_free(&job.answer)
 	ui.palette_question_drop(job.q)
-	mem.allocator_free_ptr(context.allocator, job)
+	mem.free(job, context.allocator)
 }
 
 // A choice of a Go to source: its row selected.
 go_to_chosen :: proc(app: ^App, c: ui.Palette_Choice) {
 	if c.source == &app.go_to.processes {
 		pid, start, ok := go_to_process_parse(c.id)
-		if ok && !processes_reveal(app, pid, start) { say(app, i18n.tr("PID %d is not in the processes' last sample"), fmt.value(pid)) }
+		if ok && !processes_reveal(app, pid, start) { say(app, i18n.tr("PID {} is not in the processes' last sample"), pid) }
 	} else if c.source == &app.go_to.services {
 		go_to_service_chosen(app, c.id)
 	}

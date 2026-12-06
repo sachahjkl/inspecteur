@@ -182,22 +182,22 @@ Win_Service_Action :: enum u8 { None, Start, Stop, Restart, Pause, Continue, Set
 
 WIN_SERVICE_ACTION_DOING := [Win_Service_Action]string{
 	.None        = "",
-	.Start       = i18n.later("Starting %s…"),
-	.Stop        = i18n.later("Stopping %s…"),
-	.Restart     = i18n.later("Restarting %s…"),
-	.Pause       = i18n.later("Pausing %s…"),
-	.Continue    = i18n.later("Resuming %s…"),
-	.Set_Startup = i18n.later("Changing startup type of %s…"),
+	.Start       = i18n.later("Starting {}…"),
+	.Stop        = i18n.later("Stopping {}…"),
+	.Restart     = i18n.later("Restarting {}…"),
+	.Pause       = i18n.later("Pausing {}…"),
+	.Continue    = i18n.later("Resuming {}…"),
+	.Set_Startup = i18n.later("Changing startup type of {}…"),
 }
 
 WIN_SERVICE_ACTION_DONE := [Win_Service_Action]string{
 	.None        = "",
-	.Start       = i18n.later("Started %s"),
-	.Stop        = i18n.later("Stopped %s"),
-	.Restart     = i18n.later("Restarted %s"),
-	.Pause       = i18n.later("Paused %s"),
-	.Continue    = i18n.later("Resumed %s"),
-	.Set_Startup = i18n.later("Changed startup type of %s"),
+	.Start       = i18n.later("Started {}"),
+	.Stop        = i18n.later("Stopped {}"),
+	.Restart     = i18n.later("Restarted {}"),
+	.Pause       = i18n.later("Paused {}"),
+	.Continue    = i18n.later("Resumed {}"),
+	.Set_Startup = i18n.later("Changed startup type of {}"),
 }
 
 Win_Startup_Type :: enum u8 { Unknown, Boot, System, Automatic, Automatic_Delayed, Manual, Disabled }
@@ -264,7 +264,7 @@ Win_Service :: struct {
 }
 
 Win_Service_List :: struct {
-	arena:        os.Growing_Arena,
+	arena:        mem.Growing_Arena,
 	filter:       Win_Service_Filter,
 	units:        collections.Array(Win_Service),
 	problem:      string,
@@ -285,7 +285,7 @@ Win_Event_Entry :: struct {
 }
 
 Win_Service_Details :: struct {
-	arena:         os.Growing_Arena,
+	arena:         mem.Growing_Arena,
 	name:          string,
 	description:   string,
 	binary_path:   string,
@@ -323,7 +323,7 @@ Event_Window :: struct {
 	search:      ui.Line_Edit,
 	search_key:  ui.Key,
 	vl:          ui.Virtual_List,
-	next:        time.Tick,
+	next:        time.Monotonic_Instant,
 	serial:      int,
 	shown:       collections.Array(int),
 	shown_ids:   collections.Array(u64),
@@ -347,7 +347,7 @@ Services :: struct {
 	readings:         u64,
 	select_name:      string,   // owned: a service to select once a reading lists it (Go to service)
 	pending:          Win_Service_Action,
-	next:             time.Tick,
+	next:             time.Monotonic_Instant,
 	details_for:      u64,
 	// Event log viewer inside the details pane.
 	event_level:      EventLog_Level,
@@ -355,7 +355,7 @@ Services :: struct {
 	event_search:     ui.Line_Edit,
 	event_search_key: ui.Key,
 	event_vl:         ui.Virtual_List,
-	event_next:       time.Tick,
+	event_next:       time.Monotonic_Instant,
 	event_serial:     int,
 	event_shown:      collections.Array(int),
 	event_shown_ids:  collections.Array(u64),
@@ -389,44 +389,44 @@ services_init :: proc(s: ^Services, app: ^App) {
 	s.filter          = app.settings.extra.service_filter
 	s.event_level     = app.settings.extra.eventlog_level
 	s.event_follow    = app.settings.extra.eventlog_follow
-	s.event_shown     = collections.array_alloc_make(context.allocator, int)
-	s.event_shown_ids = collections.array_alloc_make(context.allocator, u64)
-	s.windows         = collections.map_alloc_make(context.allocator, string, ^Event_Window)
+	s.event_shown     = collections.array_make(int, 0, context.allocator)
+	s.event_shown_ids = collections.array_make(u64, 0, context.allocator)
+	s.windows         = collections.map_make(string, ^Event_Window, 0, context.allocator)
 	s.job             = {work = win_services_work, data = s}
 	s.details_job     = {work = win_details_work, data = s}
 }
 
 services_destroy :: proc(s: ^Services) {
 	ask_names_free(&s.ask.names)
-	mem.allocator_free_string(os.heap_allocator(), s.details_ask.name)
+	mem.free(s.details_ask.name, os.heap_allocator())
 	win_service_list_free(s.list)
 	win_service_details_free(s.details)
 	section_table_destroy(&s.rows)
 	ui.line_edit_destroy(&s.event_search)
 	ui.vlist_destroy(&s.event_vl)
-	collections.array_alloc_destroy(&s.event_shown)
-	collections.array_alloc_destroy(&s.event_shown_ids)
-	mem.allocator_free_string(context.allocator, s.event_shown_q)
-	mem.allocator_free_string(context.allocator, s.select_name)
+	collections.destroy(&s.event_shown)
+	collections.destroy(&s.event_shown_ids)
+	mem.free(s.event_shown_q, context.allocator)
+	mem.free(s.select_name, context.allocator)
 }
 
 @(private = "file")
 win_service_list_free :: proc(l: ^Win_Service_List) {
 	if l == nil { return }
-	os.growing_arena_destroy(&l.arena)
-	mem.allocator_free_ptr(os.heap_allocator(), l)
+	mem.destroy(&l.arena)
+	mem.free(l, os.heap_allocator())
 }
 
 win_service_details_free :: proc(d: ^Win_Service_Details) {
 	if d == nil { return }
-	os.growing_arena_destroy(&d.arena)
-	mem.allocator_free_ptr(os.heap_allocator(), d)
+	mem.destroy(&d.arena)
+	mem.free(d, os.heap_allocator())
 }
 
 @(private = "file")
 ask_names_free :: proc(names: ^collections.Array(string)) {
-	for n in collections.array_alloc_slice(names) { mem.allocator_free_string(os.heap_allocator(), n) }
-	collections.array_alloc_destroy(names)
+	for n in collections.to_slice(names) { mem.free(n, os.heap_allocator()) }
+	collections.destroy(names)
 }
 
 services_busy :: proc(app: ^App) -> bool {
@@ -442,44 +442,44 @@ services_ask :: proc(app: ^App, action := Win_Service_Action.None, names: []stri
 		s.ask.startup_type = startup
 		ask_names_free(&s.ask.names)
 		heap := os.heap_allocator()
-		s.ask.names = collections.array_alloc_make(heap, string)
-		_ = collections.array_alloc_reserve(&s.ask.names, len(names))
-		for n in names { _ = collections.array_alloc_append(&s.ask.names, strings.clone_or_empty(heap, n)) }
+		s.ask.names = collections.array_make(string, 0, heap)
+		_ = collections.reserve(&s.ask.names, len(names))
+		for n in names { _ = collections.append(&s.ask.names, (strings.clone(n, heap) or_else "")) }
 	}
 	sync.mutex_unlock(&s.mutex)
 	tasks.job_ask(ui.chores(), &s.job)
-	s.next = time.tick_add(os.tick_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
+	s.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
 }
 
 win_details_ask :: proc(app: ^App, name: string) {
 	s := &app.services
 	sync.mutex_lock(&s.mutex)
-	mem.allocator_free_string(os.heap_allocator(), s.details_ask.name)
-	s.details_ask.name = strings.clone_or_empty(os.heap_allocator(), name)
+	mem.free(s.details_ask.name, os.heap_allocator())
+	s.details_ask.name = (strings.clone(name, os.heap_allocator()) or_else "")
 	sync.mutex_unlock(&s.mutex)
 	tasks.job_ask(ui.chores(), &s.details_job)
-	s.event_next = time.tick_add(os.tick_now(), EVENTLOG_FOLLOW_MS * time.Millisecond)
+	s.event_next = time.monotonic_advance(time.monotonic_now(), EVENTLOG_FOLLOW_MS * time.Millisecond)
 }
 
 @(private = "file")
 win_services_work :: proc(data: rawptr) {
 	s := (^Services)(data)
-	l := mem.allocator_new(os.heap_allocator(), Win_Service_List)
-	a := os.growing_arena_allocator(&l.arena)
+	l := (mem.new(Win_Service_List, os.heap_allocator()) or_else nil)
+	a := arena_allocator(&l.arena)
 	sync.mutex_lock(&s.mutex)
 	filter := s.ask.filter
 	action := s.ask.action
 	startup := s.ask.startup_type
-	ask_names := collections.array_alloc_slice(&s.ask.names)
-	asked := mem.allocator_make_slice(a, string, len(ask_names))
-	for n, i in ask_names { asked[i] = strings.clone_or_empty(a, n) }
+	ask_names := collections.to_slice(&s.ask.names)
+	asked := (mem.make_slice(string, len(ask_names), a) or_else nil)
+	for n, i in ask_names { asked[i] = (strings.clone(n, a) or_else "") }
 	ask_names_free(&s.ask.names)
 	s.ask.action = .None
 	sync.mutex_unlock(&s.mutex)
 
 	l.filter = filter
-	l.units = collections.array_alloc_make(a, Win_Service)
-	_ = collections.array_alloc_reserve(&l.units, 128)
+	l.units = collections.array_make(Win_Service, 0, a)
+	_ = collections.reserve(&l.units, 128)
 
 	if action != .None {
 		l.action = action
@@ -487,15 +487,15 @@ win_services_work :: proc(data: rawptr) {
 		for name in asked {
 			why := s.demo != nil ? DEMO_REFUSED : win_service_act(name, action, startup)
 			if why == "" { continue }
-			if l.failures == 0 { l.failure, _ = strings.concatenate(a, []string{name, ": ", why}) }
+			if l.failures == 0 { l.failure, _ = strings.concatenate([]string{name, ": ", why}, a) }
 			l.failures += 1
 		}
 	}
 
 	if s.demo != nil {
-		l.problem = strings.clone_or_empty(a, demo_services_read(s.demo, filter, &l.units, a))
+		l.problem = (strings.clone(demo_services_read(s.demo, filter, &l.units, a), a) or_else "")
 	} else {
-		l.problem = strings.clone_or_empty(a, win_services_read(filter, &l.units, a))
+		l.problem = (strings.clone(win_services_read(filter, &l.units, a), a) or_else "")
 	}
 	if !ui.post(s.state, win_services_posted, l) { win_service_list_free(l) }
 }
@@ -509,7 +509,7 @@ win_services_posted :: proc(data: rawptr, _: u64) {
 	win_service_list_free(s.list)
 	s.list = l
 	s.readings += 1
-	for u in collections.array_alloc_slice(&l.units) {
+	for u in collections.to_slice(&l.units) {
 		if u.state == .Running { l.running += 1 }
 		if u.state == .Stopped && (u.startup_type == .Automatic || u.startup_type == .Automatic_Delayed) {
 			l.stopped_auto += 1
@@ -520,15 +520,15 @@ win_services_posted :: proc(data: rawptr, _: u64) {
 		n := len(l.acted)
 		switch {
 		case l.failures == 0 && n == 1:
-			say(app, i18n.tr(WIN_SERVICE_ACTION_DONE[l.action]), fmt.value(l.acted[0]))
+			say(app, i18n.tr(WIN_SERVICE_ACTION_DONE[l.action]), l.acted[0])
 		case l.failures == 0:
-			say(app, i18n.tr(WIN_SERVICE_ACTION_DONE[l.action]), fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "%d service", "%d services"), fmt.value(n))))
+			say(app, i18n.tr(WIN_SERVICE_ACTION_DONE[l.action]), fmt.temp(i18n.tr(n, "{} service", "{} services"), n))
 		case l.failures == 1:
-			say(app, "%s", fmt.value(l.failure))
+			say(app, "{}", l.failure)
 		case:
-			say(app, i18n.tr(l.failures - 1, "%s (and %d other failed)", "%s (and %d others failed)"), fmt.value(l.failure), fmt.value(l.failures - 1))
+			say(app, i18n.tr(l.failures - 1, "{} (and {} other failed)", "{} (and {} others failed)"), l.failure, l.failures - 1)
 		}
-		s.next = time.tick_add(os.tick_now(), SERVICE_AFTER_ACTION)
+		s.next = time.monotonic_advance(time.monotonic_now(), SERVICE_AFTER_ACTION)
 	}
 	win_services_rows(app)
 }
@@ -536,14 +536,14 @@ win_services_posted :: proc(data: rawptr, _: u64) {
 @(private = "file")
 win_details_work :: proc(data: rawptr) {
 	s := (^Services)(data)
-	d := mem.allocator_new(os.heap_allocator(), Win_Service_Details)
-	a := os.growing_arena_allocator(&d.arena)
+	d := (mem.new(Win_Service_Details, os.heap_allocator()) or_else nil)
+	a := arena_allocator(&d.arena)
 	sync.mutex_lock(&s.mutex)
-	d.name = strings.clone_or_empty(a, s.details_ask.name)
+	d.name = (strings.clone(s.details_ask.name, a) or_else "")
 	sync.mutex_unlock(&s.mutex)
-	d.dependencies = collections.array_alloc_make(a, string)
-	d.dependents   = collections.array_alloc_make(a, string)
-	d.events       = collections.array_alloc_make(a, Win_Event_Entry)
+	d.dependencies = collections.array_make(string, 0, a)
+	d.dependents   = collections.array_make(string, 0, a)
+	d.events       = collections.array_make(Win_Event_Entry, 0, a)
 	if d.name != "" {
 		if s.demo != nil {
 			demo_service_details(s.demo, d, a)
@@ -570,16 +570,16 @@ win_services_rows :: proc(app: ^App) {
 	st := &s.rows
 	section_rows_reset(st, len(WIN_SERVICE_COLUMNS))
 	if s.list != nil && s.list.filter == s.filter {
-		for u in collections.array_alloc_slice(&s.list.units) {
+		for u in collections.to_slice(&s.list.units) {
 			status := i18n.tr(WIN_SERVICE_STATE_LABELS[u.state])
 			startup := i18n.tr(WIN_STARTUP_TYPE_LABELS[u.startup_type])
-			pid_s := u.pid > 0 ? fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(u.pid)) : ""
+			pid_s := u.pid > 0 ? fmt.temp("{}", u.pid) : ""
 			prot := win_service_protection_label(u.protection)
 			tone := ui.Table_Tone.Normal
 			if u.state == .Stopped { tone = .Dim }
 			if u.state == .Stopped && (u.startup_type == .Automatic || u.startup_type == .Automatic_Delayed) { tone = .Bad }
 			icon := Row_Icon{glyph = u.is_driver ? lucide.CPU : lucide.SETTINGS}
-			hay, _ := strings.join(context.temp_allocator, []string{u.name, u.display_name, status, startup, pid_s, u.svchost_group, u.account, prot}, " ")
+			hay, _ := strings.join([]string{u.name, u.display_name, status, startup, pid_s, u.svchost_group, u.account, prot}, " ", context.temp_allocator)
 			section_row(st, name_id(u.name), hay, icon, tone)
 			ui.table_data_cell(&st.data, u.name)
 			ui.table_data_cell(&st.data, u.display_name)
@@ -593,8 +593,8 @@ win_services_rows :: proc(app: ^App) {
 	}
 	ui.table_apply(&st.table, &st.data, app.query)
 	if s.select_name != "" && s.list != nil && s.list.filter == s.filter {
-		if !ui.table_select_id(&st.table, name_id(s.select_name)) { say(app, i18n.tr("%s is not among the services listed"), fmt.value(s.select_name)) }
-		mem.allocator_free_string(context.allocator, s.select_name)
+		if !ui.table_select_id(&st.table, name_id(s.select_name)) { say(app, i18n.tr("{} is not among the services listed"), s.select_name) }
+		mem.free(s.select_name, context.allocator)
 		s.select_name = ""
 	}
 }
@@ -609,8 +609,8 @@ selected_service :: proc(app: ^App) -> (u: Win_Service, ok: bool) {
 // Selects the service `name` once a reading of the filter shown lists it.
 service_select :: proc(app: ^App, name: string) {
 	s := &app.services
-	mem.allocator_free_string(context.allocator, s.select_name)
-	s.select_name = strings.clone_or_empty(context.allocator, name)
+	mem.free(s.select_name, context.allocator)
+	s.select_name = (strings.clone(name, context.allocator) or_else "")
 	win_services_rows(app)
 }
 
@@ -667,7 +667,7 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 	if sc.OpenSCManagerW == nil { return i18n.tr("Service Control Manager is not available.") }
 	scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT | WIN_SC_MANAGER_ENUMERATE_SERVICE)
 	if scm == nil {
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("Cannot open Service Control Manager (error %d)."), fmt.value(int(win.GetLastError())))
+		return fmt.temp(i18n.tr("Cannot open Service Control Manager (error {})."), int(win.GetLastError()))
 	}
 	defer sc.CloseServiceHandle(scm)
 
@@ -716,41 +716,41 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 					u.startup_type = win_startup_type_of(cfg.dwStartType, delayed)
 					u.binary_path = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpBinaryPathName)), 1024, a)
 					u.account     = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpServiceStartName)), 256, a)
-					if u.binary_path != "" && strings.contains(strings.to_lower_alloc(context.temp_allocator, u.binary_path), "svchost") {
+					if u.binary_path != "" && strings.contains((strings.to_lower(u.binary_path, context.temp_allocator) or_else ""), "svchost") {
 						grp := winapi.parse_svchost_group(u.binary_path)
-						if grp != "" { u.svchost_group = strings.clone_or_empty(a, grp) }
+						if grp != "" { u.svchost_group = (strings.clone(grp, a) or_else "") }
 					}
 				}
 				u.protection = win_service_protection(sh)
 			}
 		}
 		if r.filter == .Shared && u.svchost_group == "" { return }
-		_ = collections.array_alloc_append(r.out, u)
+		_ = collections.append(r.out, u)
 	})
-	if e != 0 { return fmt.printf_alloc(context.temp_allocator, i18n.tr("Cannot list Windows services (error %d)."), fmt.value(int(e))) }
-	slice.sort_by(collections.array_alloc_slice(out), proc(x, y: Win_Service) -> bool { return strings.to_lower_alloc(context.temp_allocator, x.name) < strings.to_lower_alloc(context.temp_allocator, y.name) })
+	if e != 0 { return fmt.temp(i18n.tr("Cannot list Windows services (error {})."), int(e)) }
+	slice.sort_by(collections.to_slice(out), proc(x, y: Win_Service) -> bool { return (strings.to_lower(x.name, context.temp_allocator) or_else "") < (strings.to_lower(y.name, context.temp_allocator) or_else "") })
 	return ""
 }
 
 // Queries active dependent services for Stop confirmation warnings (safe read-only call).
 win_service_active_dependents :: proc(name: string) -> []string {
-	out := collections.array_alloc_make(context.temp_allocator, string)
+	out := collections.array_make(string, 0, context.temp_allocator)
 	sc := win_scm()
-	if sc.OpenSCManagerW == nil || sc.OpenServiceW == nil || sc.EnumDependentServicesW == nil { return collections.array_alloc_slice(&out) }
+	if sc.OpenSCManagerW == nil || sc.OpenServiceW == nil || sc.EnumDependentServicesW == nil { return collections.to_slice(&out) }
 	scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
-	if scm == nil { return collections.array_alloc_slice(&out) }
+	if scm == nil { return collections.to_slice(&out) }
 	defer sc.CloseServiceHandle(scm)
 	sh := sc.OpenServiceW(scm, win.utf8_to_wstring(name, context.temp_allocator), WIN_SERVICE_ENUMERATE_DEPENDENTS)
-	if sh == nil { return collections.array_alloc_slice(&out) }
+	if sh == nil { return collections.to_slice(&out) }
 	defer sc.CloseServiceHandle(sh)
 	needed, count: win.DWORD
 	buf := win_bytes(16 * 1024)
 	if !sc.EnumDependentServicesW(sh, WIN_SERVICE_ACTIVE, raw_data(buf), win.DWORD(len(buf)), &needed, &count) {
 		if win.GetLastError() == WIN_ERROR_MORE_DATA && needed > 0 {
 			buf = win_bytes(int(needed) + 1024)
-			if !sc.EnumDependentServicesW(sh, WIN_SERVICE_ACTIVE, raw_data(buf), win.DWORD(len(buf)), &needed, &count) { return collections.array_alloc_slice(&out) }
+			if !sc.EnumDependentServicesW(sh, WIN_SERVICE_ACTIVE, raw_data(buf), win.DWORD(len(buf)), &needed, &count) { return collections.to_slice(&out) }
 		} else {
-			return collections.array_alloc_slice(&out)
+			return collections.to_slice(&out)
 		}
 	}
 	// ENUM_SERVICE_STATUSW: lpServiceName(8), lpDisplayName(8), SERVICE_STATUS(28), pad(4) = 48 bytes on 64-bit.
@@ -766,10 +766,10 @@ win_service_active_dependents :: proc(name: string) -> []string {
 		off := i * size_of(Enum_Service_Status_W64)
 		mem.bytes_copy(mem.ptr_to_bytes(&e), buf[off : off + size_of(e)])
 		if dn := win_wstr_to_utf8(([^]u16)(uintptr(e.lpServiceName)), 256, context.temp_allocator); dn != "" {
-			_ = collections.array_alloc_append(&out, dn)
+			_ = collections.append(&out, dn)
 		}
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // How long an act waits for a service to be in the state it asked for (the SCM's own limit for a start or a stop).
@@ -780,19 +780,19 @@ win_service_active_dependents :: proc(name: string) -> []string {
 win_service_wait :: proc(sh: win.HANDLE, want: Win_Service_State) -> string {
 	sc := win_scm()
 	if sc.QueryServiceStatusEx == nil { return "" }
-	since := os.tick_now()
+	since := time.monotonic_now()
 	for {
 		ssp: winapi.SERVICE_STATUS_PROCESS
 		need: win.DWORD
 		if !sc.QueryServiceStatusEx(sh, 0 /* SC_STATUS_PROCESS_INFO */, &ssp, size_of(ssp), &need) {
-			return fmt.printf_alloc(context.temp_allocator, i18n.tr("error %d"), fmt.value(int(win.GetLastError())))
+			return fmt.temp(i18n.tr("error {}"), int(win.GetLastError()))
 		}
 		state := win_service_state_of(ssp.dwCurrentState)
 		if state == want { return "" }
 		// (a service that was to run and stopped says why)
-		if want == .Running && state == .Stopped { return fmt.printf_alloc(context.temp_allocator, i18n.tr("it stopped again (error %d)"), fmt.value(int(ssp.dwWin32ExitCode))) }
-		if os.tick_since(since) >= SERVICE_WAIT { return fmt.printf_alloc(context.temp_allocator, i18n.tr("it is still in this state: %s"), fmt.value(i18n.tr(WIN_SERVICE_STATE_LABELS[state]))) }
-		threads.sleep_milliseconds(100)
+		if want == .Running && state == .Stopped { return fmt.temp(i18n.tr("it stopped again (error {})"), int(ssp.dwWin32ExitCode)) }
+		if time.monotonic_since(since) >= SERVICE_WAIT { return fmt.temp(i18n.tr("it is still in this state: {}"), i18n.tr(WIN_SERVICE_STATE_LABELS[state])) }
+		threads.sleep(100 * time.Millisecond)
 	}
 }
 
@@ -803,12 +803,12 @@ win_service_refused :: proc(name, what: string, e: win.DWORD) -> string {
 	case win.ERROR_ACCESS_DENIED: return i18n.tr("administrator privileges required")
 	case ERROR_DEPENDENT_SERVICES_RUNNING:
 		if deps := win_service_active_dependents(name); len(deps) > 0 {
-			joined, _ := strings.join(context.temp_allocator, deps, ", ")
-			return fmt.printf_alloc(context.temp_allocator, i18n.tr("these services need it and run: %s"), fmt.value(joined))
+			joined, _ := strings.join(deps, ", ", context.temp_allocator)
+			return fmt.temp(i18n.tr("these services need it and run: {}"), joined)
 		}
 		return i18n.tr("dependent services are still running")
 	}
-	return fmt.printf_alloc(context.temp_allocator, what, fmt.value(int(e)))
+	return fmt.temp(what, int(e))
 }
 
 // Performs an SCM action on one service. Returns "" on success or an explicit error message.
@@ -818,7 +818,7 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 	scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
 	if scm == nil {
 		if win.GetLastError() == win.ERROR_ACCESS_DENIED { return i18n.tr("administrator privileges required") }
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("error %d"), fmt.value(int(win.GetLastError())))
+		return fmt.temp(i18n.tr("error {}"), int(win.GetLastError()))
 	}
 	defer sc.CloseServiceHandle(scm)
 
@@ -839,12 +839,12 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 		if e == win.ERROR_ACCESS_DENIED {
 			return i18n.tr("access denied: run Inspecteur as an administrator (protected services remain blocked)")
 		}
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot open service (error %d)"), fmt.value(int(e)))
+		return fmt.temp(i18n.tr("cannot open service (error {})"), int(e))
 	}
 	defer sc.CloseServiceHandle(sh)
 
 	if prot := win_service_protection(sh); prot != 0 {
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("protected service (%s) cannot be modified"), fmt.value(win_service_protection_label(prot)))
+		return fmt.temp(i18n.tr("protected service ({}) cannot be modified"), win_service_protection_label(prot))
 	}
 
 	status_buf: [7]u32   // SERVICE_STATUS
@@ -852,34 +852,34 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 	case .Start:
 		if !sc.StartServiceW(sh, 0, nil) {
 			e := win.GetLastError()
-			if e != ERROR_SERVICE_ALREADY_RUNNING { return win_service_refused(name, i18n.tr("start failed (error %d)"), e) }
+			if e != ERROR_SERVICE_ALREADY_RUNNING { return win_service_refused(name, i18n.tr("start failed (error {})"), e) }
 		}
 		return win_service_wait(sh, .Running)
 	case .Stop, .Restart:
 		// (a service that others need and that run is not stopped: the SCM refuses, and they are named)
 		if !sc.ControlService(sh, SERVICE_CONTROL_STOP, &status_buf[0]) {
 			e := win.GetLastError()
-			if e != ERROR_SERVICE_NOT_ACTIVE { return win_service_refused(name, i18n.tr("stop failed (error %d)"), e) }
+			if e != ERROR_SERVICE_NOT_ACTIVE { return win_service_refused(name, i18n.tr("stop failed (error {})"), e) }
 		}
 		if why := win_service_wait(sh, .Stopped); why != "" { return why }
 		if action == .Stop { return "" }
 		if !sc.StartServiceW(sh, 0, nil) {
 			e := win.GetLastError()
 			// (its trigger started it first)
-			if e != ERROR_SERVICE_ALREADY_RUNNING { return win_service_refused(name, i18n.tr("start failed (error %d)"), e) }
+			if e != ERROR_SERVICE_ALREADY_RUNNING { return win_service_refused(name, i18n.tr("start failed (error {})"), e) }
 		}
 		return win_service_wait(sh, .Running)
 	case .Pause:
-		if !sc.ControlService(sh, SERVICE_CONTROL_PAUSE, &status_buf[0]) { return win_service_refused(name, i18n.tr("pause failed (error %d)"), win.GetLastError()) }
+		if !sc.ControlService(sh, SERVICE_CONTROL_PAUSE, &status_buf[0]) { return win_service_refused(name, i18n.tr("pause failed (error {})"), win.GetLastError()) }
 		return win_service_wait(sh, .Paused)
 	case .Continue:
-		if !sc.ControlService(sh, SERVICE_CONTROL_CONTINUE, &status_buf[0]) { return win_service_refused(name, i18n.tr("resume failed (error %d)"), win.GetLastError()) }
+		if !sc.ControlService(sh, SERVICE_CONTROL_CONTINUE, &status_buf[0]) { return win_service_refused(name, i18n.tr("resume failed (error {})"), win.GetLastError()) }
 		return win_service_wait(sh, .Running)
 	case .Set_Startup:
 		st_code: win.DWORD
 		delayed := false
 		switch startup {
-		case .Unknown, .Boot, .System: return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot change startup type (error %d)"), fmt.value(int(win.ERROR_INVALID_PARAMETER)))
+		case .Unknown, .Boot, .System: return fmt.temp(i18n.tr("cannot change startup type (error {})"), int(win.ERROR_INVALID_PARAMETER))
 		case .Automatic:         st_code = 2
 		case .Automatic_Delayed: st_code = 2; delayed = true
 		case .Manual:            st_code = 3
@@ -888,12 +888,12 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 		if sc.ChangeServiceConfigW == nil || !sc.ChangeServiceConfigW(sh, SERVICE_NO_CHANGE, st_code, SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil) {
 			e := win.GetLastError()
 			if e == win.ERROR_ACCESS_DENIED { return i18n.tr("administrator privileges required") }
-			return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot change startup type (error %d)"), fmt.value(int(e)))
+			return fmt.temp(i18n.tr("cannot change startup type (error {})"), int(e))
 		}
 		if st_code == 2 && sc.ChangeServiceConfig2W != nil {
 			dflag: win.BOOL = delayed ? win.TRUE : win.FALSE
 			if !sc.ChangeServiceConfig2W(sh, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &dflag) {
-				return win_service_refused(name, i18n.tr("cannot change startup type (error %d)"), win.GetLastError())
+				return win_service_refused(name, i18n.tr("cannot change startup type (error {})"), win.GetLastError())
 			}
 		}
 	}
@@ -920,7 +920,7 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 					d.account     = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpServiceStartName)), 256, a)
 					display = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpDisplayName)), 256, context.temp_allocator)
 					if grp := winapi.parse_svchost_group(d.binary_path); grp != "" {
-						d.svchost_group = strings.clone_or_empty(a, grp)
+						d.svchost_group = (strings.clone(grp, a) or_else "")
 					}
 					if cfg.lpDependencies != 0 {
 						// Walk NUL-separated UTF-16LE multi-string directly.
@@ -929,7 +929,7 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 						for idx < 4096 && p[idx] != 0 {
 							start := idx
 							for idx < 4096 && p[idx] != 0 { idx += 1 }
-							if dep := win_utf16_to_utf8(p[start:idx], a); dep != "" { _ = collections.array_alloc_append(&d.dependencies, dep) }
+							if dep := win_utf16_to_utf8(p[start:idx], a); dep != "" { _ = collections.append(&d.dependencies, dep) }
 							idx += 1
 						}
 					}
@@ -942,13 +942,13 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 						mem.bytes_copy(mem.ptr_to_bytes(&ptr), dbuf[:8])
 						if ptr != 0 { d.description = win_wstr_to_utf8(([^]u16)(uintptr(ptr)), 1024, a) }
 					}
-					d.protection = strings.clone_or_empty(a, win_service_protection_label(win_service_protection(sh)))
+					d.protection = (strings.clone(win_service_protection_label(win_service_protection(sh)), a) or_else "")
 				}
 			}
 		}
 	}
 	for dep in win_service_active_dependents(d.name) {
-		_ = collections.array_alloc_append(&d.dependents, strings.clone_or_empty(a, dep))
+		_ = collections.append(&d.dependents, (strings.clone(dep, a) or_else ""))
 	}
 	win_eventlog_read(d.name, display, &d.events, &d.event_problem, a)
 }
@@ -958,7 +958,7 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.Array(Win_Event_Entry), problem: ^string, a: Allocator) {
 	ev := win_evt()
 	if ev.EvtQuery == nil || ev.EvtNext == nil || ev.EvtRender == nil || ev.EvtClose == nil {
-		problem^ = strings.clone_or_empty(a, i18n.tr("Windows Event Log API (wevtapi.dll) is unavailable."))
+		problem^ = (strings.clone(i18n.tr("Windows Event Log API (wevtapi.dll) is unavailable."), a) or_else "")
 		return
 	}
 	EvtQueryChannelPath      :: win.DWORD(0x1)
@@ -969,14 +969,14 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 	// Query the newest System channel events from Service Control Manager or the service's own provider.
 	// (a name with a quote would end the query's text: the Service Control Manager's events alone then)
 	xpath := "*[System[Provider[@Name='Service Control Manager']]]"
-	if strings.index_any(service_name, "'\"<>&") < 0 { xpath = fmt.printf_alloc(context.temp_allocator, "*[System[Provider[@Name='%s'] or Provider[@Name='Service Control Manager']]]", fmt.value(service_name)) }
+	if strings.index_any(service_name, "'\"<>&") < 0 { xpath = fmt.temp("*[System[Provider[@Name='{}'] or Provider[@Name='Service Control Manager']]]", service_name) }
 	q := ev.EvtQuery(nil, win.L("System"), win.utf8_to_wstring(xpath, context.temp_allocator), EvtQueryChannelPath | EvtQueryReverseDirection)
 	if q == nil {
 		e := win.GetLastError()
 		if e == win.ERROR_ACCESS_DENIED {
-			problem^ = strings.clone_or_empty(a, i18n.tr("Access denied reading the System Event Log."))
+			problem^ = (strings.clone(i18n.tr("Access denied reading the System Event Log."), a) or_else "")
 		} else {
-			problem^ = strings.clone_or_empty(a, i18n.tr("No entries in the System Event Log."))
+			problem^ = (strings.clone(i18n.tr("No entries in the System Event Log."), a) or_else "")
 		}
 		return
 	}
@@ -984,17 +984,17 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 
 	// (the Service Control Manager names a service by its display name, its name in some events; as a value alone: "Power"
 	// is not in "PowerShell")
-	lower_name := strings.to_lower_alloc(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, ">%s<", fmt.value(service_name)))
-	lower_display := display_name != "" ? strings.to_lower_alloc(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, ">%s<", fmt.value(winapi.xml_escape(display_name)))) : lower_name
+	lower_name := (strings.to_lower(fmt.temp(">{}<", service_name), context.temp_allocator) or_else "")
+	lower_display := display_name != "" ? (strings.to_lower(fmt.temp(">{}<", winapi.xml_escape(display_name)), context.temp_allocator) or_else "") : lower_name
 	// (a publisher's metadata takes milliseconds to open: once each)
-	publishers := collections.map_alloc_make(context.temp_allocator, string, win.HANDLE)
+	publishers := collections.map_make(string, win.HANDLE, 0, context.temp_allocator)
 	defer {
 		for e in publishers.entries {
 			if e.state == .Occupied && e.value != nil { ev.EvtClose(e.value) }
 		}
 	}
 	xml_buf := win_bytes(16 * 1024)
-	msg_buf := mem.allocator_make_slice(context.temp_allocator, u16, 4096)
+	msg_buf := (mem.make_slice(u16, 4096, context.temp_allocator) or_else nil)
 	handles: [32]win.HANDLE
 	scanned := 0
 	for out.count < EVENTLOG_MAX_ENTRIES && scanned < EVENTLOG_MAX_SCANNED {
@@ -1018,16 +1018,16 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 			prov := xml_attr(xml, "Provider", "Name")
 			// Keep all events from the service's own provider; filter Service Control Manager events to those naming this service.
 			if !strings.equal_fold(prov, service_name) {
-				low := strings.to_lower_alloc(context.temp_allocator, xml)
+				low := (strings.to_lower(xml, context.temp_allocator) or_else "")
 				if !strings.contains(low, lower_name) && !strings.contains(low, lower_display) { continue }
 			}
 
 			msg := ""
 			if prov != "" && ev.EvtOpenPublisherMetadata != nil && ev.EvtFormatMessage != nil {
-				pm, opened := collections.map_alloc_get(&publishers, prov)
+				pm, opened := collections.get(&publishers, prov)
 				if !opened {
 					pm = ev.EvtOpenPublisherMetadata(nil, win.utf8_to_wstring(prov, context.temp_allocator), nil, 0, 0)
-					_ = collections.map_alloc_set(&publishers, prov, pm)
+					_ = collections.set(&publishers, prov, pm)
 				}
 				if pm != nil {
 					mused: win.DWORD
@@ -1039,25 +1039,25 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 			if msg == "" {
 				msg = xml_event_data_summary(xml)
 			}
-			msg, _ = strings.replace_all(context.temp_allocator, strings.trim_space(msg), "\r\n", " ")
-			msg, _ = strings.replace_all(context.temp_allocator, msg, "\n", " ")
+			msg, _ = strings.replace_all(strings.trim_space(msg), "\r\n", " ", context.temp_allocator)
+			msg, _ = strings.replace_all(msg, "\n", " ", context.temp_allocator)
 
 			ts := xml_attr(xml, "TimeCreated", "SystemTime")
 			ts = win_event_local_time(ts)
 			lvl := u8(parse_u32_simple(xml_elem(xml, "Level")))
 			eid := parse_u32_simple(xml_elem(xml, "EventID"))
 
-			_ = collections.array_alloc_append(out, Win_Event_Entry{
-				timestamp = strings.clone_or_empty(a, ts),
+			_ = collections.append(out, Win_Event_Entry{
+				timestamp = (strings.clone(ts, a) or_else ""),
 				level     = lvl,
 				event_id  = eid,
-				provider  = strings.clone_or_empty(a, prov),
-				message   = strings.clone_or_empty(a, msg),
+				provider  = (strings.clone(prov, a) or_else ""),
+				message   = (strings.clone(msg, a) or_else ""),
 			})
 		}
 	}
 	if out.count == 0 {
-		problem^ = strings.clone_or_empty(a, i18n.tr("No recent entries for this service in the System Event Log."))
+		problem^ = (strings.clone(i18n.tr("No recent entries for this service in the System Event Log."), a) or_else "")
 	}
 }
 
@@ -1069,22 +1069,22 @@ win_event_local_time :: proc(utc: string) -> string {
 	st := win.SYSTEMTIME{wYear = u16(t[0]), wMonth = u16(t[1]), wDay = u16(t[2]), wHour = u16(t[3]), wMinute = u16(t[4]), wSecond = u16(t[5])}
 	local: win.SYSTEMTIME
 	if !SystemTimeToTzSpecificLocalTime(nil, &st, &local) { return utc }
-	return fmt.printf_alloc(context.temp_allocator, "%04d-%02d-%02d %02d:%02d:%02d", fmt.value(local.wYear), fmt.value(local.wMonth), fmt.value(local.wDay), fmt.value(local.wHour), fmt.value(local.wMinute), fmt.value(local.wSecond))
+	return fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond)
 }
 
 @(private = "file")
 xml_attr :: proc(xml, tag, attr: string) -> string {
-	needle := fmt.printf_alloc(context.temp_allocator, "<%s ", fmt.value(tag))
+	needle := fmt.temp("<{} ", tag)
 	start := strings.index_string(xml, needle)
 	if start < 0 { return "" }
 	rest := xml[start:]
 	gt := strings.index_byte(rest, '>')
 	if gt > 0 { rest = rest[:gt] }
-	akey := fmt.printf_alloc(context.temp_allocator, "%s='", fmt.value(attr))
+	akey := fmt.temp("{}='", attr)
 	quote := u8('\'')
 	pos := strings.index_string(rest, akey)
 	if pos < 0 {
-		akey = fmt.printf_alloc(context.temp_allocator, "%s=\"", fmt.value(attr))
+		akey = fmt.temp("{}=\"", attr)
 		quote = '"'
 		pos = strings.index_string(rest, akey)
 	}
@@ -1096,21 +1096,21 @@ xml_attr :: proc(xml, tag, attr: string) -> string {
 
 @(private = "file")
 xml_elem :: proc(xml, tag: string) -> string {
-	open := fmt.printf_alloc(context.temp_allocator, "<%s", fmt.value(tag))
+	open := fmt.temp("<{}", tag)
 	start := strings.index_string(xml, open)
 	if start < 0 { return "" }
 	rest := xml[start + len(open):]
 	gt := strings.index_byte(rest, '>')
 	if gt < 0 { return "" }
 	rest = rest[gt + 1:]
-	close := fmt.printf_alloc(context.temp_allocator, "</%s>", fmt.value(tag))
+	close := fmt.temp("</{}>", tag)
 	end := strings.index_string(rest, close)
 	return end >= 0 ? strings.trim_space(rest[:end]) : ""
 }
 
 @(private = "file")
 xml_event_data_summary :: proc(xml: string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	rest := xml
 	for {
 		i := strings.index_string(rest, "<Data")
@@ -1123,12 +1123,12 @@ xml_event_data_summary :: proc(xml: string) -> string {
 		if end < 0 { break }
 		piece := strings.trim_space(rest[:end])
 		if piece != "" {
-			if strings.allocator_builder_len(b) > 0 { _ = strings.allocator_builder_append_string(&b, " · ") }
-			_ = strings.allocator_builder_append_string(&b, piece)
+			if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, " · ") }
+			_, _ = strings.builder_write_string(&b, piece)
 		}
 		rest = rest[end + 7:]
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")

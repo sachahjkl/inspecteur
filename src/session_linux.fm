@@ -21,30 +21,30 @@ Ucred :: struct { pid: i32, uid, gid: u32 }
 own_units :: proc() -> []string {
 	data, ok := read_file_bytes("/proc/self/cgroup", context.temp_allocator)
 	if !ok { return nil }
-	out := collections.array_alloc_make(context.allocator, string, 0)
+	out := collections.array_make(string, 0, context.allocator)
 	rest := string(data)
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		if !strings.has_prefix(line, "0::") { continue }
-		for part in strings.split_alloc(context.temp_allocator, line[3:], "/") {
+		for part in (strings.split(line[3:], "/", context.temp_allocator) or_else nil) {
 			if strings.has_suffix(part, ".service") || strings.has_suffix(part, ".scope") {
-				_ = collections.array_alloc_append(&out, strings.clone_or_empty(context.allocator, part))
+				_ = collections.append(&out, (strings.clone(part, context.allocator) or_else ""))
 			}
 		}
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The pid of the display server the window is shown by (0 when it cannot be told: X11, or no socket).
 display_server_pid :: proc() -> i32 {
-	display := os.get_env(context.temp_allocator, "WAYLAND_DISPLAY")
+	display := os.get_env("WAYLAND_DISPLAY", context.temp_allocator)
 	if display == "" { return 0 }
 	path := display
 	if !strings.has_prefix(display, "/") {
 		// (Wayland's own rule, not a folder of a program's: the socket is under $XDG_RUNTIME_DIR alone, so
 		// platform.user_dir(.Runtime), which falls back to $TMPDIR and /tmp, is not it)
-		runtime := os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR")
+		runtime := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
 		if runtime == "" { return 0 }
-		path, _ = strings.concatenate(context.temp_allocator, []string{runtime, "/", display})
+		path, _ = strings.concatenate([]string{runtime, "/", display}, context.temp_allocator)
 	}
 	sa: linux.Sock_Addr_Un
 	if len(path) >= len(sa.sun_path) { return 0 }

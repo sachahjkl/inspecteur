@@ -74,7 +74,7 @@ temp_label :: proc(t: ^Temp) -> string { return string(t.label[:t.label_len]) }
 
 // The coolest and the hottest of the cores' temperatures told (ok: at least one).
 core_celsius_range :: proc(m: ^Machine) -> (low, high: f32, ok: bool) {
-	for v in collections.array_alloc_slice(&m.core_celsius) {
+	for v in collections.to_slice(&m.core_celsius) {
 		if v <= 0 { continue }
 		if !ok { low, high, ok = v, v, true; continue }
 		low, high = min(low, v), max(high, v)
@@ -138,7 +138,7 @@ Machine :: struct {
 	cpu:        f32,
 	core_cpu:   collections.Array(f32),
 	cpu_hist:   History,
-	cpu_at:     time.Tick,                   // when cpu_hist got its last point (the Health panel's pulse writes it after)
+	cpu_at:     time.Monotonic_Instant,                   // when cpu_hist got its last point (the Health panel's pulse writes it after)
 	core_hist:  collections.Array(History),
 	boot_time:  i64,
 	load:       [3]f32,
@@ -177,36 +177,36 @@ machine_init :: proc(m: ^Machine, demo: ^Demo) { gpu_start(&m.gpu, demo) }
 
 machine_destroy :: proc(m: ^Machine) {
 	gpu_stop(&m.gpu)
-	collections.array_alloc_destroy(&m.core_total)
-	collections.array_alloc_destroy(&m.core_idle)
-	collections.array_alloc_destroy(&m.core_cpu)
-	collections.array_alloc_destroy(&m.core_hist)
-	collections.array_alloc_destroy(&m.core_mhz)
-	collections.array_alloc_destroy(&m.core_celsius)
-	mem.allocator_free_string(context.allocator, m.info.model)
-	for &d in collections.array_alloc_slice(&m.disks) { disk_free(&d) }
-	collections.array_alloc_destroy(&m.disks)
-	for &n in collections.array_alloc_slice(&m.nets) { net_free(&n) }
-	collections.array_alloc_destroy(&m.nets)
-	collections.array_alloc_destroy(&m.gpus)
+	collections.destroy(&m.core_total)
+	collections.destroy(&m.core_idle)
+	collections.destroy(&m.core_cpu)
+	collections.destroy(&m.core_hist)
+	collections.destroy(&m.core_mhz)
+	collections.destroy(&m.core_celsius)
+	mem.free(m.info.model, context.allocator)
+	for &d in collections.to_slice(&m.disks) { disk_free(&d) }
+	collections.destroy(&m.disks)
+	for &n in collections.to_slice(&m.nets) { net_free(&n) }
+	collections.destroy(&m.nets)
+	collections.destroy(&m.gpus)
 }
 
 @(private = "file")
 disk_free :: proc(d: ^Disk) {
-	mem.allocator_free_string(context.allocator, d.name)
-	mem.allocator_free_string(context.allocator, d.model)
-	mem.allocator_free_string(context.allocator, d.kind)
-	for s in collections.array_alloc_slice(&d.mounts) { mem.allocator_free_string(context.allocator, s) }
-	collections.array_alloc_destroy(&d.mounts)
+	mem.free(d.name, context.allocator)
+	mem.free(d.model, context.allocator)
+	mem.free(d.kind, context.allocator)
+	for s in collections.to_slice(&d.mounts) { mem.free(s, context.allocator) }
+	collections.destroy(&d.mounts)
 }
 
 @(private = "file")
 net_free :: proc(n: ^Net) {
-	mem.allocator_free_string(context.allocator, n.name)
-	mem.allocator_free_string(context.allocator, n.kind)
-	mem.allocator_free_string(context.allocator, n.mac)
-	for s in collections.array_alloc_slice(&n.addrs) { mem.allocator_free_string(context.allocator, s) }
-	collections.array_alloc_destroy(&n.addrs)
+	mem.free(n.name, context.allocator)
+	mem.free(n.kind, context.allocator)
+	mem.free(n.mac, context.allocator)
+	for s in collections.to_slice(&n.addrs) { mem.free(s, context.allocator) }
+	collections.destroy(&n.addrs)
 }
 
 mem_used :: proc(m: ^Machine) -> u64 { return m.mem.total - min(m.mem.available, m.mem.total) }
@@ -218,18 +218,18 @@ machine_apply :: proc(m: ^Machine, r: ^Reading) {
 	dt := m.last_ns > 0 ? f64(r.now_ns - m.last_ns) / 1e9 : 0
 	m.last_ns = r.now_ns
 	m.samples += 1
-	if r.listed { devices_merge(m, collections.array_alloc_slice(&r.disks), collections.array_alloc_slice(&r.nets)) }
+	if r.listed { devices_merge(m, collections.to_slice(&r.disks), collections.to_slice(&r.nets)) }
 	machine_take(m, r.machine, dt, r.ask.history)
 	gpus_sample(m, r.ask.history)
 	if r.info_read {
-		mem.allocator_free_string(context.allocator, m.info.model)
+		mem.free(m.info.model, context.allocator)
 		m.info, m.info_read = r.info, true
 		r.info.model = ""   // (the machine's now)
 		if m.info.logical == 0 { m.info.logical = m.core_total.count }
 	}
 	if r.mhz_read {
-		_ = collections.array_alloc_resize(&m.core_mhz, r.core_mhz.count)
-		copy(collections.array_alloc_slice(&m.core_mhz), collections.array_alloc_slice(&r.core_mhz))
+		_ = collections.resize(&m.core_mhz, r.core_mhz.count)
+		copy(collections.to_slice(&m.core_mhz), collections.to_slice(&r.core_mhz))
 		m.mhz = r.mhz
 	}
 }
@@ -242,10 +242,10 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 	m.total_ns, m.idle_ns = c.cpu_total_ns, c.cpu_idle_ns
 	n := c.core_total_ns.count
 	if m.core_total.count != n {
-		_ = collections.array_alloc_resize(&m.core_total, n)
-		_ = collections.array_alloc_resize(&m.core_idle, n)
-		_ = collections.array_alloc_resize(&m.core_cpu, n)
-		_ = collections.array_alloc_resize(&m.core_hist, n)
+		_ = collections.resize(&m.core_total, n)
+		_ = collections.resize(&m.core_idle, n)
+		_ = collections.resize(&m.core_cpu, n)
+		_ = collections.resize(&m.core_hist, n)
 	}
 	for i in 0 ..< n {
 		if m.core_total.data[i] > 0 { m.core_cpu.data[i] = busy_percent(m.core_total.data[i], m.core_idle.data[i], c.core_total_ns.data[i], c.core_idle_ns.data[i]) }
@@ -254,21 +254,21 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 	}
 	if !first && history {
 		ui.value_history_push(&m.cpu_hist, m.cpu)
-		m.cpu_at = os.tick_now()
+		m.cpu_at = time.monotonic_now()
 	}
 	m.boot_time, m.load, m.has_load, m.uptime, m.handles, m.mem = c.boot_time, c.load, c.has_load, c.uptime, c.handles, c.mem
 	if history { ui.value_history_push(&m.mem_hist, m.mem.total > 0 ? 100 * f32(f64(mem_used(m)) / f64(m.mem.total)) : 0) }
 	m.temps, m.temp_count = c.temps, c.temp_count
-	_ = collections.array_alloc_resize(&m.core_celsius, c.core_celsius.count)
-	copy(collections.array_alloc_slice(&m.core_celsius), collections.array_alloc_slice(&c.core_celsius))
+	_ = collections.resize(&m.core_celsius, c.core_celsius.count)
+	copy(collections.to_slice(&m.core_celsius), collections.to_slice(&c.core_celsius))
 	if history && m.temp_count > 0 { ui.value_history_push(&m.temp_hist, m.temps[0].celsius) }
 	m.pressure, m.has_pressure = c.pressure, c.has_pressure
 	if history && m.has_pressure { for k in Pressure_Kind { ui.value_history_push(&m.pressure_hist[k], m.pressure[k].some10) } }
 	if first { m.throttled_before = c.throttled }
 	m.throttled = c.throttled
 
-	for s in collections.array_alloc_slice(&c.disks) {
-		for &d in collections.array_alloc_slice(&m.disks) {
+	for s in collections.to_slice(&c.disks) {
+		for &d in collections.to_slice(&m.disks) {
 			if d.name != s.name { continue }
 			if d.seen && dt > 0 {
 				d.read_rate = rate_of(d.read_bytes, s.read_bytes, dt)
@@ -286,15 +286,15 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 	// (the summary's: every disk's and interface's bytes per second)
 	defer if !first {
 		m.disk_rate, m.net_rate = 0, 0
-		for d in collections.array_alloc_slice(&m.disks) { m.disk_rate += d.read_rate + d.write_rate }
-		for n in collections.array_alloc_slice(&m.nets) { m.net_rate += n.rx_rate + n.tx_rate }
+		for d in collections.to_slice(&m.disks) { m.disk_rate += d.read_rate + d.write_rate }
+		for n in collections.to_slice(&m.nets) { m.net_rate += n.rx_rate + n.tx_rate }
 		if history {
 			ui.value_history_push(&m.disk_hist, f32(m.disk_rate))
 			ui.value_history_push(&m.net_hist, f32(m.net_rate))
 		}
 	}
-	for s in collections.array_alloc_slice(&c.nets) {
-		for &n in collections.array_alloc_slice(&m.nets) {
+	for s in collections.to_slice(&c.nets) {
+		for &n in collections.to_slice(&m.nets) {
 			if n.name != s.name { continue }
 			if n.seen && dt > 0 {
 				n.rx_rate = rate_of(n.rx, s.rx, dt)
@@ -319,47 +319,47 @@ busy_percent :: proc(total0, idle0, total1, idle1: u64) -> f32 {
 
 // The disks and the interfaces listed again: those listed before keep their history and their counters.
 devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
-	for &d in collections.array_alloc_slice(&m.disks) { d.listed = false }
+	for &d in collections.to_slice(&m.disks) { d.listed = false }
 	for info in disks {
 		at := -1
-		for d, i in collections.array_alloc_slice(&m.disks) { if d.name == info.name { at = i } }
+		for d, i in collections.to_slice(&m.disks) { if d.name == info.name { at = i } }
 		if at < 0 {
-			collections.array_alloc_append(&m.disks, Disk{name = strings.clone_or_empty(context.allocator, info.name)})
+			collections.append(&m.disks, Disk{name = (strings.clone(info.name, context.allocator) or_else "")})
 			at = m.disks.count - 1
 		}
 		d := &m.disks.data[at]
 		d.listed = true
-		mem.allocator_free_string(context.allocator, d.model)
-		mem.allocator_free_string(context.allocator, d.kind)
-		d.model, d.kind, d.capacity = strings.clone_or_empty(context.allocator, info.model), strings.clone_or_empty(context.allocator, info.kind), info.capacity
-		for s in collections.array_alloc_slice(&d.mounts) { mem.allocator_free_string(context.allocator, s) }
-		collections.array_alloc_clear(&d.mounts)
-		for s in info.mounts { collections.array_alloc_append(&d.mounts, strings.clone_or_empty(context.allocator, s)) }
+		mem.free(d.model, context.allocator)
+		mem.free(d.kind, context.allocator)
+		d.model, d.kind, d.capacity = (strings.clone(info.model, context.allocator) or_else ""), (strings.clone(info.kind, context.allocator) or_else ""), info.capacity
+		for s in collections.to_slice(&d.mounts) { mem.free(s, context.allocator) }
+		collections.clear(&d.mounts)
+		for s in info.mounts { collections.append(&d.mounts, (strings.clone(s, context.allocator) or_else "")) }
 	}
 	for i := m.disks.count - 1; i >= 0; i -= 1 {
-		if !m.disks.data[i].listed { disk_free(&m.disks.data[i]); collections.array_alloc_ordered_remove(&m.disks, i) }
+		if !m.disks.data[i].listed { disk_free(&m.disks.data[i]); collections.ordered_remove(&m.disks, i) }
 	}
-	slice.sort_by(collections.array_alloc_slice(&m.disks), proc(a, b: Disk) -> bool { return a.name < b.name })
+	slice.sort_by(collections.to_slice(&m.disks), proc(a, b: Disk) -> bool { return a.name < b.name })
 
-	for &n in collections.array_alloc_slice(&m.nets) { n.listed = false }
+	for &n in collections.to_slice(&m.nets) { n.listed = false }
 	for info in nets {
 		at := -1
-		for n, i in collections.array_alloc_slice(&m.nets) { if n.name == info.name { at = i } }
+		for n, i in collections.to_slice(&m.nets) { if n.name == info.name { at = i } }
 		if at < 0 {
-			collections.array_alloc_append(&m.nets, Net{name = strings.clone_or_empty(context.allocator, info.name)})
+			collections.append(&m.nets, Net{name = (strings.clone(info.name, context.allocator) or_else "")})
 			at = m.nets.count - 1
 		}
 		n := &m.nets.data[at]
 		n.listed = true
-		mem.allocator_free_string(context.allocator, n.kind)
-		mem.allocator_free_string(context.allocator, n.mac)
-		n.kind, n.mac, n.up, n.speed_mbps = strings.clone_or_empty(context.allocator, info.kind), strings.clone_or_empty(context.allocator, info.mac), info.up, info.speed_mbps
-		for s in collections.array_alloc_slice(&n.addrs) { mem.allocator_free_string(context.allocator, s) }
-		collections.array_alloc_clear(&n.addrs)
-		for s in info.addrs { collections.array_alloc_append(&n.addrs, strings.clone_or_empty(context.allocator, s)) }
+		mem.free(n.kind, context.allocator)
+		mem.free(n.mac, context.allocator)
+		n.kind, n.mac, n.up, n.speed_mbps = (strings.clone(info.kind, context.allocator) or_else ""), (strings.clone(info.mac, context.allocator) or_else ""), info.up, info.speed_mbps
+		for s in collections.to_slice(&n.addrs) { mem.free(s, context.allocator) }
+		collections.clear(&n.addrs)
+		for s in info.addrs { collections.append(&n.addrs, (strings.clone(s, context.allocator) or_else "")) }
 	}
 	for i := m.nets.count - 1; i >= 0; i -= 1 {
-		if !m.nets.data[i].listed { net_free(&m.nets.data[i]); collections.array_alloc_ordered_remove(&m.nets, i) }
+		if !m.nets.data[i].listed { net_free(&m.nets.data[i]); collections.ordered_remove(&m.nets, i) }
 	}
-	slice.sort_by(collections.array_alloc_slice(&m.nets), proc(a, b: Net) -> bool { return a.name < b.name })
+	slice.sort_by(collections.to_slice(&m.nets), proc(a, b: Net) -> bool { return a.name < b.name })
 }

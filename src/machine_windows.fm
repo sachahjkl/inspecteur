@@ -222,15 +222,15 @@ machine_reader_init :: proc(r: ^Machine_Reader) {
 }
 
 machine_reader_destroy :: proc(r: ^Machine_Reader) {
-	mem.allocator_free_slice(context.allocator, r.perf_buf)
+	mem.free(r.perf_buf, context.allocator)
 	r^ = {}
 }
 
 machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
-	c.core_total_ns = collections.array_alloc_make(context.temp_allocator, u64, 16)
-	c.core_idle_ns  = collections.array_alloc_make(context.temp_allocator, u64, 16)
-	c.disks         = collections.array_alloc_make(context.temp_allocator, Disk_Counters, 8)
-	c.nets          = collections.array_alloc_make(context.temp_allocator, Net_Counters, 8)
+	c.core_total_ns = collections.array_make(u64, 16, context.temp_allocator)
+	c.core_idle_ns  = collections.array_make(u64, 16, context.temp_allocator)
+	c.disks         = collections.array_make(Disk_Counters, 8, context.temp_allocator)
+	c.nets          = collections.array_make(Net_Counters, 8, context.temp_allocator)
 	c.has_load      = false
 	c.has_pressure  = false
 
@@ -307,7 +307,7 @@ machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 	r.drive_ticks += 1
 	for n in 0 ..< len(r.drives) {
 		if !r.drives[n] { continue }
-		if dc, ok := win_disk_perf(n); ok { _ = collections.array_alloc_append(&c.disks, dc) }
+		if dc, ok := win_disk_perf(n); ok { _ = collections.append(&c.disks, dc) }
 	}
 
 	// Network interface byte counters via GetIfTable2.
@@ -320,10 +320,10 @@ machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 			count := min(int(hdr.NumEntries), 4096)
 			total_bytes := size_of(winapi.MIB_IF_TABLE2_HEADER) + count * size_of(winapi.MIB_IF_ROW2)
 			raw := ([^]u8)(tbl)[:total_bytes]
-			decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_If_Counter, count)
+			decoded := collections.array_make(winapi.Decoded_If_Counter, count, context.temp_allocator)
 			if winapi.decode_if_table2(raw, &decoded, context.temp_allocator) {
-				for nic in collections.array_alloc_slice(&decoded) {
-					_ = collections.array_alloc_append(&c.nets, Net_Counters{name = nic.alias, rx = nic.rx, tx = nic.tx})
+				for nic in collections.to_slice(&decoded) {
+					_ = collections.append(&c.nets, Net_Counters{name = nic.alias, rx = nic.rx, tx = nic.tx})
 				}
 			}
 		}
@@ -338,8 +338,8 @@ win_read_per_core_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 		for g in 0 ..< groups {
 			// (a group that cannot be read: not the others alone, whose processors would have its numbers)
 			if !win_read_group_times(r, c, g, true) {
-				collections.array_alloc_clear(&c.core_total_ns)
-				collections.array_alloc_clear(&c.core_idle_ns)
+				collections.clear(&c.core_total_ns)
+				collections.clear(&c.core_idle_ns)
 				break
 			}
 		}
@@ -365,18 +365,18 @@ win_read_group_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters, group: in
 		r.perf_status = d.NtQuerySystemInformation(WIN_NT_SYSTEM_PERF_INFO, raw_data(r.perf_buf), u32(length), &r.perf_given)
 	}
 	if r.perf_status != winapi.STATUS_SUCCESS { return false }
-	decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Cpu_Time, 64)
+	decoded := collections.array_make(winapi.Decoded_Cpu_Time, 64, context.temp_allocator)
 	winapi.decode_processor_performance(r.perf_buf[:min(int(r.perf_given), length)], &decoded)
-	for ct in collections.array_alloc_slice(&decoded) {
-		_ = collections.array_alloc_append(&c.core_total_ns, ct.total_ns)
-		_ = collections.array_alloc_append(&c.core_idle_ns, ct.idle_ns)
+	for ct in collections.to_slice(&decoded) {
+		_ = collections.append(&c.core_total_ns, ct.total_ns)
+		_ = collections.append(&c.core_idle_ns, ct.idle_ns)
 	}
 	return decoded.count > 0
 }
 
 @(private = "file")
 win_open_physical_drive :: proc(n: int) -> win.HANDLE {
-	path := win.utf8_to_wstring(fmt.printf_alloc(context.temp_allocator, "\\\\.\\PhysicalDrive%d", fmt.value(n)), context.temp_allocator)
+	path := win.utf8_to_wstring(fmt.temp("\\\\.\\PhysicalDrive{}", n), context.temp_allocator)
 	h := win.CreateFileW(path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
 	if h == win.INVALID_HANDLE_VALUE { return nil }
 	return h
@@ -411,7 +411,7 @@ win_disk_perf :: proc(n: int) -> (dc: Disk_Counters, ok: bool) {
 	// (the time it was not idle: the reads' and the writes' times overlap, and sum to more than the time that went)
 	busy_ticks := max(perf.QueryTime - perf.IdleTime, 0)
 	return Disk_Counters{
-		name          = fmt.printf_alloc(context.temp_allocator, "PhysicalDrive%d", fmt.value(n)),
+		name          = fmt.temp("PhysicalDrive{}", n),
 		read_bytes    = u64(max(perf.BytesRead, 0)),
 		written_bytes = u64(max(perf.BytesWritten, 0)),
 		busy_ms       = u64(busy_ticks / 10_000), // 100ns ticks -> milliseconds
@@ -421,7 +421,7 @@ win_disk_perf :: proc(n: int) -> (dc: Disk_Counters, ok: bool) {
 // Reads static CPU model, socket/core/logical counts, base MHz, and L1-L3 caches.
 cpu_info_read :: proc() -> (info: Cpu_Info) {
 	if model, ok := win_reg_read_string(win.HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString"); ok {
-		info.model = strings.clone_or_empty(context.allocator, strings.trim_space(model))
+		info.model = (strings.clone(strings.trim_space(model), context.allocator) or_else "")
 	}
 	if mhz, ok := win_reg_read_dword(win.HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "~MHz"); ok {
 		info.base_mhz = f32(mhz)
@@ -476,7 +476,7 @@ cpu_info_read :: proc() -> (info: Cpu_Info) {
 cpu_mhz_now :: proc(cores: []f32) -> f32 {
 	m := win_mach()
 	if m.CallNtPowerInformation == nil || len(cores) == 0 { return 0 }
-	buf := mem.allocator_make_slice(context.temp_allocator, winapi.PROCESSOR_POWER_INFORMATION, len(cores))
+	buf := (mem.make_slice(winapi.PROCESSOR_POWER_INFORMATION, len(cores), context.temp_allocator) or_else nil)
 	ProcessorInformation :: u32(11)
 	if m.CallNtPowerInformation(ProcessorInformation, nil, 0, raw_data(buf), u32(len(buf) * size_of(winapi.PROCESSOR_POWER_INFORMATION))) != 0 {
 		return 0
@@ -494,7 +494,7 @@ cpu_mhz_now :: proc(cores: []f32) -> f32 {
 // Lists physical disks with model, SSD/NVMe/HDD/Removable classification, capacity, and mounted drive letters.
 disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 	// Map physical disk number -> drive letters ("C:\", "D:\").
-	mounts_by_disk := collections.map_alloc_make(context.temp_allocator, u32, collections.Array(string), 8)
+	mounts_by_disk := collections.map_make(u32, collections.Array(string), 8, context.temp_allocator)
 	m := win_mach()
 	if m.GetLogicalDriveStringsW != nil {
 		wbuf: [512]u16
@@ -508,7 +508,7 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 				i += 1
 				if len(drive) < 2 { continue }
 				// Open volume path "\\.\C:" without trailing backslash.
-				vol_path := win.utf8_to_wstring(fmt.printf_alloc(context.temp_allocator, "\\\\.\\%s", fmt.value(drive[:2])), context.temp_allocator)
+				vol_path := win.utf8_to_wstring(fmt.temp("\\\\.\\{}", drive[:2]), context.temp_allocator)
 				vh := win.CreateFileW(vol_path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
 				if vh == win.INVALID_HANDLE_VALUE { continue }
 				ebuf: [256]u8
@@ -522,12 +522,12 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 						ext: winapi.DISK_EXTENT
 						off := size_of(winapi.VOLUME_DISK_EXTENTS_HEADER) + k * size_of(winapi.DISK_EXTENT)
 						_ = mem.bytes_copy(mem.ptr_to_bytes(&ext), ebuf[off:off + size_of(ext)])
-						list, _ := collections.map_alloc_get(&mounts_by_disk, ext.DiskNumber)
-						if list.allocator.procedure == nil { list = collections.array_alloc_make(context.temp_allocator, string, 0) }
+						list, _ := collections.get(&mounts_by_disk, ext.DiskNumber)
+						if list.allocator.procedure == nil { list = collections.array_make(string, 0, context.temp_allocator) }
 						dup := false
-						for existing in collections.array_alloc_slice(&list) { if existing == drive { dup = true; break } }
-						if !dup { _ = collections.array_alloc_append(&list, drive) }
-						_ = collections.map_alloc_set(&mounts_by_disk, ext.DiskNumber, list)
+						for existing in collections.to_slice(&list) { if existing == drive { dup = true; break } }
+						if !dup { _ = collections.append(&list, drive) }
+						_ = collections.set(&mounts_by_disk, ext.DiskNumber, list)
 					}
 				}
 				_ = win.CloseHandle(vh)
@@ -577,18 +577,18 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 
 		model := desc.product
 		if desc.vendor != "" && desc.product != "" && !strings.has_prefix(desc.product, desc.vendor) {
-			model = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(desc.vendor), fmt.value(desc.product))
+			model = fmt.temp("{} {}", desc.vendor, desc.product)
 		} else if model == "" {
 			model = desc.vendor
 		}
 		kind := has_desc ? winapi.disk_kind_from_properties(desc.bus_type, desc.removable, bool(has_seek), sp.IncursSeekPenalty != 0) : "Disk"
-		mounts, _ := collections.map_alloc_get(&mounts_by_disk, u32(n))
-		_ = collections.array_alloc_append(out, Disk_Info{
-			name     = fmt.printf_alloc(context.temp_allocator, "PhysicalDrive%d", fmt.value(n)),
+		mounts, _ := collections.get(&mounts_by_disk, u32(n))
+		_ = collections.append(out, Disk_Info{
+			name     = fmt.temp("PhysicalDrive{}", n),
 			model    = model,
 			kind     = kind,
 			capacity = u64(max(cap_bytes, 0)),
-			mounts   = collections.array_alloc_slice(&mounts),
+			mounts   = collections.to_slice(&mounts),
 		})
 	}
 }
@@ -623,8 +623,7 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 		mac := ""
 		if cur.PhysicalAddressLength == 6 {
 			a := cur.PhysicalAddress
-			mac = fmt.printf_alloc(context.temp_allocator, "%02x:%02x:%02x:%02x:%02x:%02x",
-				fmt.value(a[0]), fmt.value(a[1]), fmt.value(a[2]), fmt.value(a[3]), fmt.value(a[4]), fmt.value(a[5]))
+			mac = fmt.temp("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", a[0], a[1], a[2], a[3], a[4], a[5])
 		}
 
 		up := cur.OperStatus == WIN_IF_OPER_STATUS_UP
@@ -635,34 +634,34 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 			speed_mbps = int(link_bps / 1_000_000)
 		}
 
-		v4 := collections.array_alloc_make(context.temp_allocator, string, 2)
-		v6 := collections.array_alloc_make(context.temp_allocator, string, 2)
+		v4 := collections.array_make(string, 2, context.temp_allocator)
+		v6 := collections.array_make(string, 2, context.temp_allocator)
 		for ua := cur.FirstUnicastAddress; ua != nil; ua = ua.Next {
 			sa := ua.Address.lpSockaddr
 			if sa == nil { continue }
 			if sa.sa_family == WIN_AF_INET4 && ua.Address.iSockaddrLength >= size_of(WIN_SOCKADDR_IN) {
 				sin := (^WIN_SOCKADDR_IN)(sa)
 				if txt, ferr := address.format_ip(ip_buf[:], address.Ip4(sin.sin_addr)); ferr == .None {
-					_ = collections.array_alloc_append(&v4, strings.clone_or_empty(context.temp_allocator, txt))
+					_ = collections.append(&v4, (strings.clone(txt, context.temp_allocator) or_else ""))
 				}
 			} else if sa.sa_family == WIN_AF_INET6 && ua.Address.iSockaddrLength >= size_of(WIN_SOCKADDR_IN6) {
 				sin6 := (^WIN_SOCKADDR_IN6)(sa)
 				if txt, ferr := address.format_ip(ip_buf[:], address.Ip6(sin6.sin6_addr)); ferr == .None {
-					_ = collections.array_alloc_append(&v6, strings.clone_or_empty(context.temp_allocator, txt))
+					_ = collections.append(&v6, (strings.clone(txt, context.temp_allocator) or_else ""))
 				}
 			}
 		}
-		addrs := collections.array_alloc_make(context.temp_allocator, string, v4.count + v6.count)
-		for a in collections.array_alloc_slice(&v4) { _ = collections.array_alloc_append(&addrs, a) }
-		for a in collections.array_alloc_slice(&v6) { _ = collections.array_alloc_append(&addrs, a) }
+		addrs := collections.array_make(string, v4.count + v6.count, context.temp_allocator)
+		for a in collections.to_slice(&v4) { _ = collections.append(&addrs, a) }
+		for a in collections.to_slice(&v6) { _ = collections.append(&addrs, a) }
 
-		_ = collections.array_alloc_append(out, Net_Info{
+		_ = collections.append(out, Net_Info{
 			name       = name,
 			kind       = kind,
 			mac        = mac,
 			up         = up,
 			speed_mbps = speed_mbps,
-			addrs      = collections.array_alloc_slice(&addrs),
+			addrs      = collections.to_slice(&addrs),
 		})
 	}
 }

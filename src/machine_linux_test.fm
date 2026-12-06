@@ -33,11 +33,10 @@ cpu_topology_is_counted :: proc(t: ^testing.T) {
 	// two sockets of two cores, each core two logical processors
 	text := ""
 	for i in 0 ..< 8 {
-		text = fmt.printf_alloc(context.temp_allocator, "%sprocessor\t: %d\nmodel name\t: Test CPU\nphysical id\t: %d\ncore id\t\t: %d\n\n",
-			fmt.value(text), fmt.value(i), fmt.value(i / 4), fmt.value((i / 2) % 2))
+		text = fmt.temp("{}processor\t: {}\nmodel name\t: Test CPU\nphysical id\t: {}\ncore id\t\t: {}\n\n", text, i, i / 4, (i / 2) % 2)
 	}
 	c := parse_cpuinfo(text)
-	defer mem.allocator_free_string(context.allocator, c.model)
+	defer mem.free(c.model, context.allocator)
 	testing.expect_value(t, c.model, "Test CPU")
 	testing.expect_value(t, c.logical, 8)
 	testing.expect_value(t, c.sockets, 2)

@@ -31,7 +31,7 @@ build_services :: proc(app: ^App, em: f32) {
 	if s.pending != .None {
 		note = i18n.tr("Waiting for the service manager…")
 	} else if s.list != nil && s.list.manager == s.manager {
-		note = fmt.printf_alloc(context.temp_allocator, i18n.tr(s.list.units.count, "%d service, %d running", "%d services, %d running"), fmt.value(s.list.units.count), fmt.value(s.list.running))
+		note = fmt.temp(i18n.tr(s.list.units.count, "{} service, {} running", "{} services, {} running"), s.list.units.count, s.list.running)
 	}
 	section_bar(app, i18n.tr("Services"), note, em, services_actions, services_manager_choice)
 	// (the table is the space's centre; the details and the journals dock around it)
@@ -96,27 +96,27 @@ service_details_body :: proc(app: ^App, v: ^ui.View, em: f32) {
 		ui.space(ui.SPACE_3)
 		title := selected ? u.name : i18n.tr("No service selected")
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###svc_details_name", fmt.value(ui.text_shown(title))))
+		ui.label(fmt.temp("{}###svc_details_name", ui.text_shown(title)))
 		ui.space(ui.SPACE_3)
 		if ui.tags("weak") {
 			info := ""
 			if selected && d != nil && d.name == u.name && d.manager == s.manager {
-				parts := collections.array_alloc_make(context.temp_allocator, string, 0)
-				if d.since > 0 { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr("%s since %s"), fmt.value(unit_word(u.active)), fmt.value(started_text(app, d.since)))) }
-				if d.tasks != DETAIL_UNKNOWN { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr(int(d.tasks), "%d task", "%d tasks"), fmt.value(d.tasks))) }
-				if d.cpu_ns != DETAIL_UNKNOWN { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr("CPU time %s"), fmt.value(cpu_time_text(d.cpu_ns)))) }
-				if d.restarts > 0 { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr(int(d.restarts), "restarted %d time", "restarted %d times"), fmt.value(d.restarts))) }
-				if d.file != "" { collections.array_alloc_append(&parts, d.file) }
-				joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), "  ·  ")
+				parts := collections.array_make(string, 0, context.temp_allocator)
+				if d.since > 0 { collections.append(&parts, fmt.temp(i18n.tr("{} since {}"), unit_word(u.active), started_text(app, d.since))) }
+				if d.tasks != DETAIL_UNKNOWN { collections.append(&parts, fmt.temp(i18n.tr(int(d.tasks), "{} task", "{} tasks"), d.tasks)) }
+				if d.cpu_ns != DETAIL_UNKNOWN { collections.append(&parts, fmt.temp(i18n.tr("CPU time {}"), cpu_time_text(d.cpu_ns))) }
+				if d.restarts > 0 { collections.append(&parts, fmt.temp(i18n.tr(int(d.restarts), "restarted {} time", "restarted {} times"), d.restarts)) }
+				if d.file != "" { collections.append(&parts, d.file) }
+				joined, _ := strings.join(collections.to_slice(&parts), "  ·  ", context.temp_allocator)
 				info = joined
 			}
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
-			ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###svc_details_info", fmt.value(ui.text_shown(info))))
+			ui.label_tip(fmt.temp("{}###svc_details_info", ui.text_shown(info)))
 		}
 		cmd_button(app, "svc_file", lucide.FILE_TEXT, .Service_Open_File, em)
 		// (docked, its own way to close; elsewhere its header has one)
 		if v.presentation == .Panel {
-			tool := tool_button("svc_details_close", lucide.X, fmt.printf_alloc(context.temp_allocator, i18n.tr("Hide the details (%s)"), fmt.value(ui.command_shortcut(COMMANDS[.Service_Details]))), true, em)
+			tool := tool_button("svc_details_close", lucide.X, fmt.temp(i18n.tr("Hide the details ({})"), ui.command_shortcut(COMMANDS[.Service_Details])), true, em)
 			if tool { service_details_switch(app) }
 		}
 		ui.space(ui.SPACE_2)
@@ -141,12 +141,12 @@ service_open_file :: proc(app: ^App) {
 	d := app.services.pane.details
 	if d == nil || d.file == "" { return }
 	ui.open(d.file, .Path)
-	say(app, i18n.tr("Opened %s"), fmt.value(d.file))
+	say(app, i18n.tr("Opened {}"), d.file)
 }
 
 // Each period while the section is shown (refresh calls it at each sample).
 services_tick :: proc(app: ^App) {
-	if app.tab == .Services && time.tick_diff(app.services.next, os.tick_now()) >= 0 && !services_busy(app) { services_ask(app) }
+	if app.tab == .Services && time.monotonic_diff(app.services.next, time.monotonic_now()) >= 0 && !services_busy(app) { services_ask(app) }
 	journal_follow_tick(app)
 }
 
@@ -156,7 +156,7 @@ services_due_ms :: proc(app: ^App) -> int {
 	if app.paused || app.held { return max(int) }
 	due := journal_due_ms(app)
 	if app.tab == .Services && !services_busy(app) {
-		due = min(due, max(int(time.duration_milliseconds(time.tick_diff(os.tick_now(), app.services.next))) + 1, 1))
+		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.services.next))) + 1, 1))
 	}
 	return due
 }
@@ -203,8 +203,8 @@ services_manager_choice :: proc(app: ^App, em: f32) {
 	sel := int(s.manager)
 	key := ui.command_shortcut(COMMANDS[.Service_Manager])
 	tips := [2]string{
-		fmt.printf_alloc(context.temp_allocator, i18n.tr("The system's services (%s)"), fmt.value(key)),
-		fmt.printf_alloc(context.temp_allocator, i18n.tr("The user's services (%s)"), fmt.value(key)),
+		fmt.temp(i18n.tr("The system's services ({})"), key),
+		fmt.temp(i18n.tr("The user's services ({})"), key),
 	}
 	ui.next({height = ui.px(ui.dense(em * 2))})   // (as wide as its labels: ui.segmented's own width)
 	if ui.segmented("svc_manager", labels[:], &sel, tips[:]) { services_switch(app, Manager(sel)) }
@@ -275,12 +275,12 @@ service_takes :: proc(u: Service, action: Service_Action) -> bool {
 // The services selected that `action` means something for, in the order shown.
 service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
 	s := &app.services
-	out := collections.array_alloc_make(context.temp_allocator, Service, 0)
-	if s.list == nil || s.list.manager != s.manager { return collections.array_alloc_slice(&out) }
+	out := collections.array_make(Service, 0, context.temp_allocator)
+	if s.list == nil || s.list.manager != s.manager { return collections.to_slice(&out) }
 	for r in selected_rows(&s.rows.table) {
-		if r < s.list.units.count && service_takes(s.list.units.data[r], action) { collections.array_alloc_append(&out, s.list.units.data[r]) }
+		if r < s.list.units.count && service_takes(s.list.units.data[r], action) { collections.append(&out, s.list.units.data[r]) }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // Asks the manager to act on the services selected that the action means something for. Stop and Restart are asked
@@ -288,7 +288,7 @@ service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
 service_do :: proc(app: ^App, action: Service_Action) {
 	targets := service_targets(app, action)
 	if len(targets) == 0 { return }
-	names := mem.allocator_make_slice(context.temp_allocator, string, len(targets))
+	names := (mem.make_slice(string, len(targets), context.temp_allocator) or_else nil)
 	danger := ""
 	for u, i in targets {
 		names[i] = u.name
@@ -306,9 +306,9 @@ service_act_now :: proc(app: ^App, action: Service_Action, units: []string) {
 	if app.services.pending != .None || len(units) == 0 { return }
 	app.services.pending = action
 	if len(units) == 1 {
-		say(app, i18n.tr(SERVICE_ACTION_DOING[action]), fmt.value(units[0]))
+		say(app, i18n.tr(SERVICE_ACTION_DOING[action]), units[0])
 	} else {
-		say(app, i18n.tr(SERVICE_ACTION_DOING[action]), fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(len(units), "%d service", "%d services"), fmt.value(len(units)))))
+		say(app, i18n.tr(SERVICE_ACTION_DOING[action]), fmt.temp(i18n.tr(len(units), "{} service", "{} services"), len(units)))
 	}
 	services_ask(app, action, units)
 }
@@ -331,19 +331,19 @@ service_reveal :: proc(app: ^App) {
 	u, ok := selected_service(app)
 	if !ok || u.pid <= 0 { return }
 	p := find_pid(&app.sampler, u.pid)
-	if p == nil || !processes_reveal(app, p.pid, p.start) { say(app, i18n.tr("PID %d is not in the processes' last sample"), fmt.value(u.pid)) }
+	if p == nil || !processes_reveal(app, p.pid, p.start) { say(app, i18n.tr("PID {} is not in the processes' last sample"), u.pid) }
 }
 
 // The names of the services selected, a line each.
 service_copy :: proc(app: ^App) {
 	s := &app.services
 	if s.list == nil { return }
-	names := collections.array_alloc_make(context.temp_allocator, string, 0)
-	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { collections.array_alloc_append(&names, s.list.units.data[r].name) } }
+	names := collections.array_make(string, 0, context.temp_allocator)
+	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { collections.append(&names, s.list.units.data[r].name) } }
 	if names.count == 0 { return }
-	text, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&names), "\n")
+	text, _ := strings.join(collections.to_slice(&names), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, text)
-	announce(app, i18n.tr("Copied"), names.count == 1 ? text : fmt.printf_alloc(context.temp_allocator, i18n.tr(names.count, "%d name", "%d names"), fmt.value(names.count)))
+	announce(app, i18n.tr("Copied"), names.count == 1 ? text : fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
 }
 
 services_search_focused :: proc(app: ^App) -> bool {
@@ -363,12 +363,12 @@ mission_services :: proc(app: ^App, em: f32) {
 	// (counted when the list was read: services_take)
 	failed := s.list.failed
 	n := s.list.units.count
-	mission_note(fmt.printf_alloc(context.temp_allocator, s.manager == .System ? i18n.tr(n, "%d service of the system: %d running, %d failed", "%d services of the system: %d running, %d failed") : i18n.tr(n, "%d service of the user: %d running, %d failed", "%d services of the user: %d running, %d failed"), fmt.value(n), fmt.value(s.list.running), fmt.value(failed)), em)
+	mission_note(fmt.temp(s.manager == .System ? i18n.tr(n, "{} service of the system: {} running, {} failed", "{} services of the system: {} running, {} failed") : i18n.tr(n, "{} service of the user: {} running, {} failed", "{} services of the user: {} running, {} failed"), n, s.list.running, failed), em)
 	k := 0
-	for u in collections.array_alloc_slice(&s.list.units) {
+	for u in collections.to_slice(&s.list.units) {
 		if k >= failed { break }
 		if u.active != "failed" { continue }
-		if mission_line(app, fmt.printf_alloc(context.temp_allocator, "mc_svc_%d", fmt.value(k)), u.name, u.description, unit_word("failed"), -1, "bad", em, {kind = .Service, name = u.name}) {
+		if mission_line(app, fmt.temp("mc_svc_{}", k), u.name, u.description, unit_word("failed"), -1, "bad", em, {kind = .Service, name = u.name}) {
 			tab_show(app, .Services)
 			service_select(app, u.name)
 		}
@@ -383,7 +383,7 @@ mission_service_menu_items :: proc(app: ^App, name: string) {
 	u: Service
 	found := false
 	if s.list != nil {
-		for item in collections.array_alloc_slice(&s.list.units) { if item.name == name { u, found = item, true; break } }
+		for item in collections.to_slice(&s.list.units) { if item.name == name { u, found = item, true; break } }
 	}
 	if !found { ui.menu_close(); return }
 	if ui.menu_item(i18n.tr("Show in Services"), icon = lucide.SETTINGS, icon_font = app.icons).clicked { tab_show(app, .Services); service_select(app, name) }

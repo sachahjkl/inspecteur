@@ -29,19 +29,19 @@ dump_start :: proc(app: ^App, t: Target, name: string) {
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: no dump was written")); return }
 	if d.running { say(app, i18n.tr("A dump is being written already")); return }
 	p := find_proc(&app.sampler, t.pid, t.start)
-	if p == nil { say(app, i18n.tr("%s has ended already"), fmt.value(name)); return }
-	job := mem.allocator_new(context.allocator, Dump_Task)
-	job^ = {target = t, name = strings.clone_or_empty(context.allocator, p.name), shown = strings.clone_or_empty(context.allocator, name)}
+	if p == nil { say(app, i18n.tr("{} has ended already"), name); return }
+	job := (mem.new(Dump_Task, context.allocator) or_else nil)
+	job^ = {target = t, name = (strings.clone(p.name, context.allocator) or_else ""), shown = (strings.clone(name, context.allocator) or_else "")}
 	d.running = true
 	ui.task(&app.main.state, dump_work, dump_done, job, dump_lost)
-	say(app, i18n.tr("Writing a dump of %s…"), fmt.value(name))
+	say(app, i18n.tr("Writing a dump of {}…"), name)
 }
 
 @(private = "file")
 dump_work :: proc(data: rawptr) {
 	j := (^Dump_Task)(data)
 	path, why := process_dump(j.target.pid, j.target.start, j.name)
-	j.path, j.why = strings.clone_or_empty(context.allocator, path), strings.clone_or_empty(context.allocator, why)
+	j.path, j.why = (strings.clone(path, context.allocator) or_else ""), (strings.clone(why, context.allocator) or_else "")
 }
 
 // On the window's thread: what the dump came to, said.
@@ -52,16 +52,16 @@ dump_done :: proc(data: rawptr, _: u64) {
 	app := the_app
 	if app == nil { return }
 	app.dump.running = false
-	if j.why != "" { say(app, i18n.tr("No dump: %s"), fmt.value(j.why)); return }
-	say(app, i18n.tr("Wrote the dump %s"), fmt.value(j.path))
+	if j.why != "" { say(app, i18n.tr("No dump: {}"), j.why); return }
+	say(app, i18n.tr("Wrote the dump {}"), j.path)
 }
 
 @(private = "file")
 dump_lost :: proc(data: rawptr) {
 	j := (^Dump_Task)(data)
-	mem.allocator_free_string(context.allocator, j.name)
-	mem.allocator_free_string(context.allocator, j.shown)
-	mem.allocator_free_string(context.allocator, j.path)
-	mem.allocator_free_string(context.allocator, j.why)
-	mem.allocator_free_ptr(context.allocator, j)
+	mem.free(j.name, context.allocator)
+	mem.free(j.shown, context.allocator)
+	mem.free(j.path, context.allocator)
+	mem.free(j.why, context.allocator)
+	mem.free(j, context.allocator)
 }

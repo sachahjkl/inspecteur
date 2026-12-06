@@ -182,14 +182,14 @@ proc_reader_init :: proc(r: ^Proc_Reader) -> bool {
 
 // Opens `root` as the /proc tree (`fd_budget` < 0 derives a budget from RLIMIT_NOFILE). Tests use a synthetic folder.
 proc_reader_init_root :: proc(r: ^Proc_Reader, root: string, fd_budget := -1) -> bool {
-	croot := strings.clone_to_cstring(context.temp_allocator, root)
+	croot, _ := strings.clone_to_cstring(root, context.temp_allocator)
 	fd, err := linux.open(croot, {.DIRECTORY, .CLOEXEC})
 	if err != .NONE { return false }
 	r.proc_dir = fd
 	r.real_proc = root == "/proc"
 	r.kthread_ep = -1
-	r.buf = mem.allocator_make_slice(context.allocator, u8, PROC_READ_MAX)
-	r.dents = mem.allocator_make_slice(context.allocator, u8, 64 * 1024)
+	r.buf = (mem.make_slice(u8, PROC_READ_MAX, context.allocator) or_else nil)
+	r.dents = (mem.make_slice(u8, 64 * 1024, context.allocator) or_else nil)
 	r.page_bytes = page_size(r.buf)
 	if fd_budget >= 0 {
 		r.fd_budget = fd_budget
@@ -215,25 +215,25 @@ proc_reader_destroy :: proc(r: ^Proc_Reader) {
 		if kp.statm_fd >= 0 { _ = linux.close(kp.statm_fd) }
 		if kp.io_fd >= 0 { _ = linux.close(kp.io_fd) }
 	}
-	collections.map_alloc_destroy(&r.kept)
+	collections.destroy(&r.kept)
 	for e in r.kthreads.entries {
 		if e.state != .Occupied { continue }
 		if e.value.pidfd >= 0 { _ = linux.close(e.value.pidfd) }
 	}
-	collections.map_alloc_destroy(&r.kthreads)
+	collections.destroy(&r.kthreads)
 	if r.kthread_ep >= 0 { _ = linux.close(r.kthread_ep) }
 	for e in r.users.entries {
 		if e.state != .Occupied { continue }
-		mem.allocator_free_string(context.allocator, e.value)
+		mem.free(e.value, context.allocator)
 	}
-	collections.map_alloc_destroy(&r.users)
-	collections.map_alloc_destroy(&r.io_denied)
-	collections.array_alloc_destroy(&r.pids)
-	collections.array_alloc_destroy(&r.gone)
-	collections.array_alloc_destroy(&r.comm_buf)
-	collections.array_alloc_destroy(&r.comm_offs)
-	mem.allocator_free_slice(context.allocator, r.dents)
-	mem.allocator_free_slice(context.allocator, r.buf)
+	collections.destroy(&r.users)
+	collections.destroy(&r.io_denied)
+	collections.destroy(&r.pids)
+	collections.destroy(&r.gone)
+	collections.destroy(&r.comm_buf)
+	collections.destroy(&r.comm_offs)
+	mem.free(r.dents, context.allocator)
+	mem.free(r.buf, context.allocator)
 	if r.proc_dir >= 0 { _ = linux.close(r.proc_dir) }
 	r^ = {}
 }
@@ -247,9 +247,9 @@ kept_close :: proc(r: ^Proc_Reader, kp: ^Kept_Proc) {
 
 @(private = "file")
 kept_drop :: proc(r: ^Proc_Reader, pid: i32) {
-	if kp, ok := collections.map_alloc_get_ptr(&r.kept, pid); ok {
+	if kp := collections.get_ptr(&r.kept, pid); kp != nil {
 		kept_close(r, kp)
-		_ = collections.map_alloc_delete_key(&r.kept, pid)
+		_ = collections.remove(&r.kept, pid)
 	}
 }
 
@@ -318,7 +318,7 @@ pread_fd_once :: proc(fd: i32, buf: []u8, stats: ^Proc_Read_Stats) -> (n: int, e
 // Lists every numeric directory entry under `dir_fd` into `out` (reusing the open directory descriptor).
 @(private = "file")
 list_pids_at :: proc(dir_fd: i32, dents: []u8, out: ^collections.Array(Pid_Entry), stats: ^Proc_Read_Stats) {
-	collections.array_alloc_clear(out)
+	collections.clear(out)
 	if _, err := linux.lseek(dir_fd, 0, .SET); err != .NONE { return }
 	for {
 		n, e := linux.getdents(dir_fd, dents)
@@ -334,7 +334,7 @@ list_pids_at :: proc(dir_fd: i32, dents: []u8, out: ^collections.Array(Pid_Entry
 				if b < '0' || b > '9' { valid = false; break }
 				pid = pid * 10 + i32(b - '0')
 			}
-			if valid && pid > 0 { _ = collections.array_alloc_append(out, Pid_Entry{pid = pid, ino = d.ino}) }
+			if valid && pid > 0 { _ = collections.append(out, Pid_Entry{pid = pid, ino = d.ino}) }
 		}
 	}
 }
@@ -350,11 +350,11 @@ drain_exited_kthreads :: proc(r: ^Proc_Reader) {
 		if err != .NONE || n <= 0 { break }
 		for ev in evs[:n] {
 			pid := i32(ev.data)
-			if kt, ok := collections.map_alloc_get(&r.kthreads, pid); ok {
+			if kt, ok := collections.get(&r.kthreads, pid); ok {
 				_ = linux.close(kt.pidfd)
 				r.kept_fds -= 1
 				r.stats.closes += 1
-				_ = collections.map_alloc_delete_key(&r.kthreads, pid)
+				_ = collections.remove(&r.kthreads, pid)
 			}
 		}
 		if int(n) < len(evs) { break }
@@ -369,36 +369,37 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 	r.readings += 1
 	r.stats = {}
 	list_pids_at(r.proc_dir, r.dents, &r.pids, &r.stats)
-	pids_slice := collections.array_alloc_slice(&r.pids)
+	pids_slice := collections.to_slice(&r.pids)
 	slice.sort_by(pids_slice, proc(a, b: Pid_Entry) -> bool { return a.pid < b.pid })
 	drain_exited_kthreads(r)
 	// (the descriptors of the processes gone go first: else, near the budget, the new processes of this sample would find
 	// it held by the dead ones and wait a sample for theirs)
-	for e in pids_slice { if kp, ok := collections.map_alloc_get_ptr(&r.kept, e.pid); ok { kp.seen = r.readings } }
-	collections.array_alloc_clear(&r.gone)
+	for e in pids_slice { if kp := collections.get_ptr(&r.kept, e.pid); kp != nil { kp.seen = r.readings } }
+	collections.clear(&r.gone)
 	for e in r.kept.entries {
 		if e.state != .Occupied { continue }
-		if e.value.seen != r.readings { _ = collections.array_alloc_append(&r.gone, e.key) }
+		if e.value.seen != r.readings { _ = collections.append(&r.gone, e.key) }
 	}
-	for pid in collections.array_alloc_slice(&r.gone) { kept_drop(r, pid) }
+	for pid in collections.to_slice(&r.gone) { kept_drop(r, pid) }
 
 	base_out := out.count
-	collections.array_alloc_clear(&r.comm_buf)
-	collections.array_alloc_clear(&r.comm_offs)
-	if r.comm_buf.capacity < r.pids.count * 20 { _ = collections.array_alloc_reserve(&r.comm_buf, r.pids.count * 20) }
-	if r.comm_offs.capacity < r.pids.count { _ = collections.array_alloc_reserve(&r.comm_offs, r.pids.count) }
+	collections.clear(&r.comm_buf)
+	collections.clear(&r.comm_offs)
+	if r.comm_buf.capacity < r.pids.count * 20 { _ = collections.reserve(&r.comm_buf, r.pids.count * 20) }
+	if r.comm_offs.capacity < r.pids.count { _ = collections.reserve(&r.comm_offs, r.pids.count) }
 	pb: [32]u8
 
 	for entry in pids_slice {
 		pid := entry.pid
 		if r.real_proc {
-			if kt, is_kt := collections.map_alloc_get_ptr(&r.kthreads, pid); is_kt {
+			if kt := collections.get_ptr(&r.kthreads, pid); kt != nil {
 				kt.seen = r.readings
 				continue
 			}
 		}
 
-		kp, has_kp := collections.map_alloc_get_ptr(&r.kept, pid)
+		kp := collections.get_ptr(&r.kept, pid)
+		has_kp := kp != nil
 		// On synthetic regular files (tests), unlink+recreate of a pid folder or stat file leaves a kept fd pointing to
 		// the old unlinked inode; check directory inode and link count so pid reuse is detected immediately.
 		if has_kp && !r.real_proc {
@@ -451,7 +452,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 					vst, vparsed := parse_stat(string(r.buf[:vn]))
 					ev := Linux_Epoll_Event{events = EPOLLIN, data = u64(u32(pid))}
 					if verr == .NONE && vparsed && vst.start == st.start && linux_epoll_ctl(r.kthread_ep, EPOLL_CTL_ADD, pfd, &ev) == .NONE {
-						_ = collections.map_alloc_set(&r.kthreads, pid, Kept_Kthread{pidfd = pfd, seen = r.readings})
+						_ = collections.set(&r.kthreads, pid, Kept_Kthread{pidfd = pfd, seen = r.readings})
 						r.kept_fds += 1
 					} else {
 						_ = linux.close(pfd)
@@ -472,9 +473,10 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 		}
 		if opened_stat_fd >= 0 {
 			if r.kept_fds < r.fd_budget {
-				_ = collections.map_alloc_set(&r.kept, pid, Kept_Proc{stat_fd = opened_stat_fd, statm_fd = -1, io_fd = -1, start = st.start, dir_ino = entry.ino, seen = r.readings})
+				_ = collections.set(&r.kept, pid, Kept_Proc{stat_fd = opened_stat_fd, statm_fd = -1, io_fd = -1, start = st.start, dir_ino = entry.ino, seen = r.readings})
 				r.kept_fds += 1
-				kp, has_kp = collections.map_alloc_get_ptr(&r.kept, pid)
+				kp = collections.get_ptr(&r.kept, pid)
+				has_kp = kp != nil
 			} else {
 				_ = linux.close(opened_stat_fd)
 				r.stats.closes += 1
@@ -484,8 +486,8 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 		}
 
 		comm_off := r.comm_buf.count
-		_ = collections.array_alloc_append_slice(&r.comm_buf, transmute([]u8)st.comm)
-		_ = collections.array_alloc_append(&r.comm_offs, Comm_Span{off = comm_off, len = len(st.comm)})
+		_ = collections.append_slice(&r.comm_buf, transmute([]u8)st.comm)
+		_ = collections.append(&r.comm_offs, Comm_Span{off = comm_off, len = len(st.comm)})
 
 		c := Proc_Counters{
 			pid = pid, ppid = st.ppid, start = st.start,
@@ -531,8 +533,8 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 		}
 
 		// io
-		if d, denied := collections.map_alloc_get(&r.io_denied, pid); denied && d.start == st.start {
-			_ = collections.map_alloc_set(&r.io_denied, pid, Io_Denied{st.start, r.readings})
+		if d, denied := collections.get(&r.io_denied, pid); denied && d.start == st.start {
+			_ = collections.set(&r.io_denied, pid, Io_Denied{st.start, r.readings})
 		} else {
 			io_done := false
 			if has_kp && kp.io_fd >= 0 {
@@ -543,7 +545,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 				} else {
 					_ = linux.close(kp.io_fd); kp.io_fd = -1; r.kept_fds -= 1; r.stats.closes += 1
 					if perr == .EACCES || perr == .EPERM {
-						_ = collections.map_alloc_set(&r.io_denied, pid, Io_Denied{st.start, r.readings})
+						_ = collections.set(&r.io_denied, pid, Io_Denied{st.start, r.readings})
 						io_done = true
 					}
 				}
@@ -565,47 +567,47 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 					} else {
 						_ = linux.close(ifd)
 						r.stats.closes += 1
-						if rerr == .EACCES || rerr == .EPERM { _ = collections.map_alloc_set(&r.io_denied, pid, Io_Denied{st.start, r.readings}) }
+						if rerr == .EACCES || rerr == .EPERM { _ = collections.set(&r.io_denied, pid, Io_Denied{st.start, r.readings}) }
 					}
 				} else if ierr == .EACCES || ierr == .EPERM {
-					_ = collections.map_alloc_set(&r.io_denied, pid, Io_Denied{st.start, r.readings})
+					_ = collections.set(&r.io_denied, pid, Io_Denied{st.start, r.readings})
 				}
 			}
 		}
 
-		_ = collections.array_alloc_append(out, c)
+		_ = collections.append(out, c)
 	}
 
 	// Copy all comm strings into one temp allocation so callers keep valid slices across readings.
 	if r.comm_buf.count > 0 {
-		comms := mem.allocator_make_slice(context.temp_allocator, u8, r.comm_buf.count)
-		copy(comms, collections.array_alloc_slice(&r.comm_buf))
-		for span, i in collections.array_alloc_slice(&r.comm_offs) {
+		comms := (mem.make_slice(u8, r.comm_buf.count, context.temp_allocator) or_else nil)
+		copy(comms, collections.to_slice(&r.comm_buf))
+		for span, i in collections.to_slice(&r.comm_offs) {
 			out.data[base_out + i].comm = string(comms[span.off:span.off + span.len])
 		}
 	}
 
 	// Evict kernel threads that vanished since the last sample so kept fds stay bounded.
-	collections.array_alloc_clear(&r.gone)
+	collections.clear(&r.gone)
 	for e in r.kthreads.entries {
 		if e.state != .Occupied { continue }
-		if e.value.seen != r.readings { _ = collections.array_alloc_append(&r.gone, e.key) }
+		if e.value.seen != r.readings { _ = collections.append(&r.gone, e.key) }
 	}
-	for pid in collections.array_alloc_slice(&r.gone) {
-		if kt, ok := collections.map_alloc_get(&r.kthreads, pid); ok {
+	for pid in collections.to_slice(&r.gone) {
+		if kt, ok := collections.get(&r.kthreads, pid); ok {
 			_ = linux.close(kt.pidfd)
 			r.kept_fds -= 1
 			r.stats.closes += 1
-			_ = collections.map_alloc_delete_key(&r.kthreads, pid)
+			_ = collections.remove(&r.kthreads, pid)
 		}
 	}
 
-	collections.array_alloc_clear(&r.gone)
+	collections.clear(&r.gone)
 	for e in r.io_denied.entries {
 		if e.state != .Occupied { continue }
-		if e.value.reading != r.readings { _ = collections.array_alloc_append(&r.gone, e.key) }
+		if e.value.reading != r.readings { _ = collections.append(&r.gone, e.key) }
 	}
-	for pid in collections.array_alloc_slice(&r.gone) { _ = collections.map_alloc_delete_key(&r.io_denied, pid) }
+	for pid in collections.to_slice(&r.gone) { _ = collections.remove(&r.io_denied, pid) }
 }
 
 // What does not change in the life of the process `c`: its command line, its executable, its owner, its unit, when
@@ -624,14 +626,14 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 				raw := string(r.buf[:min(n, CMDLINE_MAX)])
 				raw = strings.trim_right(raw, "\x00")
 				if i := strings.index_byte(raw, 0); i >= 0 { argv0 = raw[:i] } else { argv0 = raw }
-				argv0 = strings.clone_or_empty(context.temp_allocator, argv0)   // (the buffer is filled again below)
-				f.cmdline, _ = strings.replace_all(context.temp_allocator, raw, "\x00", " ")
-				if f.cmdline == raw { f.cmdline = strings.clone_or_empty(context.temp_allocator, raw) }
+				argv0 = (strings.clone(argv0, context.temp_allocator) or_else "")   // (the buffer is filled again below)
+				f.cmdline, _ = strings.replace_all(raw, "\x00", " ", context.temp_allocator)
+				if f.cmdline == raw { f.cmdline = (strings.clone(raw, context.temp_allocator) or_else "") }
 			}
 		}
 		link: [4096]u8   // (PATH_MAX)
 		if n, err := linux_readlinkat(pdir, "exe", link[:]); err == .NONE && n > 0 {
-			f.exe = strings.clone_or_empty(context.temp_allocator, strings.trim_suffix(string(link[:n]), " (deleted)"))
+			f.exe = (strings.clone(strings.trim_suffix(string(link[:n]), " (deleted)"), context.temp_allocator) or_else "")
 		}
 		stat: linux.Stat
 		if linux_fstat(pdir, &stat) == .NONE {
@@ -642,7 +644,7 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 			_ = linux.close(fd)
 			if rerr == .NONE {
 				text := string(r.buf[:n])
-				f.scope = strings.clone_or_empty(context.temp_allocator, cgroup_scope(text))
+				f.scope = (strings.clone(cgroup_scope(text), context.temp_allocator) or_else "")
 				// (a unit of the user's manager is under its user@<uid>.service)
 				f.user_unit = strings.contains(text, "/user@")
 			}
@@ -657,11 +659,11 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 // uid's number.
 @(private = "file")
 user_name_of :: proc(r: ^Proc_Reader, uid: u32) -> string {
-	if name, ok := collections.map_alloc_get(&r.users, uid); ok { return name }
+	if name, ok := collections.get(&r.users, uid); ok { return name }
 	users_read(r)
-	if name, ok := collections.map_alloc_get(&r.users, uid); ok { return name }
-	name := strings.clone_or_empty(context.allocator, uint_text(u64(uid)))
-	_ = collections.map_alloc_set(&r.users, uid, name)
+	if name, ok := collections.get(&r.users, uid); ok { return name }
+	name := (strings.clone(uint_text(u64(uid)), context.allocator) or_else "")
+	_ = collections.set(&r.users, uid, name)
 	return name
 }
 
@@ -686,8 +688,8 @@ users_read :: proc(r: ^Proc_Reader) {
 	pm := parse_passwd(string(data))
 	for e in pm.entries {
 		if e.state != .Occupied { continue }
-		if collections.map_alloc_has(&r.users, e.key) { continue }
-		_ = collections.map_alloc_set(&r.users, e.key, strings.clone_or_empty(context.allocator, e.value))
+		if collections.has(&r.users, e.key) { continue }
+		_ = collections.set(&r.users, e.key, (strings.clone(e.value, context.allocator) or_else ""))
 	}
 }
 
@@ -727,7 +729,7 @@ list_pids :: proc(out: ^collections.Array(i32)) {
 				if b < '0' || b > '9' { valid = false; break }
 				pid = pid * 10 + i32(b - '0')
 			}
-			if valid && pid > 0 { _ = collections.array_alloc_append(out, pid) }
+			if valid && pid > 0 { _ = collections.append(out, pid) }
 		}
 	}
 }
@@ -753,9 +755,9 @@ read_file :: proc(buf: []u8, dir: i32, path: string) -> (data: []u8, err: linux.
 
 // The names in a folder, in order (temporary allocator; none when it cannot be read).
 list_dir :: proc(path: string) -> []string {
-	fis, err := os.read_directory_entries_err(context.temp_allocator, path)
+	fis, err := os.read_directory(path, context.temp_allocator)
 	if err != .None { return nil }
-	out := mem.allocator_make_slice(context.temp_allocator, string, len(fis))
+	out := (mem.make_slice(string, len(fis), context.temp_allocator) or_else nil)
 	for fi, i in fis { out[i] = fi.name }
 	slice.sort(out)
 	return out
@@ -766,7 +768,7 @@ read_text :: proc(path: string) -> string {
 	buf: [512]u8
 	data, _, ok := read_file(buf[:], linux.AT_FDCWD, path)
 	if !ok { return "" }
-	return strings.clone_or_empty(context.temp_allocator, strings.trim_space(string(data)))
+	return (strings.clone(strings.trim_space(string(data)), context.temp_allocator) or_else "")
 }
 
 ////////////////////////////////
@@ -930,14 +932,14 @@ cgroup_scope :: proc(text: string) -> string {
 
 // /etc/passwd: uid -> login name (temporary allocator; the first line of a uid wins).
 parse_passwd :: proc(text: string) -> collections.Map(u32, string) {
-	out := collections.map_alloc_make(context.temp_allocator, u32, string, 64)
+	out := collections.map_make(u32, string, 64, context.temp_allocator)
 	rest := text
-	for line in strings.split_lines_iterator(&rest) {
-		f := strings.split_n_alloc(context.temp_allocator, line, ":", 4)
+	for line in strings.lines_iterator(&rest) {
+		f := (strings.split_n(line, ":", 4, context.temp_allocator) or_else nil)
 		if len(f) < 3 || f[0] == "" { continue }
 		uid, ok := strconv.parse_uint(f[2], 10)
-		if !ok || collections.map_alloc_has(&out, u32(uid)) { continue }
-		_ = collections.map_alloc_set(&out, u32(uid), f[0])
+		if !ok || collections.has(&out, u32(uid)) { continue }
+		_ = collections.set(&out, u32(uid), f[0])
 	}
 	return out
 }

@@ -47,9 +47,9 @@ Socket_Reader :: struct {
 }
 
 socket_reader_destroy :: proc(r: ^Socket_Reader) {
-	mem.allocator_free_slice(context.allocator, r.buf)
-	mem.allocator_free_slice(context.allocator, r.proc_buf)
-	collections.map_alloc_destroy(&r.starts)
+	mem.free(r.buf, context.allocator)
+	mem.free(r.proc_buf, context.allocator)
+	collections.destroy(&r.starts)
 	r^ = {}
 }
 
@@ -57,26 +57,26 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 	ip := win_ip()
 	if ip.GetExtendedTcpTable == nil && ip.GetExtendedUdpTable == nil { return }
 	if len(r.buf) < 64 * 1024 {
-		mem.allocator_free_slice(context.allocator, r.buf)
+		mem.free(r.buf, context.allocator)
 		r.buf = win_bytes(64 * 1024, context.allocator)
 	}
 
 	// Build PID -> creation time map in one kernel call so every Socket carries verified (pid, start).
 	if r.starts.allocator.procedure == nil {
-		r.starts = collections.map_alloc_make(context.allocator, i32, u64, 256)
+		r.starts = collections.map_make(i32, u64, 256, context.allocator)
 	} else {
-		collections.map_alloc_clear(&r.starts)
+		collections.clear(&r.starts)
 	}
 	if win_query_system_processes(&r.proc_buf) {
-		procs := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Process, 256)
+		procs := collections.array_make(winapi.Decoded_Process, 256, context.temp_allocator)
 		if winapi.decode_system_processes(r.proc_buf, u64(uintptr(raw_data(r.proc_buf))), &procs) {
-			for dp in collections.array_alloc_slice(&procs) {
-				if dp.pid > 0 { _ = collections.map_alloc_set(&r.starts, dp.pid, dp.create_time) }
+			for dp in collections.to_slice(&procs) {
+				if dp.pid > 0 { _ = collections.set(&r.starts, dp.pid, dp.create_time) }
 			}
 		}
 	}
 
-	decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Socket, 128)
+	decoded := collections.array_make(winapi.Decoded_Socket, 128, context.temp_allocator)
 	if ip.GetExtendedTcpTable != nil {
 		if raw, ok := query_tcp_table(ip, &r.buf, WIN_AF_INET); ok {
 			_ = winapi.decode_tcp4_table(raw, &decoded)
@@ -94,10 +94,10 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 		}
 	}
 
-	for ds in collections.array_alloc_slice(&decoded) {
+	for ds in collections.to_slice(&decoded) {
 		proto := ds.udp ? Proto.UDP : Proto.TCP
 		state := ds.udp ? Socket_State.Open : win_tcp_state(ds.mib_state)
-		_ = collections.array_alloc_append(out, Socket{
+		_ = collections.append(out, Socket{
 			proto  = proto,
 			v6     = ds.v6,
 			local  = ds.local,
@@ -106,7 +106,7 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 			rport  = ds.rport,
 			state  = state,
 			pid    = ds.pid,
-			start  = collections.map_alloc_get_or_zero(&r.starts, ds.pid),
+			start  = (collections.get(&r.starts, ds.pid) or_else {}),
 		})
 	}
 }
@@ -120,7 +120,7 @@ query_tcp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) 
 		if rc != WIN_ERROR_INSUFFICIENT_BUFFER { return nil, false }
 		next, ok := winapi.next_buffer_size(len(buf^), u32(sz))
 		if !ok { return nil, false }
-		mem.allocator_free_slice(context.allocator, buf^)
+		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}
 	return nil, false
@@ -135,7 +135,7 @@ query_udp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) 
 		if rc != WIN_ERROR_INSUFFICIENT_BUFFER { return nil, false }
 		next, ok := winapi.next_buffer_size(len(buf^), u32(sz))
 		if !ok { return nil, false }
-		mem.allocator_free_slice(context.allocator, buf^)
+		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}
 	return nil, false

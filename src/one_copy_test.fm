@@ -15,8 +15,8 @@ one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
 		win := platform.open_window_offscreen("inspecteur test", {64, 64})
 		if !testing.expect(t, win != nil, "an offscreen window") { return }
 		defer platform.destroy_window(win)
-		app := mem.allocator_new(context.allocator, App)
-		defer mem.allocator_free_ptr(context.allocator, app)
+		app := (mem.new(App, context.allocator) or_else nil)
+		defer mem.free(app, context.allocator)
 		app.main.win = win
 
 		one_copy_receive(app, instance.MESSAGE_PING)

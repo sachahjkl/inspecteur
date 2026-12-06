@@ -47,7 +47,7 @@ journal_build :: proc(app: ^App, v: ^Journal_View, name: string, manager: Manage
 	case d.journal.count == 0: journal_note(d.journal_problem, em); return
 	case len(shown) == 0:      journal_note(i18n.tr("No entry is shown: another level, or another search, shows some."), em); return
 	}
-	ids := collections.array_alloc_slice(&v.shown_ids)   // (made with them: journal_shown)
+	ids := collections.to_slice(&v.shown_ids)   // (made with them: journal_shown)
 	// (the newest entry in view: at another service, and as new entries come while the view was at the end)
 	newest := ids[len(ids) - 1]
 	if v.shown_for != name_id(name) {
@@ -75,7 +75,7 @@ journal_list :: proc(app: ^App, v: ^Journal_View, shown: []int, ids: []u64, em: 
 journal_note :: proc(text: string, em: f32) {
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), height = ui.px(em * 2), text_pad = em * ui.SPACE_3})   // (the entries' lead: the note's words line up with theirs)
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###svc_journal_note", fmt.value(ui.text_shown(text))))
+		ui.label(fmt.temp("{}###svc_journal_note", ui.text_shown(text)))
 	}
 }
 
@@ -84,22 +84,22 @@ journal_note :: proc(text: string, em: f32) {
 journal_shown :: proc(app: ^App, v: ^Journal_View) -> []int {
 	d := v.details
 	if d == nil { return nil }
-	q := strings.to_lower_alloc(context.temp_allocator, strings.trim_space(ui.line_edit_string(&v.search)))
-	if v.shown_of == v.serial && v.shown_level == app.settings.extra.journal_level && v.shown_query == q { return collections.array_alloc_slice(&v.shown) }
+	q := (strings.to_lower(strings.trim_space(ui.line_edit_string(&v.search)), context.temp_allocator) or_else "")
+	if v.shown_of == v.serial && v.shown_level == app.settings.extra.journal_level && v.shown_query == q { return collections.to_slice(&v.shown) }
 	v.shown_of, v.shown_level = v.serial, app.settings.extra.journal_level
-	mem.allocator_free_string(context.allocator, v.shown_query)
-	v.shown_query = strings.clone_or_empty(context.allocator, q)
-	collections.array_alloc_clear(&v.shown)
-	collections.array_alloc_clear(&v.shown_ids)
+	mem.free(v.shown_query, context.allocator)
+	v.shown_query = (strings.clone(q, context.allocator) or_else "")
+	collections.clear(&v.shown)
+	collections.clear(&v.shown_ids)
 	v.errors, v.warnings = 0, 0
-	for e, i in collections.array_alloc_slice(&d.journal) {
+	for e, i in collections.to_slice(&d.journal) {
 		if e.priority <= 3 { v.errors += 1 } else if e.priority == 4 { v.warnings += 1 }
 		if !journal_level_keeps(app.settings.extra.journal_level, e.priority) { continue }
-		if q != "" && !strings.contains(strings.to_lower_alloc(context.temp_allocator, e.message), q) && !strings.contains(strings.to_lower_alloc(context.temp_allocator, e.ident), q) { continue }
-		collections.array_alloc_append(&v.shown, i)
-		collections.array_alloc_append(&v.shown_ids, journal_entry_id(e))
+		if q != "" && !strings.contains((strings.to_lower(e.message, context.temp_allocator) or_else ""), q) && !strings.contains((strings.to_lower(e.ident, context.temp_allocator) or_else ""), q) { continue }
+		collections.append(&v.shown, i)
+		collections.append(&v.shown_ids, journal_entry_id(e))
 	}
-	return collections.array_alloc_slice(&v.shown)
+	return collections.to_slice(&v.shown)
 }
 
 // An entry's identity in the list: the same entry read again keeps its row (and the selection).
@@ -128,15 +128,15 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			ui.space(ui.SPACE_3)
 			// (in the order of Journal_Level)
 			labels := [3]string{
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("All %d"), fmt.value(d.journal.count)),
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("Warnings %d"), fmt.value(warnings + errors)),
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("Errors %d"), fmt.value(errors)),
+				fmt.temp(i18n.tr("All {}"), d.journal.count),
+				fmt.temp(i18n.tr("Warnings {}"), warnings + errors),
+				fmt.temp(i18n.tr("Errors {}"), errors),
 			}
 			key := ui.command_shortcut(COMMANDS[.Journal_Level])
 			tips := [3]string{
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("Every entry (%s)"), fmt.value(key)),
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("Warnings and worse (%s)"), fmt.value(key)),
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("Errors and worse (%s)"), fmt.value(key)),
+				fmt.temp(i18n.tr("Every entry ({})"), key),
+				fmt.temp(i18n.tr("Warnings and worse ({})"), key),
+				fmt.temp(i18n.tr("Errors and worse ({})"), key),
 			}
 			sel := int(app.settings.extra.journal_level)
 			ui.next({height = ui.px(bar_h)})   // (as wide as its labels: ui.segmented's own width)
@@ -145,8 +145,8 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			boot := app.settings.extra.journal_boot ? 0 : 1
 			bkey := ui.command_shortcut(COMMANDS[.Journal_Boot])
 			btips := [2]string{
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("The entries of this boot (%s)"), fmt.value(bkey)),
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("The last entries, from any boot (%s)"), fmt.value(bkey)),
+				fmt.temp(i18n.tr("The entries of this boot ({})"), bkey),
+				fmt.temp(i18n.tr("The last entries, from any boot ({})"), bkey),
 			}
 			boot_labels := [2]string{i18n.tr("This boot"), i18n.tr("Every boot")}
 			ui.next({height = ui.px(bar_h)})
@@ -154,7 +154,7 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			ui.space(ui.CONTROL_GAP)
 			follow := app.settings.extra.journal_follow
 			ui.next({width = ui.px(em * 2.2), height = ui.px(bar_h)})
-			tip := follow ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Following: new entries come in at the end (%s stops)"), fmt.value(ui.command_shortcut(COMMANDS[.Journal_Follow]))) : cmd_tip(.Journal_Follow)
+			tip := follow ? fmt.temp(i18n.tr("Following: new entries come in at the end ({} stops)"), ui.command_shortcut(COMMANDS[.Journal_Follow])) : cmd_tip(.Journal_Follow)
 			follow_button := ui.button("svc_journal_follow", icon = follow ? lucide.ARROW_DOWN : lucide.PAUSE, o = {tip = tip, intent = follow ? .Primary : .Neutral, face = follow ? .Raised : .Ghost})
 			// (the commands act on the details' journal: a journal in its own window does not name them)
 			if !in_window { ui.act_command(follow_button.box, COMMANDS[.Journal_Follow].id) }
@@ -164,15 +164,15 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 		if ui.row(.Center, {}, "###svc_journal_tools") {
 			ui.space(ui.CONTROL_GAP)
 			// (the field as wide as its placeholder, at least JOURNAL_SEARCH_EM: the words are never cut)
-			placeholder := fmt.printf_alloc(context.temp_allocator, i18n.tr("Search the journal (%s)"), fmt.value(ui.command_shortcut(COMMANDS[.Journal_Search])))
+			placeholder := fmt.temp(i18n.tr("Search the journal ({})"), ui.command_shortcut(COMMANDS[.Journal_Search]))
 			ui.next({width = ui.px(max(em * JOURNAL_SEARCH_EM, ui.text_width(ui.top_style().font, em, placeholder) + em * 2)), height = ui.px(bar_h)})
 			res := ui.line_edit("###svc_journal_search", &v.search, {placeholder = placeholder})
 			v.search_key = res.box.key
 			ui.space(ui.SPACE_2)
 			if ui.tags("weak") {
-				n := shown == d.journal.count ? fmt.printf_alloc(context.temp_allocator, i18n.tr(shown, "%d entry", "%d entries"), fmt.value(shown)) : fmt.printf_alloc(context.temp_allocator, i18n.tr("%d of %d"), fmt.value(shown), fmt.value(d.journal.count))
+				n := shown == d.journal.count ? fmt.temp(i18n.tr(shown, "{} entry", "{} entries"), shown) : fmt.temp(i18n.tr("{} of {}"), shown, d.journal.count)
 				ui.next({width = ui.text_size(em * 0.4), height = ui.px(bar_h), text_pad = 0, font_size = em * 0.9})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###svc_journal_count", fmt.value(n)))
+				ui.label(fmt.temp("{}###svc_journal_count", n))
 			}
 			if tool_button("svc_journal_copy", lucide.COPY, cmd_tip(.Journal_Copy), d.journal.count > 0, em, in_window ? Maybe(Cmd){} : Cmd.Journal_Copy) { journal_run_on(app, v, .Journal_Copy) }
 			if !in_window && tool_button("svc_journal_window", lucide.EXTERNAL_LINK, cmd_tip(.Journal_Window), true, em, Cmd.Journal_Window) { journal_window_open(app, d.manager, d.name) }
@@ -197,23 +197,23 @@ journal_row :: proc(app: ^App, v: ^Journal_View, e: Journal_Entry, i: int, em: f
 		ui.space(ui.SPACE_3)
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * (d.boot ? TIME_EM : DATE_TIME_EM)), height = ui.pct(1), text_pad = 0, font_size = fs})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###jt", fmt.value(journal_time_text(app, e.usec, !d.boot))))
+			ui.label(fmt.temp("{}###jt", journal_time_text(app, e.usec, !d.boot)))
 		}
 		tag := JOURNAL_LEVEL_TAGS[e.priority]
 		if tag != "" { ui.push_tags(tag) }
 		ui.next({width = ui.px(em * LEVEL_EM), height = ui.pct(1), text_pad = 0, font_size = fs})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###jl", fmt.value(JOURNAL_LEVEL_WORDS[e.priority])))
+		ui.label(fmt.temp("{}###jl", JOURNAL_LEVEL_WORDS[e.priority]))
 		if tag != "" { ui.pop_tags() }
-		who := e.pid > 0 ? fmt.printf_alloc(context.temp_allocator, "%s[%d]", fmt.value(e.ident), fmt.value(e.pid)) : e.ident
+		who := e.pid > 0 ? fmt.temp("{}[{}]", e.ident, e.pid) : e.ident
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * IDENT_EM), height = ui.pct(1), text_pad = 0, font_size = fs})
-			b := ui.build_box({.Draw_Text, .Clip}, fmt.printf_alloc(context.temp_allocator, "%s###jw", fmt.value(ui.text_shown(who))))
+			b := ui.build_box({.Draw_Text, .Clip}, fmt.temp("{}###jw", ui.text_shown(who)))
 			if text_cut(b, who) { tip = who }
 		}
 		if tag != "" && tag != "weak" { ui.push_tags(tag) }
 		line := journal_one_line(e.message)
 		ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, font_size = fs})
-		b := ui.build_box({.Draw_Text, .Clip}, fmt.printf_alloc(context.temp_allocator, "%s###jm", fmt.value(ui.text_shown(line))))
+		b := ui.build_box({.Draw_Text, .Clip}, fmt.temp("{}###jm", ui.text_shown(line)))
 		if tag != "" && tag != "weak" { ui.pop_tags() }
 		if text_cut(b, line) || line != e.message { tip = e.message }
 	}
@@ -223,7 +223,7 @@ journal_row :: proc(app: ^App, v: ^Journal_View, e: Journal_Entry, i: int, em: f
 // A message on one line: its first line, with "…" when there are more.
 @(private = "file")
 journal_one_line :: proc(m: string) -> string {
-	if i := strings.index_byte(m, '\n'); i >= 0 { return fmt.printf_alloc(context.temp_allocator, "%s …", fmt.value(m[:i])) }
+	if i := strings.index_byte(m, '\n'); i >= 0 { return fmt.temp("{} …", m[:i]) }
 	return m
 }
 
@@ -253,13 +253,13 @@ journal_entry_whole :: proc(app: ^App, e: Journal_Entry, em: f32, in_window: boo
 			if tag != "" { ui.push_tags(tag) }
 			// (the entry's level, time and program are content, as its message: a drag copies them with it)
 			ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###je_level", fmt.value(JOURNAL_LEVEL_WORDS[e.priority])))
+			ui.label(fmt.temp("{}###je_level", JOURNAL_LEVEL_WORDS[e.priority]))
 			if tag != "" { ui.pop_tags() }
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
-				who := e.pid > 0 ? fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, process %d"), fmt.value(e.ident), fmt.value(e.pid)) : e.ident
+				who := e.pid > 0 ? fmt.temp(i18n.tr("{}, process {}"), e.ident, e.pid) : e.ident
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s  ·  %s###je_info", fmt.value(journal_time_text(app, e.usec, true)), fmt.value(ui.text_shown(who))))
+				ui.label(fmt.temp("{}  ·  {}###je_info", journal_time_text(app, e.usec, true), ui.text_shown(who)))
 			}
 			if tool_button("svc_journal_copy_entry", lucide.CLIPBOARD_COPY, cmd_tip(.Journal_Copy_Entry), true, em, in_window ? Maybe(Cmd){} : Cmd.Journal_Copy_Entry) { platform.set_clipboard(app.main.win, journal_entry_text(app, e)); announce(app, i18n.tr("Copied the entry")) }
 			ui.space(ui.SPACE_2)
@@ -271,7 +271,7 @@ journal_entry_whole :: proc(app: ^App, e: Journal_Entry, em: f32, in_window: boo
 			if ui.row(id = "###je_text") {
 				ui.space(ui.SPACE_3)
 				ui.next({width = ui.fill(), font_size = em * 0.95})
-				ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###je_message", fmt.value(ui.text_shown(e.message))))
+				ui.paragraph(fmt.temp("{}###je_message", ui.text_shown(e.message)))
 				ui.space(ui.SPACE_3)
 			}
 		}
@@ -282,20 +282,20 @@ journal_entry_whole :: proc(app: ^App, e: Journal_Entry, em: f32, in_window: boo
 // "14:03:07", or with its date "2026-11-10 14:03:07", in local time.
 journal_time_text :: proc(app: ^App, usec: i64, date: bool) -> string {
 	if usec <= 0 { return "" }
-	t := time.time_from_unix_nanoseconds((usec / 1_000_000 + i64(app.tz_offset_min) * 60) * 1_000_000_000)
-	h, mn, s := time.time_clock(t)
+	t := time.instant_from_unix_nanoseconds(i128(usec / 1_000_000 + i64(app.tz_offset_min) * 60) * 1_000_000_000)
+	h, mn, s := time.clock(t)
 	if date {
-		y, mo, d := time.time_date(t)
-		return fmt.printf_alloc(context.temp_allocator, "%04d-%02d-%02d %02d:%02d:%02d", fmt.value(y), fmt.value(mo), fmt.value(d), fmt.value(h), fmt.value(mn), fmt.value(s))
+		y, mo, d := time.date(t)
+		return fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}", y, mo, d, h, mn, s)
 	}
-	return fmt.printf_alloc(context.temp_allocator, "%02d:%02d:%02d", fmt.value(h), fmt.value(mn), fmt.value(s))
+	return fmt.temp("{:02d}:{:02d}:{:02d}", h, mn, s)
 }
 
 // An entry as one line of text: its date and time, its level, its program and process, its message.
 @(private = "file")
 journal_entry_text :: proc(app: ^App, e: Journal_Entry) -> string {
-	who := e.pid > 0 ? fmt.printf_alloc(context.temp_allocator, "%s[%d]", fmt.value(e.ident), fmt.value(e.pid)) : e.ident
-	return fmt.printf_alloc(context.temp_allocator, "%s %s %s: %s", fmt.value(journal_time_text(app, e.usec, true)), fmt.value(JOURNAL_LEVEL_WORDS[e.priority]), fmt.value(who), fmt.value(e.message))
+	who := e.pid > 0 ? fmt.temp("{}[{}]", e.ident, e.pid) : e.ident
+	return fmt.temp("{} {} {}: {}", journal_time_text(app, e.usec, true), JOURNAL_LEVEL_WORDS[e.priority], who, e.message)
 }
 
 journal_level_set :: proc(app: ^App, l: Journal_Level) {
@@ -314,7 +314,7 @@ journal_boot_set :: proc(app: ^App, boot: bool) {
 	// (each view read again, back to its end once read)
 	app.services.pane.shown_for = 0
 	if u, ok := selected_service(app); ok { details_ask(app, u.name) }
-	for w in collections.array_alloc_slice(&app.services.windows) {
+	for w in collections.to_slice(&app.services.windows) {
 		w.view.shown_for = 0
 		journal_view_ask(&w.view, w.manager, w.name, boot)
 	}
@@ -360,16 +360,16 @@ journal_run_on :: proc(app: ^App, v: ^Journal_View, c: Cmd) {
 	case .Journal_Follow:
 		app.settings.extra.journal_follow = !app.settings.extra.journal_follow
 		pref_set(&app.prefs, "services.journal_follow", app.settings.extra.journal_follow ? "true" : "false")
-		for w in journal_views(app) { w.next = os.tick_now() }
+		for w in journal_views(app) { w.next = time.monotonic_now() }
 		say(app, app.settings.extra.journal_follow ? i18n.tr("Following the journal: new entries come in at the end") : i18n.tr("The journal is not read again"))
 	case .Journal_Copy:
 		d := v.details
 		if d == nil { return }
-		b := strings.allocator_builder_make(context.temp_allocator)
+		b := strings.builder_make(0, context.temp_allocator)
 		shown := journal_shown(app, v)
-		for i in shown { strings.allocator_builder_append_string(&b, journal_entry_text(app, d.journal.data[i])); strings.allocator_builder_append_byte(&b, '\n') }
-		platform.set_clipboard(app.main.win, strings.allocator_builder_to_string(&b))
-		announce(app, fmt.printf_alloc(context.temp_allocator, i18n.tr(len(shown), "Copied %d entry", "Copied %d entries"), fmt.value(len(shown))))
+		for i in shown { strings.builder_write_string(&b, journal_entry_text(app, d.journal.data[i])); strings.builder_write_byte(&b, '\n') }
+		platform.set_clipboard(app.main.win, strings.to_string(&b))
+		announce(app, fmt.temp(i18n.tr(len(shown), "Copied {} entry", "Copied {} entries"), len(shown)))
 	case .Journal_Copy_Entry:
 		if e, ok := journal_selected(app, v); ok {
 			platform.set_clipboard(app.main.win, journal_entry_text(app, e))
@@ -382,25 +382,25 @@ journal_run_on :: proc(app: ^App, v: ^Journal_View, c: Cmd) {
 
 // Every journal shown: the details', then those on their own (temporary allocator).
 journal_views :: proc(app: ^App) -> []^Journal_View {
-	out := collections.array_alloc_make(context.temp_allocator, ^Journal_View, 1 + app.services.windows.count)
-	collections.array_alloc_append(&out, &app.services.pane)
-	for w in collections.array_alloc_slice(&app.services.windows) { collections.array_alloc_append(&out, &w.view) }
-	return collections.array_alloc_slice(&out)
+	out := collections.array_make(^Journal_View, 1 + app.services.windows.count, context.temp_allocator)
+	collections.append(&out, &app.services.pane)
+	for w in collections.to_slice(&app.services.windows) { collections.append(&out, &w.view) }
+	return collections.to_slice(&out)
 }
 
 // While the details follow the journal: the selected service's read again every JOURNAL_FOLLOW_MS (services_tick).
 journal_follow_tick :: proc(app: ^App) {
 	v := &app.services.pane
 	if !service_details_seen(app) || !app.settings.extra.journal_follow || app.paused { return }
-	if time.tick_diff(v.next, os.tick_now()) < 0 || journal_view_busy(v) { return }
-	v.next = time.tick_add(os.tick_now(), JOURNAL_FOLLOW_MS * time.Millisecond)
+	if time.monotonic_diff(v.next, time.monotonic_now()) < 0 || journal_view_busy(v) { return }
+	v.next = time.monotonic_advance(time.monotonic_now(), JOURNAL_FOLLOW_MS * time.Millisecond)
 	if u, ok := selected_service(app); ok { details_ask(app, u.name) }
 }
 
 // The milliseconds until the followed journal is read again (max(int): it is not followed).
 journal_due_ms :: proc(app: ^App) -> int {
 	if !service_details_seen(app) || !app.settings.extra.journal_follow || app.paused { return max(int) }
-	return max(int(time.duration_milliseconds(time.tick_diff(os.tick_now(), app.services.pane.next))) + 1, 1)
+	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.services.pane.next))) + 1, 1)
 }
 
 // Escape in the journal's search: its text goes first, then the keyboard. (view_keys, before the commands' keys: the

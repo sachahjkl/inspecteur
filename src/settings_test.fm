@@ -9,15 +9,15 @@ fmt :: #import "std:format"
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc := #load("../docs/configuration.md", string)
 	for d in PREF_DEFS {
-		needle, _ := strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"})
-		testing.expectf(t, strings.contains(doc, needle), "%s is in docs/configuration.md", fmt.value(d.name))
+		needle, _ := strings.concatenate([]string{"| `", d.name, "` |"}, context.temp_allocator)
+		testing.expectf(t, strings.contains(doc, needle), "{} is in docs/configuration.md", d.name)
 	}
 	for d in PREF_DEFS_AFTER {
-		needle, _ := strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"})
-		testing.expectf(t, strings.contains(doc, needle), "%s is in docs/configuration.md", fmt.value(d.name))
+		needle, _ := strings.concatenate([]string{"| `", d.name, "` |"}, context.temp_allocator)
+		testing.expectf(t, strings.contains(doc, needle), "{} is in docs/configuration.md", d.name)
 	}
 	for d in OS_PREF_DEFS {
-		needle, _ := strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"})
-		testing.expectf(t, strings.contains(doc, needle), "%s is in docs/configuration.md", fmt.value(d.name))
+		needle, _ := strings.concatenate([]string{"| `", d.name, "` |"}, context.temp_allocator)
+		testing.expectf(t, strings.contains(doc, needle), "{} is in docs/configuration.md", d.name)
 	}
 }

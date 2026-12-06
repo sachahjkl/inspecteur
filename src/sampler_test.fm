@@ -61,10 +61,10 @@ devices_come_and_go :: proc(t: ^testing.T) {
 	m: Machine
 	defer machine_destroy(&m)
 	counters :: proc(read, busy, rx: u64) -> (c: Machine_Counters) {
-		c.disks = collections.array_alloc_make(context.temp_allocator, Disk_Counters, 0)
-		c.nets = collections.array_alloc_make(context.temp_allocator, Net_Counters, 0)
-		collections.array_alloc_append(&c.disks, Disk_Counters{"sda", read, 0, busy})
-		collections.array_alloc_append(&c.nets, Net_Counters{"eth0", rx, 0})
+		c.disks = collections.array_make(Disk_Counters, 0, context.temp_allocator)
+		c.nets = collections.array_make(Net_Counters, 0, context.temp_allocator)
+		collections.append(&c.disks, Disk_Counters{"sda", read, 0, busy})
+		collections.append(&c.nets, Net_Counters{"eth0", rx, 0})
 		return
 	}
 	devices_merge(&m, []Disk_Info{{name = "sda", kind = "HDD", capacity = 100}}, []Net_Info{{name = "eth0", kind = "Ethernet"}})

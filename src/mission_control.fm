@@ -119,7 +119,7 @@ mission_init :: proc(app: ^App) {
 }
 
 mission_destroy :: proc(app: ^App) {
-	mem.allocator_free_string(context.allocator, app.mission.line.name)
+	mem.free(app.mission.line.name, context.allocator)
 }
 
 // A panel built out of the section counts this many frames: a frame of the main window may come without one of a
@@ -168,7 +168,7 @@ mission_panels_open :: proc(app: ^App) {
 build_mission :: proc(app: ^App, em: f32) {
 	shown := 0
 	for id in MISSION_VIEWS { if ui.view_is_open(&app.views, id) { shown += 1 } }
-	section_bar(app, i18n.tr("Mission Control"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%d of %d panels: a right click at the top of one moves it"), fmt.value(shown), fmt.value(len(Mission_Panel))), em, nil, mission_bar_right)
+	section_bar(app, i18n.tr("Mission Control"), fmt.temp(i18n.tr("{} of {} panels: a right click at the top of one moves it"), shown, len(Mission_Panel)), em, nil, mission_bar_right)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(&app.views, MISSION_SPACE, MISSION_ZONES) {}
 	mission_menu(app, em)
@@ -178,7 +178,7 @@ build_mission :: proc(app: ^App, em: f32) {
 mission_closed_say :: proc(app: ^App) {
 	for id, p in MISSION_VIEWS {
 		if code, ok := ui.view_ended(&app.views, id); ok && code == ui.VIEW_CANCELLED {
-			say(app, i18n.tr("%s closed: the panels' menu brings it back"), fmt.value(i18n.tr(MISSION_TITLES[p])))
+			say(app, i18n.tr("{} closed: the panels' menu brings it back"), i18n.tr(MISSION_TITLES[p]))
 		}
 	}
 }
@@ -243,7 +243,7 @@ mission_read :: proc(app: ^App) {
 
 mission_panel :: proc(app: ^App, p: Mission_Panel, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = surface("well")})
-	body := ui.build_box({.Draw_Background, .Clip, .View_Scroll_Y, .View_Clamp_Y}, fmt.printf_alloc(context.temp_allocator, "###mc_%s", fmt.value(MISSION_NAMES[p])))
+	body := ui.build_box({.Draw_Background, .Clip, .View_Scroll_Y, .View_Clamp_Y}, fmt.temp("###mc_{}", MISSION_NAMES[p]))
 	// (the body is the parent for the block's length: `if !ui.parent(...) { return }` would let it go at once)
 	if ui.parent(body) {
 		ui.space(ui.SPACE_2)
@@ -294,19 +294,19 @@ mission_health :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_3)
 		if ui.tags(tag) {
 			ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, font_size = em * 1.25})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###mc_health_word", fmt.value(word)))
+			ui.label(fmt.temp("{}###mc_health_word", word))
 		}
 		ui.space(ui.SPACE_2)
 		if ui.tags("weak") {
 			ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-			cpu_txt := fmt.printf_alloc(context.temp_allocator, i18n.tr("CPU %s"), fmt.value(percent_text(f64(app.machine.cpu))))
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###mc_health_cpu", fmt.value(cpu_txt)))
+			cpu_txt := fmt.temp(i18n.tr("CPU {}"), percent_text(f64(app.machine.cpu)))
+			ui.label(fmt.temp("{}###mc_health_cpu", cpu_txt))
 		}
 		ui.spacer(ui.fill())
 		// (i): every finding, in its words
 		ui.next({width = ui.px(em * 1.8), height = ui.px(em * 1.8), font = app.icons, font_size = em, text_align = .Center, text_pad = 0, cursor = .Help})
 		info: ui.Signal
-		if ui.tags("weak") { info = ui.signal(ui.build_box({.Clickable, .Draw_Text, .No_Text_Trunc, .Draw_Hot_Effects}, fmt.printf_alloc(context.temp_allocator, "%s###mc_health_info", fmt.value(lucide.INFO)))) }
+		if ui.tags("weak") { info = ui.signal(ui.build_box({.Clickable, .Draw_Text, .No_Text_Trunc, .Draw_Hot_Effects}, fmt.temp("{}###mc_health_info", lucide.INFO))) }
 		if info.clicked { diagnosis_open(app) }
 		if ui.hovered_for(info) {
 			if ui.tooltip() {
@@ -315,12 +315,12 @@ mission_health :: proc(app: ^App, em: f32) {
 					for f, k in findings {
 						ui.next({width = ui.fill()})
 						// (a tooltip's: it goes when the pointer moves, so nothing selects in it; the diagnosis has the words)
-						if ui.style({text_pad = em * ui.SPACE_1}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s %s###f%d", fmt.value(f.level == .Bad ? "●" : f.level == .Warn ? "▲" : "✓"), fmt.value(ui.text_shown(f.text)), fmt.value(k)), selectable = false) }
+						if ui.style({text_pad = em * ui.SPACE_1}) { ui.paragraph(fmt.temp("{} {}###f{}", f.level == .Bad ? "●" : f.level == .Warn ? "▲" : "✓", ui.text_shown(f.text), k), selectable = false) }
 					}
 					if ui.tags("weak") {
 						ui.next({width = ui.fill()})
-						more_txt := fmt.printf_alloc(context.temp_allocator, i18n.tr("A click, or %s: why it is slow, in full."), fmt.value(ui.command_shortcut(COMMANDS[.Diagnose])))
-						if ui.style({text_pad = em * ui.SPACE_1}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###more", fmt.value(more_txt)), selectable = false) }
+						more_txt := fmt.temp(i18n.tr("A click, or {}: why it is slow, in full."), ui.command_shortcut(COMMANDS[.Diagnose]))
+						if ui.style({text_pad = em * ui.SPACE_1}) { ui.paragraph(fmt.temp("{}###more", more_txt), selectable = false) }
 					}
 				}
 			}
@@ -334,7 +334,7 @@ mission_health :: proc(app: ^App, em: f32) {
 	d.scale, d.em = ui.scale(), em
 	d.phase, d.flash = 1, 0
 	if ui.animations_on() {
-		since := time.duration_milliseconds(os.tick_since(app.machine.cpu_at))
+		since := time.duration_milliseconds(time.monotonic_since(app.machine.cpu_at))
 		moving: bool
 		d.phase, d.flash, moving = pulse_motion(since, f64(app.settings.refresh_ms), app.machine.cpu)
 		// (a frame per refresh of the screen while the head writes or a flash fades; none for a still trace)
@@ -400,7 +400,7 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	base := r.min.y + h * 0.68
 	room := h * 0.6
 	// (the head at the right edge: the newest beat starts there at phase 0 and is whole one beat in at phase 1)
-	pts := collections.array_alloc_make(context.temp_allocator, draw.Vec2, n * len(PULSE_BEAT) + 1)
+	pts := collections.array_make(draw.Vec2, n * len(PULSE_BEAT) + 1, context.temp_allocator)
 	for v, i in values {
 		x0 := r.max.x - (f32(n - 1 - i) + d.phase) * beat
 		amp := room * (0.18 + 0.82 * clamp(v / 100, 0, 1))
@@ -411,15 +411,15 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				// (the head: the beat's line cut where it is written so far)
 				t := (d.phase - prev[0]) / max(q[0] - prev[0], 1e-6)
 				y := prev[1] + (q[1] - prev[1]) * t
-				collections.array_alloc_append(&pts, draw.Vec2{x0 + d.phase * beat, base - y * amp})
+				collections.append(&pts, draw.Vec2{x0 + d.phase * beat, base - y * amp})
 				break
 			}
-			collections.array_alloc_append(&pts, draw.Vec2{x0 + q[0] * beat, base - q[1] * amp})
+			collections.append(&pts, draw.Vec2{x0 + q[0] * beat, base - q[1] * amp})
 			prev = q
 		}
 	}
 	if pts.count < 2 { return }
-	pts_slice := collections.array_alloc_slice(&pts)
+	pts_slice := collections.to_slice(&pts)
 	head := pts_slice[len(pts_slice) - 1]
 	draw.push_clip(dc, r)
 	defer draw.pop_clip(dc)
@@ -466,8 +466,8 @@ pulse_whiter :: proc(c: ui.Color, k: f32) -> ui.Color {
 @(private = "file")
 mission_busiest :: proc(app: ^App, em: f32, memory: bool) {
 	// (ranked at the sample: ranking_make)
-	order := collections.array_alloc_slice(&app.ranking.busiest[memory ? .Memory : .Cpu])
-	procs := collections.array_alloc_slice(&app.sampler.procs)
+	order := collections.to_slice(&app.ranking.busiest[memory ? .Memory : .Cpu])
+	procs := collections.to_slice(&app.sampler.procs)
 	top := order[:min(len(order), MISSION_TOP)]
 	most := f32(1)
 	if len(top) > 0 { most = memory ? max(f32(procs[top[0]].private), 1) : max(procs[top[0]].cpu, 1) }
@@ -475,7 +475,7 @@ mission_busiest :: proc(app: ^App, em: f32, memory: bool) {
 		p := procs[i]
 		value := memory ? timefmt.size(i64(p.private)) : percent_text(f64(p.cpu), 1)
 		share := memory ? f32(p.private) / most : p.cpu / most
-		if mission_line(app, fmt.printf_alloc(context.temp_allocator, "mc_%s_%d", fmt.value(memory ? "mem" : "cpu"), fmt.value(k)), p.name, fmt.printf_alloc(context.temp_allocator, i18n.tr("PID %d"), fmt.value(p.pid)), value, share, "", em, {kind = .Process, pid = p.pid, start = p.start}) {
+		if mission_line(app, fmt.temp("mc_{}_{}", memory ? "mem" : "cpu", k), p.name, fmt.temp(i18n.tr("PID {}"), p.pid), value, share, "", em, {kind = .Process, pid = p.pid, start = p.start}) {
 			processes_reveal(app, p.pid, p.start)
 		}
 	}
@@ -487,15 +487,15 @@ mission_network :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	c := &app.connections
 	// (counted when the sockets were read: connections_count)
-	mission_note(fmt.printf_alloc(context.temp_allocator, i18n.tr("%s now; %d listening, %d connected"), fmt.value(bits_text(m.net_rate)), fmt.value(c.listening), fmt.value(c.connected)), em)
-	list := collections.array_alloc_slice(&c.holders)
+	mission_note(fmt.temp(i18n.tr("{} now; {} listening, {} connected"), bits_text(m.net_rate), c.listening, c.connected), em)
+	list := collections.to_slice(&c.holders)
 	most := len(list) > 0 ? f32(list[0].n) : 1
 	for h, k in list[:min(len(list), MISSION_TOP)] {
-		name := fmt.printf_alloc(context.temp_allocator, i18n.tr("PID %d"), fmt.value(h.pid))
+		name := fmt.temp(i18n.tr("PID {}"), h.pid)
 		// (by its pid alone: a socket's process often comes with no start time)
 		start := h.start
 		if q := find_pid(&app.sampler, h.pid); q != nil && !q.ended { name, start = q.name, q.start }
-		if mission_line(app, fmt.printf_alloc(context.temp_allocator, "mc_net_%d", fmt.value(k)), name, fmt.printf_alloc(context.temp_allocator, i18n.tr("PID %d"), fmt.value(h.pid)), fmt.printf_alloc(context.temp_allocator, i18n.tr(h.n, "%d socket", "%d sockets"), fmt.value(h.n)), f32(h.n) / most, "", em, {kind = .Process, pid = h.pid, start = start}) {
+		if mission_line(app, fmt.temp("mc_net_{}", k), name, fmt.temp(i18n.tr("PID {}"), h.pid), fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, {kind = .Process, pid = h.pid, start = start}) {
 			mission_show_connections(app, h.pid)
 		}
 	}
@@ -512,7 +512,7 @@ mission_network :: proc(app: ^App, em: f32) {
 mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag: string, em: f32, line: Mission_Line) -> bool {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.9)), axis = .X, cross = .Center})
 	ui.push_tags("list_row")
-	b := ui.build_box({.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)))
+	b := ui.build_box({.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###{}", id))
 	ui.pop_tags()
 	b.cursor = .Hand
 	sig := ui.signal(b)
@@ -524,19 +524,19 @@ mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag
 		ui.space(ui.SPACE_3)
 		if tag != "" { ui.push_tags(tag) }
 		ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
-		n := ui.label(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(ui.text_shown(name))))
+		n := ui.label(fmt.temp("{}###n", ui.text_shown(name)))
 		if tag != "" { ui.pop_tags() }
 		d: ui.Signal
 		if detail != "" && wide {
 			if ui.tags("weak") {
 				ui.space(ui.SPACE_2)
 				ui.next({width = ui.px(em * 6), height = ui.pct(1), text_pad = 0, font_size = em * 0.9})
-				d = ui.label(fmt.printf_alloc(context.temp_allocator, "%s###d", fmt.value(ui.text_shown(detail))))
+				d = ui.label(fmt.temp("{}###d", ui.text_shown(detail)))
 			}
 		}
 		// the row's tooltip: what its line cuts, whole
 		if text_cut(n.box, name) || d.box != nil && text_cut(d.box, detail) || !wide && detail != "" {
-			tip_after(sig, detail == "" ? name : fmt.printf_alloc(context.temp_allocator, "%s, %s", fmt.value(name), fmt.value(detail)))
+			tip_after(sig, detail == "" ? name : fmt.temp("{}, {}", name, detail))
 		}
 		if share >= 0 && bar {
 			ui.space(ui.SPACE_2)
@@ -546,7 +546,7 @@ mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag
 		// (the value as wide as its text: never cut)
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(value)))
+		ui.label(fmt.temp("{}###v", value))
 		ui.space(ui.SPACE_3)
 	}
 	return sig.clicked
@@ -556,9 +556,9 @@ mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag
 @(private = "file")
 mission_line_menu_open :: proc(app: ^App, line: Mission_Line, pos: ui.Vec2) {
 	mc := &app.mission
-	mem.allocator_free_string(context.allocator, mc.line.name)
+	mem.free(mc.line.name, context.allocator)
 	mc.line = line
-	mc.line.name = strings.clone_or_empty(context.allocator, line.name)
+	mc.line.name = (strings.clone(line.name, context.allocator) or_else "")
 	ui.menu_open(MISSION_LINE_MENU, pos)
 }
 
@@ -595,14 +595,14 @@ mission_line_menu :: proc(app: ^App, em: f32) {
 // Connections, filtered on the process's pid.
 mission_show_connections :: proc(app: ^App, pid: i32) {
 	tab_show(app, .Connections)
-	ui.line_edit_set(&app.search, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(pid)))
+	ui.line_edit_set(&app.search, fmt.temp("{}", pid))
 }
 
 mission_note :: proc(text: string, em: f32) {
 	if ui.tags("weak") {
 		// (its height: its lines'; a paragraph has no children to sum)
 		ui.next({width = ui.fill(), text_pad = em * ui.SPACE_3})   // (the rows' lead: the note's words line up with theirs)
-		ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###mc_note_%s", fmt.value(ui.text_shown(text)), fmt.value(ui.text_shown(text))))
+		ui.paragraph(fmt.temp("{}###mc_note_{}", ui.text_shown(text), ui.text_shown(text)))
 	}
 }
 
@@ -610,10 +610,10 @@ mission_note :: proc(text: string, em: f32) {
 mission_more :: proc(app: ^App, id, text: string, em: f32) -> (clicked: bool) {
 	ui.space(ui.SPACE_1)
 	ui.next({width = ui.fill(), height = ui.px(em * 1.8), axis = .X, cross = .Center})
-	if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###%s_row", fmt.value(id))) {
+	if ui.row(.Center, {}, fmt.temp("###{}_row", id)) {
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, cursor = .Hand, fg = ui.color("link")})
-		clicked = ui.signal(ui.build_box({.Clickable, .Draw_Text}, fmt.printf_alloc(context.temp_allocator, "%s →###%s", fmt.value(text), fmt.value(id)))).clicked
+		clicked = ui.signal(ui.build_box({.Clickable, .Draw_Text}, fmt.temp("{} →###{}", text, id))).clicked
 	}
 	return
 }

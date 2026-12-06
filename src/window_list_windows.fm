@@ -62,7 +62,7 @@ win_enum_proc :: proc "system" (hwnd: win.HWND, lparam: win.LPARAM) -> win.BOOL 
 	// Allocate title in the caller's dynamic array allocator (reading arena).
 	title := win_utf16_to_utf8(buf[:int(got)], ctx.out.allocator)
 	if title == "" { return win.TRUE }
-	_ = collections.array_alloc_append(ctx.out, Win_Top_Window{
+	_ = collections.append(ctx.out, Win_Top_Window{
 		hwnd   = u64(uintptr(hwnd)),
 		pid    = i32(pid),
 		title  = title,
@@ -74,7 +74,7 @@ win_enum_proc :: proc "system" (hwnd: win.HWND, lparam: win.LPARAM) -> win.BOOL 
 // Runs on the sampling worker thread (context.temp_allocator is the reading's arena).
 reading_windows_read :: proc(w: ^Reading_Windows, demo: bool) {
 	if demo { return }
-	w.list = collections.array_alloc_make(context.temp_allocator, Win_Top_Window, 32)
+	w.list = collections.array_make(Win_Top_Window, 32, context.temp_allocator)
 	ctx := Win_Enum_Ctx{out = &w.list, fg = win.GetForegroundWindow()}
 	_ = win.EnumWindows(win_enum_proc, win.LPARAM(uintptr(&ctx)))
 }
@@ -85,15 +85,15 @@ reading_windows_free :: proc(w: ^Reading_Windows) {}
 app_windows_apply :: proc(app: ^App, rw: ^Reading_Windows) {
 	app_windows_clear(app)
 	if app.demo != nil {
-		entries := collections.array_alloc_slice(&app.catalog.entries)
+		entries := collections.to_slice(&app.catalog.entries)
 		for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
-			_ = collections.array_alloc_append(&app.windows, App_Window{entry = i, title = strings.clone_or_empty(context.allocator, e.name), active = i == 0})
+			_ = collections.append(&app.windows, App_Window{entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
 		}
 		return
 	}
-	procs := collections.array_alloc_slice(&app.sampler.procs)
-	owners := collections.array_alloc_slice(&app.table.owner)
-	for tw in collections.array_alloc_slice(&rw.list) {
+	procs := collections.to_slice(&app.sampler.procs)
+	owners := collections.to_slice(&app.table.owner)
+	for tw in collections.to_slice(&rw.list) {
 		p := find_pid(&app.sampler, tw.pid)
 		if p == nil || p.ended { continue }
 		e := p.entry
@@ -107,7 +107,7 @@ app_windows_apply :: proc(app: ^App, rw: ^Reading_Windows) {
 			}
 		}
 		if e < 0 { continue }
-		_ = collections.array_alloc_append(&app.windows, App_Window{entry = e, id = tw.hwnd, title = strings.clone_or_empty(context.allocator, tw.title), active = tw.active})
+		_ = collections.append(&app.windows, App_Window{entry = e, id = tw.hwnd, title = (strings.clone(tw.title, context.allocator) or_else ""), active = tw.active})
 	}
 }
 
@@ -131,12 +131,12 @@ win_activate_work :: proc(data: rawptr) {
 @(private = "file")
 win_activate_done :: proc(data: rawptr, _: u64) {
 	t := (^Win_Activate_Task)(data)
-	defer mem.allocator_free_ptr(context.allocator, t)
+	defer mem.free(t, context.allocator)
 	if the_app != nil && !t.ok { say(the_app, i18n.tr("That window has closed")) }
 }
 
 @(private = "file")
-win_activate_lost :: proc(data: rawptr) { mem.allocator_free_ptr(context.allocator, (^Win_Activate_Task)(data)) }
+win_activate_lost :: proc(data: rawptr) { mem.free((^Win_Activate_Task)(data), context.allocator) }
 
 window_show :: proc(app: ^App, entry: int) -> bool {
 	list := windows_of(app, entry)
@@ -146,10 +146,10 @@ window_show :: proc(app: ^App, entry: int) -> bool {
 		if w.active { pick = list[(i + 1) % len(list)]; break }
 	}
 	if app.demo != nil {
-		say(app, i18n.tr("The window of %s comes to the front"), fmt.value(pick.title))
+		say(app, i18n.tr("The window of {} comes to the front"), pick.title)
 		return true
 	}
-	t := mem.allocator_new(context.allocator, Win_Activate_Task)
+	t := (mem.new(Win_Activate_Task, context.allocator) or_else nil)
 	t.hwnd = pick.id
 	ui.task(&app.main.state, win_activate_work, win_activate_done, t, win_activate_lost)
 	return true

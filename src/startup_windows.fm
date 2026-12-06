@@ -64,7 +64,7 @@ Win_Startup_Item :: struct {
 }
 
 Win_Startup_List :: struct {
-	arena:    os.Growing_Arena,
+	arena:    mem.Growing_Arena,
 	items:    collections.Array(Win_Startup_Item),
 	problem:  string,
 	changed:  bool,
@@ -125,18 +125,18 @@ startup_destroy :: proc(s: ^Startup) {
 @(private = "file")
 win_startup_list_free :: proc(l: ^Win_Startup_List) {
 	if l == nil { return }
-	os.growing_arena_destroy(&l.arena)
-	mem.allocator_free_ptr(context.allocator, l)
+	mem.destroy(&l.arena)
+	mem.free(l, context.allocator)
 }
 
 @(private = "file")
 win_startup_ask_free :: proc(items: ^collections.Array(Win_Startup_Change)) {
 	heap := os.heap_allocator()
-	for it in collections.array_alloc_slice(items) {
-		mem.allocator_free_string(heap, it.id)
-		mem.allocator_free_string(heap, it.name)
+	for it in collections.to_slice(items) {
+		mem.free(it.id, heap)
+		mem.free(it.name, heap)
 	}
-	collections.array_alloc_destroy(items)
+	collections.destroy(items)
 	items^ = {}
 }
 
@@ -148,9 +148,9 @@ startup_ask :: proc(app: ^App, change := false, items: []Win_Startup_Item = nil,
 		s.ask.change, s.ask.on = true, on
 		win_startup_ask_free(&s.ask.items)
 		heap := os.heap_allocator()
-		s.ask.items = collections.array_alloc_make(heap, Win_Startup_Change, len(items))
+		s.ask.items = collections.array_make(Win_Startup_Change, len(items), heap)
 		for it in items {
-			_ = collections.array_alloc_append(&s.ask.items, Win_Startup_Change{it.source, strings.clone_or_empty(heap, it.id), strings.clone_or_empty(heap, it.name)})
+			_ = collections.append(&s.ask.items, Win_Startup_Change{it.source, (strings.clone(it.id, heap) or_else ""), (strings.clone(it.name, heap) or_else "")})
 		}
 	}
 	sync.mutex_unlock(&s.mutex)
@@ -160,37 +160,37 @@ startup_ask :: proc(app: ^App, change := false, items: []Win_Startup_Item = nil,
 @(private = "file")
 win_startup_work :: proc(data: rawptr) {
 	s := (^Startup)(data)
-	l := mem.allocator_new(context.allocator, Win_Startup_List)
-	a := os.growing_arena_allocator(&l.arena)
+	l := (mem.new(Win_Startup_List, context.allocator) or_else nil)
+	a := arena_allocator(&l.arena)
 	sync.mutex_lock(&s.mutex)
 	change, on := s.ask.change, s.ask.on
-	ask_slice := collections.array_alloc_slice(&s.ask.items)
-	asked := mem.allocator_make_slice(a, Win_Startup_Change, len(ask_slice))
+	ask_slice := collections.to_slice(&s.ask.items)
+	asked := (mem.make_slice(Win_Startup_Change, len(ask_slice), a) or_else nil)
 	for it, i in ask_slice {
-		asked[i] = {it.source, strings.clone_or_empty(a, it.id), strings.clone_or_empty(a, it.name)}
+		asked[i] = {it.source, (strings.clone(it.id, a) or_else ""), (strings.clone(it.name, a) or_else "")}
 	}
 	win_startup_ask_free(&s.ask.items)
 	s.ask.change = false
 	sync.mutex_unlock(&s.mutex)
 
-	l.items = collections.array_alloc_make(a, Win_Startup_Item, 32)
+	l.items = collections.array_make(Win_Startup_Item, 32, a)
 	if change {
 		l.changed, l.on = true, on
-		l.names = mem.allocator_make_slice(a, string, len(asked))
+		l.names = (mem.make_slice(string, len(asked), a) or_else nil)
 		for it, i in asked {
 			l.names[i] = it.name
 			why := s.demo != nil ? DEMO_REFUSED : win_startup_set_enabled(it.source, it.id, on)
 			if why == "" { continue }
 			if l.failures == 0 {
-				l.failure, _ = strings.concatenate(a, []string{it.name, ": ", why})
+				l.failure, _ = strings.concatenate([]string{it.name, ": ", why}, a)
 			}
 			l.failures += 1
 		}
 	}
 	if s.demo != nil {
-		l.problem = strings.clone_or_empty(a, demo_startup_read(s.demo, &l.items, a))
+		l.problem = (strings.clone(demo_startup_read(s.demo, &l.items, a), a) or_else "")
 	} else {
-		l.problem = strings.clone_or_empty(a, win_startup_read(&l.items, a))
+		l.problem = (strings.clone(win_startup_read(&l.items, a), a) or_else "")
 	}
 	if !ui.post(s.state, win_startup_posted, l) { win_startup_list_free(l) }
 }
@@ -203,21 +203,21 @@ win_startup_posted :: proc(data: rawptr, _: u64) {
 	s := &app.startup
 	win_startup_list_free(s.list)
 	s.list = l
-	for it in collections.array_alloc_slice(&l.items) { if it.enabled { l.on_count += 1 } }
+	for it in collections.to_slice(&l.items) { if it.enabled { l.on_count += 1 } }
 	if l.changed {
 		s.pending = false
 		n := len(l.names)
 		switch {
 		case l.failures == 0 && n == 1:
-			say(app, l.on ? i18n.tr("Enabled %s in StartupApproved") : i18n.tr("Disabled %s in StartupApproved"), fmt.value(l.names[0]))
+			say(app, l.on ? i18n.tr("Enabled {} in StartupApproved") : i18n.tr("Disabled {} in StartupApproved"), l.names[0])
 		case l.failures == 0 && l.on:
-			say(app, i18n.tr(n, "Enabled %d startup item", "Enabled %d startup items"), fmt.value(n))
+			say(app, i18n.tr(n, "Enabled {} startup item", "Enabled {} startup items"), n)
 		case l.failures == 0:
-			say(app, i18n.tr(n, "Disabled %d startup item", "Disabled %d startup items"), fmt.value(n))
+			say(app, i18n.tr(n, "Disabled {} startup item", "Disabled {} startup items"), n)
 		case l.failures == 1:
-			say(app, "%s", fmt.value(l.failure))
+			say(app, "{}", l.failure)
 		case:
-			say(app, i18n.tr(l.failures - 1, "%s (and %d other failed)", "%s (and %d others failed)"), fmt.value(l.failure), fmt.value(l.failures - 1))
+			say(app, i18n.tr(l.failures - 1, "{} (and {} other failed)", "{} (and {} others failed)"), l.failure, l.failures - 1)
 		}
 	}
 	win_startup_rows(app)
@@ -228,12 +228,12 @@ win_startup_rows :: proc(app: ^App) {
 	st := &s.rows
 	section_rows_reset(st, len(WIN_STARTUP_COLUMNS))
 	if s.list != nil {
-		for it in collections.array_alloc_slice(&s.list.items) {
+		for it in collections.to_slice(&s.list.items) {
 			src := i18n.tr(WIN_STARTUP_SOURCE_LABELS[it.source])
 			glyph := lucide.POWER
 			if it.source == .Task_Scheduler { glyph = lucide.CLOCK_2 } else if it.source == .User_Folder || it.source == .Common_Folder { glyph = lucide.FOLDER }
-			key_str := fmt.printf_alloc(context.temp_allocator, "%d:%s", fmt.value(int(it.source)), fmt.value(it.id))
-			hay, _ := strings.join(context.temp_allocator, []string{it.name, it.status, src, it.command, it.location}, " ")
+			key_str := fmt.temp("{}:{}", int(it.source), it.id)
+			hay, _ := strings.join([]string{it.name, it.status, src, it.command, it.location}, " ", context.temp_allocator)
 			section_row(st, name_id(key_str), hay, Row_Icon{glyph = glyph}, it.enabled ? .Normal : .Dim)
 			ui.table_data_cell(&st.data, it.name)
 			ui.table_data_cell(&st.data, it.status)
@@ -270,8 +270,8 @@ win_startup_read :: proc(out: ^collections.Array(Win_Startup_Item), a: Allocator
 
 	tasks_read := read_logon_tasks(out, a)
 
-	slice.sort_by(collections.array_alloc_slice(out), proc(x, y: Win_Startup_Item) -> bool {
-		return strings.to_lower_alloc(context.temp_allocator, x.name) < strings.to_lower_alloc(context.temp_allocator, y.name)
+	slice.sort_by(collections.to_slice(out), proc(x, y: Win_Startup_Item) -> bool {
+		return (strings.to_lower(x.name, context.temp_allocator) or_else "") < (strings.to_lower(y.name, context.temp_allocator) or_else "")
 	})
 	if !tasks_read { return i18n.tr("The tasks that start at logon are listed to an administrator alone.") }
 	return ""
@@ -283,7 +283,7 @@ read_run_key :: proc(root: win.HKEY, wow_flag: win.DWORD, source: Win_Startup_So
 	if win.RegOpenKeyExW(root, win.utf8_to_wstring(RUN_SUBKEY, context.temp_allocator), 0, win.KEY_READ | wow_flag, &hk) != 0 { return }
 	defer _ = win.RegCloseKey(hk)
 
-	name_buf := mem.allocator_make_slice(context.temp_allocator, u16, 16384)   // (the longest name of a value)
+	name_buf := (mem.make_slice(u16, 16384, context.temp_allocator) or_else nil)   // (the longest name of a value)
 	data_buf := win_bytes(64 * 1024)
 	for idx := win.DWORD(0); ; idx += 1 {
 		nlen := win.DWORD(len(name_buf))
@@ -300,16 +300,16 @@ read_run_key :: proc(root: win.HKEY, wow_flag: win.DWORD, source: Win_Startup_So
 		if raw, ok := win_reg_read_binary(root, approved_subkey, vname, KEY_WOW64_64KEY); ok {
 			if en, _, valid := winapi.decode_startup_approved(raw); valid { enabled = en }
 		}
-		target := strings.clone_or_empty(a, win_extract_exe_path(cmd))
-		_ = collections.array_alloc_append(out, Win_Startup_Item{
+		target := (strings.clone(win_extract_exe_path(cmd), a) or_else "")
+		_ = collections.append(out, Win_Startup_Item{
 			source      = source,
 			id          = vname,
 			name        = vname,
 			command     = cmd,
-			location    = strings.clone_or_empty(a, loc_label),
+			location    = (strings.clone(loc_label, a) or_else ""),
 			target_path = target,
 			enabled     = enabled,
-			status      = strings.clone_or_empty(a, enabled ? i18n.tr("Enabled") : i18n.tr("Disabled")),
+			status      = (strings.clone(enabled ? i18n.tr("Enabled") : i18n.tr("Disabled"), a) or_else ""),
 			can_toggle  = true,
 			needs_admin = needs_admin,
 		})
@@ -318,22 +318,22 @@ read_run_key :: proc(root: win.HKEY, wow_flag: win.DWORD, source: Win_Startup_So
 
 @(private = "file")
 read_startup_folder :: proc(dir: string, source: Win_Startup_Source, root: win.HKEY, needs_admin: bool, out: ^collections.Array(Win_Startup_Item), a: Allocator) {
-	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	for e in entries {
 		if e.type == .Directory { continue }
 		fname := e.name
 		if strings.equal_fold(fname, "desktop.ini") { continue }
-		full := fmt.printf_alloc(context.temp_allocator, "%s\\%s", fmt.value(strings.trim_right(dir, "\\/")), fmt.value(fname))
+		full := fmt.temp("{}\\{}", strings.trim_right(dir, "\\/"), fname)
 		display := fname
 		cmd := full
 		target := full
-		if strings.has_suffix(strings.to_lower_alloc(context.temp_allocator, fname), ".lnk") {
+		if strings.has_suffix((strings.to_lower(fname, context.temp_allocator) or_else ""), ".lnk") {
 			display = fname[:len(fname) - 4]
 			if raw, rok := read_file_bytes(full, context.temp_allocator); rok {
 				if lnk, ok := winapi.decode_lnk(raw, context.temp_allocator); ok && lnk.target != "" {
 					target = lnk.target
-					cmd = lnk.arguments != "" ? fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(lnk.target), fmt.value(lnk.arguments)) : lnk.target
+					cmd = lnk.arguments != "" ? fmt.temp("{} {}", lnk.target, lnk.arguments) : lnk.target
 				}
 			}
 		}
@@ -341,15 +341,15 @@ read_startup_folder :: proc(dir: string, source: Win_Startup_Source, root: win.H
 		if raw, ok := win_reg_read_binary(root, APPROVED_FOLDER, fname, KEY_WOW64_64KEY); ok {
 			if en, _, valid := winapi.decode_startup_approved(raw); valid { enabled = en }
 		}
-		_ = collections.array_alloc_append(out, Win_Startup_Item{
+		_ = collections.append(out, Win_Startup_Item{
 			source      = source,
-			id          = strings.clone_or_empty(a, fname),
-			name        = strings.clone_or_empty(a, display),
-			command     = strings.clone_or_empty(a, cmd),
-			location    = strings.clone_or_empty(a, full),
-			target_path = strings.clone_or_empty(a, target),
+			id          = (strings.clone(fname, a) or_else ""),
+			name        = (strings.clone(display, a) or_else ""),
+			command     = (strings.clone(cmd, a) or_else ""),
+			location    = (strings.clone(full, a) or_else ""),
+			target_path = (strings.clone(target, a) or_else ""),
 			enabled     = enabled,
-			status      = strings.clone_or_empty(a, enabled ? i18n.tr("Enabled") : i18n.tr("Disabled")),
+			status      = (strings.clone(enabled ? i18n.tr("Enabled") : i18n.tr("Disabled"), a) or_else ""),
 			can_toggle  = true,
 			needs_admin = needs_admin,
 		})
@@ -360,9 +360,9 @@ read_startup_folder :: proc(dir: string, source: Win_Startup_Source, root: win.H
 // read the folder.
 @(private = "file")
 read_logon_tasks :: proc(out: ^collections.Array(Win_Startup_Item), a: Allocator) -> bool {
-	sysroot := os.get_env(context.temp_allocator, "SystemRoot")
+	sysroot := os.get_env("SystemRoot", context.temp_allocator)
 	if sysroot == "" { sysroot = "C:\\Windows" }
-	root_dir := fmt.printf_alloc(context.temp_allocator, "%s\\System32\\Tasks", fmt.value(strings.trim_right(sysroot, "\\/")))
+	root_dir := fmt.temp("{}\\System32\\Tasks", strings.trim_right(sysroot, "\\/"))
 	budget := 400
 	return walk_tasks_dir(root_dir, "", 0, &budget, out, a)
 }
@@ -370,13 +370,13 @@ read_logon_tasks :: proc(out: ^collections.Array(Win_Startup_Item), a: Allocator
 @(private = "file")
 walk_tasks_dir :: proc(dir, rel_prefix: string, depth: int, budget: ^int, out: ^collections.Array(Win_Startup_Item), a: Allocator) -> bool {
 	if depth > 4 || budget^ <= 0 { return true }
-	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return false }
 	for e in entries {
 		if budget^ <= 0 { return true }
 		budget^ -= 1
-		rel := rel_prefix != "" ? fmt.printf_alloc(context.temp_allocator, "%s\\%s", fmt.value(rel_prefix), fmt.value(e.name)) : e.name
-		full := fmt.printf_alloc(context.temp_allocator, "%s\\%s", fmt.value(strings.trim_right(dir, "\\/")), fmt.value(e.name))
+		rel := rel_prefix != "" ? fmt.temp("{}\\{}", rel_prefix, e.name) : e.name
+		full := fmt.temp("{}\\{}", strings.trim_right(dir, "\\/"), e.name)
 		if e.type == .Directory {
 			// Skip massive built-in Microsoft system maintenance subtrees unless top-level or user-defined.
 			if depth == 0 && strings.equal_fold(e.name, "Microsoft") { continue }
@@ -388,16 +388,16 @@ walk_tasks_dir :: proc(dir, rel_prefix: string, depth: int, budget: ^int, out: ^
 		if !rok || len(raw) == 0 { continue }
 		task, ok := winapi.parse_task_xml(raw, context.temp_allocator)
 		if !ok || !task.has_logon_trigger || task.command == "" { continue }
-		cmd := task.arguments != "" ? fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(task.command), fmt.value(task.arguments)) : task.command
-		_ = collections.array_alloc_append(out, Win_Startup_Item{
+		cmd := task.arguments != "" ? fmt.temp("{} {}", task.command, task.arguments) : task.command
+		_ = collections.append(out, Win_Startup_Item{
 			source      = .Task_Scheduler,
-			id          = strings.clone_or_empty(a, rel),
-			name        = strings.clone_or_empty(a, e.name),
-			command     = strings.clone_or_empty(a, cmd),
-			location    = strings.clone_or_empty(a, full),
-			target_path = strings.clone_or_empty(a, win_extract_exe_path(task.command)),
+			id          = (strings.clone(rel, a) or_else ""),
+			name        = (strings.clone(e.name, a) or_else ""),
+			command     = (strings.clone(cmd, a) or_else ""),
+			location    = (strings.clone(full, a) or_else ""),
+			target_path = (strings.clone(win_extract_exe_path(task.command), a) or_else ""),
 			enabled     = task.enabled,
-			status      = strings.clone_or_empty(a, task.enabled ? i18n.tr("Enabled") : i18n.tr("Disabled")),
+			status      = (strings.clone(task.enabled ? i18n.tr("Enabled") : i18n.tr("Disabled"), a) or_else ""),
 			can_toggle  = false,
 			needs_admin = true,
 		})
@@ -426,7 +426,7 @@ win_startup_set_enabled :: proc(source: Win_Startup_Source, id: string, enable: 
 		if rc == i32(win.ERROR_ACCESS_DENIED) {
 			return i18n.tr("administrator privileges required for system-wide startup entries")
 		}
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot open StartupApproved key (error %d)"), fmt.value(int(rc)))
+		return fmt.temp(i18n.tr("cannot open StartupApproved key (error {})"), int(rc))
 	}
 	defer _ = win.RegCloseKey(hk)
 
@@ -436,7 +436,7 @@ win_startup_set_enabled :: proc(source: Win_Startup_Source, id: string, enable: 
 		if wrc == i32(win.ERROR_ACCESS_DENIED) {
 			return i18n.tr("administrator privileges required for system-wide startup entries")
 		}
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot write StartupApproved value (error %d)"), fmt.value(int(wrc)))
+		return fmt.temp(i18n.tr("cannot write StartupApproved value (error {})"), int(wrc))
 	}
 	return ""
 }

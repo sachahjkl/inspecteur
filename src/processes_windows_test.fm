@@ -25,14 +25,14 @@ win_procs_read_and_facts_find_self :: proc(t: ^testing.T) {
 	testing.expect(t, proc_reader_init(&r), "Proc_Reader initializes via ntdll")
 	defer proc_reader_destroy(&r)
 
-	procs := collections.array_alloc_make(context.temp_allocator, Proc_Counters, 256)
+	procs := collections.array_make(Proc_Counters, 256, context.temp_allocator)
 	procs_read(&r, &procs)
 	testing.expect(t, procs.count > 0, "SystemProcessInformation returns live processes")
 
-	own_pid := i32(os.get_pid())
+	own_pid := i32(os.pid())
 	found := false
 	own_c: Proc_Counters
-	for c in collections.array_alloc_slice(&procs) {
+	for c in collections.to_slice(&procs) {
 		if c.pid == own_pid {
 			own_c = c
 			found = true
@@ -53,7 +53,7 @@ win_procs_read_and_facts_find_self :: proc(t: ^testing.T) {
 
 @(test)
 win_open_verified_rejects_recycled_pid :: proc(t: ^testing.T) {
-	own_pid := i32(os.get_pid())
+	own_pid := i32(os.pid())
 	ct, ok := win_proc_create_time(win.GetCurrentProcess())
 	testing.expect(t, ok && ct != 0, "GetProcessTimes reads own creation time")
 
@@ -68,13 +68,13 @@ win_open_verified_rejects_recycled_pid :: proc(t: ^testing.T) {
 
 @(test)
 win_own_process_properties_read :: proc(t: ^testing.T) {
-	own_pid := i32(os.get_pid())
+	own_pid := i32(os.pid())
 	ct, ok := win_proc_create_time(win.GetCurrentProcess())
 	testing.expect(t, ok && ct != 0)
 
-	arena: os.Growing_Arena
-	defer os.growing_arena_destroy(&arena)
-	a := os.growing_arena_allocator(&arena)
+	arena: mem.Growing_Arena
+	defer mem.destroy(&arena)
+	a := arena_allocator(&arena)
 
 	cwd, cwd_st := win_proc_cwd(own_pid, ct, a)
 	testing.expect_value(t, cwd_st, Read_State.Read)
@@ -83,26 +83,26 @@ win_own_process_properties_read :: proc(t: ^testing.T) {
 	_, bad_cwd_st := win_proc_cwd(own_pid, ct + 1, a)
 	testing.expect_value(t, bad_cwd_st, Read_State.Gone)
 
-	trows := collections.array_alloc_make(a, Win_Thread_Row, 0)
+	trows := collections.array_make(Win_Thread_Row, 0, a)
 	deadlock := false
 	testing.expect_value(t, win_proc_threads(own_pid, ct, &trows, &deadlock, a), Read_State.Read)
 	testing.expect(t, trows.count >= 1, "at least one thread is decoded")
 	testing.expect(t, !deadlock, "test process has no deadlock")
 
-	handles := collections.array_alloc_make(a, Win_Handle_Row, 0)
+	handles := collections.array_make(Win_Handle_Row, 0, a)
 	total := 0
 	testing.expect_value(t, win_proc_handles(own_pid, ct, &handles, &total, a), Read_State.Read)
 	testing.expect(t, total > 0 && handles.count > 0, "own process handles are enumerated")
 
-	mods := collections.array_alloc_make(a, Win_Module_Row, 0)
+	mods := collections.array_make(Win_Module_Row, 0, a)
 	testing.expect_value(t, win_proc_modules(own_pid, ct, &mods, a), Read_State.Read)
 	has_ntdll := false
-	for m in collections.array_alloc_slice(&mods) {
-		if strings.contains(strings.to_lower_alloc(context.temp_allocator, m.path), "ntdll.dll") { has_ntdll = true; break }
+	for m in collections.to_slice(&mods) {
+		if strings.contains((strings.to_lower(m.path, context.temp_allocator) or_else ""), "ntdll.dll") { has_ntdll = true; break }
 	}
 	testing.expect(t, has_ntdll, "ntdll.dll appears in own modules")
 
-	env := collections.array_alloc_make(a, string, 0)
+	env := collections.array_make(string, 0, a)
 	testing.expect_value(t, win_proc_environment(own_pid, ct, &env, a), Read_State.Read)
 	testing.expect(t, env.count > 0, "PEB environment block is decoded")
 }
@@ -116,10 +116,10 @@ Test_Child :: struct { pi: win.PROCESS_INFORMATION, out, input: win.HANDLE }
 test_child_start :: proc(t: ^testing.T) -> (c: Test_Child, ok: bool) {
 	sa := win.SECURITY_ATTRIBUTES{nLength = size_of(win.SECURITY_ATTRIBUTES), bInheritHandle = win.TRUE}
 	child_in, child_out: win.HANDLE
-	if !win.CreatePipe(&child_in, &c.input, &sa, 0) { testing.expectf(t, false, "CreatePipe (stdin): error %d", fmt.value(win.GetLastError())); return }
+	if !win.CreatePipe(&child_in, &c.input, &sa, 0) { testing.expectf(t, false, "CreatePipe (stdin): error {}", win.GetLastError()); return }
 	defer _ = win.CloseHandle(child_in)
 	if !win.CreatePipe(&c.out, &child_out, &sa, 0) {
-		testing.expectf(t, false, "CreatePipe (stdout): error %d", fmt.value(win.GetLastError()))
+		testing.expectf(t, false, "CreatePipe (stdout): error {}", win.GetLastError())
 		_ = win.CloseHandle(c.input)
 		return
 	}
@@ -128,27 +128,27 @@ test_child_start :: proc(t: ^testing.T) -> (c: Test_Child, ok: bool) {
 	_ = win.SetHandleInformation(c.out, win.HANDLE_FLAG_INHERIT, 0)
 
 	exe := win_expand_env("%SystemRoot%\\System32\\cmd.exe")
-	cmd_s, _ := strings.concatenate(context.temp_allocator, []string{"\"", exe, "\" /d /q /c set /p x=ready"})
+	cmd_s, _ := strings.concatenate([]string{"\"", exe, "\" /d /q /c set /p x=ready"}, context.temp_allocator)
 	cmd_w := win.utf8_to_utf16(cmd_s, context.temp_allocator)
 	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW), dwFlags = win.STARTF_USESTDHANDLES, hStdInput = child_in, hStdOutput = child_out, hStdError = child_out}
 	if !win.CreateProcessW(nil, raw_data(cmd_w), nil, nil, win.TRUE, win.CREATE_NO_WINDOW, nil, nil, &si, &c.pi) {
-		testing.expectf(t, false, "CreateProcessW: error %d", fmt.value(win.GetLastError()))
+		testing.expectf(t, false, "CreateProcessW: error {}", win.GetLastError())
 		_ = win.CloseHandle(c.input)
 		_ = win.CloseHandle(c.out)
 		return
 	}
 	// It is started once its prompt came (10 s at most).
 	avail: win.DWORD
-	since := os.tick_now()
-	for avail < 5 && os.tick_since(since) < 10 * time.Second {
+	since := time.monotonic_now()
+	for avail < 5 && time.monotonic_since(since) < 10 * time.Second {
 		if !win.PeekNamedPipe(c.out, nil, 0, nil, &avail, nil) { break }
-		if avail < 5 { threads.sleep_milliseconds(5) }
+		if avail < 5 { threads.sleep(5 * time.Millisecond) }
 	}
 	ok = avail >= 5
 	if !ok {
 		code: win.DWORD
 		_ = win.GetExitCodeProcess(c.pi.hProcess, &code)
-		testing.expectf(t, false, "the child wrote %d bytes of its prompt (exit code %d, error %d)", fmt.value(avail), fmt.value(code), fmt.value(win.GetLastError()))
+		testing.expectf(t, false, "the child wrote {} bytes of its prompt (exit code {}, error {})", avail, code, win.GetLastError())
 		test_child_end(&c)
 	}
 	return
@@ -168,7 +168,7 @@ dump_streams :: proc(path: string) -> (types: []u32) {
 	if !rok || len(raw) < 32 || string(raw[:4]) != "MDMP" { return nil }
 	n, at := int((^u32)(&raw[8])^), int((^u32)(&raw[12])^)
 	if n > 1024 || at + n * 12 > len(raw) { return nil }
-	types = mem.allocator_make_slice(context.temp_allocator, u32, n)
+	types = (mem.make_slice(u32, n, context.temp_allocator) or_else nil)
 	for &v, i in types { _ = mem.bytes_copy(mem.ptr_to_bytes(&v), raw[at + i * 12:at + i * 12 + 4]) }
 	return
 }
@@ -224,39 +224,39 @@ win_child_acts_and_minidump :: proc(t: ^testing.T) {
 	testing.expect(t, proc_reader_init(&reader))
 	defer proc_reader_destroy(&reader)
 	table_state :: proc(r: ^Proc_Reader, pid: i32) -> Proc_State {
-		procs := collections.array_alloc_make(context.temp_allocator, Proc_Counters, 0)
+		procs := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 		procs_read(r, &procs)
-		for p in collections.array_alloc_slice(&procs) { if p.pid == pid { return p.state } }
+		for p in collections.to_slice(&procs) { if p.pid == pid { return p.state } }
 		return .Unknown
 	}
 	look :: proc(t: ^testing.T, r: ^Proc_Reader, pid: i32, start: u64, when_: string, want: winapi.Suspension) {
 		s, raw := win_suspension(pid, start)
 		table := table_state(r, pid)
-		log.info(fmt.printf_alloc(context.temp_allocator, "%s: %d, the table %d; %s", fmt.value(when_), fmt.value(int(s)), fmt.value(int(table)), fmt.value(raw)))
-		testing.expectf(t, s == want, "%s: %d, wanted %d; %s", fmt.value(when_), fmt.value(int(s)), fmt.value(int(want)), fmt.value(raw))
-		testing.expectf(t, (table == .Stopped) == (want == .Suspended), "%s: the table says %d; %s", fmt.value(when_), fmt.value(int(table)), fmt.value(raw))
+		log.info(fmt.temp("{}: {}, the table {}; {}", when_, int(s), int(table), raw))
+		testing.expectf(t, s == want, "{}: {}, wanted {}; {}", when_, int(s), int(want), raw)
+		testing.expectf(t, (table == .Stopped) == (want == .Suspended), "{}: the table says {}; {}", when_, int(table), raw)
 		now := proc_state_now(pid, start)
-		testing.expectf(t, (now == .Stopped) == (want == .Suspended) && now != .Unknown, "%s: the state now is %d", fmt.value(when_), fmt.value(int(now)))
+		testing.expectf(t, (now == .Stopped) == (want == .Suspended) && now != .Unknown, "{}: the state now is {}", when_, int(now))
 	}
 	toggle :: proc(t: ^testing.T, pid: i32, start: u64, want: process.Signal) {
 		sig, was, guarded, res, err, refusal, _ := win_act_suspend_toggle(pid, start, .None)
-		testing.expectf(t, res == .Done && sig == want && !guarded, "toggle: %d, wanted %d; it was %d; %d, error 0x%08X, %d", fmt.value(int(sig)), fmt.value(int(want)), fmt.value(int(was)), fmt.value(int(res)), fmt.value(u32(err)), fmt.value(int(refusal)))
+		testing.expectf(t, res == .Done && sig == want && !guarded, "toggle: {}, wanted {}; it was {}; {}, error 0x{:08X}, {}", int(sig), int(want), int(was), int(res), u32(err), int(refusal))
 	}
 	// The reading, again and again, by each of its readers, with allocations of odd sizes between (they moved the next
 	// buffer to an address the kernel refuses).
 	for i in 0 ..< 200 {
-		odd := mem.allocator_make_slice(context.allocator, u8, 1 + i % 15)
-		defer mem.allocator_free_slice(context.allocator, odd)
+		odd := (mem.make_slice(u8, 1 + i % 15, context.allocator) or_else nil)
+		defer mem.free(odd, context.allocator)
 		q: Win_Nt_Query
-		buf := mem.allocator_make_slice(context.allocator, u8, 1 + i % 7)   // (too small and misaligned: the query must replace it)
+		buf := (mem.make_slice(u8, 1 + i % 7, context.allocator) or_else nil)   // (too small and misaligned: the query must replace it)
 		ok := win_query_system_processes(&buf, &q)
-		mem.allocator_free_slice(context.allocator, buf)
-		if !testing.expectf(t, ok, "try %d: %s", fmt.value(i), fmt.value(win_nt_query_text(q))) { break }
+		mem.free(buf, context.allocator)
+		if !testing.expectf(t, ok, "try {}: {}", i, win_nt_query_text(q)) { break }
 		s, raw := win_suspension(child_pid, child_start)
-		if !testing.expectf(t, s == .Runs, "try %d: %d; %s", fmt.value(i), fmt.value(int(s)), fmt.value(raw)) { break }
-		procs := collections.array_alloc_make(context.temp_allocator, Proc_Counters, 0)
+		if !testing.expectf(t, s == .Runs, "try {}: {}; {}", i, int(s), raw) { break }
+		procs := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 		procs_read(&reader, &procs)
-		if !testing.expectf(t, procs.count > 0 && procs_read_problem(&reader) == "", "try %d: %d processes; %s", fmt.value(i), fmt.value(procs.count), fmt.value(procs_read_problem(&reader))) { break }
+		if !testing.expectf(t, procs.count > 0 && procs_read_problem(&reader) == "", "try {}: {} processes; {}", i, procs.count, procs_read_problem(&reader)) { break }
 	}
 	look(t, &reader, child_pid, child_start, "before", .Runs)
 	toggle(t, child_pid, child_start, .Stop)
@@ -269,12 +269,12 @@ win_child_acts_and_minidump :: proc(t: ^testing.T) {
 
 	// The minidump of a running process has its modules and its whole memory.
 	dmp_path, why := process_dump(child_pid, child_start, "inspecteur_test_child")
-	testing.expectf(t, dmp_path != "" && why == "", "process_dump failed: %s", fmt.value(why))
+	testing.expectf(t, dmp_path != "" && why == "", "process_dump failed: {}", why)
 	if dmp_path != "" {
 		defer _ = os.remove(dmp_path)
 		streams := dump_streams(dmp_path)
 		// ModuleListStream 4, Memory64ListStream 9 (the whole memory, not the small dump).
-		testing.expectf(t, slice.contains(streams, u32(4)) && slice.contains(streams, u32(9)), "streams count: %d", fmt.value(len(streams)))
+		testing.expectf(t, slice.contains(streams, u32(4)) && slice.contains(streams, u32(9)), "streams count: {}", len(streams))
 	}
 
 	// Terminate via verified handle.
@@ -293,46 +293,45 @@ win_readonly_system_readers :: proc(t: ^testing.T) {
 	machine_read(&mr, &mc)
 	testing.expect(t, mc.cpu_total_ns > 0, "GetSystemTimes reports CPU time")
 	groups := win_dyn().GetActiveProcessorGroupCount != nil ? int(win_dyn().GetActiveProcessorGroupCount()) : -1
-	testing.expectf(t, mc.core_total_ns.count > 0, "processors: none; status 0x%08X, %d bytes asked, %d given, %d groups", fmt.value(mr.perf_status), fmt.value(mr.perf_asked), fmt.value(mr.perf_given), fmt.value(groups))
-	testing.expectf(t, mc.boot_time > 0, "boot time: %d", fmt.value(mc.boot_time))
-	testing.expectf(t, mc.handles > 0, "handles: %d", fmt.value(mc.handles))
-	mhz := mem.allocator_make_slice(context.temp_allocator, f32, mc.core_total_ns.count)
-	log.info(fmt.printf_alloc(context.temp_allocator, "%d processors in %d groups, %.0f MHz; memory %d, page files %d of which %d free; %d disks and %d interfaces counted",
-		fmt.value(mc.core_total_ns.count), fmt.value(groups), fmt.value(cpu_mhz_now(mhz)), fmt.value(mc.mem.total), fmt.value(mc.mem.swap_total), fmt.value(mc.mem.swap_free), fmt.value(mc.disks.count), fmt.value(mc.nets.count)))
+	testing.expectf(t, mc.core_total_ns.count > 0, "processors: none; status 0x{:08X}, {} bytes asked, {} given, {} groups", mr.perf_status, mr.perf_asked, mr.perf_given, groups)
+	testing.expectf(t, mc.boot_time > 0, "boot time: {}", mc.boot_time)
+	testing.expectf(t, mc.handles > 0, "handles: {}", mc.handles)
+	mhz := (mem.make_slice(f32, mc.core_total_ns.count, context.temp_allocator) or_else nil)
+	log.info(fmt.temp("{} processors in {} groups, {:.0f} MHz; memory {}, page files {} of which {} free; {} disks and {} interfaces counted", mc.core_total_ns.count, groups, cpu_mhz_now(mhz), mc.mem.total, mc.mem.swap_total, mc.mem.swap_free, mc.disks.count, mc.nets.count))
 	testing.expect(t, mc.mem.total > 0, "GlobalMemoryStatusEx / GetPerformanceInfo report total RAM")
 	testing.expect(t, mc.uptime > 0, "GetTickCount64 reports uptime")
 	testing.expect(t, !mc.has_load, "Windows does not report POSIX load average")
 
 	ci := cpu_info_read()
-	defer mem.allocator_free_string(context.allocator, ci.model)
-	testing.expectf(t, ci.logical == mc.core_total_ns.count, "%d logical processors, %d counted", fmt.value(ci.logical), fmt.value(mc.core_total_ns.count))
-	testing.expectf(t, ci.cores > 0 && ci.sockets > 0, "%d cores, %d sockets", fmt.value(ci.cores), fmt.value(ci.sockets))
+	defer mem.free(ci.model, context.allocator)
+	testing.expectf(t, ci.logical == mc.core_total_ns.count, "{} logical processors, {} counted", ci.logical, mc.core_total_ns.count)
+	testing.expectf(t, ci.cores > 0 && ci.sockets > 0, "{} cores, {} sockets", ci.cores, ci.sockets)
 
 	sr: Socket_Reader
 	defer socket_reader_destroy(&sr)
-	socks := collections.array_alloc_make(context.temp_allocator, Socket, 0)
+	socks := collections.array_make(Socket, 0, context.temp_allocator)
 	sockets_read(&sr, &socks)
 	testing.expect(t, socks.count > 0, "a Windows system listens somewhere (RPC)")
-	disks := collections.array_alloc_make(context.temp_allocator, Disk_Info, 0)
+	disks := collections.array_make(Disk_Info, 0, context.temp_allocator)
 	disks_list(&disks)
-	for d in collections.array_alloc_slice(&disks) { testing.expectf(t, d.capacity > 0, "%s tells its capacity", fmt.value(d.name)) }
-	nets := collections.array_alloc_make(context.temp_allocator, Net_Info, 0)
+	for d in collections.to_slice(&disks) { testing.expectf(t, d.capacity > 0, "{} tells its capacity", d.name) }
+	nets := collections.array_make(Net_Info, 0, context.temp_allocator)
 	nets_list(&nets)
 	counted := 0
-	for n in collections.array_alloc_slice(&nets) { for k in collections.array_alloc_slice(&mc.nets) { if k.name == n.name { counted += 1; break } } }
-	testing.expectf(t, nets.count == 0 || counted > 0, "%d interfaces, none of them among the %d counted", fmt.value(nets.count), fmt.value(mc.nets.count))
-	for d in collections.array_alloc_slice(&disks) { log.info(fmt.printf_alloc(context.temp_allocator, "%s: %s, %s, %d bytes", fmt.value(d.name), fmt.value(d.model), fmt.value(d.kind), fmt.value(d.capacity))) }
-	for n in collections.array_alloc_slice(&nets) { log.info(fmt.printf_alloc(context.temp_allocator, "%s: %s, up %t", fmt.value(n.name), fmt.value(n.kind), fmt.value(n.up))) }
+	for n in collections.to_slice(&nets) { for k in collections.to_slice(&mc.nets) { if k.name == n.name { counted += 1; break } } }
+	testing.expectf(t, nets.count == 0 || counted > 0, "{} interfaces, none of them among the {} counted", nets.count, mc.nets.count)
+	for d in collections.to_slice(&disks) { log.info(fmt.temp("{}: {}, {}, {} bytes", d.name, d.model, d.kind, d.capacity)) }
+	for n in collections.to_slice(&nets) { log.info(fmt.temp("{}: {}, up {}", n.name, n.kind, n.up)) }
 
-	arena: os.Growing_Arena
-	defer os.growing_arena_destroy(&arena)
-	a := os.growing_arena_allocator(&arena)
+	arena: mem.Growing_Arena
+	defer mem.destroy(&arena)
+	a := arena_allocator(&arena)
 
-	svcs := collections.array_alloc_make(a, Win_Service, 0)
+	svcs := collections.array_make(Win_Service, 0, a)
 	prob := win_services_read(.Services, &svcs, a)
-	testing.expectf(t, prob == "" && svcs.count > 0, "SCM lists services (prob=%q, n=%d)", fmt.value(prob), fmt.value(svcs.count))
+	testing.expectf(t, prob == "" && svcs.count > 0, "SCM lists services (prob={:q}, n={})", prob, svcs.count)
 
-	startup := collections.array_alloc_make(a, Win_Startup_Item, 0)
+	startup := collections.array_make(Win_Startup_Item, 0, a)
 	_ = win_startup_read(&startup, a)
 
 	info: Info_Static

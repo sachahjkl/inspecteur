@@ -66,7 +66,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		version = APP_TITLE + " " + APP_VERSION,
 		file = prefs_file(),
-		themes = collections.array_alloc_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
+		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
 		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
 	}
 }
@@ -89,7 +89,7 @@ settings_preview :: proc(user: rawptr, name: string, value: f64) {
 	switch name {
 	case "processes.refresh_ms":
 		app.settings.refresh_ms = int(value)
-		app.next_sample = time.tick_add(os.tick_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
+		app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	case "services.refresh_ms":
 		app.settings.services_ms = int(value)
 	}
@@ -107,7 +107,7 @@ settings_changed :: proc(user: rawptr, name: string) {
 		app.table.tree = app.settings.tree
 		rows_again(app)
 	case "processes.refresh_ms":
-		app.next_sample = time.tick_add(os.tick_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
+		app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	case prefs_page.SYSTEM_TITLE_PREF:
 		// (inspecteur's window changes its title bar at once, where the desktop lets it)
 		platform.set_integrated_title(app.main.win, !app.settings.system_title)

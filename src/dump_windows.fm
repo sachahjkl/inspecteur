@@ -57,7 +57,7 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 	h, res, _, refusal, label := win_open_for_act(pid, start, WIN_PROCESS_QUERY_INFORMATION | WIN_PROCESS_VM_READ | WIN_PROCESS_DUP_HANDLE)
 	switch {
 	case refusal == .Critical:  return "", i18n.tr("refused: critical Windows processes are not dumped")
-	case refusal == .Protected: return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("refused: protected process (%s) cannot be read"), fmt.value(label))
+	case refusal == .Protected: return "", fmt.temp(i18n.tr("refused: protected process ({}) cannot be read"), label)
 	case res == .Gone:          return "", i18n.tr("the process has ended")
 	case res == .Denied:        return "", i18n.tr("access denied: run Inspecteur as an administrator to dump this process")
 	case res != .Done:          return "", i18n.tr("the process memory cannot be opened")
@@ -65,26 +65,25 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 	defer _ = win.CloseHandle(h)
 
 	base_dir := platform.user_dir(.Cache, APP_FOLDER, context.temp_allocator)
-	if base_dir == "" { base_dir = os.get_env(context.temp_allocator, "TEMP") }
+	if base_dir == "" { base_dir = os.get_env("TEMP", context.temp_allocator) }
 	if base_dir == "" { base_dir = "." }
-	dir := fmt.printf_alloc(context.temp_allocator, "%s\\dumps", fmt.value(strings.trim_right(base_dir, "\\/")))
+	dir := fmt.temp("{}\\dumps", strings.trim_right(base_dir, "\\/"))
 	_ = os.make_directory_all(dir)
 
-	now := time.now()
+	now := time.instant_now()
 	y, mo, d := time.date(now)
 	hr, mi, sec := time.clock(now)
-	safe := strings.clone_or_empty(context.temp_allocator, name)
+	safe := (strings.clone(name, context.temp_allocator) or_else "")
 	for bad in ([]string{"\\", "/", ":", "*", "?", "\"", "<", ">", "|"}) {
-		safe, _ = strings.replace_all(context.temp_allocator, safe, bad, "_")
+		safe, _ = strings.replace_all(safe, bad, "_", context.temp_allocator)
 	}
 	if safe == "" { safe = "process" }
-	path = fmt.printf_alloc(context.temp_allocator, "%s\\%s-%d-%04d%02d%02d-%02d%02d%02d.dmp",
-		fmt.value(dir), fmt.value(safe), fmt.value(pid), fmt.value(y), fmt.value(int(mo)), fmt.value(d), fmt.value(hr), fmt.value(mi), fmt.value(sec))
+	path = fmt.temp("{}\\{}-{}-{:04d}{:02d}{:02d}-{:02d}{:02d}{:02d}.dmp", dir, safe, pid, y, int(mo), d, hr, mi, sec)
 
 	wpath := win.utf8_to_wstring(path, context.temp_allocator)
 	fh := win.CreateFileW(wpath, win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.CREATE_ALWAYS, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if fh == win.INVALID_HANDLE_VALUE {
-		return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot create dump file (error %d)"), fmt.value(int(win.GetLastError())))
+		return "", fmt.temp(i18n.tr("cannot create dump file (error {})"), int(win.GetLastError()))
 	}
 
 	full_flags := MINIDUMP_WITH_FULL_MEMORY | MINIDUMP_WITH_HANDLE_DATA | MINIDUMP_WITH_UNLOADED_MODS | MINIDUMP_WITH_THREAD_INFO | MINIDUMP_IGNORE_INACCESSIBLE
@@ -92,7 +91,7 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 	// (its error is an HRESULT, the Win32 error in its low half)
 	write :: proc(fn: MiniDumpWriteDump_Proc, h: win.HANDLE, pid: i32, fh: win.HANDLE, flags: u32) -> (hr: win.DWORD) {
 		for i in 0 ..< DUMP_TRIES {
-			if i > 0 { threads.sleep_milliseconds(max(i64(1), i64(DUMP_WAIT / time.Millisecond))) }
+			if i > 0 { threads.sleep(DUMP_WAIT > time.Millisecond ? DUMP_WAIT : time.Millisecond) }
 			_ = win.SetFilePointerEx(fh, win.LARGE_INTEGER(0), nil, win.FILE_BEGIN)
 			_ = win.SetEndOfFile(fh)
 			if fn(h, win.DWORD(pid), fh, flags, nil, nil, nil) { return 0 }
@@ -115,8 +114,7 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 		if last_err & 0xFFFF == DUMP_PARTIAL {
 			return "", i18n.tr("its memory cannot be read whole (error 299): it is still starting, it ends, or it changes too fast")
 		}
-		return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("MiniDumpWriteDump failed (error %s)"),
-			fmt.value(fmt.printf_alloc(context.temp_allocator, "0x%08X", fmt.value(u32(last_err)))))
+		return "", fmt.temp(i18n.tr("MiniDumpWriteDump failed (error {})"), fmt.temp("0x{:08X}", u32(last_err)))
 	}
 	return path, ""
 }

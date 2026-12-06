@@ -37,8 +37,8 @@ main :: proc() {
 	r := release.commands(release_config(p))
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	b := toolbox.build_commands(build_options())
-	cmds := collections.array_alloc_make(context.temp_allocator, toolbox.Command, 20)
-	_ = collections.array_alloc_append_slice(&cmds, []toolbox.Command{
+	cmds := collections.array_make(toolbox.Command, 20, context.temp_allocator)
+	_ = collections.append_slice(&cmds, []toolbox.Command{
 		b[0],
 		{name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
 		b[1], b[2],
@@ -56,5 +56,5 @@ main :: proc() {
 		site_command(),
 		l[0], l[1],
 	})
-	toolbox.tool_main("inspecteurtool", collections.array_alloc_slice(&cmds), toolbox.ROOT_MARK_DEFAULT)
+	toolbox.tool_main("inspecteurtool", collections.to_slice(&cmds), toolbox.ROOT_MARK_DEFAULT)
 }

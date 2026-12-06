@@ -17,8 +17,8 @@ lucide :: #import "trame:lucide"
 @(test)
 the_keys_that_type_text :: proc(t: ^testing.T) {
 	got := ui.command_typing_keys(slice.enumerated_array(&COMMANDS))
-	joined, _ := strings.join(context.temp_allocator, got, ", ")
-	testing.expectf(t, slice.equal(got, []string{"Enable or disable: Space"}), "keys that type text: %s", fmt.value(joined))
+	joined, _ := strings.join(got, ", ", context.temp_allocator)
+	testing.expectf(t, slice.equal(got, []string{"Enable or disable: Space"}), "keys that type text: {}", joined)
 }
 
 // The keys and the settings are the window's: their keys work in the settings, in a view with the keyboard, over a
@@ -29,8 +29,8 @@ the_window_commands :: proc(t: ^testing.T) {
 	palette := ui.palette_command()
 	for c in Cmd {
 		want := c == .Shortcuts || c == .Settings
-		testing.expectf(t, (COMMANDS[c].scope == .Window) == want, "%s: the window's is %v", fmt.value(COMMANDS[c].id), fmt.value(want))
-		for k in COMMANDS[c].keys { testing.expectf(t, !slice.contains(palette.keys, k), "%s takes a palette key", fmt.value(COMMANDS[c].id)) }
+		testing.expectf(t, (COMMANDS[c].scope == .Window) == want, "{}: the window's is {}", COMMANDS[c].id, want)
+		for k in COMMANDS[c].keys { testing.expectf(t, !slice.contains(palette.keys, k), "{} takes a palette key", COMMANDS[c].id) }
 	}
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&COMMANDS))), 0)
 }
@@ -39,14 +39,14 @@ the_window_commands :: proc(t: ^testing.T) {
 // processes and the services), the settings.
 @(test)
 the_palettes_prefixes :: proc(t: ^testing.T) {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
 	ui.palette_commands(&app.palette, slice.enumerated_array(&COMMANDS), nil)
 	go_to_add(app)
 	palette_settings_add(app)
 	got := ui.palette_prefixes(&app.palette)
-	joined, _ := strings.join(context.temp_allocator, got, ", ")
-	testing.expectf(t, slice.equal(got, []string{"> Commands", "@ Go to", ": Settings"}), "prefixes: %s", fmt.value(joined))
+	joined, _ := strings.join(got, ", ", context.temp_allocator)
+	testing.expectf(t, slice.equal(got, []string{"> Commands", "@ Go to", ": Settings"}), "prefixes: {}", joined)
 	ui.palette_destroy(&app.palette)
 }
 
@@ -63,16 +63,16 @@ go_to_ids_read_back :: proc(t: ^testing.T) {
 @(test)
 the_command_ids :: proc(t: ^testing.T) {
 	problems := ui.command_ids_check(slice.enumerated_array(&COMMANDS))
-	joined, _ := strings.join(context.temp_allocator, problems, ", ")
-	testing.expectf(t, len(problems) == 0, "command ids: %s", fmt.value(joined))
+	joined, _ := strings.join(problems, ", ", context.temp_allocator)
+	testing.expectf(t, len(problems) == 0, "command ids: {}", joined)
 }
 
 // Every command has its icon (the palette shows it before the label) and its label.
 @(test)
 every_command_has_an_icon :: proc(t: ^testing.T) {
 	for c in Cmd {
-		testing.expectf(t, COMMANDS[c].icon != "", "%d has an icon", fmt.value(int(c)))
-		testing.expectf(t, COMMANDS[c].label != "", "%d has a label", fmt.value(int(c)))
+		testing.expectf(t, COMMANDS[c].icon != "", "{} has an icon", int(c))
+		testing.expectf(t, COMMANDS[c].label != "", "{} has a label", int(c))
 	}
 }
 
@@ -87,8 +87,8 @@ Act_Probe :: struct {
 // to it. A tool button given no command states none.
 @(test)
 a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
 	probe := Act_Probe{app = app}
 	s := session.start(t, {size = {800, 200}, user = &probe, no_renderer = true, build = proc(s: ^session.Session) {
 		pr := (^Act_Probe)(s.user)
@@ -111,27 +111,27 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 // Processes of the demo's kind for the commands with arguments: no process of the system (app.demo set: nothing is
 // sent, set or written to a process; the footer says what would have been), the first background process selected.
 demo_rows :: proc() -> ^App {
-	app := mem.allocator_new(context.allocator, App)
-	app.demo = mem.allocator_new(context.allocator, Demo)
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
-	collections.array_alloc_append(&app.sampler.procs, Proc{pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
+	app := (mem.new(App, context.allocator) or_else nil)
+	app.demo = (mem.new(Demo, context.allocator) or_else nil)
+	collections.append(&app.sampler.procs, Proc{pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
+	collections.append(&app.sampler.procs, Proc{pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
 	table_columns_init(&app.table)
-	table_group(&app.table, collections.array_alloc_slice(&app.sampler.procs))
+	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	table_rows(&app.table, &app.sampler, &app.catalog)
-	for r, i in collections.array_alloc_slice(&app.table.rows) {
+	for r, i in collections.to_slice(&app.table.rows) {
 		if r.kind == .Process && app.sampler.procs.data[r.index].pid == 20 { select_row(app, i); break }
 	}
 	return app
 }
 
 demo_rows_free :: proc(app: ^App) {
-	mem.allocator_free_string(context.allocator, app.status)
-	mem.allocator_free_ptr(context.allocator, app.demo)
+	mem.free(app.status, context.allocator)
+	mem.free(app.demo, context.allocator)
 	catalog_destroy(&app.catalog)
 	table_destroy(&app.table)
-	collections.array_alloc_destroy(&app.sampler.procs)
+	collections.destroy(&app.sampler.procs)
 	ui.vlist_destroy(&app.vl)
-	mem.allocator_free_ptr(context.allocator, app)
+	mem.free(app, context.allocator)
 }
 
 // Each command with arguments offers a closed list, its default among it: the form opens on a value it can run.
@@ -140,8 +140,8 @@ every_argument_offers_its_default :: proc(t: ^testing.T) {
 	for c in Cmd {
 		for a in COMMANDS[c].arguments {
 			labels, values := command_choices(nil, 0, a.name)
-			testing.expectf(t, len(values) > 0 && len(labels) == len(values), "%s: %s is a closed list", fmt.value(COMMANDS[c].id), fmt.value(a.name))
-			testing.expectf(t, slice.contains(values, a.default.s), "%s: %s's default %q is one of its values", fmt.value(COMMANDS[c].id), fmt.value(a.name), fmt.value(a.default.s))
+			testing.expectf(t, len(values) > 0 && len(labels) == len(values), "{}: {} is a closed list", COMMANDS[c].id, a.name)
+			testing.expectf(t, slice.contains(values, a.default.s), "{}: {}'s default {:q} is one of its values", COMMANDS[c].id, a.name, a.default.s)
 		}
 	}
 }
@@ -156,9 +156,9 @@ set_the_priority_takes_its_form_s_priority :: proc(t: ^testing.T) {
 	last := PRIORITIES[len(PRIORITIES) - 1]
 	testing.expect(t, cmd_can(app, .Set_Priority), "a process is selected")
 	cmd_run_with(app, .Set_Priority, []string{values[len(values) - 1]})
-	testing.expectf(t, strings.contains(app.status, priority_text(last.nice)) && strings.contains(app.status, "a (PID 20)"), "the footer: %q", fmt.value(app.status))
+	testing.expectf(t, strings.contains(app.status, priority_text(last.nice)) && strings.contains(app.status, "a (PID 20)"), "the footer: {:q}", app.status)
 	// (nothing selected: the command cannot act, and nothing is said)
-	mem.allocator_free_string(context.allocator, app.status)
+	mem.free(app.status, context.allocator)
 	app.status = ""
 	app.vl.sel = -1
 	cmd_run_with(app, .Set_Priority, []string{values[0]})
@@ -169,9 +169,9 @@ set_the_priority_takes_its_form_s_priority :: proc(t: ^testing.T) {
 // not offer changes nothing.
 @(test)
 refresh_speed_takes_its_form_s_period :: proc(t: ^testing.T) {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
-	defer mem.allocator_free_string(context.allocator, app.status)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
+	defer mem.free(app.status, context.allocator)
 	app.prefs = config.prefs_make()
 	defer config.prefs_destroy(&app.prefs)
 	config.register(&app.prefs, PREF_DEFS[:])

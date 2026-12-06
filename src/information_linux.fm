@@ -67,24 +67,24 @@ linux_statfs :: proc "contextless" (path: cstring, st: ^Linux_Stat_FS) -> linux.
 info_read :: proc(s: ^Info_Static) {
 	a := context.allocator
 	if data, ok := read_file_bytes("/etc/os-release", context.temp_allocator); ok {
-		s.os_name = strings.clone_or_empty(a, os_release_name(string(data)))
+		s.os_name = (strings.clone(os_release_name(string(data)), a) or_else "")
 	}
 	uts: Linux_UTS_Name
 	if linux_uname(&uts) == .NONE {
-		s.kernel = strings.clone_or_empty(a, fmt.printf_alloc(context.temp_allocator, "Linux %s (%s)", fmt.value(cstr(uts.release[:])), fmt.value(cstr(uts.version[:]))))
-		s.arch = strings.clone_or_empty(a, cstr(uts.machine[:]))
-		s.hostname = strings.clone_or_empty(a, cstr(uts.nodename[:]))
+		s.kernel = (strings.clone(fmt.temp("Linux {} ({})", cstr(uts.release[:]), cstr(uts.version[:])), a) or_else "")
+		s.arch = (strings.clone(cstr(uts.machine[:]), a) or_else "")
+		s.hostname = (strings.clone(cstr(uts.nodename[:]), a) or_else "")
 	}
-	dmi :: proc(name: string) -> string { return read_text(fmt.printf_alloc(context.temp_allocator, "/sys/class/dmi/id/%s", fmt.value(name))) }
-	s.computer = strings.clone_or_empty(a, joined(dmi("sys_vendor"), dmi("product_name")))
-	s.board = strings.clone_or_empty(a, joined(dmi("board_vendor"), dmi("board_name")))
-	s.firmware = strings.clone_or_empty(a, joined(dmi("bios_vendor"), dmi("bios_version"), dmi("bios_date")))
-	s.desktop = strings.clone_or_empty(a, os.get_env(context.temp_allocator, "XDG_CURRENT_DESKTOP"))
-	s.session = strings.clone_or_empty(a, os.get_env(context.temp_allocator, "XDG_SESSION_TYPE"))
-	if wl := os.get_env(context.temp_allocator, "WAYLAND_DISPLAY"); wl != "" {
-		s.display = strings.clone_or_empty(a, fmt.printf_alloc(context.temp_allocator, "Wayland (%s)", fmt.value(wl)))
-	} else if x := os.get_env(context.temp_allocator, "DISPLAY"); x != "" {
-		s.display = strings.clone_or_empty(a, fmt.printf_alloc(context.temp_allocator, "X11 (%s)", fmt.value(x)))
+	dmi :: proc(name: string) -> string { return read_text(fmt.temp("/sys/class/dmi/id/{}", name)) }
+	s.computer = (strings.clone(joined(dmi("sys_vendor"), dmi("product_name")), a) or_else "")
+	s.board = (strings.clone(joined(dmi("board_vendor"), dmi("board_name")), a) or_else "")
+	s.firmware = (strings.clone(joined(dmi("bios_vendor"), dmi("bios_version"), dmi("bios_date")), a) or_else "")
+	s.desktop = (strings.clone(os.get_env("XDG_CURRENT_DESKTOP", context.temp_allocator), a) or_else "")
+	s.session = (strings.clone(os.get_env("XDG_SESSION_TYPE", context.temp_allocator), a) or_else "")
+	if wl := os.get_env("WAYLAND_DISPLAY", context.temp_allocator); wl != "" {
+		s.display = (strings.clone(fmt.temp("Wayland ({})", wl), a) or_else "")
+	} else if x := os.get_env("DISPLAY", context.temp_allocator); x != "" {
+		s.display = (strings.clone(fmt.temp("X11 ({})", x), a) or_else "")
 	}
 	if data, ok := read_file_bytes("/proc/cpuinfo", context.temp_allocator); ok {
 		s.cpu = parse_cpuinfo(string(data))   // (its model in context.allocator: the arena)
@@ -106,12 +106,12 @@ cstr :: proc(b: []u8) -> string {
 // The words that are known, apart by spaces ("" when none is; a firmware's "To be filled by O.E.M." is not known).
 @(private = "file")
 joined :: proc(parts: ..string) -> string {
-	known := collections.array_alloc_make(context.temp_allocator, string, 0)
+	known := collections.array_make(string, 0, context.temp_allocator)
 	for p in parts {
 		if p == "" || strings.contains(p, "O.E.M.") || p == "Default string" || p == "System Product Name" || p == "System manufacturer" { continue }
-		_ = collections.array_alloc_append(&known, p)
+		_ = collections.append(&known, p)
 	}
-	res, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&known), " ")
+	res, _ := strings.join(collections.to_slice(&known), " ", context.temp_allocator)
 	return res
 }
 
@@ -119,7 +119,7 @@ joined :: proc(parts: ..string) -> string {
 os_release_name :: proc(text: string) -> string {
 	pretty, name, version: string
 	rest := text
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		eq := strings.index_byte(line, '=')
 		if eq < 0 { continue }
 		v := strings.trim_space(line[eq + 1:])
@@ -131,7 +131,7 @@ os_release_name :: proc(text: string) -> string {
 		}
 	}
 	if pretty != "" { return pretty }
-	res, _ := strings.join(context.temp_allocator, []string{name, version}, " ")
+	res, _ := strings.join([]string{name, version}, " ", context.temp_allocator)
 	return strings.trim_space(res)
 }
 
@@ -142,30 +142,30 @@ os_release_name :: proc(text: string) -> string {
 gpus_find :: proc(s: ^Info_Static) {
 	a := context.allocator
 	dir := "/sys/bus/pci/devices"
-	fis, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	fis, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	ids_text := ""
 	for p in PCI_IDS_PATHS {
 		if data, ok := read_file_bytes(p, context.temp_allocator); ok { ids_text = string(data); break }
 	}
 	for fi in fis {
-		class := strconv.parse_u64(strings.trim_prefix(read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/class", fmt.value(dir), fmt.value(fi.name))), "0x"), 16) or_else 0
+		class := strconv.parse_u64(strings.trim_prefix(read_text(fmt.temp("{}/{}/class", dir, fi.name)), "0x"), 16) or_else 0
 		if class >> 16 != PCI_CLASS_DISPLAY { continue }
-		vendor := strings.trim_prefix(read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/vendor", fmt.value(dir), fmt.value(fi.name))), "0x")
-		device := strings.trim_prefix(read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/device", fmt.value(dir), fmt.value(fi.name))), "0x")
+		vendor := strings.trim_prefix(read_text(fmt.temp("{}/{}/vendor", dir, fi.name)), "0x")
+		device := strings.trim_prefix(read_text(fmt.temp("{}/{}/device", dir, fi.name)), "0x")
 		driver := ""
-		if target, lerr := os.read_link(fmt.printf_alloc(context.temp_allocator, "%s/%s/driver", fmt.value(dir), fmt.value(fi.name)), context.temp_allocator); lerr == .None {
+		if target, lerr := os.read_link(fmt.temp("{}/{}/driver", dir, fi.name), context.temp_allocator); lerr == .None {
 			driver = target[strings.last_index_byte(target, '/') + 1:]
 		}
 		vendor_name, device_name := pci_names(ids_text, vendor, device)
 		if vendor_name == "" { vendor_name = pci_vendor_known(vendor) }
-		joined_name, _ := strings.join(context.temp_allocator, []string{vendor_name, device_name}, " ")
+		joined_name, _ := strings.join([]string{vendor_name, device_name}, " ", context.temp_allocator)
 		name := strings.trim_space(joined_name)
 		if name == "" { name = i18n.tr("Display controller") }
-		_ = collections.array_alloc_append(&s.gpus, Info_Gpu{
-			name = strings.clone_or_empty(a, name), vendor = strings.clone_or_empty(a, vendor_name), named = device_name != "",
-			ids = strings.clone_or_empty(a, fmt.printf_alloc(context.temp_allocator, "%s:%s", fmt.value(vendor), fmt.value(device))),
-			driver = strings.clone_or_empty(a, driver), slot = strings.clone_or_empty(a, fi.name),
+		_ = collections.append(&s.gpus, Info_Gpu{
+			name = (strings.clone(name, a) or_else ""), vendor = (strings.clone(vendor_name, a) or_else ""), named = device_name != "",
+			ids = (strings.clone(fmt.temp("{}:{}", vendor, device), a) or_else ""),
+			driver = (strings.clone(driver, a) or_else ""), slot = (strings.clone(fi.name, a) or_else ""),
 		})
 	}
 }
@@ -175,7 +175,7 @@ gpus_find :: proc(s: ^Info_Static) {
 pci_names :: proc(ids, vendor, device: string) -> (vendor_name, device_name: string) {
 	rest := ids
 	in_vendor := false
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		if len(line) == 0 || line[0] == '#' { continue }
 		if line[0] != '\t' {
 			if in_vendor { return }
@@ -196,7 +196,7 @@ pci_names :: proc(ids, vendor, device: string) -> (vendor_name, device_name: str
 // The GPU makers' names when the system has no pci.ids.
 @(private = "file")
 pci_vendor_known :: proc(vendor: string) -> string {
-	switch strings.to_lower_alloc(context.temp_allocator, vendor) {
+	switch (strings.to_lower(vendor, context.temp_allocator) or_else "") {
 	case "10de": return "NVIDIA"
 	case "1002": return "AMD"
 	case "8086": return "Intel"
@@ -217,18 +217,18 @@ filesystems_find :: proc(s: ^Info_Static) {
 	a := context.allocator
 	data, ok := read_file_bytes("/proc/self/mountinfo", context.temp_allocator)
 	if !ok { return }
-	seen := collections.map_alloc_make(context.temp_allocator, string, bool, 16)
+	seen := collections.map_make(string, bool, 16, context.temp_allocator)
 	rest := string(data)
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		m, mok := parse_mountinfo_line(line)
-		if !mok || !storage_kind(m.kind) || collections.map_alloc_has(&seen, m.device) { continue }
-		_ = collections.map_alloc_set(&seen, m.device, true)
+		if !mok || !storage_kind(m.kind) || collections.has(&seen, m.device) { continue }
+		_ = collections.set(&seen, m.device, true)
 		st: Linux_Stat_FS
-		path := strings.clone_to_cstring(context.temp_allocator, m.mount)
+		path, _ := strings.clone_to_cstring(m.mount, context.temp_allocator)
 		if linux_statfs(path, &st) != .NONE { continue }
 		unit := u64(st.frsize > 0 ? st.frsize : st.bsize)
-		_ = collections.array_alloc_append(&s.fss, Info_Fs{
-			mount = strings.clone_or_empty(a, m.mount), device = strings.clone_or_empty(a, m.device), kind = strings.clone_or_empty(a, m.kind),
+		_ = collections.append(&s.fss, Info_Fs{
+			mount = (strings.clone(m.mount, a) or_else ""), device = (strings.clone(m.device, a) or_else ""), kind = (strings.clone(m.kind, a) or_else ""),
 			size = st.blocks * unit, free = st.bavail * unit,
 		})
 	}
@@ -241,27 +241,27 @@ filesystems_find :: proc(s: ^Info_Static) {
 screens_find :: proc(s: ^Info_Static) {
 	a := context.allocator
 	dir := "/sys/class/drm"
-	fis, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	fis, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	for fi in fis {
 		// (a connector: card1-DP-2; the card itself and renderD128 have no status)
 		dash := strings.index_byte(fi.name, '-')
 		if !strings.has_prefix(fi.name, "card") || dash < 0 { continue }
-		if read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/status", fmt.value(dir), fmt.value(fi.name))) != "connected" { continue }
+		if read_text(fmt.temp("{}/{}/status", dir, fi.name)) != "connected" { continue }
 		mode := ""
-		if modes, mok := read_file_bytes(fmt.printf_alloc(context.temp_allocator, "%s/%s/modes", fmt.value(dir), fmt.value(fi.name)), context.temp_allocator); mok {
+		if modes, mok := read_file_bytes(fmt.temp("{}/{}/modes", dir, fi.name), context.temp_allocator); mok {
 			text := string(modes)
 			if nl := strings.index_byte(text, '\n'); nl >= 0 { text = text[:nl] }
 			mode = text
 		}
 		name := ""
-		if edid, eok := read_file_bytes(fmt.printf_alloc(context.temp_allocator, "%s/%s/edid", fmt.value(dir), fmt.value(fi.name)), context.temp_allocator); eok {
+		if edid, eok := read_file_bytes(fmt.temp("{}/{}/edid", dir, fi.name), context.temp_allocator); eok {
 			name = edid_name(edid)
 		}
-		_ = collections.array_alloc_append(&s.screens, Info_Screen{
-			connector = strings.clone_or_empty(a, fi.name[dash + 1:]),
-			name = strings.clone_or_empty(a, name),
-			mode = strings.clone_or_empty(a, strings.trim_space(mode)),
+		_ = collections.append(&s.screens, Info_Screen{
+			connector = (strings.clone(fi.name[dash + 1:], a) or_else ""),
+			name = (strings.clone(name, a) or_else ""),
+			mode = (strings.clone(strings.trim_space(mode), a) or_else ""),
 		})
 	}
 }
@@ -279,7 +279,7 @@ edid_name :: proc(edid: []u8) -> string {
 		if nl := strings.index_byte(text, '\n'); nl >= 0 { text = text[:nl] }
 		return strings.trim_space(text)
 	}
-	return string(letters[:]) == "@@@" ? "" : strings.clone_or_empty(context.temp_allocator, string(letters[:]))
+	return string(letters[:]) == "@@@" ? "" : (strings.clone(string(letters[:]), context.temp_allocator) or_else "")
 }
 
 ////////////////////////////////
@@ -289,10 +289,10 @@ edid_name :: proc(edid: []u8) -> string {
 batteries_find :: proc(s: ^Info_Static) {
 	a := context.allocator
 	dir := "/sys/class/power_supply"
-	fis, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	fis, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	for fi in fis {
-		file :: proc(dir, name, f: string) -> string { return read_text(fmt.printf_alloc(context.temp_allocator, "%s/%s/%s", fmt.value(dir), fmt.value(name), fmt.value(f))) }
+		file :: proc(dir, name, f: string) -> string { return read_text(fmt.temp("{}/{}/{}", dir, name, f)) }
 		if file(dir, fi.name, "type") != "Battery" { continue }
 		number :: proc(text: string) -> f64 { return strconv.parse_f64(text) or_else 0 }
 		full := number(file(dir, fi.name, "energy_full"))
@@ -302,12 +302,12 @@ batteries_find :: proc(s: ^Info_Static) {
 			design = number(file(dir, fi.name, "charge_full_design"))
 		}
 		b := Info_Battery{
-			name = strings.clone_or_empty(a, fi.name), status = strings.clone_or_empty(a, file(dir, fi.name, "status")),
-			model = strings.clone_or_empty(a, joined(file(dir, fi.name, "manufacturer"), file(dir, fi.name, "model_name"))),
-			technology = strings.clone_or_empty(a, file(dir, fi.name, "technology")),
+			name = (strings.clone(fi.name, a) or_else ""), status = (strings.clone(file(dir, fi.name, "status"), a) or_else ""),
+			model = (strings.clone(joined(file(dir, fi.name, "manufacturer"), file(dir, fi.name, "model_name")), a) or_else ""),
+			technology = (strings.clone(file(dir, fi.name, "technology"), a) or_else ""),
 			capacity = int(number(file(dir, fi.name, "capacity"))), health = -1,
 		}
 		if design > 0 && full > 0 { b.health = int(100 * full / design + 0.5) }
-		_ = collections.array_alloc_append(&s.batteries, b)
+		_ = collections.append(&s.batteries, b)
 	}
 }

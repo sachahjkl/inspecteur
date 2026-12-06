@@ -101,8 +101,8 @@ heat_colors :: proc(heat: f32, page: ui.Color) -> (bg, border: ui.Color) {
 
 build_processes :: proc(app: ^App, em: f32) {
 	if app.table.query != app.query {
-		mem.allocator_free_string(context.allocator, app.table.query)
-		app.table.query = strings.clone_or_empty(context.allocator, app.query)
+		mem.free(app.table.query, context.allocator)
+		app.table.query = (strings.clone(app.query, context.allocator) or_else "")
 		// a new search starts from its first process (rows_again)
 		if app.query != "" {
 			app.vl.sel = -1
@@ -142,15 +142,13 @@ build_bar :: proc(app: ^App, em: f32) {
 		vrule(em)
 		ui.space(ui.SPACE_1)
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###bar_title", fmt.value(i18n.tr("Processes"))))
+		ui.label(fmt.temp("{}###bar_title", i18n.tr("Processes")))
 		ui.space(ui.SPACE_3)
 		if ui.tags("weak") {
-			counts := fmt.printf_alloc(context.temp_allocator, "%s, %s",
-				fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(app.table.shown_apps, "%d app", "%d apps"), fmt.value(app.table.shown_apps))),
-				fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(app.table.shown_background, "%d background process", "%d background processes"), fmt.value(app.table.shown_background))))
-			if app.table.tree { counts = fmt.printf_alloc(context.temp_allocator, i18n.tr(app.table.shown_tree, "%d process, as a tree", "%d processes, as a tree"), fmt.value(app.table.shown_tree)) }
+			counts := fmt.temp("{}, {}", fmt.temp(i18n.tr(app.table.shown_apps, "{} app", "{} apps"), app.table.shown_apps), fmt.temp(i18n.tr(app.table.shown_background, "{} background process", "{} background processes"), app.table.shown_background))
+			if app.table.tree { counts = fmt.temp(i18n.tr(app.table.shown_tree, "{} process, as a tree", "{} processes, as a tree"), app.table.shown_tree) }
 			ui.next({width = ui.fill(), height = ui.pct(1)})
-			ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###counts", fmt.value(ui.text_shown(counts))))
+			ui.label_tip(fmt.temp("{}###counts", ui.text_shown(counts)))
 		}
 	}
 }
@@ -220,7 +218,7 @@ build_rows :: proc(app: ^App, em: f32) {
 	// (narrower than the columns, the rows scroll sideways: Shift+wheel, a touchpad)
 	least := ui.table_min_width(&t.layout)
 	ui.next({width = ui.fill(), height = ui.fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
-	rows, ok := ui.vlist("###rows", &app.vl, collections.array_alloc_slice(&t.ids), nil, collections.array_alloc_slice(&t.selectable), ids_version = t.ids_version)
+	rows, ok := ui.vlist("###rows", &app.vl, collections.to_slice(&t.ids), nil, collections.to_slice(&t.selectable), ids_version = t.ids_version)
 	if !ok { return }
 	// (the search has the keyboard, yet the selection is the window's: it shows as strong as a focused list's)
 	app.vl.focused = true
@@ -250,8 +248,8 @@ build_rows :: proc(app: ^App, em: f32) {
 	if t.rows.count == 0 && t.query != "" {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
-			empty_text := fmt.printf_alloc(context.temp_allocator, i18n.tr("No process matches “%s”."), fmt.value(ui.text_shown(ui.line_edit_string(&app.search))))
-			if ui.style({text_align = .Center}) { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###empty", fmt.value(empty_text))) }
+			empty_text := fmt.temp(i18n.tr("No process matches “{}”."), ui.text_shown(ui.line_edit_string(&app.search)))
+			if ui.style({text_align = .Center}) { ui.label(fmt.temp("{}###empty", empty_text)) }
 		}
 	}
 }
@@ -263,10 +261,10 @@ row_label :: proc(app: ^App, r: Row) -> string {
 	#partial switch r.kind {
 	case .Process:
 		p := app.sampler.procs.data[r.index]
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, PID %d"), fmt.value(ui.text_shown(p.name)), fmt.value(p.pid))
+		return fmt.temp(i18n.tr("{}, PID {}"), ui.text_shown(p.name), p.pid)
 	case .App:
 		g := app.table.groups.data[r.index]
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr(g.count, "%s, %d process", "%s, %d processes"), fmt.value(ui.text_shown(app.catalog.entries.data[g.entry].name)), fmt.value(g.count))
+		return fmt.temp(i18n.tr(g.count, "{}, {} process", "{}, {} processes"), ui.text_shown(app.catalog.entries.data[g.entry].name), g.count)
 	}
 	return ""
 }
@@ -278,14 +276,14 @@ build_section :: proc(app: ^App, r: Row, em: f32) {
 	text: string
 	switch r.index {
 	case SECTION_APPS:
-		label := fmt.printf_alloc(context.temp_allocator, i18n.tr("Apps (%d)"), fmt.value(t.shown_apps))
-		text = fmt.printf_alloc(context.temp_allocator, "%s###sec", fmt.value(label))
+		label := fmt.temp(i18n.tr("Apps ({})"), t.shown_apps)
+		text = fmt.temp("{}###sec", label)
 	case SECTION_PINNED:
-		label := fmt.printf_alloc(context.temp_allocator, i18n.tr("Pinned (%d)"), fmt.value(t.shown_pinned))
-		text = fmt.printf_alloc(context.temp_allocator, "%s###sec_pin", fmt.value(label))
+		label := fmt.temp(i18n.tr("Pinned ({})"), t.shown_pinned)
+		text = fmt.temp("{}###sec_pin", label)
 	case:
-		label := fmt.printf_alloc(context.temp_allocator, i18n.tr("Background processes (%d)"), fmt.value(t.shown_background))
-		text = fmt.printf_alloc(context.temp_allocator, "%s###sec", fmt.value(label))
+		label := fmt.temp(i18n.tr("Background processes ({})"), t.shown_background)
+		text = fmt.temp("{}###sec", label)
 	}
 	ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.92, fg = ui.color("accent")})
 	ui.label(text)
@@ -340,10 +338,10 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 	if ui.row(flags = {.Clip}, id = "###c_name") {
 		ui.spacer(ui.px(em * (NAME_LEAD_EM + INDENT_EM * f32(r.depth))))
 		if r.kind == .App || r.branch {
-			open := t.query != "" || (r.kind == .App ? collections.map_alloc_get_or_zero(&t.expanded, t.groups.data[r.index].key) : !collections.map_alloc_get_or_zero(&t.collapsed, proc_key(p)))
+			open := t.query != "" || (r.kind == .App ? (collections.get(&t.expanded, t.groups.data[r.index].key) or_else {}) : !(collections.get(&t.collapsed, proc_key(p)) or_else {}))
 			if ui.tags("weak") {
 				ui.next({width = ui.px(em * CHEVRON_EM), height = ui.pct(1), font = app.icons, text_align = .Center})
-				chev := ui.build_box({.Clickable, .Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###chev", fmt.value(open ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT)))
+				chev := ui.build_box({.Clickable, .Draw_Text, .No_Text_Trunc}, fmt.temp("{}###chev", open ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT))
 				csig := ui.signal(chev)
 				if csig.clicked && t.query == "" { group_toggle(app, r) }
 				tip_after(csig, t.query != "" ? i18n.tr("Open while the filter finds some of its processes") : open ? cmd_tip(.Close_Group) : cmd_tip(.Open_Group))
@@ -360,19 +358,19 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 		ui.space(ui.ICON_GAP)
 		// (the name gives way first, and ends with "…" where it is cut: its count and its window's button stay whole)
 		ui.next({width = ui.text_size(0, 0), height = ui.pct(1), text_pad = 0})
-		if lit := ui.word_ranges(name, t.query); len(lit) > 0 { ui.matched_label("###n", name, lit) } else { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(ui.text_shown(name)))) }
+		if lit := ui.word_ranges(name, t.query); len(lit) > 0 { ui.matched_label("###n", name, lit) } else { ui.label(fmt.temp("{}###n", ui.text_shown(name))) }
 		if count > 0 {
 			ui.space(ui.SPACE_1)
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "(%d)###k", fmt.value(count)))
+				ui.label(fmt.temp("({})###k", count))
 			}
 		}
 		// its app's window, a click away (an app's row, or a process of an app with a window)
 		if list := windows_of(app, row_entry(app, r)); len(list) > 0 {
 			ui.space(ui.SPACE_1)
 			ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.4), font_size = em * 0.9, text_pad = 0})
-			if ui.button("win", icon = lucide.APP_WINDOW, o = {tip = fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(window_tip(list)), fmt.value(ui.command_shortcut(COMMANDS[.Show_Window])))}).clicked { window_show(app, row_entry(app, r)) }
+			if ui.button("win", icon = lucide.APP_WINDOW, o = {tip = fmt.temp("{} ({})", window_tip(list), ui.command_shortcut(COMMANDS[.Show_Window]))}).clicked { window_show(app, row_entry(app, r)) }
 		}
 		// (no fill() spacer after them: a fill() is the cell's whole width, so the row was always too wide, and the name,
 		// the one part that may shrink, gave its share of that excess with the spacer: cut with the column half empty)
@@ -386,8 +384,8 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 		if c == .Name || !t.layout.shown[k] { continue }
 		#partial switch c {
 		case .Name:
-		case .PID:        cell(t, c, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.pid)), &tip, weak = true)
-		case .PPID:       cell(t, c, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.ppid)), &tip, weak = true)
+		case .PID:        cell(t, c, fmt.temp("{}", p.pid), &tip, weak = true)
+		case .PPID:       cell(t, c, fmt.temp("{}", p.ppid), &tip, weak = true)
 		case .User:       cell(t, c, p.user, &tip, weak = true)
 		case .State:      cell(t, c, state_text(p.state), &tip, weak = p.state != .Stopped && p.state != .Zombie)
 		case .Nice:       cell(t, c, nice_cell_text(p.nice), &tip, weak = p.nice == 0)
@@ -400,7 +398,7 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 		case .GPU_Memory: cell(t, c, gpu_mem > 0 ? timefmt.size(i64(gpu_mem)) : "", &tip)
 		case .Read:       cell(t, c, io_dash ? "–" : rate_text(read), &tip, weak = io_dash)
 		case .Write:      cell(t, c, io_dash ? "–" : rate_text(write), &tip, weak = io_dash)
-		case .Threads:    cell(t, c, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(threads)), &tip, weak = weak)
+		case .Threads:    cell(t, c, fmt.temp("{}", threads), &tip, weak = weak)
 		case .Started:    cell(t, c, started_text(app, p.started), &tip, weak = true)
 		case .Command:    cell(t, c, p.cmdline, &tip, weak = true)
 		case .Executable: cell(t, c, p.exe, &tip, weak = true)
@@ -425,7 +423,7 @@ cpu_graph_cell :: proc(app: ^App, r: Row, page: ui.Color, em: f32) -> (tip: stri
 		if p.hist != nil { d.count = history_tail(&p.hist.cpu, d.values[:]) }
 	case .App:
 		g := app.table.groups.data[r.index]
-		for m in collections.array_alloc_slice(&app.table.members)[g.first:][:g.count] {
+		for m in collections.to_slice(&app.table.members)[g.first:][:g.count] {
 			q := &app.sampler.procs.data[m]
 			if q.hist == nil { continue }
 			n := history_tail(&q.hist.cpu, buf[:])
@@ -437,11 +435,11 @@ cpu_graph_cell :: proc(app: ^App, r: Row, page: ui.Color, em: f32) -> (tip: stri
 	}
 	w := app.table.layout.width[int(Column.CPU_Graph)]
 	ui.next({width = w == 0 ? ui.fill() : ui.px(em * w), height = ui.pct(1)})
-	box := ui.custom(fmt.printf_alloc(context.temp_allocator, "###c%d", fmt.value(int(Column.CPU_Graph))), cpu_graph_draw, d, {.Clip})
+	box := ui.custom(fmt.temp("###c{}", int(Column.CPU_Graph)), cpu_graph_draw, d, {.Clip})
 	if d.count > 0 && ui.pointer_on(box) {
 		sum, top: f32
 		for v in d.values[:d.count] { sum += v; top = max(top, v) }
-		tip = fmt.printf_alloc(context.temp_allocator, i18n.tr("CPU over the last %s: %s on average, %s at most"), fmt.value(span_text(d.count, app.settings.refresh_ms)), fmt.value(percent_text(f64(sum / f32(d.count)), 1)), fmt.value(percent_text(f64(top), 1)))
+		tip = fmt.temp(i18n.tr("CPU over the last {}: {} on average, {} at most"), span_text(d.count, app.settings.refresh_ms), percent_text(f64(sum / f32(d.count)), 1), percent_text(f64(top), 1))
 	}
 	return
 }
@@ -484,14 +482,14 @@ cpu_graph_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 // When a process started (unix seconds): its time today, else its date and time (local time).
 started_text :: proc(app: ^App, started: i64) -> string {
 	if started <= 0 { return "" }
-	off_ns := i64(app.tz_offset_min) * 60 * 1_000_000_000
-	at := time.time_from_unix_nanoseconds(started * 1_000_000_000 + off_ns)
-	now := time.time_from_unix_nanoseconds(time.time_to_unix_nano(time.now()) + off_ns)
-	wy, wm, wd := time.time_date(at)
-	ny, nm, nd := time.time_date(now)
-	wh, wmin, ws := time.time_clock(at)
-	if wy == ny && wm == nm && wd == nd { return fmt.printf_alloc(context.temp_allocator, "%02d:%02d:%02d", fmt.value(wh), fmt.value(wmin), fmt.value(ws)) }
-	return fmt.printf_alloc(context.temp_allocator, "%04d-%02d-%02d %02d:%02d", fmt.value(wy), fmt.value(wm), fmt.value(wd), fmt.value(wh), fmt.value(wmin))
+	off_ns := i128(app.tz_offset_min) * 60 * 1_000_000_000
+	at := time.instant_from_unix_nanoseconds(i128(started) * 1_000_000_000 + off_ns)
+	now := time.instant_from_unix_nanoseconds(time.instant_to_unix_nanoseconds(time.instant_now()) + off_ns)
+	wy, wm, wd := time.date(at)
+	ny, nm, nd := time.date(now)
+	wh, wmin, ws := time.clock(at)
+	if wy == ny && wm == nm && wd == nd { return fmt.temp("{:02d}:{:02d}:{:02d}", wh, wmin, ws) }
+	return fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}", wy, wm, wd, wh, wmin)
 }
 
 // An app's icon, `width` wide, the row's height: its texture, or a glyph on its tile (the demo's).
@@ -504,7 +502,7 @@ icon_box :: proc(ic: Icon, width: f32, glyph_font: font.Font_Id = 0) {
 	if ui.parent(box) {
 		// (the glyph over the tile, white, centred: the box's own text)
 		ui.next({width = ui.pct(1), height = ui.pct(1), font = glyph_font, font_size = ui.font_size() * 0.95, text_align = .Center, fg = ui.Color{1, 1, 1, 1}})
-		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###glyph", fmt.value(ic.glyph)))
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###glyph", ic.glyph))
 	}
 }
 

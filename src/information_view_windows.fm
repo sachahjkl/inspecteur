@@ -23,13 +23,13 @@ Info_Group :: struct { title, icon: string, lines: []Info_Line }
 
 info_report :: proc(app: ^App) -> []Info_Group {
 	s := app.information.data
-	groups := collections.array_alloc_make(context.temp_allocator, Info_Group, 0)
-	lines  := collections.array_alloc_make(context.temp_allocator, Info_Line, 0)
-	add :: proc(lines: ^collections.Array(Info_Line), key, value: string) { if value != "" { _ = collections.array_alloc_append(lines, Info_Line{key, value}) } }
+	groups := collections.array_make(Info_Group, 0, context.temp_allocator)
+	lines  := collections.array_make(Info_Line, 0, context.temp_allocator)
+	add :: proc(lines: ^collections.Array(Info_Line), key, value: string) { if value != "" { _ = collections.append(lines, Info_Line{key, value}) } }
 	group :: proc(groups: ^collections.Array(Info_Group), lines: ^collections.Array(Info_Line), title, icon: string) {
 		if lines.count == 0 { return }
-		_ = collections.array_alloc_append(groups, Info_Group{title, icon, collections.array_alloc_slice(lines)})
-		lines^ = collections.array_alloc_make(context.temp_allocator, Info_Line, 0)
+		_ = collections.append(groups, Info_Group{title, icon, collections.to_slice(lines)})
+		lines^ = collections.array_make(Info_Line, 0, context.temp_allocator)
 	}
 
 	m := &app.machine
@@ -56,83 +56,81 @@ info_report :: proc(app: ^App) -> []Info_Group {
 
 	add(&lines, i18n.tr("Installed"), timefmt.size(i64(m.mem.total)))
 	add(&lines, i18n.tr("Available now"), timefmt.size(i64(m.mem.available)))
-	add(&lines, i18n.tr("Committed"), fmt.printf_alloc(context.temp_allocator, "%s / %s", fmt.value(timefmt.size(i64(m.mem.committed))), fmt.value(timefmt.size(i64(m.mem.commit_limit)))))
+	add(&lines, i18n.tr("Committed"), fmt.temp("{} / {}", timefmt.size(i64(m.mem.committed)), timefmt.size(i64(m.mem.commit_limit))))
 	add(&lines, i18n.tr("Pagefile"), m.mem.swap_total > 0 ? timefmt.size(i64(m.mem.swap_total)) : i18n.tr("none"))
-	add(&lines, i18n.tr("Kernel pools"), fmt.printf_alloc(context.temp_allocator, i18n.tr("Paged %s, non-paged %s"), fmt.value(timefmt.size(i64(m.mem.reclaimable))), fmt.value(timefmt.size(i64(m.mem.buffers)))))
+	add(&lines, i18n.tr("Kernel pools"), fmt.temp(i18n.tr("Paged {}, non-paged {}"), timefmt.size(i64(m.mem.reclaimable)), timefmt.size(i64(m.mem.buffers))))
 	group(&groups, &lines, i18n.tr("Memory"), lucide.LAYERS_2)
 
 	if s != nil {
-		for g in collections.array_alloc_slice(&s.gpus) {
-			add(&lines, g.name, fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, PCI %s, %s dedicated VRAM"), fmt.value(g.vendor), fmt.value(g.ids), fmt.value(timefmt.size(i64(g.vram_bytes)))))
+		for g in collections.to_slice(&s.gpus) {
+			add(&lines, g.name, fmt.temp(i18n.tr("{}, PCI {}, {} dedicated VRAM"), g.vendor, g.ids, timefmt.size(i64(g.vram_bytes))))
 		}
 	}
 	group(&groups, &lines, i18n.tr("Graphics"), lucide.APP_WINDOW)
 
-	for &d in collections.array_alloc_slice(&m.disks) {
-		joined, _ := strings.join(context.temp_allocator, []string{d.model != "" ? d.model : i18n.tr("Disk"), i18n.tr(d.kind), timefmt.size(i64(d.capacity))}, ", ")
+	for &d in collections.to_slice(&m.disks) {
+		joined, _ := strings.join([]string{d.model != "" ? d.model : i18n.tr("Disk"), i18n.tr(d.kind), timefmt.size(i64(d.capacity))}, ", ", context.temp_allocator)
 		add(&lines, d.name, joined)
 	}
 	if s != nil {
-		for v in collections.array_alloc_slice(&s.volumes) {
-			key := v.label != "" ? fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(v.drive), fmt.value(v.label)) : v.drive
-			add(&lines, key, fmt.printf_alloc(context.temp_allocator, i18n.tr("%s free of %s (%s)"), fmt.value(timefmt.size(i64(v.free))), fmt.value(timefmt.size(i64(v.size))), fmt.value(v.fs != "" ? v.fs : "?")))
+		for v in collections.to_slice(&s.volumes) {
+			key := v.label != "" ? fmt.temp("{} ({})", v.drive, v.label) : v.drive
+			add(&lines, key, fmt.temp(i18n.tr("{} free of {} ({})"), timefmt.size(i64(v.free)), timefmt.size(i64(v.size)), v.fs != "" ? v.fs : "?"))
 		}
 	}
 	group(&groups, &lines, i18n.tr("Storage"), lucide.HARD_DRIVE)
 
-	for &n in collections.array_alloc_slice(&m.nets) {
-		parts := collections.array_alloc_make(context.temp_allocator, string, 0)
-		_ = collections.array_alloc_append(&parts, i18n.tr(n.kind))
-		_ = collections.array_alloc_append(&parts, n.up ? i18n.tr("up") : i18n.tr("down"))
-		if n.speed_mbps > 0 { _ = collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, "%d Mbit/s", fmt.value(n.speed_mbps))) }
-		if n.mac != "" { _ = collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, "MAC %s", fmt.value(n.mac))) }
-		for a in collections.array_alloc_slice(&n.addrs) { _ = collections.array_alloc_append(&parts, a) }
-		joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), ", ")
+	for &n in collections.to_slice(&m.nets) {
+		parts := collections.array_make(string, 0, context.temp_allocator)
+		_ = collections.append(&parts, i18n.tr(n.kind))
+		_ = collections.append(&parts, n.up ? i18n.tr("up") : i18n.tr("down"))
+		if n.speed_mbps > 0 { _ = collections.append(&parts, fmt.temp("{} Mbit/s", n.speed_mbps)) }
+		if n.mac != "" { _ = collections.append(&parts, fmt.temp("MAC {}", n.mac)) }
+		for a in collections.to_slice(&n.addrs) { _ = collections.append(&parts, a) }
+		joined, _ := strings.join(collections.to_slice(&parts), ", ", context.temp_allocator)
 		add(&lines, n.name, joined)
 	}
 	group(&groups, &lines, i18n.tr("Network"), lucide.GLOBE)
 
 	if s != nil {
-		for sc in collections.array_alloc_slice(&s.displays) {
-			joined, _ := strings.join(context.temp_allocator, []string{sc.name != "" ? sc.name : i18n.tr("Screen"), sc.mode}, ", ")
+		for sc in collections.to_slice(&s.displays) {
+			joined, _ := strings.join([]string{sc.name != "" ? sc.name : i18n.tr("Screen"), sc.mode}, ", ", context.temp_allocator)
 			add(&lines, sc.device, joined)
 		}
 	}
 	if w := app.main.win; w != nil {
 		size := platform.monitor_size(w)
 		d := platform.display_info(w)
-		if size.x > 0 { add(&lines, i18n.tr("This window's screen"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%d×%d logical pixels, %.0f Hz"), fmt.value(size.x), fmt.value(size.y), fmt.value(d.hz))) }
+		if size.x > 0 { add(&lines, i18n.tr("This window's screen"), fmt.temp(i18n.tr("{}×{} logical pixels, {:.0f} Hz"), size.x, size.y, d.hz)) }
 	}
 	group(&groups, &lines, i18n.tr("Displays"), lucide.MONITOR)
 
 	if s != nil {
-		for b in collections.array_alloc_slice(&s.batteries) {
-			v := fmt.printf_alloc(context.temp_allocator, "%s, %s", fmt.value(percent_text(f64(b.capacity))), fmt.value(b.status))
-			if b.health >= 0 { v = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s; holds %s of its design capacity"), fmt.value(v), fmt.value(percent_text(f64(b.health)))) }
+		for b in collections.to_slice(&s.batteries) {
+			v := fmt.temp("{}, {}", percent_text(f64(b.capacity)), b.status)
+			if b.health >= 0 { v = fmt.temp(i18n.tr("{}; holds {} of its design capacity"), v, percent_text(f64(b.health))) }
 			add(&lines, b.name, v)
 		}
 	}
 	group(&groups, &lines, i18n.tr("Battery"), lucide.PLUG)
-	return collections.array_alloc_slice(&groups)
+	return collections.to_slice(&groups)
 }
 
 @(private = "file")
 win_cores_text :: proc(cores, logical, sockets: int) -> string {
-	text := fmt.printf_alloc(context.temp_allocator, "%s, %s",
-		fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(cores, "%d core", "%d cores"), fmt.value(cores))),
-		fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(logical, "%d logical processor", "%d logical processors"), fmt.value(logical))))
-	if sockets > 1 { text = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, %d sockets"), fmt.value(text), fmt.value(sockets)) }
+	text := fmt.temp("{}, {}", fmt.temp(i18n.tr(cores, "{} core", "{} cores"), cores), fmt.temp(i18n.tr(logical, "{} logical processor", "{} logical processors"), logical))
+	if sockets > 1 { text = fmt.temp(i18n.tr("{}, {} sockets"), text, sockets) }
 	return text
 }
 
 info_text :: proc(groups: []Info_Group) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for g, i in groups {
-		if i > 0 { _ = strings.allocator_builder_append_byte(&b, '\n') }
-		_ = fmt.printf_builder(&b, "%s\n", fmt.value(g.title))
-		for l in g.lines { _ = fmt.printf_builder(&b, "  %s: %s\n", fmt.value(l.key), fmt.value(l.value)) }
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_ = fmt.write(&b, "{}\n", g.title)
+		for l in g.lines { _ = fmt.write(&b, "  {}: {}\n", l.key, l.value) }
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 build_information :: proc(app: ^App, em: f32) {
@@ -145,12 +143,12 @@ build_information :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_2)
 		for g, k in groups {
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
-			if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###head_%d", fmt.value(k))) {
+			if ui.row(.Center, {}, fmt.temp("###head_{}", k)) {
 				ui.space(ui.SPACE_3)
 				ui.icon(g.icon, em * INFO_ICON_EM, ui.color("accent"))
 				ui.space(ui.ICON_GAP)
 				ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.15, text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###title", fmt.value(g.title)))
+				ui.label(fmt.temp("{}###title", g.title))
 			}
 			for l, i in g.lines { win_info_line(l, k * 1000 + i, em) }
 			ui.space(ui.SPACE_2)
@@ -161,15 +159,15 @@ build_information :: proc(app: ^App, em: f32) {
 @(private = "file")
 win_info_line :: proc(l: Info_Line, i: int, em: f32) {
 	ui.next({width = ui.fill(), height = ui.children_sum()})
-	if ui.row(.Start, {}, fmt.printf_alloc(context.temp_allocator, "###line_%d", fmt.value(i))) {
+	if ui.row(.Start, {}, fmt.temp("###line_{}", i)) {
 		ui.spacer(ui.px(math.round(em * ui.SPACE_3) + em * INFO_ICON_EM + math.round(em * ui.ICON_GAP)))
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * INFO_KEY_EM)})
-			if ui.style({text_pad = 0}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###k", fmt.value(ui.text_shown(l.key)))) }
+			if ui.style({text_pad = 0}) { ui.paragraph(fmt.temp("{}###k", ui.text_shown(l.key))) }
 		}
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.px(em * INFO_WIDTH_EM)})
-		if ui.style({text_pad = 0}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(l.value)))) }
+		if ui.style({text_pad = 0}) { ui.paragraph(fmt.temp("{}###v", ui.text_shown(l.value))) }
 		ui.spacer(ui.fill())
 	}
 	ui.space(ui.SPACE_1)
@@ -185,7 +183,7 @@ info_copy :: proc(app: ^App) {
 	text := info_text(info_report(app))
 	platform.set_clipboard(app.main.win, text)
 	n := strings.count(text, "\n")
-	announce(app, fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Copied the system's information (%d lines)", "Copied the system's information (%d lines)"), fmt.value(n)))
+	announce(app, fmt.temp(i18n.tr(n, "Copied the system's information ({} lines)", "Copied the system's information ({} lines)"), n))
 }
 
 mission_system :: proc(app: ^App, em: f32) {
@@ -194,7 +192,7 @@ mission_system :: proc(app: ^App, em: f32) {
 	if info == nil { mission_note(i18n.tr("Reading…"), em); return }
 	facts := [6][2]string{
 		{i18n.tr("Computer"), info.hostname},
-		{i18n.tr("Windows"), info.build != "" ? fmt.printf_alloc(context.temp_allocator, "%s (build %s)", fmt.value(info.os_name), fmt.value(info.build)) : info.os_name},
+		{i18n.tr("Windows"), info.build != "" ? fmt.temp("{} (build {})", info.os_name, info.build) : info.os_name},
 		{i18n.tr("Privilege"), info.elevated ? i18n.tr("Administrator") : i18n.tr("Standard")},
 		{i18n.tr("Processor"), info.cpu.model},
 		{i18n.tr("Memory"), timefmt.size(i64(m.mem.total))},
@@ -203,26 +201,26 @@ mission_system :: proc(app: ^App, em: f32) {
 	for f, i in facts {
 		if f[1] == "" { continue }
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), axis = .X, cross = .Center})
-		if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###mc_sys_%d", fmt.value(i))) {
+		if ui.row(.Center, {}, fmt.temp("###mc_sys_{}", i)) {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.px(em * 7), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###k", fmt.value(f[0])))
+				ui.label(fmt.temp("{}###k", f[0]))
 			}
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
-			ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(f[1]))))
+			ui.label_tip(fmt.temp("{}###v", ui.text_shown(f[1])))
 		}
 	}
-	for g, i in collections.array_alloc_slice(&info.gpus) {
+	for g, i in collections.to_slice(&info.gpus) {
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), axis = .X, cross = .Center})
-		if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###mc_gpu_%d", fmt.value(i))) {
+		if ui.row(.Center, {}, fmt.temp("###mc_gpu_{}", i)) {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.px(em * 7), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###k", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr("GPU %d"), fmt.value(i)))))
+				ui.label(fmt.temp("{}###k", fmt.temp(i18n.tr("GPU {}"), i)))
 			}
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
-			ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(g.name))))
+			ui.label_tip(fmt.temp("{}###v", ui.text_shown(g.name)))
 		}
 	}
 	if mission_more(app, "mc_system_more", i18n.tr("Information"), em) { tab_show(app, .Information) }

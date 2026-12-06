@@ -23,16 +23,16 @@ app_windows_read :: proc(app: ^App) {
 	app_windows_clear(app)
 	if app.demo != nil {
 		// (the demo's apps have their windows: the first ones of its catalog, by their names)
-		entries := collections.array_alloc_slice(&app.catalog.entries)
+		entries := collections.to_slice(&app.catalog.entries)
 		for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
-			collections.array_alloc_append(&app.windows, App_Window{entry = i, title = strings.clone_or_empty(context.allocator, e.name), active = i == 0})
+			collections.append(&app.windows, App_Window{entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
 		}
 		return
 	}
 	for t in platform.toplevels(app.main.win, context.temp_allocator) {
 		e := catalog_match(&app.catalog, t.app_id, "", "")
 		if e < 0 { continue }
-		collections.array_alloc_append(&app.windows, App_Window{entry = e, id = t.id, title = strings.clone_or_empty(context.allocator, t.title), active = t.active})
+		collections.append(&app.windows, App_Window{entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
 	}
 }
 
@@ -45,7 +45,7 @@ window_show :: proc(app: ^App, entry: int) -> bool {
 		if w.active { pick = list[(i + 1) % len(list)]; break }
 	}
 	if app.demo != nil {
-		say(app, i18n.tr("The window of %s comes to the front"), fmt.value(pick.title))
+		say(app, i18n.tr("The window of {} comes to the front"), pick.title)
 		return true
 	}
 	if !platform.toplevel_activate(app.main.win, pick.id) { say(app, i18n.tr("That window has closed")); return false }

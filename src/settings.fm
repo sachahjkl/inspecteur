@@ -99,13 +99,13 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	res, _ := strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"})
+	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator)
 	return res
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	res, _ := strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"})
+	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator)
 	return res
 }
 
@@ -120,22 +120,22 @@ prefs_open :: proc(p: ^config.Prefs, args: []string) -> (rest: []string, problem
 	prefs_page.changelog_register(p)   // (the version last started: What's new after an update)
 	_, file_problems := config.load_file(p, prefs_file(), .User)
 	rest_arr, problems_arr := config.apply_args(p, args, context.temp_allocator)
-	collections.array_alloc_append_slice(&problems_arr, collections.array_alloc_slice(&file_problems))
-	return collections.array_alloc_slice(&rest_arr), collections.array_alloc_slice(&problems_arr)
+	collections.append_slice(&problems_arr, collections.to_slice(&file_problems))
+	return collections.to_slice(&rest_arr), collections.to_slice(&problems_arr)
 }
 
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {
 	s.refresh_ms = int(config.int_of(p, "processes.refresh_ms"))
 	s.tree = config.string_of(p, "processes.view") == "tree"
 	s.summary = config.bool_of(p, "processes.summary")
-	s.pinned = strings.clone_or_empty(allocator, config.string_of(p, "processes.pinned"))
+	s.pinned = (strings.clone(config.string_of(p, "processes.pinned"), allocator) or_else "")
 	settings_read_os(p, &s)
 	s.services_ms = int(config.int_of(p, "services.refresh_ms"))
 	s.connections_ms = int(config.int_of(p, "connections.refresh_ms"))
-	s.columns = strings.clone_or_empty(allocator, config.string_of(p, "processes.columns"))
-	s.widths = strings.clone_or_empty(allocator, config.string_of(p, "processes.widths"))
-	s.sort = strings.clone_or_empty(allocator, config.string_of(p, "processes.sort"))
-	s.order = strings.clone_or_empty(allocator, config.string_of(p, "processes.order"))
+	s.columns = (strings.clone(config.string_of(p, "processes.columns"), allocator) or_else "")
+	s.widths = (strings.clone(config.string_of(p, "processes.widths"), allocator) or_else "")
+	s.sort = (strings.clone(config.string_of(p, "processes.sort"), allocator) or_else "")
+	s.order = (strings.clone(config.string_of(p, "processes.order"), allocator) or_else "")
 	s.descending = config.bool_of(p, "processes.descending")
 	s.look = prefs_page.appearance_read(p, allocator)
 	s.rows = prefs_page.rows_look(p)
@@ -146,11 +146,11 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 
 settings_free :: proc(s: ^Settings) {
 	prefs_page.appearance_destroy(&s.look)
-	mem.allocator_free_string(context.allocator, s.columns)
-	mem.allocator_free_string(context.allocator, s.widths)
-	mem.allocator_free_string(context.allocator, s.sort)
-	mem.allocator_free_string(context.allocator, s.order)
-	mem.allocator_free_string(context.allocator, s.pinned)
+	mem.free(s.columns, context.allocator)
+	mem.free(s.widths, context.allocator)
+	mem.free(s.sort, context.allocator)
+	mem.free(s.order, context.allocator)
+	mem.free(s.pinned, context.allocator)
 	s^ = {}
 }
 
@@ -177,19 +177,19 @@ table_layout_load :: proc(t: ^Table, s: Settings) {
 Layout_Values :: struct { columns, widths, order, sort: string, descending: bool }
 
 table_layout_values :: proc(t: ^Table) -> (v: Layout_Values) {
-	shown := collections.array_alloc_make(context.temp_allocator, string, 0)
+	shown := collections.array_make(string, 0, context.temp_allocator)
 	for c in Column {
-		if c != .Name && t.layout.shown[int(c)] { collections.array_alloc_append(&shown, COLUMN_KEYS[c]) }
+		if c != .Name && t.layout.shown[int(c)] { collections.append(&shown, COLUMN_KEYS[c]) }
 	}
 	sort := "none"
 	if c, sorted := table_sort(t); sorted { sort = COLUMN_KEYS[c] }
-	joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&shown), ",")
+	joined, _ := strings.join(collections.to_slice(&shown), ",", context.temp_allocator)
 	return {joined, ui.table_widths_text(&t.layout, column_keys()), ui.table_order_text(&t.layout, column_keys()), sort, t.layout.descending}
 }
 
 // The columns' names in the preferences, in the order of Column (temporary allocator).
 column_keys :: proc() -> []string {
-	out := mem.allocator_make_slice(context.temp_allocator, string, len(Column))
+	out := (mem.make_slice(string, len(Column), context.temp_allocator) or_else nil)
 	for c in Column { out[int(c)] = COLUMN_KEYS[c] }
 	return out
 }
@@ -200,26 +200,26 @@ column_keys :: proc() -> []string {
 section_layout_load :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
 	t := &st.table
 	keys := section_column_keys(st.columns)
-	ui.table_widths_apply(&t.layout, keys, config.string_of(p, fmt.printf_alloc(context.temp_allocator, "%s.widths", fmt.value(section))))
-	ui.table_order_apply(&t.layout, keys, config.string_of(p, fmt.printf_alloc(context.temp_allocator, "%s.order", fmt.value(section))))
-	ui.table_sort_apply(&t.layout, keys, config.string_of(p, fmt.printf_alloc(context.temp_allocator, "%s.sort", fmt.value(section))))
+	ui.table_widths_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.widths", section)))
+	ui.table_order_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.order", section)))
+	ui.table_sort_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.sort", section)))
 }
 
 // A section's table's widths, columns' order and sort, into the preferences.
 section_layout_save :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
 	t := &st.table
 	keys := section_column_keys(st.columns)
-	_ = config.set_from_string(p, fmt.printf_alloc(context.temp_allocator, "%s.widths", fmt.value(section)), ui.table_widths_text(&t.layout, keys), .User)
-	_ = config.set_from_string(p, fmt.printf_alloc(context.temp_allocator, "%s.order", fmt.value(section)), ui.table_order_text(&t.layout, keys), .User)
-	_ = config.set_from_string(p, fmt.printf_alloc(context.temp_allocator, "%s.sort", fmt.value(section)), ui.table_sort_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.temp("{}.widths", section), ui.table_widths_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.temp("{}.order", section), ui.table_order_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.temp("{}.sort", section), ui.table_sort_text(&t.layout, keys), .User)
 }
 
 // "Remote address" is remote_address (temporary allocator).
 section_column_keys :: proc(columns: []ui.Table_Column) -> []string {
-	out := mem.allocator_make_slice(context.temp_allocator, string, len(columns))
+	out := (mem.make_slice(string, len(columns), context.temp_allocator) or_else nil)
 	for c, i in columns {
-		low := strings.to_lower_alloc(context.temp_allocator, c.title)
-		out[i], _ = strings.replace_all(context.temp_allocator, low, " ", "_")
+		low := (strings.to_lower(c.title, context.temp_allocator) or_else "")
+		out[i], _ = strings.replace_all(low, " ", "_", context.temp_allocator)
 	}
 	return out
 }

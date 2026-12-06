@@ -98,7 +98,7 @@ Win_Module_Row :: struct {
 }
 
 Props_Data :: struct {
-	arena:         os.Growing_Arena,
+	arena:         mem.Growing_Arena,
 	read_tab:      Props_Tab,
 	cwd:           string,
 	cwd_read:      Read_State,
@@ -126,7 +126,7 @@ Props :: struct {
 	tab:         Props_Tab,
 	data:        ^Props_Data,
 	serial:      int,
-	read_at:     time.Tick,
+	read_at:     time.Monotonic_Instant,
 	reading:     bool,
 	gone:        bool,
 	nice_sel:    int,
@@ -142,16 +142,16 @@ Props :: struct {
 props_destroy :: proc(p: ^Props) {
 	props_data_free(p.data)
 	ui.line_edit_destroy(&p.filter)
-	collections.array_alloc_destroy(&p.shown)
-	collections.array_alloc_destroy(&p.shown_ids)
-	mem.allocator_free_string(context.allocator, p.shown_query)
+	collections.destroy(&p.shown)
+	collections.destroy(&p.shown_ids)
+	mem.free(p.shown_query, context.allocator)
 }
 
 @(private = "file")
 props_data_free :: proc(d: ^Props_Data) {
 	if d == nil { return }
-	os.growing_arena_destroy(&d.arena)
-	mem.allocator_free_ptr(context.allocator, d)
+	mem.destroy(&d.arena)
+	mem.free(d, context.allocator)
 }
 
 props_open :: proc(app: ^App, pid: i32, start: u64) {
@@ -175,7 +175,7 @@ props_tick :: proc(app: ^App, alive: bool) {
 	p := &app.props
 	if !props_shown(app) || p.gone { return }
 	if !alive { p.gone = true; return }
-	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(os.tick_since(p.read_at)) >= PROPS_REFRESH_MS {
+	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(time.monotonic_since(p.read_at)) >= PROPS_REFRESH_MS {
 		props_read(app)
 	}
 }
@@ -199,9 +199,9 @@ props_read :: proc(app: ^App) {
 	p := &app.props
 	if p.reading { return }
 	p.reading = true
-	p.read_at = os.tick_now()
-	r := mem.allocator_new(context.allocator, Props_Reading)
-	r^ = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = mem.allocator_new(context.allocator, Props_Data)}
+	p.read_at = time.monotonic_now()
+	r := (mem.new(Props_Reading, context.allocator) or_else nil)
+	r^ = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = (mem.new(Props_Data, context.allocator) or_else nil)}
 	ui.task(&app.main.state, props_work, props_done, r, props_lost)
 }
 
@@ -210,12 +210,12 @@ props_work :: proc(data: rawptr) {
 	r := (^Props_Reading)(data)
 	d := r.data
 	d.read_tab = r.tab
-	a := os.growing_arena_allocator(&d.arena)
-	d.privileges = collections.array_alloc_make(a, Win_Privilege_Row, 0)
-	d.threads    = collections.array_alloc_make(a, Win_Thread_Row, 0)
-	d.handles    = collections.array_alloc_make(a, Win_Handle_Row, 0)
-	d.modules    = collections.array_alloc_make(a, Win_Module_Row, 0)
-	d.env        = collections.array_alloc_make(a, string, 0)
+	a := arena_allocator(&d.arena)
+	d.privileges = collections.array_make(Win_Privilege_Row, 0, a)
+	d.threads    = collections.array_make(Win_Thread_Row, 0, a)
+	d.handles    = collections.array_make(Win_Handle_Row, 0, a)
+	d.modules    = collections.array_make(Win_Module_Row, 0, a)
+	d.env        = collections.array_make(string, 0, a)
 	if r.demo != nil {
 		demo_props_read(r.demo, r.pid, d, a)
 		return
@@ -224,9 +224,9 @@ props_work :: proc(data: rawptr) {
 	case .General:
 		d.cwd, d.cwd_read = win_proc_cwd(r.pid, r.start, a)
 		if set, res, _ := win_act_affinity_read(r.pid, r.start); res == .Done {
-			cpus := collections.array_alloc_make(context.temp_allocator, bool, process.CPU_SET_MAX)
-			for i in 0 ..< process.CPU_SET_MAX { _ = collections.array_alloc_append(&cpus, process.cpu_set_has(set, i)) }
-			d.cpus = strings.clone_or_empty(a, cpu_list_text(collections.array_alloc_slice(&cpus)))
+			cpus := collections.array_make(bool, process.CPU_SET_MAX, context.temp_allocator)
+			for i in 0 ..< process.CPU_SET_MAX { _ = collections.append(&cpus, process.cpu_set_has(set, i)) }
+			d.cpus = (strings.clone(cpu_list_text(collections.to_slice(&cpus)), a) or_else "")
 		}
 	case .History:
 	case .Security:
@@ -246,7 +246,7 @@ props_work :: proc(data: rawptr) {
 @(private = "file")
 props_done :: proc(data: rawptr, _: u64) {
 	r := (^Props_Reading)(data)
-	defer mem.allocator_free_ptr(context.allocator, r)
+	defer mem.free(r, context.allocator)
 	app := the_app
 	if app == nil { props_data_free(r.data); return }
 	p := &app.props
@@ -262,7 +262,7 @@ props_done :: proc(data: rawptr, _: u64) {
 props_lost :: proc(data: rawptr) {
 	r := (^Props_Reading)(data)
 	props_data_free(r.data)
-	mem.allocator_free_ptr(context.allocator, r)
+	mem.free(r, context.allocator)
 }
 
 ////////////////////////////////
@@ -402,7 +402,7 @@ win_proc_environment :: proc(pid: i32, start: u64, out: ^collections.Array(strin
 		}
 	}
 	winapi.decode_utf16le_env_block(buf[:min(int(got), len(buf))], out, a)
-	slice.sort_by(collections.array_alloc_slice(out), proc(x, y: string) -> bool { return x < y })
+	slice.sort_by(collections.to_slice(out), proc(x, y: string) -> bool { return x < y })
 	return .Read
 }
 
@@ -446,7 +446,7 @@ win_proc_security :: proc(pid: i32, start: u64, d: ^Props_Data, a: Allocator) ->
 		la: Win_Luid_And_Attributes
 		off := 4 + i * size_of(Win_Luid_And_Attributes)
 		_ = mem.bytes_copy(mem.ptr_to_bytes(&la), buf[off:off + size_of(la)])
-		pname := fmt.printf_alloc(context.temp_allocator, "LUID %d:%d", fmt.value(la.Luid.HighPart), fmt.value(la.Luid.LowPart))
+		pname := fmt.temp("LUID {}:{}", la.Luid.HighPart, la.Luid.LowPart)
 		if wp.LookupPrivilegeNameW != nil {
 			wbuf: [128]u16
 			wlen := win.DWORD(len(wbuf))
@@ -459,12 +459,12 @@ win_proc_security :: proc(pid: i32, start: u64, d: ^Props_Data, a: Allocator) ->
 		if (la.Attributes & SE_PRIVILEGE_ENABLED) != 0 {
 			st_str = (la.Attributes & SE_PRIVILEGE_ENABLED_BY_DEFAULT) != 0 ? i18n.tr("Enabled (default)") : i18n.tr("Enabled")
 		}
-		_ = collections.array_alloc_append(&d.privileges, Win_Privilege_Row{
-			name  = strings.clone_or_empty(a, pname),
-			state = strings.clone_or_empty(a, st_str),
+		_ = collections.append(&d.privileges, Win_Privilege_Row{
+			name  = (strings.clone(pname, a) or_else ""),
+			state = (strings.clone(st_str, a) or_else ""),
 		})
 	}
-	slice.sort_by(collections.array_alloc_slice(&d.privileges), proc(x, y: Win_Privilege_Row) -> bool { return x.name < y.name })
+	slice.sort_by(collections.to_slice(&d.privileges), proc(x, y: Win_Privilege_Row) -> bool { return x.name < y.name })
 	return .Read
 }
 
@@ -473,14 +473,14 @@ win_proc_security :: proc(pid: i32, start: u64, d: ^Props_Data, a: Allocator) ->
 
 win_proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Thread_Row), has_deadlock: ^bool, a: Allocator) -> Read_State {
 	buf := win_bytes(256 * 1024, context.allocator)
-	defer mem.allocator_free_slice(context.allocator, buf)
+	defer mem.free(buf, context.allocator)
 	if !win_query_system_processes(&buf) { return .Denied }
-	decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Process, 256)
+	decoded := collections.array_make(winapi.Decoded_Process, 256, context.temp_allocator)
 	if !winapi.decode_system_processes(buf, u64(uintptr(raw_data(buf))), &decoded, want_threads = true) { return .Denied }
 
 	found := false
 	target_threads: []winapi.Decoded_Thread
-	for dp in collections.array_alloc_slice(&decoded) {
+	for dp in collections.to_slice(&decoded) {
 		if dp.pid != pid { continue }
 		if dp.create_time != start { return .Gone }
 		found = true
@@ -513,10 +513,10 @@ win_proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Threa
 				chain_str = format_wait_chain(nodes[:min(int(cnt), len(nodes))], deadlock, a)
 			}
 		}
-		_ = collections.array_alloc_append(out, Win_Thread_Row{
+		_ = collections.append(out, Win_Thread_Row{
 			tid              = th.tid,
-			state            = strings.clone_or_empty(a, win_thread_state_name(th.thread_state)),
-			wait_reason      = strings.clone_or_empty(a, th.thread_state == 5 ? win_wait_reason_name(th.wait_reason) : ""),
+			state            = (strings.clone(win_thread_state_name(th.thread_state), a) or_else ""),
+			wait_reason      = (strings.clone(th.thread_state == 5 ? win_wait_reason_name(th.wait_reason) : "", a) or_else ""),
 			cpu_ns           = th.cpu_ns,
 			priority         = th.priority,
 			context_switches = th.context_switches,
@@ -530,27 +530,27 @@ win_proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Threa
 
 @(private = "file")
 format_wait_chain :: proc(nodes: []winapi.WAITCHAIN_NODE_INFO, deadlock: bool, a: Allocator) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	if deadlock { _ = strings.allocator_builder_append_string(&b, i18n.tr("DEADLOCK: ")) }
+	b := strings.builder_make(0, context.temp_allocator)
+	if deadlock { _, _ = strings.builder_write_string(&b, i18n.tr("DEADLOCK: ")) }
 	for node, i in nodes {
 		if i == 0 { continue } // Node 0 is the queried thread itself.
-		if i > 1 { _ = strings.allocator_builder_append_string(&b, " → ") }
+		if i > 1 { _, _ = strings.builder_write_string(&b, " → ") }
 		switch node.ObjectType {
-		case 1: _ = strings.allocator_builder_append_string(&b, "CriticalSection")
-		case 2: _ = strings.allocator_builder_append_string(&b, "SendMessage")
-		case 3: _ = strings.allocator_builder_append_string(&b, "Mutex")
-		case 4: _ = strings.allocator_builder_append_string(&b, "ALPC")
-		case 5: _ = strings.allocator_builder_append_string(&b, "COM")
-		case 6: _ = strings.allocator_builder_append_string(&b, "ThreadWait")
-		case 7: _ = strings.allocator_builder_append_string(&b, "ProcessWait")
+		case 1: _, _ = strings.builder_write_string(&b, "CriticalSection")
+		case 2: _, _ = strings.builder_write_string(&b, "SendMessage")
+		case 3: _, _ = strings.builder_write_string(&b, "Mutex")
+		case 4: _, _ = strings.builder_write_string(&b, "ALPC")
+		case 5: _, _ = strings.builder_write_string(&b, "COM")
+		case 6: _, _ = strings.builder_write_string(&b, "ThreadWait")
+		case 7: _, _ = strings.builder_write_string(&b, "ProcessWait")
 		case 8:
 			t := node.Union.ThreadObject
-			_ = fmt.printf_builder(&b, "TID %d (PID %d)", fmt.value(t.ThreadId), fmt.value(t.ProcessId))
-		case 9: _ = strings.allocator_builder_append_string(&b, "COMActivation")
-		case:   _ = strings.allocator_builder_append_string(&b, "Wait")
+			_ = fmt.write(&b, "TID {} (PID {})", t.ThreadId, t.ProcessId)
+		case 9: _, _ = strings.builder_write_string(&b, "COMActivation")
+		case:   _, _ = strings.builder_write_string(&b, "Wait")
 		}
 	}
-	return strings.clone_or_empty(a, strings.allocator_builder_to_string(&b))
+	return (strings.clone(strings.to_string(&b), a) or_else "")
 }
 
 @(private = "file")
@@ -593,7 +593,7 @@ win_wait_reason_name :: proc(r: u32) -> string {
 	case 31: return "WrFastMutex"
 	case 33: return "WrAlertByThreadId"
 	}
-	return fmt.printf_alloc(context.temp_allocator, "#%d", fmt.value(r))
+	return fmt.temp("#{}", r)
 }
 
 ////////////////////////////////
@@ -605,7 +605,7 @@ win_wait_reason_name :: proc(r: u32) -> string {
 @(private = "file")
 Handle_Name_Query :: struct {
 	dup:   win.HANDLE,
-	state: u32,   // atomic: HANDLE_QUERY_*
+	state: Atomic(u32),   // atomic: HANDLE_QUERY_*
 	buf:   [256]u64,
 	len:   int,
 }
@@ -617,7 +617,7 @@ Handle_Name_Query :: struct {
 @(private = "file") HANDLE_NAME_WAIT_MS   :: win.DWORD(50)
 @(private = "file") HANDLE_STUCK_PER_READ :: 4    // a reading asks no more File names after these
 @(private = "file") HANDLE_STUCK_MAX      :: 16   // nor any, while these threads still wait
-@(private = "file") handle_stuck: int             // atomic: abandoned threads that still wait
+@(private = "file") handle_stuck: Atomic(int)     // atomic: abandoned threads that still wait
 
 @(private = "file")
 handle_name_thread :: proc "win64" (data: rawptr) -> win.DWORD {
@@ -625,9 +625,9 @@ handle_name_thread :: proc "win64" (data: rawptr) -> win.DWORD {
 	ret: u32
 	if win_dyn_table.NtQueryObject(q.dup, 1 /* ObjectNameInformation */, &q.buf[0], size_of(q.buf), &ret) == winapi.STATUS_SUCCESS { q.len = min(int(ret), size_of(q.buf)) }
 	_ = win.CloseHandle(q.dup)
-	if _, ok := sync.atomic_compare_exchange_strong(&q.state, HANDLE_QUERY_ASKED, HANDLE_QUERY_ANSWERED); !ok {
+	if _, ok := q.state.compare_exchange(HANDLE_QUERY_ASKED, HANDLE_QUERY_ANSWERED, .Acq_Rel, .Acquire); !ok {
 		_ = HeapFree(GetProcessHeap(), 0, q)
-		_ = sync.atomic_sub(&handle_stuck, 1)
+		_ = handle_stuck.sub(1, .Acq_Rel)
 	}
 	return 0
 }
@@ -635,7 +635,7 @@ handle_name_thread :: proc "win64" (data: rawptr) -> win.DWORD {
 // The name of a File, within HANDLE_NAME_WAIT_MS. `dup` is the query's from here.
 @(private = "file")
 file_handle_name :: proc(dup: win.HANDLE, stuck: ^int, a: Allocator) -> string {
-	if stuck^ >= HANDLE_STUCK_PER_READ || sync.atomic_load(&handle_stuck) >= HANDLE_STUCK_MAX { _ = win.CloseHandle(dup); return "" }
+	if stuck^ >= HANDLE_STUCK_PER_READ || handle_stuck.load(.Acquire) >= HANDLE_STUCK_MAX { _ = win.CloseHandle(dup); return "" }
 	q := (^Handle_Name_Query)(HeapAlloc(GetProcessHeap(), WIN_HEAP_ZERO_MEMORY, size_of(Handle_Name_Query)))
 	if q == nil { _ = win.CloseHandle(dup); return "" }
 	q.dup = dup
@@ -647,9 +647,9 @@ file_handle_name :: proc(dup: win.HANDLE, stuck: ^int, a: Allocator) -> string {
 	}
 	defer _ = win.CloseHandle(th)
 	if win.WaitForSingleObject(th, HANDLE_NAME_WAIT_MS) != win.WAIT_OBJECT_0 {
-		_ = sync.atomic_add(&handle_stuck, 1)
-		if _, ok := sync.atomic_compare_exchange_strong(&q.state, HANDLE_QUERY_ASKED, HANDLE_QUERY_ABANDONED); ok { stuck^ += 1; return "" }
-		_ = sync.atomic_sub(&handle_stuck, 1)   // (it answered in between)
+		_ = handle_stuck.add(1, .Acq_Rel)
+		if _, ok := q.state.compare_exchange(HANDLE_QUERY_ASKED, HANDLE_QUERY_ABANDONED, .Acq_Rel, .Acquire); ok { stuck^ += 1; return "" }
+		_ = handle_stuck.sub(1, .Acq_Rel)   // (it answered in between)
 		// (it has nothing left to do with the block, but its thread may still run)
 	}
 	name := winapi.decode_unicode_string(mem.slice_to_bytes(q.buf[:])[:q.len], u64(uintptr(&q.buf[0])), a)
@@ -692,7 +692,7 @@ win_proc_handles :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Handl
 	defer _ = win.CloseHandle(h)
 
 	buf := win_bytes(4 * 1024 * 1024, context.allocator)
-	defer mem.allocator_free_slice(context.allocator, buf)
+	defer mem.free(buf, context.allocator)
 	ok := false
 	for _ in 0 ..< 6 {
 		ret: u32
@@ -701,34 +701,34 @@ win_proc_handles :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Handl
 		if st != winapi.STATUS_INFO_LENGTH_MISMATCH { break }
 		next, gok := winapi.next_buffer_size(len(buf), ret)
 		if !gok { break }
-		mem.allocator_free_slice(context.allocator, buf)
+		mem.free(buf, context.allocator)
 		buf = win_bytes(next, context.allocator)
 	}
 	if !ok { return .Denied }
 
-	decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Handle, 256)
+	decoded := collections.array_make(winapi.Decoded_Handle, 256, context.temp_allocator)
 	if !winapi.decode_extended_handles(buf, pid, &decoded) { return .Denied }
 	total_out^ = decoded.count
 
 	cur_proc := win.GetCurrentProcess()
 	stuck := 0
-	type_cache := collections.map_alloc_make(context.temp_allocator, u16, string, 64)
-	decoded_slice := collections.array_alloc_slice(&decoded)
+	type_cache := collections.map_make(u16, string, 64, context.temp_allocator)
+	decoded_slice := collections.to_slice(&decoded)
 	limit := min(len(decoded_slice), HANDLES_MAX_SHOW)
 	for dh in decoded_slice[:limit] {
-		tname := collections.map_alloc_get_or_zero(&type_cache, dh.type_index)
+		tname := (collections.get(&type_cache, dh.type_index) or_else {})
 		oname := ""
 		dup: win.HANDLE
 		if win.DuplicateHandle(h, win.HANDLE(uintptr(dh.handle)), cur_proc, &dup, 0, win.FALSE, 0) {
 			qt, qn := query_handle_info(dup, dh.access, &stuck, a)
 			if qt != "" {
 				tname = qt
-				_ = collections.map_alloc_set(&type_cache, dh.type_index, qt)
+				_ = collections.set(&type_cache, dh.type_index, qt)
 			}
 			oname = qn
 		}
-		if tname == "" { tname = fmt.printf_alloc(a, "Type #%d", fmt.value(dh.type_index)) }
-		_ = collections.array_alloc_append(out, Win_Handle_Row{
+		if tname == "" { tname = fmt.to_string("Type #{}", dh.type_index, allocator = a) }
+		_ = collections.append(out, Win_Handle_Row{
 			handle = dh.handle,
 			type   = tname,
 			access = dh.access,
@@ -750,14 +750,14 @@ win_proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Modul
 	defer _ = win.CloseHandle(h)
 
 	LIST_MODULES_ALL :: win.DWORD(0x03)
-	mods := mem.allocator_make_slice(context.temp_allocator, win.HMODULE, 512)
+	mods := (mem.make_slice(win.HMODULE, 512, context.temp_allocator) or_else nil)
 	needed: win.DWORD
 	if !wp.EnumProcessModulesEx(h, raw_data(mods), win.DWORD(len(mods) * size_of(win.HMODULE)), &needed, LIST_MODULES_ALL) {
 		return .Denied
 	}
 	if int(needed) > len(mods) * size_of(win.HMODULE) {
 		count := min(int(needed) / size_of(win.HMODULE) + 16, 4096)
-		mods = mem.allocator_make_slice(context.temp_allocator, win.HMODULE, count)
+		mods = (mem.make_slice(win.HMODULE, count, context.temp_allocator) or_else nil)
 		if !wp.EnumProcessModulesEx(h, raw_data(mods), win.DWORD(len(mods) * size_of(win.HMODULE)), &needed, LIST_MODULES_ALL) {
 			return .Denied
 		}
@@ -771,7 +771,7 @@ win_proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Modul
 		if wp.GetModuleInformation != nil {
 			_ = wp.GetModuleInformation(h, m, &info, size_of(info))
 		}
-		_ = collections.array_alloc_append(out, Win_Module_Row{
+		_ = collections.append(out, Win_Module_Row{
 			path = path,
 			base = u64(uintptr(info.lpBaseOfDll)),
 			size = u64(info.SizeOfImage),

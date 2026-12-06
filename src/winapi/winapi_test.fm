@@ -1,7 +1,6 @@
 #module winapi
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:strings"
 #import "std:testing"
@@ -10,7 +9,7 @@ mem :: #import "std:memory"
 @(private = "file")
 utf16le_bytes :: proc(s: string, nul: bool = true, allocator: Allocator = context.temp_allocator) -> []u8 {
 	extra := nul ? 1 : 0
-	out := mem.allocator_make_slice(allocator, u8, (len(s) + extra) * 2)
+	out, _ := mem.make_slice(u8, (len(s) + extra) * 2, allocator)
 	for i in 0 ..< len(s) {
 		put_u16le(out[i * 2:], u16(s[i]))
 	}
@@ -21,20 +20,20 @@ utf16le_bytes :: proc(s: string, nul: bool = true, allocator: Allocator = contex
 // lands misaligned while aligned_bytes stays aligned to 16.
 @(test)
 a_buffer_for_the_kernel_is_aligned_whatever_the_allocator :: proc(t: ^testing.T) {
-	backing := mem.allocator_make_slice(context.allocator, u8, 8 << 20)
-	defer mem.allocator_free_slice(context.allocator, backing)
+	backing, _ := mem.make_slice(u8, 8 << 20, context.allocator)
+	defer mem.free(backing, context.allocator)
 	arena := mem.arena_make(backing)
 	a := mem.arena_allocator(&arena)
 	misaligned := 0
 	for odd in 1 ..< 16 {
-		_, _ = mem.allocator_allocate_bytes(a, odd, 1)
-		plain := mem.allocator_make_slice(a, u8, 4096)
+		_, _ = mem.allocate_bytes(odd, 1, a)
+		plain, _ := mem.make_slice(u8, 4096, a)
 		if uintptr(raw_data(plain)) % 4 != 0 { misaligned += 1 }
 		b := aligned_bytes(256 * 1024, a)
-		testing.expectf(t, len(b) == 256 * 1024 && uintptr(raw_data(b)) % 16 == 0, "after %d bytes: %p", fmt.value(odd), fmt.value(raw_data(b)))
+		testing.expectf(t, len(b) == 256 * 1024 && uintptr(raw_data(b)) % 16 == 0, "after {} bytes: {:p}", odd, raw_data(b))
 	}
 	// (the cause: without its alignment, a byte slice lands where the last allocation ended)
-	testing.expectf(t, misaligned > 0, "a plain slice of bytes was always aligned (%d times misaligned)", fmt.value(misaligned))
+	testing.expectf(t, misaligned > 0, "a plain slice of bytes was always aligned ({} times misaligned)", misaligned)
 }
 
 @(test)
@@ -61,7 +60,7 @@ system_processes_decode_valid_chain_and_threads :: proc(t: ^testing.T) {
 	e1_size := size_of(SYSTEM_PROCESS_INFORMATION64) + 2 * size_of(SYSTEM_THREAD_INFORMATION64) + len(name1)
 	e1_aligned := (e1_size + 7) & ~int(7)
 	e2_size := size_of(SYSTEM_PROCESS_INFORMATION64) + 1 * size_of(SYSTEM_THREAD_INFORMATION64) + len(name2)
-	buf := mem.allocator_make_slice(context.temp_allocator, u8, e1_aligned + e2_size)
+	buf, _ := mem.make_slice(u8, e1_aligned + e2_size, context.temp_allocator)
 
 	base_addr := u64(0x0000_7FF0_1000_0000)
 
@@ -107,11 +106,11 @@ system_processes_decode_valid_chain_and_threads :: proc(t: ^testing.T) {
 	t2 := SYSTEM_THREAD_INFORMATION64{ClientId = {4300, 4301}, ThreadState = 5, WaitReason = 5} // Suspended
 	_ = mem.bytes_copy(buf[e1_aligned + size_of(p2):], mem.ptr_to_bytes(&t2))
 
-	out := collections.array_alloc_make(context.temp_allocator, Decoded_Process)
+	out := collections.array_make(Decoded_Process, allocator = context.temp_allocator)
 	ok := decode_system_processes(buf, base_addr, &out, want_threads = true)
 	testing.expect(t, ok)
 	if !testing.expect_value(t, out.count, 2) { return }
-	s := collections.array_alloc_slice(&out)
+	s := collections.to_slice(&out)
 
 	testing.expect_value(t, s[0].pid, i32(4200))
 	testing.expect_value(t, s[0].ppid, i32(1000))
@@ -136,14 +135,15 @@ system_processes_decode_valid_chain_and_threads :: proc(t: ^testing.T) {
 
 @(test)
 system_processes_reject_truncated_and_hostile_buffers :: proc(t: ^testing.T) {
-	out := collections.array_alloc_make(context.temp_allocator, Decoded_Process)
+	out := collections.array_make(Decoded_Process, allocator = context.temp_allocator)
 
 	// Truncated buffer shorter than one header.
-	testing.expect(t, !decode_system_processes(mem.allocator_make_slice(context.temp_allocator, u8, 100), 0, &out))
+	trunc, _ := mem.make_slice(u8, 100, context.temp_allocator)
+	testing.expect(t, !decode_system_processes(trunc, 0, &out))
 	testing.expect_value(t, out.count, 0)
 
 	// Hostile NextEntryOffset beyond buffer end and bogus huge NumberOfThreads + out-of-bounds ImageName pointer.
-	hostile := mem.allocator_make_slice(context.temp_allocator, u8, 512)
+	hostile, _ := mem.make_slice(u8, 512, context.temp_allocator)
 	p := SYSTEM_PROCESS_INFORMATION64{
 		NextEntryOffset = 999999,
 		NumberOfThreads = 1_000_000,
@@ -154,12 +154,12 @@ system_processes_reject_truncated_and_hostile_buffers :: proc(t: ^testing.T) {
 	testing.expect(t, !decode_system_processes(hostile, 0, &out, want_threads = true))
 
 	// Valid NextEntryOffset = 0, but huge NumberOfThreads must clamp safely without OOM or panic.
-	collections.array_alloc_clear(&out)
+	collections.clear(&out)
 	p.NextEntryOffset = 0
 	_ = mem.bytes_copy(hostile[0:], mem.ptr_to_bytes(&p))
 	testing.expect(t, decode_system_processes(hostile, 0, &out, want_threads = true))
 	testing.expect_value(t, out.count, 1)
-	s := collections.array_alloc_slice(&out)
+	s := collections.to_slice(&out)
 	testing.expect_value(t, s[0].name, "")
 	testing.expect(t, len(s[0].thread_slice) <= (512 - size_of(p)) / size_of(SYSTEM_THREAD_INFORMATION64))
 }
@@ -174,10 +174,10 @@ processor_performance_counts_kernel_including_idle :: proc(t: ^testing.T) {
 		{IdleTime = 9_000_000, KernelTime = 8_500_000, UserTime = 1_000_000}, // skewed kernel < idle clamped safely
 	}
 	raw := mem.slice_to_bytes(items[:])
-	out := collections.array_alloc_make(context.temp_allocator, Decoded_Cpu_Time)
+	out := collections.array_make(Decoded_Cpu_Time, allocator = context.temp_allocator)
 	decode_processor_performance(raw, &out)
 	if !testing.expect_value(t, out.count, 2) { return }
-	s := collections.array_alloc_slice(&out)
+	s := collections.to_slice(&out)
 	testing.expect_value(t, s[0].total_ns, u64(1_000_000_000))
 	testing.expect_value(t, s[0].idle_ns, u64(400_000_000))
 	testing.expect(t, s[1].total_ns >= s[1].idle_ns)
@@ -188,15 +188,15 @@ extended_handles_filter_and_guard_hostile_count :: proc(t: ^testing.T) {
 	hdr := SYSTEM_HANDLE_INFORMATION_EX64_HEADER{NumberOfHandles = max(u64)} // hostile count
 	e1 := SYSTEM_EXTENDED_HANDLE_TABLE_ENTRY_INFO64{UniqueProcessId = 100, HandleValue = 0x40, GrantedAccess = 0x0012019f, ObjectTypeIndex = 37}
 	e2 := SYSTEM_EXTENDED_HANDLE_TABLE_ENTRY_INFO64{UniqueProcessId = 200, HandleValue = 0x44, GrantedAccess = 0x001F0003, ObjectTypeIndex = 7}
-	buf := mem.allocator_make_slice(context.temp_allocator, u8, size_of(hdr) + 2 * size_of(e1))
+	buf, _ := mem.make_slice(u8, size_of(hdr) + 2 * size_of(e1), context.temp_allocator)
 	_ = mem.bytes_copy(buf[0:], mem.ptr_to_bytes(&hdr))
 	_ = mem.bytes_copy(buf[size_of(hdr):], mem.ptr_to_bytes(&e1))
 	_ = mem.bytes_copy(buf[size_of(hdr) + size_of(e1):], mem.ptr_to_bytes(&e2))
 
-	out := collections.array_alloc_make(context.temp_allocator, Decoded_Handle)
+	out := collections.array_make(Decoded_Handle, allocator = context.temp_allocator)
 	testing.expect(t, decode_extended_handles(buf, 100, &out))
 	if !testing.expect_value(t, out.count, 1) { return }
-	s := collections.array_alloc_slice(&out)
+	s := collections.to_slice(&out)
 	testing.expect_value(t, s[0].handle, u64(0x40))
 	testing.expect(t, handle_name_may_hang(s[0].access))
 	testing.expect(t, !handle_name_may_hang(e2.GrantedAccess))
@@ -223,21 +223,23 @@ peb64_peb32_and_utf16_env_block_decode :: proc(t: ^testing.T) {
 	testing.expect(t, ok32 && d32.cwd_addr == 0x0040_1000 && d32.env_addr == 0x0050_0000 && d32.env_size == 2048)
 
 	// Truncated PEB buffers fail cleanly.
-	_, bad64 := decode_peb_params_64(mem.allocator_make_slice(context.temp_allocator, u8, 64))
-	_, bad32 := decode_peb_params_32(mem.allocator_make_slice(context.temp_allocator, u8, 64))
+	short64, _ := mem.make_slice(u8, 64, context.temp_allocator)
+	short32, _ := mem.make_slice(u8, 64, context.temp_allocator)
+	_, bad64 := decode_peb_params_64(short64)
+	_, bad32 := decode_peb_params_32(short32)
 	testing.expect(t, !bad64 && !bad32)
 
 	// UTF-16LE env block with Windows drive-current-dir entry (`=C:=C:\Windows`) and trailing double NUL.
-	b := collections.array_alloc_make(context.temp_allocator, u8)
-	_ = collections.array_alloc_append_slice(&b, utf16le_bytes("=C:=C:\\Windows", nul = true))
-	_ = collections.array_alloc_append_slice(&b, utf16le_bytes("PATH=C:\\Windows\\System32", nul = true))
-	_ = collections.array_alloc_append_slice(&b, []u8{0, 0}) // double NUL
-	_ = collections.array_alloc_append_slice(&b, utf16le_bytes("IGNORED=1", nul = true))
+	b := collections.array_make(u8, allocator = context.temp_allocator)
+	_ = collections.append_slice(&b, utf16le_bytes("=C:=C:\\Windows", nul = true))
+	_ = collections.append_slice(&b, utf16le_bytes("PATH=C:\\Windows\\System32", nul = true))
+	_ = collections.append_slice(&b, []u8{0, 0}) // double NUL
+	_ = collections.append_slice(&b, utf16le_bytes("IGNORED=1", nul = true))
 
-	env := collections.array_alloc_make(context.temp_allocator, string)
-	decode_utf16le_env_block(collections.array_alloc_slice(&b), &env, context.temp_allocator)
+	env := collections.array_make(string, allocator = context.temp_allocator)
+	decode_utf16le_env_block(collections.to_slice(&b), &env, context.temp_allocator)
 	if !testing.expect_value(t, env.count, 2) { return }
-	es := collections.array_alloc_slice(&env)
+	es := collections.to_slice(&env)
 	testing.expect_value(t, es[0], "=C:=C:\\Windows")
 	testing.expect_value(t, es[1], "PATH=C:\\Windows\\System32")
 }
@@ -253,13 +255,13 @@ tcp_and_udp_tables_decode_v4_and_v6 :: proc(t: ^testing.T) {
 		dwRemotePort = 0x0000FFFF, // Windows puts garbage in remote port for LISTEN; decoder must zero it.
 		dwOwningPid  = 1234,
 	}
-	t4 := mem.allocator_make_slice(context.temp_allocator, u8, 4 + size_of(row4))
+	t4, _ := mem.make_slice(u8, 4 + size_of(row4), context.temp_allocator)
 	put_u32le(t4[0:4], 999) // hostile oversized dwNumEntries must clamp to available rows
 	_ = mem.bytes_copy(t4[4:], mem.ptr_to_bytes(&row4))
-	out := collections.array_alloc_make(context.temp_allocator, Decoded_Socket)
+	out := collections.array_make(Decoded_Socket, allocator = context.temp_allocator)
 	testing.expect(t, decode_tcp4_table(t4, &out))
 	if !testing.expect_value(t, out.count, 1) { return }
-	s := collections.array_alloc_slice(&out)
+	s := collections.to_slice(&out)
 	testing.expect_value(t, s[0].lport, u16(8080))
 	testing.expect_value(t, s[0].rport, u16(0))
 	testing.expect_value(t, s[0].local[0], u8(127))
@@ -275,23 +277,23 @@ tcp_and_udp_tables_decode_v4_and_v6 :: proc(t: ^testing.T) {
 		dwState      = 5, // ESTAB
 		dwOwningPid  = 5678,
 	}
-	t6 := mem.allocator_make_slice(context.temp_allocator, u8, 4 + size_of(row6))
+	t6, _ := mem.make_slice(u8, 4 + size_of(row6), context.temp_allocator)
 	put_u32le(t6[0:4], 1)
 	_ = mem.bytes_copy(t6[4:], mem.ptr_to_bytes(&row6))
-	collections.array_alloc_clear(&out)
+	collections.clear(&out)
 	testing.expect(t, decode_tcp6_table(t6, &out))
 	if !testing.expect_value(t, out.count, 1) { return }
-	s = collections.array_alloc_slice(&out)
+	s = collections.to_slice(&out)
 	testing.expect(t, s[0].v6 && s[0].lport == 443 && s[0].rport == 80 && s[0].pid == 5678)
 
 	// UDPv4 and UDPv6.
 	u4 := MIB_UDPROW_OWNER_PID{dwLocalAddr = 0, dwLocalPort = 0x00003500, dwOwningPid = 999} // port 53
-	ub4 := mem.allocator_make_slice(context.temp_allocator, u8, 4 + size_of(u4))
+	ub4, _ := mem.make_slice(u8, 4 + size_of(u4), context.temp_allocator)
 	put_u32le(ub4[0:4], 1)
 	_ = mem.bytes_copy(ub4[4:], mem.ptr_to_bytes(&u4))
-	collections.array_alloc_clear(&out)
+	collections.clear(&out)
 	testing.expect(t, decode_udp4_table(ub4, &out))
-	s = collections.array_alloc_slice(&out)
+	s = collections.to_slice(&out)
 	testing.expect(t, out.count == 1 && s[0].udp && s[0].lport == 53 && s[0].pid == 999)
 }
 
@@ -322,21 +324,21 @@ startup_approved_matches_task_manager_bits :: proc(t: ^testing.T) {
 @(test)
 smbios_and_edid_and_storage_decode :: proc(t: ^testing.T) {
 	// Synthetic SMBIOS with Type 0 (BIOS), Type 1 (System), Type 2 (Baseboard), Type 127 (End).
-	sm := collections.array_alloc_make(context.temp_allocator, u8)
-	_ = collections.array_alloc_append_slice(&sm, []u8{0, 3, 2, 0, 0, 0, 0, 0}) // header placeholder
+	sm := collections.array_make(u8, allocator = context.temp_allocator)
+	_ = collections.append_slice(&sm, []u8{0, 3, 2, 0, 0, 0, 0, 0}) // header placeholder
 	body_start := sm.count
 	// Type 0: length 9, vendor=1, version=2, date=3
-	_ = collections.array_alloc_append_slice(&sm, []u8{0, 9, 0, 0, 1, 2, 0, 0, 3})
-	_ = collections.array_alloc_append_slice(&sm, transmute([]u8)string("AMI\x00F12\x0010/01/2025\x00\x00"))
+	_ = collections.append_slice(&sm, []u8{0, 9, 0, 0, 1, 2, 0, 0, 3})
+	_ = collections.append_slice(&sm, transmute([]u8)string("AMI\x00F12\x0010/01/2025\x00\x00"))
 	// Type 1: length 8, manufacturer=1, product=2
-	_ = collections.array_alloc_append_slice(&sm, []u8{1, 8, 1, 0, 1, 2, 0, 0})
-	_ = collections.array_alloc_append_slice(&sm, transmute([]u8)string("Acme Corp\x00Workstation X1\x00\x00"))
+	_ = collections.append_slice(&sm, []u8{1, 8, 1, 0, 1, 2, 0, 0})
+	_ = collections.append_slice(&sm, transmute([]u8)string("Acme Corp\x00Workstation X1\x00\x00"))
 	// Type 2: length 8, manufacturer=1, product=2
-	_ = collections.array_alloc_append_slice(&sm, []u8{2, 8, 2, 0, 1, 2, 0, 0})
-	_ = collections.array_alloc_append_slice(&sm, transmute([]u8)string("Acme Board\x00B650 Pro\x00\x00"))
+	_ = collections.append_slice(&sm, []u8{2, 8, 2, 0, 1, 2, 0, 0})
+	_ = collections.append_slice(&sm, transmute([]u8)string("Acme Board\x00B650 Pro\x00\x00"))
 	// Type 127: end
-	_ = collections.array_alloc_append_slice(&sm, []u8{127, 4, 3, 0, 0, 0})
-	sm_slice := collections.array_alloc_slice(&sm)
+	_ = collections.append_slice(&sm, []u8{127, 4, 3, 0, 0, 0})
+	sm_slice := collections.to_slice(&sm)
 	put_u32le(sm_slice[4:8], u32(sm.count - body_start))
 
 	s, sok := decode_smbios(sm_slice)
@@ -355,7 +357,7 @@ smbios_and_edid_and_storage_decode :: proc(t: ^testing.T) {
 	testing.expect_value(t, decode_edid_name(edid[:]), "DELL U2723QE")
 
 	// Storage descriptor.
-	sbuf := mem.allocator_make_slice(context.temp_allocator, u8, 64)
+	sbuf, _ := mem.make_slice(u8, 64, context.temp_allocator)
 	sh := STORAGE_DEVICE_DESCRIPTOR_HEADER{Version = 36, Size = 64, VendorIdOffset = 36, ProductIdOffset = 44, BusType = BUS_TYPE_NVME}
 	_ = mem.bytes_copy(sbuf[0:], mem.ptr_to_bytes(&sh))
 	_ = mem.bytes_copy(sbuf[36:], transmute([]u8)string("Samsung\x00"))
@@ -367,9 +369,9 @@ smbios_and_edid_and_storage_decode :: proc(t: ^testing.T) {
 // A pid that Windows gave again is not a parent: End process tree would end a process that is of no tree.
 @(test)
 a_parent_that_started_after_its_child_is_none :: proc(t: ^testing.T) {
-	created := collections.map_alloc_make(context.temp_allocator, i32, u64, 4)
-	_ = collections.map_alloc_set(&created, i32(10), u64(100))
-	_ = collections.map_alloc_set(&created, i32(20), u64(900))
+	created := collections.map_make(i32, u64, 4, context.temp_allocator)
+	_ = collections.set(&created, i32(10), u64(100))
+	_ = collections.set(&created, i32(20), u64(900))
 	testing.expect_value(t, true_parent(10, 500, &created), i32(10))
 	testing.expect_value(t, true_parent(10, 100, &created), i32(10))
 	testing.expect_value(t, true_parent(20, 500, &created), i32(0))   // (20 was given again after)
@@ -393,15 +395,15 @@ cpu_sets_are_numbered_group_after_group :: proc(t: ^testing.T) {
 		{Size = 32, Id = 300, Group = 1, LogicalProcessorIndex = 2},
 		{Size = 32, Id = 301, Group = 9, LogicalProcessorIndex = 0},   // (no such group)
 	}
-	out := collections.array_alloc_make(context.temp_allocator, Decoded_Cpu_Set)
+	out := collections.array_make(Decoded_Cpu_Set, allocator = context.temp_allocator)
 	decode_cpu_sets(mem.slice_to_bytes(e[:]), []int{60, 60}, &out)
 	if !testing.expect_value(t, out.count, 2) { return }
-	s := collections.array_alloc_slice(&out)
+	s := collections.to_slice(&out)
 	testing.expect_value(t, s[0], Decoded_Cpu_Set{256, 3})
 	testing.expect_value(t, s[1], Decoded_Cpu_Set{300, 62})
 	// A size of 0 ends the walk (it would never move).
 	e[0].Size = 0
-	collections.array_alloc_clear(&out)
+	collections.clear(&out)
 	decode_cpu_sets(mem.slice_to_bytes(e[:]), []int{60, 60}, &out)
 	testing.expect_value(t, out.count, 0)
 }
@@ -461,7 +463,7 @@ svchost_pdh_task_xml_and_security_helpers :: proc(t: ^testing.T) {
 	testing.expect(t, aok && ahi == 0 && alo == 0x00010A4F)
 
 	// Synthetic MIB_IF_TABLE2: loopback (Type 24) skipped, Ethernet kept, truncated fails cleanly.
-	if_buf := mem.allocator_make_slice(context.temp_allocator, u8, size_of(MIB_IF_TABLE2_HEADER) + 3 * size_of(MIB_IF_ROW2))
+	if_buf, _ := mem.make_slice(u8, size_of(MIB_IF_TABLE2_HEADER) + 3 * size_of(MIB_IF_ROW2), context.temp_allocator)
 	ihdr := MIB_IF_TABLE2_HEADER{NumEntries = 3}
 	_ = mem.bytes_copy(if_buf[0:], mem.ptr_to_bytes(&ihdr))
 	r0 := MIB_IF_ROW2{Type = 24, InOctets = 111, OutOctets = 222}
@@ -473,20 +475,20 @@ svchost_pdh_task_xml_and_security_helpers :: proc(t: ^testing.T) {
 	r2 := r1   // (a filter driver over the same interface: its bytes are that one's)
 	r2.InterfaceAndOperStatusFlags = 0x02
 	_ = mem.bytes_copy(if_buf[size_of(MIB_IF_TABLE2_HEADER) + 2 * size_of(MIB_IF_ROW2):], mem.ptr_to_bytes(&r2))
-	nics := collections.array_alloc_make(context.temp_allocator, Decoded_If_Counter)
+	nics := collections.array_make(Decoded_If_Counter, allocator = context.temp_allocator)
 	testing.expect(t, decode_if_table2(if_buf, &nics))
 	testing.expect_value(t, nics.count, 1)
-	ns := collections.array_alloc_slice(&nics)
+	ns := collections.to_slice(&nics)
 	testing.expect_value(t, ns[0].alias, "Eth")
 	testing.expect_value(t, ns[0].rx, u64(9876543210))
 	testing.expect_value(t, ns[0].tx, u64(1234567890))
 	testing.expect(t, !decode_if_table2(if_buf[:4], &nics))
 
 	xml_str := `<?xml version="1.0" encoding="UTF-16"?><Task version="1.2"><Triggers><LogonTrigger><Enabled>true</Enabled><UserId>DESKTOP\Alex</UserId></LogonTrigger></Triggers><Settings><Enabled>true</Enabled></Settings><Actions><Exec><Command>C:\Tools\sync.exe</Command><Arguments>--quiet &amp; --tray</Arguments></Exec></Actions></Task>`
-	raw_xml := collections.array_alloc_make(context.temp_allocator, u8)
-	_ = collections.array_alloc_append_slice(&raw_xml, []u8{0xFF, 0xFE})
-	_ = collections.array_alloc_append_slice(&raw_xml, utf16le_bytes(xml_str, nul = false))
-	tx, tok := parse_task_xml(collections.array_alloc_slice(&raw_xml))
+	raw_xml := collections.array_make(u8, allocator = context.temp_allocator)
+	_ = collections.append_slice(&raw_xml, []u8{0xFF, 0xFE})
+	_ = collections.append_slice(&raw_xml, utf16le_bytes(xml_str, nul = false))
+	tx, tok := parse_task_xml(collections.to_slice(&raw_xml))
 	testing.expect(t, tok && tx.has_logon_trigger && tx.enabled && tx.command == `C:\Tools\sync.exe` && tx.arguments == "--quiet & --tray")
 
 	// Protection and integrity.
@@ -503,28 +505,28 @@ svchost_pdh_task_xml_and_security_helpers :: proc(t: ^testing.T) {
 	testing.expect_value(t, nice_to_priority_class(19), IDLE_PRIORITY_CLASS)
 
 	// Minimal valid .lnk with LinkInfo ANSI path + Unicode arguments.
-	lnk := collections.array_alloc_make(context.temp_allocator, u8)
-	_ = collections.array_alloc_resize(&lnk, 76)
-	ls := collections.array_alloc_slice(&lnk)
+	lnk := collections.array_make(u8, allocator = context.temp_allocator)
+	_ = collections.resize(&lnk, 76)
+	ls := collections.to_slice(&lnk)
 	put_u32le(ls[0:4], 0x4C)
 	_ = mem.bytes_copy(ls[4:20], []u8{0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46})
 	put_u32le(ls[20:24], 0x0002 | 0x0020 | 0x0080) // HasLinkInfo | HasArguments | IsUnicode
 	target_str := "C:\\Program Files\\App\\app.exe\x00"
 	li_size := 28 + len(target_str) + 1
-	li := mem.allocator_make_slice(context.temp_allocator, u8, li_size)
+	li, _ := mem.make_slice(u8, li_size, context.temp_allocator)
 	put_u32le(li[0:4], u32(li_size))
 	put_u32le(li[4:8], 28)
 	put_u32le(li[8:12], 1) // VolumeIDAndLocalBasePath
 	put_u32le(li[16:20], 28)
 	put_u32le(li[24:28], u32(28 + len(target_str)))
 	_ = mem.bytes_copy(li[28:], transmute([]u8)target_str)
-	_ = collections.array_alloc_append_slice(&lnk, li)
+	_ = collections.append_slice(&lnk, li)
 	args_u16 := utf16le_bytes("--minimized", nul = false)
 	arg_hdr: [2]u8
 	put_u16le(arg_hdr[:], u16(len("--minimized")))
-	_ = collections.array_alloc_append_slice(&lnk, arg_hdr[:])
-	_ = collections.array_alloc_append_slice(&lnk, args_u16)
-	ls = collections.array_alloc_slice(&lnk)
+	_ = collections.append_slice(&lnk, arg_hdr[:])
+	_ = collections.append_slice(&lnk, args_u16)
+	ls = collections.to_slice(&lnk)
 	dl, dlok := decode_lnk(ls)
 	testing.expect(t, dlok && dl.target == `C:\Program Files\App\app.exe` && dl.arguments == "--minimized")
 	// The ANSI path of a shortcut is UTF-8 here, whatever its letters.

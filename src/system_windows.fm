@@ -51,13 +51,13 @@ priority_text :: proc(nice: i8) -> string {
 memory_page_stats :: proc(m: ^Machine, in_use: u64) -> (big, details: []Stat) {
 	mm := m.mem
 	pf_used := mm.swap_total - min(mm.swap_total, mm.swap_free)
-	b := mem.allocator_make_slice(context.temp_allocator, Stat, 5)
+	b := (mem.make_slice(Stat, 5, context.temp_allocator) or_else nil)
 	b[0] = {i18n.tr("In use"), timefmt.size(i64(in_use))}
 	b[1] = {i18n.tr("Available"), timefmt.size(i64(mm.available))}
 	b[2] = {i18n.tr("Free"), timefmt.size(i64(mm.free))}
-	b[3] = {i18n.tr("Committed"), fmt.printf_alloc(context.temp_allocator, "%s / %s", fmt.value(timefmt.size(i64(mm.committed))), fmt.value(timefmt.size(i64(mm.commit_limit))))}
-	b[4] = {i18n.tr("Pagefile"), fmt.printf_alloc(context.temp_allocator, "%s / %s", fmt.value(timefmt.size(i64(pf_used))), fmt.value(timefmt.size(i64(mm.swap_total))))}
-	d := mem.allocator_make_slice(context.temp_allocator, Stat, 4)
+	b[3] = {i18n.tr("Committed"), fmt.temp("{} / {}", timefmt.size(i64(mm.committed)), timefmt.size(i64(mm.commit_limit)))}
+	b[4] = {i18n.tr("Pagefile"), fmt.temp("{} / {}", timefmt.size(i64(pf_used)), timefmt.size(i64(mm.swap_total)))}
+	d := (mem.make_slice(Stat, 4, context.temp_allocator) or_else nil)
 	d[0] = {i18n.tr("Total"), timefmt.size(i64(mm.total))}
 	d[1] = {i18n.tr("System cache"), timefmt.size(i64(mm.cached))}
 	d[2] = {i18n.tr("Paged pool"), timefmt.size(i64(mm.reclaimable))}
@@ -408,24 +408,23 @@ win_thread_suspend_count :: proc(pid, tid: i32) -> (count: u32, gone, ok: bool, 
 // the answer. `raw` (temporary): each thread's state, wait reason and count, or why it was not read.
 win_suspension :: proc(pid: i32, start: u64) -> (s: winapi.Suspension, raw: string) {
 	buf := win_bytes(256 * 1024, context.allocator)
-	defer mem.allocator_free_slice(context.allocator, buf)
+	defer mem.free(buf, context.allocator)
 	q: Win_Nt_Query
-	if !win_query_system_processes(&buf, &q) { return .Unknown, fmt.printf_alloc(context.temp_allocator, "the processes cannot be read: %s", fmt.value(win_nt_query_text(q))) }
-	decoded := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Process, 256)
+	if !win_query_system_processes(&buf, &q) { return .Unknown, fmt.temp("the processes cannot be read: {}", win_nt_query_text(q)) }
+	decoded := collections.array_make(winapi.Decoded_Process, 256, context.temp_allocator)
 	if !winapi.decode_system_processes(buf, u64(uintptr(raw_data(buf))), &decoded, want_threads = true) { return .Unknown, "not decoded" }
-	for dp in collections.array_alloc_slice(&decoded) {
+	for dp in collections.to_slice(&decoded) {
 		if dp.pid != pid || dp.create_time != start { continue }
-		counts := collections.array_alloc_make(context.temp_allocator, u32, len(dp.thread_slice))
+		counts := collections.array_make(u32, len(dp.thread_slice), context.temp_allocator)
 		read := true
-		b := strings.allocator_builder_make(context.temp_allocator)
+		b := strings.builder_make(0, context.temp_allocator)
 		for th in dp.thread_slice {
 			count, gone, ok, status := win_thread_suspend_count(pid, th.tid)
-			extra_s := ok ? "" : fmt.printf_alloc(context.temp_allocator, ", not read 0x%08X", fmt.value(status))
-			_ = fmt.printf_builder(&b, "[%d: state %d, reason %d, count %d%s] ",
-				fmt.value(th.tid), fmt.value(th.thread_state), fmt.value(th.wait_reason), fmt.value(count), fmt.value(extra_s))
-			if ok { _ = collections.array_alloc_append(&counts, count) } else if !gone { read = false }
+			extra_s := ok ? "" : fmt.temp(", not read 0x{:08X}", status)
+			_ = fmt.write(&b, "[{}: state {}, reason {}, count {}{}] ", th.tid, th.thread_state, th.wait_reason, count, extra_s)
+			if ok { _ = collections.append(&counts, count) } else if !gone { read = false }
 		}
-		return winapi.suspension_of(collections.array_alloc_slice(&counts), read, dp.all_suspended), strings.allocator_builder_to_string(&b)
+		return winapi.suspension_of(collections.to_slice(&counts), read, dp.all_suspended), strings.to_string(&b)
 	}
 	return .Unknown, "not among the processes"
 }
@@ -438,16 +437,16 @@ win_suspended_note :: proc(pid: i32, start: u64) {
 	sync.mutex_lock(&win_suspended_lock)
 	defer sync.mutex_unlock(&win_suspended_lock)
 	// (the process's own list, never the caller's allocator: a test's tracking allocator would call it a leak)
-	if win_suspended_new.allocator.procedure == nil { win_suspended_new = collections.array_alloc_make(os.heap_allocator(), Target, 16) }
-	if win_suspended_new.count < 1024 { _ = collections.array_alloc_append(&win_suspended_new, Target{pid, start}) }
+	if win_suspended_new.allocator.procedure == nil { win_suspended_new = collections.array_make(Target, 16, os.heap_allocator()) }
+	if win_suspended_new.count < 1024 { _ = collections.append(&win_suspended_new, Target{pid, start}) }
 }
 
 win_suspended_take :: proc(out: ^collections.Map(i32, u64)) {
 	sync.mutex_lock(&win_suspended_lock)
 	defer sync.mutex_unlock(&win_suspended_lock)
-	if out.allocator.procedure == nil { out^ = collections.map_alloc_make(context.allocator, i32, u64, 16) }
-	for t in collections.array_alloc_slice(&win_suspended_new) { _ = collections.map_alloc_set(out, t.pid, t.start) }
-	collections.array_alloc_clear(&win_suspended_new)
+	if out.allocator.procedure == nil { out^ = collections.map_make(i32, u64, 16, context.allocator) }
+	for t in collections.to_slice(&win_suspended_new) { _ = collections.set(out, t.pid, t.start) }
+	collections.clear(&win_suspended_new)
 }
 
 ////////////////////////////////
@@ -526,13 +525,13 @@ win_reg_read_binary :: proc(root: win.HKEY, subkey, value_name: string, wow64_fl
 }
 
 win_expand_env :: proc(path: string, allocator: Allocator = context.temp_allocator) -> string {
-	if strings.index_byte(path, '%') < 0 { return strings.clone_or_empty(allocator, path) }
+	if strings.index_byte(path, '%') < 0 { return (strings.clone(path, allocator) or_else "") }
 	w := win.utf8_to_wstring(path, context.temp_allocator)
 	n := win.ExpandEnvironmentStringsW(w, nil, 0)
-	if n == 0 { return strings.clone_or_empty(allocator, path) }
-	buf := mem.allocator_make_slice(context.temp_allocator, u16, int(n))
+	if n == 0 { return (strings.clone(path, allocator) or_else "") }
+	buf := (mem.make_slice(u16, int(n), context.temp_allocator) or_else nil)
 	got := win.ExpandEnvironmentStringsW(w, raw_data(buf), n)
-	if got == 0 || got > n { return strings.clone_or_empty(allocator, path) }
+	if got == 0 || got > n { return (strings.clone(path, allocator) or_else "") }
 	return win_utf16_to_utf8(buf, allocator)
 }
 

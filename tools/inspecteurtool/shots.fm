@@ -28,12 +28,12 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
 	if why := session_start(&s, SHOTS_DIR, {"--demo", "--pref", "appearance.mode=dark"}); why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool shots: %s\n", fmt.value(why)))
+		_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", why))
 		return .Failed
 	}
 	c, why := toolbox.program_session_connect(&s)
 	if why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool shots: %s\n", fmt.value(why)))
+		_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", why))
 		return .Failed
 	}
 	defer cdp.close(&c)
@@ -41,16 +41,16 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	failed := false
 	shot :: proc(c: ^cdp.Client, out, name: string, failed: ^bool) {
 		cdp.wait_idle(c, SESSION_WAIT)
-		path := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(out), fmt.value(name))
+		path := fmt.temp("{}/{}.png", out, name)
 		if cdp.shot(c, path) {
-			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %s\n", fmt.value(path)))
+			_ = os.write_standard_output(fmt.temp("wrote {}\n", path))
 		} else {
 			failed^ = true
 		}
 	}
 	need :: proc(ok: bool, what: string, failed: ^bool) -> bool {
 		if !ok {
-			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool shots: %s\n", fmt.value(what)))
+			_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", what))
 			failed^ = true
 		}
 		return ok
@@ -92,7 +92,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// three background processes marked (a click, a Shift click, a Ctrl click; the apps and the group open come first), and the kill's confirmation that lists them
 	if rows := cdp.find_name(&c, "c1"); need(len(rows) > 20, "too few rows to mark", &failed) {
 		click_at :: proc(c: ^cdp.Client, index: int, mods: int) {
-			_, _ = cdp.call(c, "Toolkit.click", fmt.printf_alloc(context.temp_allocator, `{"name":"c1","index":%d,"modifiers":%d}`, fmt.value(index), fmt.value(mods)))
+			_, _ = cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{},"modifiers":{}}}`, index, mods))
 			cdp.wait_idle(c, SESSION_WAIT)
 		}
 		click_at(&c, 15, 0)
@@ -149,7 +149,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		{"dev_1_0", "performance_memory"}, {"dev_2_0", "performance_disk"}, {"dev_3_0", "performance_network"}, {"dev_4_0", "performance_gpu"}, {"dev_5_0", "performance_pressure"},
 	}
 	for p in pictures {
-		if !need(cdp.click_name(&c, p.device), fmt.printf_alloc(context.temp_allocator, "no device %s", fmt.value(p.device)), &failed) { continue }
+		if !need(cdp.click_name(&c, p.device), fmt.temp("no device {}", p.device), &failed) { continue }
 		shot(&c, out, p.picture, &failed)
 	}
 
@@ -170,7 +170,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	}
 	for sec in sections {
 		cdp.key(&c, sec.key)
-		if !need(cdp.wait_for(&c, sec.ready, SESSION_WAIT), fmt.printf_alloc(context.temp_allocator, "%s is not read", fmt.value(sec.picture)), &failed) { continue }
+		if !need(cdp.wait_for(&c, sec.ready, SESSION_WAIT), fmt.temp("{} is not read", sec.picture), &failed) { continue }
 		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT)   // (the icons of the rows, loaded at their first frame)
 		shot(&c, out, sec.picture, &failed)
 	}
@@ -232,13 +232,13 @@ SITE_PICTURES :: [6][2]string{
 @(private = "file")
 site_pictures :: proc(out: string) -> bool {
 	for p in SITE_PICTURES {
-		to := fmt.printf_alloc(context.temp_allocator, "site/img/%s.png", fmt.value(p[0]))
-		src := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(out), fmt.value(p[1]))
-		if err := os.copy_file_paths(to, src); err != .None {
-			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "inspecteurtool shots: %s cannot be written: %d\n", fmt.value(to), fmt.value(int(err))))
+		to := fmt.temp("site/img/{}.png", p[0])
+		src := fmt.temp("{}/{}.png", out, p[1])
+		if err := os.copy_file(src, to); err != .None {
+			_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {} cannot be written: {}\n", to, int(err)))
 			return false
 		}
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %s\n", fmt.value(to)))
+		_ = os.write_standard_output(fmt.temp("wrote {}\n", to))
 	}
 	return true
 }

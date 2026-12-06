@@ -97,7 +97,7 @@ gpu_reader_close :: proc(r: ^Gpu_Reader) {
 	if r.pdh.query != nil && r.pdh.close_query != nil {
 		_ = r.pdh.close_query(r.pdh.query)
 	}
-	mem.allocator_free_slice(context.allocator, r.pdh.buf)
+	mem.free(r.pdh.buf, context.allocator)
 	if r.pdh.lib != nil { _ = win.FreeLibrary(r.pdh.lib) }
 	if r.nv.ok && r.nv.shutdown != nil { _ = r.nv.shutdown() }
 	if r.nv.lib != nil { _ = win.FreeLibrary(r.nv.lib) }
@@ -203,7 +203,7 @@ pdh_read_array :: proc(p: ^Pdh_State, counter: rawptr) -> []Pdh_Fmt_Countervalue
 		if st != PDH_MORE_DATA { return nil }
 		next, ok := winapi.next_buffer_size(len(p.buf), sz)
 		if !ok { return nil }
-		mem.allocator_free_slice(context.allocator, p.buf)
+		mem.free(p.buf, context.allocator)
 		p.buf = win_bytes(next, context.allocator)
 	}
 	return nil
@@ -263,7 +263,7 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 	// 3. Per-engine utilization -> adapter max across engines (matches Windows Task Manager) and per-PID utilization.
 	if items := pdh_read_array(&r.pdh, r.pdh.eng_counter); len(items) > 0 {
 		Eng_Key :: struct { adapter: int, engine: int }
-		eng_sum := collections.map_alloc_make(context.temp_allocator, Eng_Key, f64, 32)
+		eng_sum := collections.map_make(Eng_Key, f64, 32, context.temp_allocator)
 		for item in items {
 			if item.FmtValue.CStatus > PDH_CSTATUS_NEW_DATA || item.szName == nil { continue }
 			val := item.FmtValue.Value
@@ -273,8 +273,8 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 			if !ok { continue }
 			if ai := find_adapter_by_luid(r, parsed.luid_high, parsed.luid_low); ai >= 0 && ai < snap.count {
 				k := Eng_Key{ai, parsed.engine_idx}
-				prev := collections.map_alloc_get_or_zero(&eng_sum, k)
-				_ = collections.map_alloc_set(&eng_sum, k, prev + val)
+				prev := (collections.get(&eng_sum, k) or_else {})
+				_ = collections.set(&eng_sum, k, prev + val)
 			}
 			gpu_proc_util(snap, 0, parsed.pid, f32(min(val, 100)))
 		}

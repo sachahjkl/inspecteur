@@ -17,13 +17,13 @@ Confirm_Service :: struct {
 }
 
 confirm_service_free :: proc(s: ^Confirm_Service) {
-	for u in collections.array_alloc_slice(&s.units) { mem.allocator_free_string(context.allocator, u) }
-	collections.array_alloc_destroy(&s.units)
+	for u in collections.to_slice(&s.units) { mem.free(u, context.allocator) }
+	collections.destroy(&s.units)
 	s^ = {}
 }
 
 confirm_service_run :: proc(app: ^App, s: ^Confirm_Service) {
-	service_act_now(app, s.action, collections.array_alloc_slice(&s.units))
+	service_act_now(app, s.action, collections.to_slice(&s.units))
 }
 
 // The service the process belongs to, selected in the Services section (its manager's: the system's or the user's).
@@ -69,7 +69,7 @@ signal_selected :: proc(app: ^App, sig: process.Signal) {
 	if !ok { return }
 	#partial switch sig {
 	case .Stop:
-		for t in collections.array_alloc_slice(&c.targets) {
+		for t in collections.to_slice(&c.targets) {
 			if guard_of(app, t.pid) != .None { say(app, i18n.tr("Not stopped: it is Inspecteur, runs it or draws the desktop, and nothing could resume it")); return }
 		}
 		send_signal(app, &c, sig)
@@ -87,7 +87,7 @@ confirm_service :: proc(app: ^App, action: Service_Action, units: []string, dang
 	confirm_free(m)
 	m.act = .Service
 	m.service.action = action
-	for u in units { collections.array_alloc_append(&m.service.units, strings.clone_or_empty(context.allocator, u)) }
+	for u in units { collections.append(&m.service.units, (strings.clone(u, context.allocator) or_else "")) }
 	many := len(units) > 1
 	what: string
 	switch {
@@ -98,14 +98,14 @@ confirm_service :: proc(app: ^App, action: Service_Action, units: []string, dang
 	}
 	title: string
 	switch {
-	case action == .Stop && many: title = fmt.printf_alloc(context.temp_allocator, i18n.tr(len(units), "Stop %d service?", "Stop %d services?"), fmt.value(len(units)))
-	case action == .Stop:         title = fmt.printf_alloc(context.temp_allocator, i18n.tr("Stop %s?"), fmt.value(units[0]))
-	case many:                    title = fmt.printf_alloc(context.temp_allocator, i18n.tr(len(units), "Restart %d service?", "Restart %d services?"), fmt.value(len(units)))
-	case:                         title = fmt.printf_alloc(context.temp_allocator, i18n.tr("Restart %s?"), fmt.value(units[0]))
+	case action == .Stop && many: title = fmt.temp(i18n.tr(len(units), "Stop {} service?", "Stop {} services?"), len(units))
+	case action == .Stop:         title = fmt.temp(i18n.tr("Stop {}?"), units[0])
+	case many:                    title = fmt.temp(i18n.tr(len(units), "Restart {} service?", "Restart {} services?"), len(units))
+	case:                         title = fmt.temp(i18n.tr("Restart {}?"), units[0])
 	}
 	ui.confirm_open(CONFIRM_VIEW, {
 		title = title,
-		note = danger != "" ? fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(danger), fmt.value(what)) : what,
+		note = danger != "" ? fmt.temp("{} {}", danger, what) : what,
 		lines = many ? units : nil,
 		act = action == .Stop ? i18n.tr("Stop") : i18n.tr("Restart"),
 		enter_confirms = danger == "",

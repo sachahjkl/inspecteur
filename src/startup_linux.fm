@@ -47,19 +47,19 @@ startup_conn :: proc(b: ^Startup_Bus) -> ^dbus.Conn {
 // The user's autostart folder ($XDG_CONFIG_HOME/autostart).
 @(private = "file")
 autostart_user_dir :: proc() -> string {
-	res, _ := strings.concatenate(context.temp_allocator, []string{platform.user_dir(.Config, "", context.temp_allocator), "/autostart"})
+	res, _ := strings.concatenate([]string{platform.user_dir(.Config, "", context.temp_allocator), "/autostart"}, context.temp_allocator)
 	return res
 }
 
 // The autostart folders, the most important first: the user's, then the system's (the toolkit's configuration roots,
 // desktop.xdg_roots: $XDG_CONFIG_HOME, then each $XDG_CONFIG_DIRS, /etc/xdg without it).
 autostart_dirs :: proc(roots: desktop.Xdg_Roots) -> []string {
-	out := collections.array_alloc_make(context.temp_allocator, string, len(roots.config))
+	out := collections.array_make(string, len(roots.config), context.temp_allocator)
 	for d in roots.config {
-		p, _ := strings.concatenate(context.temp_allocator, []string{d, "/autostart"})
-		_ = collections.array_alloc_append(&out, p)
+		p, _ := strings.concatenate([]string{d, "/autostart"}, context.temp_allocator)
+		_ = collections.append(&out, p)
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // Everything that starts with the session into `out`, its texts in `a`. Returns what could not be read (temporary).
@@ -70,27 +70,27 @@ startup_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item), a: 
 
 @(private = "file")
 autostart_read :: proc(out: ^collections.Array(Startup_Item), a: Allocator) {
-	seen := collections.map_alloc_make(context.temp_allocator, string, bool, 64)
+	seen := collections.map_make(string, bool, 64, context.temp_allocator)
 	// (the desktops' names in lower case: an entry's are compared without case)
 	roots := desktop.xdg_roots()
 	desktops := roots.desktops
 	for dir in autostart_dirs(roots) {
-		fis, err := os.read_directory_entries_err(context.temp_allocator, dir)
+		fis, err := os.read_directory(dir, context.temp_allocator)
 		if err != .None { continue }
 		for fi in fis {
-			if !strings.has_suffix(fi.name, ".desktop") || collections.map_alloc_has(&seen, fi.name) { continue }
-			_ = collections.map_alloc_set(&seen, fi.name, true)
-			path, _ := strings.concatenate(context.temp_allocator, []string{dir, "/", fi.name})
+			if !strings.has_suffix(fi.name, ".desktop") || collections.has(&seen, fi.name) { continue }
+			_ = collections.set(&seen, fi.name, true)
+			path, _ := strings.concatenate([]string{dir, "/", fi.name}, context.temp_allocator)
 			data, ok := read_file_bytes(path, context.temp_allocator)
 			if !ok { continue }
 			e := autostart_entry(string(data), desktops)
 			if !e.application { continue }
 			status := i18n.tr("Enabled")
 			if !e.enabled { status = i18n.tr("Disabled") } else if !e.in_desktop { status = i18n.tr("Not in this desktop") }
-			_ = collections.array_alloc_append(out, Startup_Item{
-				kind = .Autostart, id = strings.clone_or_empty(a, fi.name), name = strings.clone_or_empty(a, e.name != "" ? e.name : fi.name),
-				command = strings.clone_or_empty(a, e.exec), icon = strings.clone_or_empty(a, e.icon), path = strings.clone_or_empty(a, path),
-				enabled = e.enabled, status = strings.clone_or_empty(a, status), can_toggle = true,
+			_ = collections.append(out, Startup_Item{
+				kind = .Autostart, id = (strings.clone(fi.name, a) or_else ""), name = (strings.clone(e.name != "" ? e.name : fi.name, a) or_else ""),
+				command = (strings.clone(e.exec, a) or_else ""), icon = (strings.clone(e.icon, a) or_else ""), path = (strings.clone(path, a) or_else ""),
+				enabled = e.enabled, status = (strings.clone(status, a) or_else ""), can_toggle = true,
 			})
 		}
 	}
@@ -113,7 +113,7 @@ autostart_entry :: proc(text: string, desktops: []string) -> (e: Autostart_Entry
 	e.application = kind == "" || kind == "Application"
 	e.enabled = unit_file_value(text, g, "Hidden") != "true" && unit_file_value(text, g, "X-GNOME-Autostart-enabled") != "false"
 	listed :: proc(list: string, desktops: []string) -> bool {
-		for d in strings.split_alloc(context.temp_allocator, list, ";") {
+		for d in (strings.split(list, ";", context.temp_allocator) or_else nil) {
 			if d == "" { continue }
 			for cur in desktops { if strings.equal_fold(d, cur) { return true } }
 		}
@@ -129,8 +129,8 @@ autostart_entry :: proc(text: string, desktops: []string) -> (e: Autostart_Entry
 user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item), a: Allocator) -> (problem: string) {
 	c := startup_conn(b)
 	if c == nil { return i18n.tr("The user's service manager cannot be reached (no session bus): its services are not listed.") }
-	states := collections.map_alloc_make(context.temp_allocator, string, string, 256)   // name -> unit file state
-	paths := collections.map_alloc_make(context.temp_allocator, string, string, 256)
+	states := collections.map_make(string, string, 256, context.temp_allocator)   // name -> unit file state
+	paths := collections.map_make(string, string, 256, context.temp_allocator)
 	msg, ok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "ListUnitFiles", "", nil)
 	if !ok { return i18n.tr("The user's service manager does not list its services.") }
 	r := dbus.msg_reader(&msg)
@@ -140,23 +140,23 @@ user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item
 		path, state := dbus.r_string(&r), dbus.r_string(&r)
 		name := filepath.base_name(path)
 		if !strings.has_suffix(name, ".service") || strings.has_suffix(name, "@.service") { continue }
-		key := strings.clone_or_empty(context.temp_allocator, name)
-		_ = collections.map_alloc_set(&states, key, strings.clone_or_empty(context.temp_allocator, state))
-		_ = collections.map_alloc_set(&paths, key, strings.clone_or_empty(context.temp_allocator, path))
+		key := (strings.clone(name, context.temp_allocator) or_else "")
+		_ = collections.set(&states, key, (strings.clone(state, context.temp_allocator) or_else ""))
+		_ = collections.set(&paths, key, (strings.clone(path, context.temp_allocator) or_else ""))
 	}
 	// what the session's targets want now (static services, links made by other tools)
-	wanted := collections.map_alloc_make(context.temp_allocator, string, bool, 64)
+	wanted := collections.map_make(string, bool, 64, context.temp_allocator)
 	for target in SESSION_TARGETS {
 		w := dbus.body_writer()
 		dbus.w_string(&w, target)
-		umsg, uok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "GetUnit", "s", collections.array_alloc_slice(&w.buf))
+		umsg, uok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "GetUnit", "s", collections.to_slice(&w.buf))
 		if !uok { continue }
 		ur := dbus.msg_reader(&umsg)
-		unit_path := strings.clone_or_empty(context.temp_allocator, dbus.r_string(&ur))
+		unit_path := (strings.clone(dbus.r_string(&ur), context.temp_allocator) or_else "")
 		pw := dbus.body_writer()
 		dbus.w_string(&pw, "org.freedesktop.systemd1.Unit")
 		dbus.w_string(&pw, "Wants")
-		pmsg, pok := dbus.call(c, SYSTEMD_DEST, unit_path, "org.freedesktop.DBus.Properties", "Get", "ss", collections.array_alloc_slice(&pw.buf))
+		pmsg, pok := dbus.call(c, SYSTEMD_DEST, unit_path, "org.freedesktop.DBus.Properties", "Get", "ss", collections.to_slice(&pw.buf))
 		if !pok { continue }
 		pr := dbus.msg_reader(&pmsg)
 		if dbus.r_variant_sig(&pr) != "as" { continue }
@@ -164,31 +164,31 @@ user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item
 		for pr.pos < wend && !pr.err {
 			name := dbus.r_string(&pr)
 			if strings.has_suffix(name, ".service") {
-				_ = collections.map_alloc_set(&wanted, strings.clone_or_empty(context.temp_allocator, name), true)
+				_ = collections.set(&wanted, (strings.clone(name, context.temp_allocator) or_else ""), true)
 			}
 		}
 	}
 	for e in paths.entries {
 		if e.state != .Occupied { continue }
 		name, path := e.key, e.value
-		state := collections.map_alloc_get_or_zero(&states, name)
+		state := (collections.get(&states, name) or_else {})
 		data, rok := read_file_bytes(path, context.temp_allocator)
 		if !rok { continue }
 		text := string(data)
-		install, _ := strings.join(context.temp_allocator, []string{unit_file_value(text, "Install", "WantedBy"), unit_file_value(text, "Install", "RequiredBy")}, " ")
+		install, _ := strings.join([]string{unit_file_value(text, "Install", "WantedBy"), unit_file_value(text, "Install", "RequiredBy")}, " ", context.temp_allocator)
 		by_install := false
 		for target in SESSION_TARGETS { if strings.contains(install, target) { by_install = true } }
-		in_wanted := collections.map_alloc_has(&wanted, name)
+		in_wanted := collections.has(&wanted, name)
 		if !by_install && !in_wanted { continue }
 		// (on: a session's target wants it now, or its file is enabled; a masked service never starts)
 		on := (in_wanted || state == "enabled" || state == "enabled-runtime") && state != "masked" && state != "masked-runtime"
 		// (what its [Install] section lets EnableUnitFiles and DisableUnitFiles do)
 		toggles := by_install && (state == "enabled" || state == "enabled-runtime" || state == "disabled" || state == "linked" || state == "linked-runtime")
 		description := unit_file_value(text, "Unit", "Description")
-		_ = collections.array_alloc_append(out, Startup_Item{
-			kind = .User_Service, id = strings.clone_or_empty(a, name), name = strings.clone_or_empty(a, description != "" ? description : name),
-			command = strings.clone_or_empty(a, exec_command(unit_file_value(text, "Service", "ExecStart"))), path = strings.clone_or_empty(a, path),
-			enabled = on, status = strings.clone_or_empty(a, unit_status(state, on)), can_toggle = toggles,
+		_ = collections.append(out, Startup_Item{
+			kind = .User_Service, id = (strings.clone(name, a) or_else ""), name = (strings.clone(description != "" ? description : name, a) or_else ""),
+			command = (strings.clone(exec_command(unit_file_value(text, "Service", "ExecStart")), a) or_else ""), path = (strings.clone(path, a) or_else ""),
+			enabled = on, status = (strings.clone(unit_status(state, on), a) or_else ""), can_toggle = toggles,
 		})
 	}
 	return ""
@@ -226,13 +226,13 @@ startup_set_enabled :: proc(b: ^Startup_Bus, kind: Startup_Kind, id: string, on:
 autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
 	if strings.contains(id, "/") || !strings.has_suffix(id, ".desktop") { return i18n.tr("not an autostart entry") }
 	user_dir := autostart_user_dir()
-	user_path, _ := strings.concatenate(context.temp_allocator, []string{user_dir, "/", id})
+	user_path, _ := strings.concatenate([]string{user_dir, "/", id}, context.temp_allocator)
 	system_text := ""
 	has_system := false
 	// (the system's folders: every one but the user's, which comes first)
 	dirs := autostart_dirs(desktop.xdg_roots())
 	for d in dirs[min(1, len(dirs)):] {
-		cand, _ := strings.concatenate(context.temp_allocator, []string{d, "/", id})
+		cand, _ := strings.concatenate([]string{d, "/", id}, context.temp_allocator)
 		if data, ok := read_file_bytes(cand, context.temp_allocator); ok {
 			system_text, has_system = string(data), true
 			break
@@ -246,7 +246,7 @@ autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
 		text = desktop_entry_set(text, "Hidden", "")
 		if unit_file_value(text, "Desktop Entry", "X-GNOME-Autostart-enabled") == "false" { text = desktop_entry_set(text, "X-GNOME-Autostart-enabled", "") }
 		if has_system && text == system_text {
-			if has_user && os.remove(user_path) != .None { return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot remove %s"), fmt.value(user_path)) }
+			if has_user && os.remove(user_path) != .None { return fmt.temp(i18n.tr("cannot remove {}"), user_path) }
 			return ""
 		}
 		if has_system && unit_file_value(text, "Desktop Entry", "Hidden") == "" && unit_file_value(system_text, "Desktop Entry", "Hidden") == "true" {
@@ -257,11 +257,11 @@ autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
 	}
 	_ = os.make_directory_all(user_dir)   // (an error when it is there already: the write says what matters)
 	// (a file beside it, then renamed over it: the session never reads a half-written entry)
-	temp, _ := strings.concatenate(context.temp_allocator, []string{user_path, ".inspecteur-new"})
-	if !os.write_entire_file(temp, transmute([]u8)text) { return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot write %s"), fmt.value(temp)) }
-	if os.rename_err(temp, user_path) != .None {
+	temp, _ := strings.concatenate([]string{user_path, ".inspecteur-new"}, context.temp_allocator)
+	if !os.write_entire_file(temp, transmute([]u8)text) { return fmt.temp(i18n.tr("cannot write {}"), temp) }
+	if os.rename(temp, user_path) != .None {
 		_ = os.remove(temp)
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("cannot write %s"), fmt.value(user_path))
+		return fmt.temp(i18n.tr("cannot write {}"), user_path)
 	}
 	return ""
 }
@@ -269,24 +269,24 @@ autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
 // The text of a desktop entry with `key` set to `value` in its [Desktop Entry] group ("" takes the key away): the line
 // replaced where it is, else added at the end of the group. The rest is kept as it is.
 desktop_entry_set :: proc(text, key, value: string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	in_group, done := false, false
-	put :: proc(b: ^strings.Allocator_Builder, key, value: string) {
+	put :: proc(b: ^strings.Builder, key, value: string) {
 		if value != "" {
-			_ = strings.allocator_builder_append_string(b, key)
-			_ = strings.allocator_builder_append_byte(b, '=')
-			_ = strings.allocator_builder_append_string(b, value)
-			_ = strings.allocator_builder_append_byte(b, '\n')
+			_, _ = strings.builder_write_string(b, key)
+			_ = strings.builder_write_byte(b, '=')
+			_, _ = strings.builder_write_string(b, value)
+			_ = strings.builder_write_byte(b, '\n')
 		}
 	}
 	rest := text
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		t := strings.trim_space(line)
 		if len(t) > 0 && t[0] == '[' {
 			if in_group && !done { put(&b, key, value); done = true }
 			in_group = t == "[Desktop Entry]"
-			_ = strings.allocator_builder_append_string(&b, line)
-			_ = strings.allocator_builder_append_byte(&b, '\n')
+			_, _ = strings.builder_write_string(&b, line)
+			_ = strings.builder_write_byte(&b, '\n')
 			continue
 		}
 		if in_group {
@@ -295,9 +295,9 @@ desktop_entry_set :: proc(text, key, value: string) -> string {
 				continue
 			}
 		}
-		_ = strings.allocator_builder_append_string(&b, line)
-		_ = strings.allocator_builder_append_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, line)
+		_ = strings.builder_write_byte(&b, '\n')
 	}
 	if in_group && !done { put(&b, key, value) }
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }

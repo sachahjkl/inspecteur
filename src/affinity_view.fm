@@ -37,7 +37,7 @@ affinity_open :: proc(app: ^App, p: ^Proc) {
 		return
 	}
 	act := act_new(.Affinity_Read, p.name)
-	collections.array_alloc_append(&act.targets, Target{p.pid, p.start})
+	collections.append(&act.targets, Target{p.pid, p.start})
 	act_start(app, act)
 }
 
@@ -54,7 +54,7 @@ affinity_show :: proc(app: ^App, t: Target, name: string, set: process.Cpu_Set) 
 
 // The processors of `set` among the first `count`, as a list ("0-3, 8").
 cpu_set_text :: proc(set: process.Cpu_Set, count: int) -> string {
-	cpus := mem.allocator_make_slice(context.temp_allocator, bool, count)
+	cpus := (mem.make_slice(bool, count, context.temp_allocator) or_else nil)
 	for &c, i in cpus { c = process.cpu_set_has(set, i) }
 	return cpu_list_text(cpus)
 }
@@ -72,12 +72,12 @@ affinity_set :: proc(a: ^Affinity) -> (set: process.Cpu_Set, n: int) {
 @(private = "file")
 affinity_apply :: proc(app: ^App) -> bool {
 	a := &app.affinity
-	name := fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (PID %d)"), fmt.value(string(a.name[:a.name_len])), fmt.value(a.target.pid))
+	name := fmt.temp(i18n.tr("{} (PID {})"), string(a.name[:a.name_len]), a.target.pid)
 	set, n := affinity_set(a)
 	if n == 0 { say(app, i18n.tr("Choose at least one processor")); return false }
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: nothing was changed")); return true }
 	act := act_new(.Affinity_Set, name)
-	collections.array_alloc_append(&act.targets, a.target)
+	collections.append(&act.targets, a.target)
 	act.set = set
 	act_start(app, act)
 	return true
@@ -89,22 +89,22 @@ affinity_apply :: proc(app: ^App) -> bool {
 affinity_view :: proc(v: ^ui.View, app: ^App) {
 	a := &app.affinity
 	em := ui.font_size()
-	ui.view_title(v, fmt.printf_alloc(context.temp_allocator, i18n.tr("Affinity of %s (PID %d)"), fmt.value(string(a.name[:a.name_len])), fmt.value(a.target.pid)))
+	ui.view_title(v, fmt.temp(i18n.tr("Affinity of {} (PID {})"), string(a.name[:a.name_len]), a.target.pid))
 	if ui.dialog_body("affinity") {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill()})
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###affinity_text", fmt.value(i18n.tr("The logical processors it may run on: each of its threads runs on these alone."))))
+			ui.paragraph(fmt.temp("{}###affinity_text", i18n.tr("The logical processors it may run on: each of its threads runs on these alone.")))
 		}
 		rows := (a.count + AFFINITY_COLUMNS - 1) / AFFINITY_COLUMNS
 		for r in 0 ..< rows {
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2))})
-			if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###cpus_%d", fmt.value(r))) {
+			if ui.row(.Center, {}, fmt.temp("###cpus_{}", r)) {
 				for c in 0 ..< AFFINITY_COLUMNS {
 					i := r * AFFINITY_COLUMNS + c
 					// (the last row's empty cells keep the columns in line)
 					if i >= a.count { ui.spacer(ui.fill()); continue }
 					ui.next({width = ui.fill(), height = ui.pct(1)})
-					ui.checkbox(fmt.printf_alloc(context.temp_allocator, "###cpu_%d", fmt.value(i)), fmt.printf_alloc(context.temp_allocator, i18n.tr("CPU %d"), fmt.value(i)), &a.cpus[i])
+					ui.checkbox(fmt.temp("###cpu_{}", i), fmt.temp(i18n.tr("CPU {}"), i), &a.cpus[i])
 				}
 			}
 		}

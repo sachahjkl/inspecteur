@@ -32,10 +32,16 @@ Sample_Ask :: struct {
 	cpu_shown: bool,   // the CPU's page is shown: its frequencies are read, and its details once
 }
 
+// Allocator view over a zero-initialised Growing_Arena, lazily backed by OS pages.
+arena_allocator :: proc(a: ^mem.Growing_Arena) -> Allocator {
+	if a.backing.procedure == nil { a^ = mem.growing_arena_make(os.page_allocator()) }
+	return mem.allocator(a)
+}
+
 // One reading of the system. Its texts and lists are in its arena, but the CPU's model and the catalog, which the window
 // keeps (heap).
 Reading :: struct {
-	arena:        os.Growing_Arena,
+	arena:        mem.Growing_Arena,
 	ask:          Sample_Ask,
 	failed:       bool,                        // the processes cannot be read (/proc)
 	problem:      string,                      // this reading's processes could not be read: why (the last list is kept)
@@ -99,14 +105,14 @@ sampling_destroy :: proc(s: ^Sampling) {
 		if s.ok { proc_reader_destroy(&s.procs) }
 		machine_reader_destroy(&s.machine)
 	}
-	collections.map_alloc_destroy(&s.seen)
+	collections.destroy(&s.seen)
 	s^ = {}
 }
 
 // Asks for a reading; the next one is due a period later. None while one is under way: its result comes first.
 sample_ask :: proc(app: ^App) {
 	s := &app.sampling
-	app.next_sample = time.tick_add(os.tick_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
+	app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	if s.asked { return }
 	sync.mutex_lock(&s.mutex)
 	// (a reading sooner than the period, after an action, gives the graphs no point: their span stays the period's)
@@ -120,11 +126,11 @@ sample_ask :: proc(app: ^App) {
 // takes it, so that the first frame shows the processes.
 sampling_attach :: proc(app: ^App, state: ^ui.State) {
 	s := &app.sampling
-	began := os.tick_now()
+	began := time.monotonic_now()
 	sync.mutex_lock(&s.mutex)
 	s.state = state
 	for s.ready == nil && s.asked {
-		left := FIRST_READING_WAIT - os.tick_since(began)
+		left := FIRST_READING_WAIT - time.monotonic_since(began)
 		if left <= 0 { break }
 		_ = sync.cond_wait_with_timeout(&s.cond, &s.mutex, left)
 	}
@@ -149,31 +155,31 @@ sample_take :: proc(app: ^App) {
 	if r == nil { return }
 	defer reading_free(r)
 	s.asked = false
-	t0 := os.tick_now()
+	t0 := time.monotonic_now()
 	if r.failed && app.sampler.samples == 0 { say(app, i18n.tr(PROCS_READ_FAILED)) }
 	reading_keep(app, r)
 	machine_apply(&app.machine, r)
 	// (a list that could not be read is not a list without processes: they would all end)
 	if r.problem != "" {
-		say(app, "%s: %s", fmt.value(i18n.tr(PROCS_READ_FAILED)), fmt.value(r.problem))
+		say(app, "{}: {}", i18n.tr(PROCS_READ_FAILED), r.problem)
 	} else {
 		sampler_apply(&app.sampler, r, app.machine.d_total_ns, &app.catalog)
 	}
 	if gpu, has_gpu := gpu_procs(&app.machine); has_gpu {
 		app.had_gpu_procs = true
-		for &p in collections.array_alloc_slice(&app.sampler.procs) {
-			use := collections.map_alloc_get_or_zero(&gpu, p.pid)
+		for &p in collections.to_slice(&app.sampler.procs) {
+			use := (collections.get(&gpu, p.pid) or_else {})
 			p.gpu_mem, p.gpu = use.bytes, use.util
 		}
 	} else if app.had_gpu_procs {
 		app.had_gpu_procs = false
-		for &p in collections.array_alloc_slice(&app.sampler.procs) { p.gpu_mem, p.gpu = 0, 0 }
+		for &p in collections.to_slice(&app.sampler.procs) { p.gpu_mem, p.gpu = 0, 0 }
 	}
 	// (the GPUs' numbers are read while they are shown: a GPU that may sleep is let go otherwise. The summary's tile does
 	// not ask for them: it would keep a laptop's GPU awake whenever Processes is shown; a GPU that is always on is read
 	// anyway)
 	gpus_want(app)
-	table_group(&app.table, collections.array_alloc_slice(&app.sampler.procs))
+	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	app_windows_apply(app, &r.windows)
 	// On a static sort (Name, PID, User...) with unchanged process membership, row order and identities cannot change.
 	if app.rows_made == 0 || app.sampler.changes != app.rows_changes || !table_sort_static(&app.table) {
@@ -181,7 +187,7 @@ sample_take :: proc(app: ^App) {
 	}
 	ranking_make(app)
 	if props_shown(app) { props_tick(app, find_proc(&app.sampler, app.props.pid, app.props.start) != nil) }
-	app.refresh_time += r.took + os.tick_since(t0)
+	app.refresh_time += r.took + time.monotonic_since(t0)
 	app.refreshes += 1
 	app.themes_changed = r.themes_stamp != app.themes_file.stamp
 	app.main.settle = max(app.main.settle, 1)
@@ -200,7 +206,7 @@ reading_keep :: proc(app: ^App, r: ^Reading) {
 	if r.catalog != nil {
 		catalog_destroy(&app.catalog)
 		app.catalog = r.catalog^
-		mem.allocator_free_ptr(context.allocator, r.catalog)
+		mem.free(r.catalog, context.allocator)
 		r.catalog = nil
 	}
 	if r.session {
@@ -224,16 +230,16 @@ sampling_work :: proc(data: rawptr) {
 	sync.mutex_lock(&s.mutex)
 	ask := s.ask
 	sync.mutex_unlock(&s.mutex)
-	t0 := os.tick_now()
-	r := mem.allocator_new(context.allocator, Reading)
+	t0 := time.monotonic_now()
+	r := (mem.new(Reading, context.allocator) or_else nil)
 	if !s.opened {
 		s.opened = true
 		s.ok = s.demo != nil || proc_reader_init(&s.procs)
 		if s.demo == nil { machine_reader_init(&s.machine) }
 	}
 	r.failed = !s.ok
-	if s.ok { reading_make(s, r, ask, os.tick_now().nanoseconds) }
-	r.took = os.tick_since(t0)
+	if s.ok { reading_make(s, r, ask, i64(time.monotonic_now())) }
+	r.took = time.monotonic_since(t0)
 	sync.mutex_lock(&s.mutex)
 	old := s.ready
 	s.ready = r
@@ -250,19 +256,19 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 	// (the readers' temporary texts are the reading's: they outlive this thread's turn)
 	saved := context
 	_ctx := context
-	_ctx.temp_allocator = os.growing_arena_allocator(&r.arena)
+	_ctx.temp_allocator = arena_allocator(&r.arena)
 	context = _ctx
 	defer context = saved
 	a := context.temp_allocator
 	r.ask, r.now_ns = ask, now_ns
 	if !s.catalog_read {
 		s.catalog_read = true
-		r.catalog = mem.allocator_new(context.allocator, Catalog)
+		r.catalog = (mem.new(Catalog, context.allocator) or_else nil)
 		if s.demo != nil { demo_catalog(r.catalog) } else { catalog_load(r.catalog) }
 	}
 	if !s.session_read {
 		s.session_read, r.session = true, true
-		r.own_pid = i32(os.get_pid())
+		r.own_pid = i32(os.pid())
 		timefmt.local_offset_watch()
 		r.tz_offset_min = timefmt.local_offset_minutes()
 		r.tz_set = timefmt.local_offset_read_once()
@@ -274,8 +280,8 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 	// (the disks and the interfaces at the first reading, then every DEVICES_EVERY)
 	if s.readings % DEVICES_EVERY == 0 {
 		r.listed = true
-		r.disks = collections.array_alloc_make(a, Disk_Info, 0)
-		r.nets = collections.array_alloc_make(a, Net_Info, 0)
+		r.disks = collections.array_make(Disk_Info, 0, a)
+		r.nets = collections.array_make(Net_Info, 0, a)
 		if s.demo != nil { demo_devices(s.demo, &r.disks, &r.nets) } else { disks_list(&r.disks); nets_list(&r.nets) }
 	}
 	s.readings += 1
@@ -286,36 +292,36 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 			s.info_read, r.info_read = true, true
 			r.info = s.demo != nil ? demo_cpu_info() : cpu_info_read()
 		}
-		r.core_mhz = collections.array_alloc_make(a, f32, r.machine.core_total_ns.count)
-		_ = collections.array_alloc_resize(&r.core_mhz, r.machine.core_total_ns.count)
-		r.mhz = s.demo != nil ? demo_cpu_mhz(s.demo, collections.array_alloc_slice(&r.core_mhz)) : cpu_mhz_now(collections.array_alloc_slice(&r.core_mhz))
+		r.core_mhz = collections.array_make(f32, r.machine.core_total_ns.count, a)
+		_ = collections.resize(&r.core_mhz, r.machine.core_total_ns.count)
+		r.mhz = s.demo != nil ? demo_cpu_mhz(s.demo, collections.to_slice(&r.core_mhz)) : cpu_mhz_now(collections.to_slice(&r.core_mhz))
 		r.mhz_read = true
 	}
-	r.procs = collections.array_alloc_make(a, Proc_Counters, s.seen.count + 64)
+	r.procs = collections.array_make(Proc_Counters, s.seen.count + 64, a)
 	if s.demo != nil { demo_procs_read(s.demo, now_ns, &r.procs) } else { procs_read(&s.procs, &r.procs) }
 	// (what does not change in a process's life is read once, for a process this reader has not seen)
-	r.facts = collections.array_alloc_make(a, Proc_Facts, r.procs.count)
-	_ = collections.array_alloc_resize(&r.facts, r.procs.count)
-	for c, i in collections.array_alloc_slice(&r.procs) {
-		if start, ok := collections.map_alloc_get(&s.seen, c.pid); ok && start == c.start { continue }
+	r.facts = collections.array_make(Proc_Facts, r.procs.count, a)
+	_ = collections.resize(&r.facts, r.procs.count)
+	for c, i in collections.to_slice(&r.procs) {
+		if start, ok := collections.get(&s.seen, c.pid); ok && start == c.start { continue }
 		r.facts.data[i] = s.demo != nil ? demo_proc_facts(s.demo, c) : proc_facts(&s.procs, c)
 		r.facts.data[i].read = true
 	}
 	r.problem = procs_read_problem(&s.procs)
 	// (a reading that failed has no processes: the next one must not read them all as new)
 	if r.problem == "" {
-		collections.map_alloc_clear(&s.seen)
-		for c in collections.array_alloc_slice(&r.procs) { collections.map_alloc_set(&s.seen, c.pid, c.start) }
+		collections.clear(&s.seen)
+		for c in collections.to_slice(&r.procs) { collections.set(&s.seen, c.pid, c.start) }
 	}
 	reading_windows_read(&r.windows, s.demo != nil)
 }
 
 reading_free :: proc(r: ^Reading) {
-	if r.catalog != nil { catalog_destroy(r.catalog); mem.allocator_free_ptr(context.allocator, r.catalog) }
-	for u in r.own_units { mem.allocator_free_string(context.allocator, u) }
-	mem.allocator_free_slice(context.allocator, r.own_units)
-	mem.allocator_free_string(context.allocator, r.info.model)
+	if r.catalog != nil { catalog_destroy(r.catalog); mem.free(r.catalog, context.allocator) }
+	for u in r.own_units { mem.free(u, context.allocator) }
+	mem.free(r.own_units, context.allocator)
+	mem.free(r.info.model, context.allocator)
 	reading_windows_free(&r.windows)
-	os.growing_arena_destroy(&r.arena)
-	mem.allocator_free_ptr(context.allocator, r)
+	mem.destroy(&r.arena)
+	mem.free(r, context.allocator)
 }

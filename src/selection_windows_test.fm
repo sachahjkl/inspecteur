@@ -11,22 +11,22 @@ mem :: #import "std:memory"
 
 @(test)
 win_protected_service_disables_control_commands :: proc(t: ^testing.T) {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
 	s := &app.services
 	section_table_init(&s.rows, app, WIN_SERVICE_COLUMNS[:])
 	defer section_table_destroy(&s.rows)
 
-	list := mem.allocator_new(context.allocator, Win_Service_List)
-	defer mem.allocator_free_ptr(context.allocator, list)
-	defer collections.array_alloc_destroy(&list.units)
-	_ = collections.array_alloc_append(&list.units, Win_Service{name = "WinDefend", state = .Running, startup_type = .Automatic, protection = 3, can_stop = true})
-	_ = collections.array_alloc_append(&list.units, Win_Service{name = "Spooler", state = .Running, startup_type = .Automatic, protection = 0, can_stop = true, can_pause = true})
+	list := (mem.new(Win_Service_List, context.allocator) or_else nil)
+	defer mem.free(list, context.allocator)
+	defer collections.destroy(&list.units)
+	_ = collections.append(&list.units, Win_Service{name = "WinDefend", state = .Running, startup_type = .Automatic, protection = 3, can_stop = true})
+	_ = collections.append(&list.units, Win_Service{name = "Spooler", state = .Running, startup_type = .Automatic, protection = 0, can_stop = true, can_pause = true})
 	s.list = list
 	defer s.list = nil
 
 	section_rows_reset(&s.rows, len(WIN_SERVICE_COLUMNS))
-	for u in collections.array_alloc_slice(&list.units) {
+	for u in collections.to_slice(&list.units) {
 		section_row(&s.rows, name_id(u.name), u.name)
 		for _ in WIN_SERVICE_COLUMNS { ui.table_data_cell(&s.rows.data, u.name) }
 	}
@@ -34,9 +34,9 @@ win_protected_service_disables_control_commands :: proc(t: ^testing.T) {
 
 	// (by its name: the table sorts its rows, Spooler before WinDefend)
 	choose :: proc(t: ^testing.T, app: ^App, name: string) {
-		testing.expectf(t, ui.table_select_id(&app.services.rows.table, name_id(name)), "%s is a row", fmt.value(name))
+		testing.expectf(t, ui.table_select_id(&app.services.rows.table, name_id(name)), "{} is a row", name)
 		u, ok := selected_service(app)
-		testing.expectf(t, ok && u.name == name, "selected: %q, wanted %q", fmt.value(u.name), fmt.value(name))
+		testing.expectf(t, ok && u.name == name, "selected: {:q}, wanted {:q}", u.name, name)
 	}
 	choose(t, app, "WinDefend")
 	testing.expect(t, !service_can(app, .Service_Stop), "protected service cannot be stopped")

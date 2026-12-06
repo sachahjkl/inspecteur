@@ -79,7 +79,7 @@ utf16_decode_to_utf8 :: proc "contextless" (dst: []u8, units: []u16) -> int {
 // A buffer for a system call: its start aligned to 16. A slice of bytes asks its allocator for an alignment of 1, and an
 // allocator may give just that: the kernel then answers STATUS_DATATYPE_MISALIGNMENT, or an error that is no list.
 aligned_bytes :: proc(n: int, allocator: Allocator = context.allocator) -> []u8 {
-	b, _ := mem.allocator_allocate_bytes(allocator, n, 16)
+	b, _ := mem.allocate_bytes(n, 16, allocator)
 	return b
 }
 
@@ -117,7 +117,7 @@ ticks_to_ns :: proc(ticks: i64) -> u64 {
 decode_utf16le :: proc(raw: []u8, allocator: Allocator = context.temp_allocator) -> string {
 	n := len(raw) / 2
 	if n == 0 { return "" }
-	units := mem.allocator_make_slice(context.temp_allocator, u16, n)
+	units, _ := mem.make_slice(u16, n, context.temp_allocator)
 	end := n
 	for i in 0 ..< n {
 		u := get_u16le(raw[i * 2:])
@@ -125,9 +125,10 @@ decode_utf16le :: proc(raw: []u8, allocator: Allocator = context.temp_allocator)
 		units[i] = u
 	}
 	if end == 0 { return "" }
-	buf := mem.allocator_make_slice(context.temp_allocator, u8, end * 3 + 4)
+	buf, _ := mem.make_slice(u8, end * 3 + 4, context.temp_allocator)
 	written := utf16_decode_to_utf8(buf, units[:end])
-	return strings.clone_or_empty(allocator, string(buf[:written]))
+	res, _ := strings.clone(string(buf[:written]), allocator)
+	return res
 }
 
 // The text of a UNICODE_STRING at the start of `buf` whose characters are in `buf` too (`base`: the address of buf[0]);
@@ -146,24 +147,30 @@ decode_unicode_string :: proc(buf: []u8, base: u64, allocator: Allocator = conte
 decode_utf16le_env_block :: proc(raw: []u8, out: ^collections.Array(string), allocator: Allocator = context.allocator) {
 	n := len(raw) / 2
 	if n == 0 { return }
-	units := mem.allocator_make_slice(context.temp_allocator, u16, n)
+	units, _ := mem.make_slice(u16, n, context.temp_allocator)
 	for i in 0 ..< n { units[i] = get_u16le(raw[i * 2:]) }
 	start := 0
 	for i := 0; i < n; i += 1 {
 		if units[i] != 0 { continue }
 		if i == start { break } // Double NUL terminates the environment block.
 		seg := units[start:i]
-		buf := mem.allocator_make_slice(context.temp_allocator, u8, len(seg) * 3 + 4)
+		buf, _ := mem.make_slice(u8, len(seg) * 3 + 4, context.temp_allocator)
 		w := utf16_decode_to_utf8(buf, seg)
-		if w > 0 { _ = collections.array_alloc_append(out, strings.clone_or_empty(allocator, string(buf[:w]))) }
+		if w > 0 {
+			entry, _ := strings.clone(string(buf[:w]), allocator)
+			_ = collections.append(out, entry)
+		}
 		start = i + 1
 	}
 	// Handle a truncated block whose final entry lacked its trailing NUL.
 	if start < n && units[start] != 0 {
 		seg := units[start:n]
-		buf := mem.allocator_make_slice(context.temp_allocator, u8, len(seg) * 3 + 4)
+		buf, _ := mem.make_slice(u8, len(seg) * 3 + 4, context.temp_allocator)
 		w := utf16_decode_to_utf8(buf, seg)
-		if w > 0 { _ = collections.array_alloc_append(out, strings.clone_or_empty(allocator, string(buf[:w]))) }
+		if w > 0 {
+			entry, _ := strings.clone(string(buf[:w]), allocator)
+			_ = collections.append(out, entry)
+		}
 	}
 }
 
@@ -256,7 +263,7 @@ decode_system_processes :: proc(
 		first_tid: i32
 		threads_out: []Decoded_Thread
 		if want_threads && tcount > 0 {
-			threads_out = mem.allocator_make_slice(allocator, Decoded_Thread, tcount)
+			threads_out, _ = mem.make_slice(Decoded_Thread, tcount, allocator)
 		}
 		for ti in 0 ..< tcount {
 			toff := threads_start + ti * size_of(SYSTEM_THREAD_INFORMATION64)
@@ -284,7 +291,7 @@ decode_system_processes :: proc(
 		// (0 is true of a process whose working set was emptied, a suspended app's: the commit is another number)
 		priv := u64(max(raw.WorkingSetPrivateSize, 0))
 		commit := raw.PagefileUsage > 0 ? raw.PagefileUsage : raw.PrivatePageCount
-		_ = collections.array_alloc_append(out, Decoded_Process{
+		_ = collections.append(out, Decoded_Process{
 			pid              = i32(raw.UniqueProcessId),
 			ppid             = i32(raw.InheritedFromUniqueProcessId),
 			create_time      = u64(max(raw.CreateTime, 0)),
@@ -330,7 +337,7 @@ suspension_of :: proc(counts: []u32, read: bool, frozen: bool) -> Suspension {
 // A process's parent by its pid, unless that pid is another process's now: Windows keeps the pid of a parent that ended,
 // and gives it again. A parent starts before its child (0: none).
 true_parent :: proc(ppid: i32, child_create: u64, created: ^collections.Map(i32, u64)) -> i32 {
-	parent_create, ok := collections.map_alloc_get(created, ppid)
+	parent_create, ok := collections.get(created, ppid)
 	if !ok || parent_create > child_create { return 0 }
 	return ppid
 }
@@ -353,7 +360,7 @@ decode_cpu_sets :: proc(buf: []u8, group_sizes: []int, out: ^collections.Array(D
 		if e.Type == 0 && int(e.Group) < len(group_sizes) {
 			index := int(e.LogicalProcessorIndex)
 			for n in group_sizes[:e.Group] { index += n }
-			_ = collections.array_alloc_append(out, Decoded_Cpu_Set{e.Id, index})
+			_ = collections.append(out, Decoded_Cpu_Set{e.Id, index})
 		}
 		off += int(e.Size)
 	}
@@ -383,7 +390,7 @@ decode_processor_performance :: proc(buf: []u8, out: ^collections.Array(Decoded_
 		user := ticks_to_ns(raw.UserTime)
 		// Guard against rare skew where KernelTime is reported slightly below IdleTime.
 		total := max(kern, idle) + user
-		_ = collections.array_alloc_append(out, Decoded_Cpu_Time{total_ns = total, idle_ns = idle})
+		_ = collections.append(out, Decoded_Cpu_Time{total_ns = total, idle_ns = idle})
 	}
 }
 
@@ -412,7 +419,7 @@ decode_extended_handles :: proc(buf: []u8, pid: i32, out: ^collections.Array(Dec
 		off := base + i * size_of(SYSTEM_EXTENDED_HANDLE_TABLE_ENTRY_INFO64)
 		_ = mem.bytes_copy(mem.ptr_to_bytes(&e), buf[off:off + size_of(SYSTEM_EXTENDED_HANDLE_TABLE_ENTRY_INFO64)])
 		if pid != 0 && i32(e.UniqueProcessId) != pid { continue }
-		_ = collections.array_alloc_append(out, Decoded_Handle{
+		_ = collections.append(out, Decoded_Handle{
 			pid        = i32(e.UniqueProcessId),
 			handle     = e.HandleValue,
 			access     = e.GrantedAccess,
@@ -516,7 +523,7 @@ decode_tcp4_table :: proc(buf: []u8, out: ^collections.Array(Decoded_Socket)) ->
 		r: MIB_TCPROW_OWNER_PID
 		off := 4 + i * size_of(MIB_TCPROW_OWNER_PID)
 		_ = mem.bytes_copy(mem.ptr_to_bytes(&r), buf[off:off + size_of(MIB_TCPROW_OWNER_PID)])
-		_ = collections.array_alloc_append(out, Decoded_Socket{
+		_ = collections.append(out, Decoded_Socket{
 			local     = ipv4_from_u32(r.dwLocalAddr),
 			remote    = ipv4_from_u32(r.dwRemoteAddr),
 			lport     = win_port(r.dwLocalPort),
@@ -537,7 +544,7 @@ decode_tcp6_table :: proc(buf: []u8, out: ^collections.Array(Decoded_Socket)) ->
 		r: MIB_TCP6ROW_OWNER_PID
 		off := 4 + i * size_of(MIB_TCP6ROW_OWNER_PID)
 		_ = mem.bytes_copy(mem.ptr_to_bytes(&r), buf[off:off + size_of(MIB_TCP6ROW_OWNER_PID)])
-		_ = collections.array_alloc_append(out, Decoded_Socket{
+		_ = collections.append(out, Decoded_Socket{
 			v6        = true,
 			local     = r.ucLocalAddr,
 			remote    = r.ucRemoteAddr,
@@ -559,7 +566,7 @@ decode_udp4_table :: proc(buf: []u8, out: ^collections.Array(Decoded_Socket)) ->
 		r: MIB_UDPROW_OWNER_PID
 		off := 4 + i * size_of(MIB_UDPROW_OWNER_PID)
 		_ = mem.bytes_copy(mem.ptr_to_bytes(&r), buf[off:off + size_of(MIB_UDPROW_OWNER_PID)])
-		_ = collections.array_alloc_append(out, Decoded_Socket{
+		_ = collections.append(out, Decoded_Socket{
 			udp   = true,
 			local = ipv4_from_u32(r.dwLocalAddr),
 			lport = win_port(r.dwLocalPort),
@@ -578,7 +585,7 @@ decode_udp6_table :: proc(buf: []u8, out: ^collections.Array(Decoded_Socket)) ->
 		r: MIB_UDP6ROW_OWNER_PID
 		off := 4 + i * size_of(MIB_UDP6ROW_OWNER_PID)
 		_ = mem.bytes_copy(mem.ptr_to_bytes(&r), buf[off:off + size_of(MIB_UDP6ROW_OWNER_PID)])
-		_ = collections.array_alloc_append(out, Decoded_Socket{
+		_ = collections.append(out, Decoded_Socket{
 			udp   = true,
 			v6    = true,
 			local = r.ucLocalAddr,
@@ -634,7 +641,8 @@ decode_storage_device_descriptor :: proc(buf: []u8, allocator: Allocator = conte
 		if off == 0 || int(off) >= len(buf) { return "" }
 		end := int(off)
 		for end < len(buf) && buf[end] != 0 { end += 1 }
-		return strings.clone_or_empty(allocator, strings.trim_space(string(buf[int(off):end])))
+		res, _ := strings.clone(strings.trim_space(string(buf[int(off):end])), allocator)
+		return res
 	}
 	return {
 		vendor    = cstr_at(buf, h.VendorIdOffset, allocator),
@@ -680,7 +688,10 @@ decode_smbios :: proc(raw: []u8, allocator: Allocator = context.temp_allocator) 
 		for i := 0; i < len(strings_area); i += 1 {
 			if strings_area[i] != 0 { continue }
 			if i == start { break } // Double NUL ends the string section.
-			if cur == index { return strings.clone_or_empty(allocator, strings.trim_space(string(strings_area[start:i]))) }
+			if cur == index {
+				res, _ := strings.clone(strings.trim_space(string(strings_area[start:i])), allocator)
+				return res
+			}
 			cur += 1
 			start = i + 1
 		}
@@ -747,7 +758,8 @@ decode_edid_name :: proc(edid: []u8, allocator: Allocator = context.temp_allocat
 			for b, k in raw {
 				if b == '\n' || b == '\r' || b == 0 { end = k; break }
 			}
-			return strings.clone_or_empty(allocator, strings.trim_space(string(raw[:end])))
+			res, _ := strings.clone(strings.trim_space(string(raw[:end])), allocator)
+			return res
 		}
 	}
 	return ""
@@ -774,7 +786,7 @@ decode_protection_level :: proc(level: u8) -> (label: string, protected: bool) {
 	case 8: who = "App"
 	case:   who = "Unknown"
 	}
-	return fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(prefix), fmt.value(who)), true
+	return fmt.temp("{} ({})", prefix, who), true
 }
 
 Integrity_Level :: enum u8 {
@@ -961,7 +973,7 @@ decode_if_table2 :: proc(buf: []u8, out: ^collections.Array(Decoded_If_Counter),
 		alias_bytes := mem.slice_to_bytes(row.Alias[:])
 		alias := decode_utf16le(alias_bytes, allocator)
 		if alias == "" { continue }
-		_ = collections.array_alloc_append(out, Decoded_If_Counter{
+		_ = collections.append(out, Decoded_If_Counter{
 			alias = alias,
 			rx    = row.InOctets,
 			tx    = row.OutOctets,
@@ -1007,7 +1019,7 @@ parse_task_xml :: proc(raw: []u8, allocator: Allocator = context.temp_allocator)
 		if en := xml_tag_inner(trig, "Enabled"); strings.equal_fold(strings.trim_space(en), "false") {
 			out.enabled = false
 		}
-		out.user_id = strings.clone_or_empty(allocator, strings.trim_space(xml_tag_inner(trig, "UserId")))
+		out.user_id, _ = strings.clone(strings.trim_space(xml_tag_inner(trig, "UserId")), allocator)
 	}
 	if exec := xml_tag_inner(text, "Exec"); exec != "" {
 		out.command = xml_unescape(strings.trim_space(xml_tag_inner(exec, "Command")), allocator)
@@ -1018,9 +1030,9 @@ parse_task_xml :: proc(raw: []u8, allocator: Allocator = context.temp_allocator)
 
 @(private = "file")
 xml_tag_inner :: proc(doc, tag: string) -> string {
-	open_a, _ := strings.concatenate(context.temp_allocator, []string{"<", tag, ">"})
-	open_b, _ := strings.concatenate(context.temp_allocator, []string{"<", tag, " "})
-	close, _ := strings.concatenate(context.temp_allocator, []string{"</", tag, ">"})
+	open_a, _ := strings.concatenate([]string{"<", tag, ">"}, context.temp_allocator)
+	open_b, _ := strings.concatenate([]string{"<", tag, " "}, context.temp_allocator)
+	close, _ := strings.concatenate([]string{"</", tag, ">"}, context.temp_allocator)
 	start := strings.index_string(doc, open_a)
 	body_start := 0
 	if start >= 0 {
@@ -1042,10 +1054,11 @@ xml_tag_inner :: proc(doc, tag: string) -> string {
 // A text as it is in an element's content.
 xml_escape :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
 	r := s
-	r, _ = strings.replace_all(context.temp_allocator, r, "&", "&amp;")
-	r, _ = strings.replace_all(context.temp_allocator, r, "<", "&lt;")
-	r, _ = strings.replace_all(context.temp_allocator, r, ">", "&gt;")
-	return strings.clone_or_empty(allocator, r)
+	r, _ = strings.replace_all(r, "&", "&amp;", context.temp_allocator)
+	r, _ = strings.replace_all(r, "<", "&lt;", context.temp_allocator)
+	r, _ = strings.replace_all(r, ">", "&gt;", context.temp_allocator)
+	res, _ := strings.clone(r, allocator)
+	return res
 }
 
 // The year, month, day, hour, minute and second of an event's SystemTime ("2026-11-25T08:01:12.1234567Z").
@@ -1062,14 +1075,18 @@ parse_event_time :: proc(s: string) -> (t: [6]int, ok: bool) {
 
 @(private = "file")
 xml_unescape :: proc(s: string, allocator: Allocator) -> string {
-	if strings.index_byte(s, '&') < 0 { return strings.clone_or_empty(allocator, s) }
+	if strings.index_byte(s, '&') < 0 {
+		res, _ := strings.clone(s, allocator)
+		return res
+	}
 	r := s
-	r, _ = strings.replace_all(context.temp_allocator, r, "&quot;", "\"")
-	r, _ = strings.replace_all(context.temp_allocator, r, "&apos;", "'")
-	r, _ = strings.replace_all(context.temp_allocator, r, "&lt;", "<")
-	r, _ = strings.replace_all(context.temp_allocator, r, "&gt;", ">")
-	r, _ = strings.replace_all(context.temp_allocator, r, "&amp;", "&")
-	return strings.clone_or_empty(allocator, r)
+	r, _ = strings.replace_all(r, "&quot;", "\"", context.temp_allocator)
+	r, _ = strings.replace_all(r, "&apos;", "'", context.temp_allocator)
+	r, _ = strings.replace_all(r, "&lt;", "<", context.temp_allocator)
+	r, _ = strings.replace_all(r, "&gt;", ">", context.temp_allocator)
+	r, _ = strings.replace_all(r, "&amp;", "&", context.temp_allocator)
+	res, _ := strings.clone(r, allocator)
+	return res
 }
 
 ////////////////////////////////
@@ -1085,9 +1102,9 @@ Decoded_Lnk :: struct {
 // are not UTF-8.
 @(private = "file")
 latin1_to_utf8 :: proc(b: []u8) -> string {
-	out := strings.allocator_builder_make(context.temp_allocator, len(b) + 8)
-	for c in b { _ = strings.allocator_builder_append_rune(&out, u32(c)) }
-	return strings.allocator_builder_to_string(&out)
+	out := strings.builder_make(len(b) + 8, context.temp_allocator)
+	for c in b { _, _ = strings.builder_write_rune(&out, rune(c)) }
+	return strings.to_string(&out)
 }
 
 // The executable of a command line or of a service's image path: `"C:\Program Files\App\a.exe" -k x`,
@@ -1100,7 +1117,7 @@ exe_of_command :: proc(cmd: string, allocator: Allocator = context.temp_allocato
 		s = s[1:]
 		if end := strings.index_byte(s, '"'); end >= 0 { s = s[:end] }
 	} else {
-		low := strings.to_lower_alloc(context.temp_allocator, s)
+		low, _ := strings.to_lower(s, context.temp_allocator)
 		cut := -1
 		if len(low) == len(s) {
 			for ext in ([6]string{".exe", ".com", ".sys", ".dll", ".bat", ".cmd"}) {
@@ -1121,16 +1138,17 @@ exe_of_command :: proc(cmd: string, allocator: Allocator = context.temp_allocato
 		if cut >= 0 { s = s[:cut] }
 	}
 	s = strings.trim_prefix(s, "\\??\\")
-	low := strings.to_lower_alloc(context.temp_allocator, s)
+	low, _ := strings.to_lower(s, context.temp_allocator)
 	switch {
 	case strings.has_prefix(low, "\\systemroot\\"):
-		res, _ := strings.concatenate(allocator, []string{"%SystemRoot%", s[len("\\systemroot"):]})
+		res, _ := strings.concatenate([]string{"%SystemRoot%", s[len("\\systemroot"):]}, allocator)
 		return res
 	case strings.has_prefix(low, "system32\\"):
-		res, _ := strings.concatenate(allocator, []string{"%SystemRoot%\\", s})
+		res, _ := strings.concatenate([]string{"%SystemRoot%\\", s}, allocator)
 		return res
 	}
-	return strings.clone_or_empty(allocator, s)
+	res, _ := strings.clone(s, allocator)
+	return res
 }
 
 // Parses a Windows Shell Link (.lnk) binary file without COM initialization.
@@ -1192,9 +1210,9 @@ decode_lnk :: proc(raw: []u8, allocator: Allocator = context.temp_allocator) -> 
 			}
 			if base_path != "" {
 				if suffix != "" {
-					out.target, _ = strings.concatenate(allocator, []string{base_path, suffix})
+					out.target, _ = strings.concatenate([]string{base_path, suffix}, allocator)
 				} else {
-					out.target = strings.clone_or_empty(allocator, base_path)
+					out.target, _ = strings.clone(base_path, allocator)
 				}
 			}
 		}
@@ -1210,13 +1228,14 @@ decode_lnk :: proc(raw: []u8, allocator: Allocator = context.temp_allocator) -> 
 		seg := raw[pos^:pos^ + bytes]
 		pos^ += bytes
 		if unicode { return decode_utf16le(seg, allocator) }
-		return strings.clone_or_empty(allocator, latin1_to_utf8(seg))
+		res, _ := strings.clone(latin1_to_utf8(seg), allocator)
+		return res
 	}
 
 	if has_name { _ = read_counted_str(raw, &pos, is_unicode, context.temp_allocator) }
 	if has_relpath {
 		rel := read_counted_str(raw, &pos, is_unicode, context.temp_allocator)
-		if out.target == "" && rel != "" { out.target = strings.clone_or_empty(allocator, rel) }
+		if out.target == "" && rel != "" { out.target, _ = strings.clone(rel, allocator) }
 	}
 	if has_workdir { _ = read_counted_str(raw, &pos, is_unicode, context.temp_allocator) }
 	if has_args { out.arguments = read_counted_str(raw, &pos, is_unicode, allocator) }

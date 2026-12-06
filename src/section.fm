@@ -40,31 +40,31 @@ section_table_init :: proc(st: ^Section_Table, app: ^App, columns: []ui.Table_Co
 section_table_destroy :: proc(st: ^Section_Table) {
 	ui.table_destroy(&st.table)
 	ui.table_data_destroy(&st.data)
-	collections.array_alloc_destroy(&st.icons)
+	collections.destroy(&st.icons)
 }
 
 // The data rows selected in a table, in the order shown; the cursor's row alone when none is (a row the program chose:
 // a search's first, a service gone to, before the build that selects it).
 selected_rows :: proc(t: ^ui.Table, allocator: Allocator = context.temp_allocator) -> []int {
-	out := collections.array_alloc_make(allocator, int, 0)
+	out := collections.array_make(int, 0, allocator)
 	if t.vl.selected.count > 0 {
-		for id, i in collections.array_alloc_slice(&t.ids) {
-			if collections.map_alloc_has(&t.vl.selected, id) { collections.array_alloc_append(&out, t.rows.data[i]) }
+		for id, i in collections.to_slice(&t.ids) {
+			if collections.has(&t.vl.selected, id) { collections.append(&out, t.rows.data[i]) }
 		}
 	}
-	if out.count == 0 { if r := ui.table_selected(t); r >= 0 { collections.array_alloc_append(&out, r) } }
-	return collections.array_alloc_slice(&out)
+	if out.count == 0 { if r := ui.table_selected(t); r >= 0 { collections.append(&out, r) } }
+	return collections.to_slice(&out)
 }
 
 // A new reading: the rows follow (section_row, then ui.table_data_cell for each column).
 section_rows_reset :: proc(st: ^Section_Table, cols: int) {
 	ui.table_data_reset(&st.data, cols)
-	collections.array_alloc_clear(&st.icons)
+	collections.clear(&st.icons)
 }
 
 section_row :: proc(st: ^Section_Table, id: u64, search: string, icon := Row_Icon{}, tone := ui.Table_Tone.Normal) {
 	ui.table_data_row(&st.data, id, search, tone)
-	collections.array_alloc_append(&st.icons, Row_Icon{
+	collections.append(&st.icons, Row_Icon{
 		app = ui.table_data_clone(&st.data, icon.app),
 		alts = {ui.table_data_clone(&st.data, icon.alts[0]), ui.table_data_clone(&st.data, icon.alts[1])},
 		glyph = icon.glyph,
@@ -80,7 +80,7 @@ name_id :: proc(name: string) -> u64 {
 
 // The table, its header and its rows. `empty`: what it says with no row and no filter.
 section_table_build :: proc(st: ^Section_Table, empty: string) -> ui.Table_Events {
-	shown := st.table.query != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Nothing matches “%s”."), fmt.value(st.table.query)) : empty
+	shown := st.table.query != "" ? fmt.temp(i18n.tr("Nothing matches “{}”."), st.table.query) : empty
 	st.table.header_bg = surface("bar")
 	rows_look(st.app, &st.table.vl)
 	ui.next({width = ui.fill(), height = ui.fill()})
@@ -91,7 +91,7 @@ section_table_build :: proc(st: ^Section_Table, empty: string) -> ui.Table_Event
 // layout kept in `<section>.*`, the rows sorted again.
 section_header_menu :: proc(st: ^Section_Table, ev: ui.Table_Events, section: string, em: f32) {
 	app := st.app
-	menu := fmt.printf_alloc(context.temp_allocator, "inspecteur_%s_columns", fmt.value(section))
+	menu := fmt.temp("inspecteur_{}_columns", section)
 	if ev.columns { ui.menu_open(menu, ui.mouse_pos()) }
 	if ui.menu(menu, em * 16) {
 		changed, sorted := ui.table_menu_items(&st.table.layout)
@@ -137,11 +137,11 @@ section_bar :: proc(app: ^App, title, note: string, em: f32, actions: proc(app: 
 			ui.space(ui.SPACE_2)
 		}
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###bar_title", fmt.value(title)))
+		ui.label(fmt.temp("{}###bar_title", title))
 		ui.space(ui.SPACE_3)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.pct(1)})
-			ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###counts", fmt.value(ui.text_shown(note))))
+			ui.label_tip(fmt.temp("{}###counts", ui.text_shown(note)))
 		}
 		if right != nil {
 			right(app, em)

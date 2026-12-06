@@ -16,13 +16,13 @@ Confirm_Service :: struct {
 }
 
 confirm_service_free :: proc(s: ^Confirm_Service) {
-	for n in collections.array_alloc_slice(&s.names) { mem.allocator_free_string(context.allocator, n) }
-	collections.array_alloc_destroy(&s.names)
+	for n in collections.to_slice(&s.names) { mem.free(n, context.allocator) }
+	collections.destroy(&s.names)
 	s^ = {}
 }
 
 confirm_service_run :: proc(app: ^App, s: ^Confirm_Service) {
-	service_act_now(app, s.action, collections.array_alloc_slice(&s.names))
+	service_act_now(app, s.action, collections.to_slice(&s.names))
 }
 
 signal_name :: proc(sig: process.Signal) -> string {
@@ -56,14 +56,14 @@ row_menu_os_tuning :: proc(app: ^App) {
 
 // Toggles Windows 11 Efficiency Mode (EcoQoS) on the given process.
 efficiency_toggle :: proc(app: ^App, p: ^Proc) {
-	name := fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (PID %d)"), fmt.value(p.name), fmt.value(p.pid))
+	name := fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid)
 	want := !p.extra.efficiency
 	if app.demo != nil {
-		say(app, i18n.tr("The demo's processes are not the system's: Efficiency mode was not changed for %s"), fmt.value(name))
+		say(app, i18n.tr("The demo's processes are not the system's: Efficiency mode was not changed for {}"), name)
 		return
 	}
 	a := act_new(.Efficiency, name)
-	_ = collections.array_alloc_append(&a.targets, Target{p.pid, p.start})
+	_ = collections.append(&a.targets, Target{p.pid, p.start})
 	a.efficiency_on = want
 	act_start(app, a)
 }
@@ -79,7 +79,7 @@ confirm_service :: proc(app: ^App, action: Win_Service_Action, names: []string, 
 	confirm_free(m)
 	m.act = .Service
 	m.service.action = action
-	for n in names { _ = collections.array_alloc_append(&m.service.names, strings.clone_or_empty(context.allocator, n)) }
+	for n in names { _ = collections.append(&m.service.names, (strings.clone(n, context.allocator) or_else "")) }
 	many := len(names) > 1
 	what: string
 	switch {
@@ -90,14 +90,14 @@ confirm_service :: proc(app: ^App, action: Win_Service_Action, names: []string, 
 	}
 	title: string
 	switch {
-	case action == .Stop && many: title = fmt.printf_alloc(context.temp_allocator, i18n.tr(len(names), "Stop %d service?", "Stop %d services?"), fmt.value(len(names)))
-	case action == .Stop:         title = fmt.printf_alloc(context.temp_allocator, i18n.tr("Stop %s?"), fmt.value(names[0]))
-	case many:                    title = fmt.printf_alloc(context.temp_allocator, i18n.tr(len(names), "Restart %d service?", "Restart %d services?"), fmt.value(len(names)))
-	case:                         title = fmt.printf_alloc(context.temp_allocator, i18n.tr("Restart %s?"), fmt.value(names[0]))
+	case action == .Stop && many: title = fmt.temp(i18n.tr(len(names), "Stop {} service?", "Stop {} services?"), len(names))
+	case action == .Stop:         title = fmt.temp(i18n.tr("Stop {}?"), names[0])
+	case many:                    title = fmt.temp(i18n.tr(len(names), "Restart {} service?", "Restart {} services?"), len(names))
+	case:                         title = fmt.temp(i18n.tr("Restart {}?"), names[0])
 	}
 	ui.confirm_open(CONFIRM_VIEW, {
 		title = title,
-		note = danger != "" ? fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(danger), fmt.value(what)) : what,
+		note = danger != "" ? fmt.temp("{} {}", danger, what) : what,
 		lines = many ? names : nil,
 		act = action == .Stop ? i18n.tr("Stop") : i18n.tr("Restart"),
 		enter_confirms = danger == "",

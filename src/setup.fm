@@ -68,4 +68,4 @@ setup_choices :: proc() -> []setup.Choice {
 
 // (the places of a test come from the environment: INSPECTEUR_DESKTOP_*)
 @(private = "file")
-env_lookup :: proc(name: string) -> string { return os.get_env(context.temp_allocator, name) }
+env_lookup :: proc(name: string) -> string { return os.get_env(name, context.temp_allocator) }

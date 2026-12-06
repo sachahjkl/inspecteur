@@ -47,7 +47,7 @@ Read_State :: enum u8 { Read, Denied, Gone }
 
 // A reading of one tab: its texts and its lists in its arena.
 Props_Data :: struct {
-	arena:     os.Growing_Arena,
+	arena:     mem.Growing_Arena,
 	read_tab:  Props_Tab,      // the tab it is of
 	cwd:       string,
 	cwd_read:  Read_State,
@@ -65,7 +65,7 @@ Props :: struct {
 	tab:         Props_Tab,
 	data:        ^Props_Data,  // the last reading (nil: none yet)
 	serial:      int,          // counts the readings taken (the filter's rows follow it)
-	read_at:     time.Tick,
+	read_at:     time.Monotonic_Instant,
 	reading:     bool,         // a reading is under way (its result comes at a next build: props_done)
 	gone:        bool,         // the process ended: nothing more is read
 	nice_sel:    int,          // the priority menu's choice (PRIORITIES)
@@ -86,16 +86,16 @@ Priority :: struct { name: string, nice: i8 }
 props_destroy :: proc(p: ^Props) {
 	props_data_free(p.data)
 	ui.line_edit_destroy(&p.filter)
-	collections.array_alloc_destroy(&p.shown)
-	collections.array_alloc_destroy(&p.shown_ids)
-	mem.allocator_free_string(context.allocator, p.shown_query)
+	collections.destroy(&p.shown)
+	collections.destroy(&p.shown_ids)
+	mem.free(p.shown_query, context.allocator)
 }
 
 @(private = "file")
 props_data_free :: proc(d: ^Props_Data) {
 	if d == nil { return }
-	os.growing_arena_destroy(&d.arena)
-	mem.allocator_free_ptr(context.allocator, d)
+	mem.destroy(&d.arena)
+	mem.free(d, context.allocator)
 }
 
 // The Properties of the process (pid, start), in their view (props_view.fm): an open one shows this process now.
@@ -119,7 +119,7 @@ props_tick :: proc(app: ^App, alive: bool) {
 	p := &app.props
 	if !props_shown(app) || p.gone { return }
 	if !alive { p.gone = true; return }
-	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(os.tick_since(p.read_at)) >= PROPS_REFRESH_MS { props_read(app) }
+	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(time.monotonic_since(p.read_at)) >= PROPS_REFRESH_MS { props_read(app) }
 }
 
 // What a reading is asked for, and what it read.
@@ -138,9 +138,9 @@ props_read :: proc(app: ^App) {
 	p := &app.props
 	if p.reading { return }
 	p.reading = true
-	p.read_at = os.tick_now()
-	r := mem.allocator_new(context.allocator, Props_Reading)
-	r^ = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = mem.allocator_new(context.allocator, Props_Data)}
+	p.read_at = time.monotonic_now()
+	r := (mem.new(Props_Reading, context.allocator) or_else nil)
+	r^ = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = (mem.new(Props_Data, context.allocator) or_else nil)}
 	ui.task(&app.main.state, props_work, props_done, r, props_lost)
 }
 
@@ -149,19 +149,19 @@ props_work :: proc(data: rawptr) {
 	r := (^Props_Reading)(data)
 	d := r.data
 	d.read_tab = r.tab
-	a := os.growing_arena_allocator(&d.arena)
-	d.threads = collections.array_alloc_make(a, Thread_Row, 0)
-	d.files = collections.array_alloc_make(a, File_Row, 0)
-	d.modules = collections.array_alloc_make(a, Module_Row, 0)
-	d.env = collections.array_alloc_make(a, string, 0)
+	a := arena_allocator(&d.arena)
+	d.threads = collections.array_make(Thread_Row, 0, a)
+	d.files = collections.array_make(File_Row, 0, a)
+	d.modules = collections.array_make(Module_Row, 0, a)
+	d.env = collections.array_make(string, 0, a)
 	if r.demo != nil { demo_props_read(r.demo, r.pid, d, a); return }
 	switch r.tab {
 	case .General:
 		d.cwd, d.cwd_read = proc_cwd(r.pid, r.start, a)
 		if set, res, _ := process.affinity(r.pid, r.start); res == .Done {
-			cpus := collections.array_alloc_make(context.temp_allocator, bool, process.CPU_SET_MAX)
-			for i in 0 ..< process.CPU_SET_MAX { collections.array_alloc_append(&cpus, process.cpu_set_has(set, i)) }
-			d.cpus = strings.clone_or_empty(a, cpu_list_text(collections.array_alloc_slice(&cpus)))
+			cpus := collections.array_make(bool, process.CPU_SET_MAX, context.temp_allocator)
+			for i in 0 ..< process.CPU_SET_MAX { collections.append(&cpus, process.cpu_set_has(set, i)) }
+			d.cpus = (strings.clone(cpu_list_text(collections.to_slice(&cpus)), a) or_else "")
 		}
 	case .History:     // (the sampler's: Proc.hist)
 	case .Threads:     d.list_read = proc_threads(r.pid, r.start, &d.threads, a)
@@ -175,7 +175,7 @@ props_work :: proc(data: rawptr) {
 @(private = "file")
 props_done :: proc(data: rawptr, _: u64) {
 	r := (^Props_Reading)(data)
-	defer mem.allocator_free_ptr(context.allocator, r)
+	defer mem.free(r, context.allocator)
 	app := the_app
 	if app == nil { props_data_free(r.data); return }
 	p := &app.props
@@ -192,7 +192,7 @@ props_done :: proc(data: rawptr, _: u64) {
 props_lost :: proc(data: rawptr) {
 	r := (^Props_Reading)(data)
 	props_data_free(r.data)
-	mem.allocator_free_ptr(context.allocator, r)
+	mem.free(r, context.allocator)
 }
 
 // The priority menu's line of a nice value: the one at or below it.

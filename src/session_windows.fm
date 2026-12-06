@@ -19,14 +19,14 @@ display_server_pid :: proc() -> i32 {
 		_ = d.ProcessIdToSessionId(win.GetCurrentProcessId(), &my_session)
 	}
 	buf := win_bytes(256 * 1024, context.allocator)
-	defer mem.allocator_free_slice(context.allocator, buf)
+	defer mem.free(buf, context.allocator)
 	for attempt in 0 ..< 8 {
 		ret: u32
 		st := d.NtQuerySystemInformation(WIN_NT_SYSTEM_PROCESS_INFO, raw_data(buf), u32(len(buf)), &ret)
 		if st == winapi.STATUS_SUCCESS {
-			procs := collections.array_alloc_make(context.temp_allocator, winapi.Decoded_Process, 0)
+			procs := collections.array_make(winapi.Decoded_Process, 0, context.temp_allocator)
 			if winapi.decode_system_processes(buf, u64(uintptr(raw_data(buf))), &procs) {
-				for p in collections.array_alloc_slice(&procs) {
+				for p in collections.to_slice(&procs) {
 					if p.pid <= 0 { continue }
 					if p.session_id == u32(my_session) && strings.equal_fold(p.name, "dwm.exe") {
 						return p.pid
@@ -38,7 +38,7 @@ display_server_pid :: proc() -> i32 {
 		if st != winapi.STATUS_INFO_LENGTH_MISMATCH { return 0 }
 		next, ok := winapi.next_buffer_size(len(buf), ret)
 		if !ok { return 0 }
-		mem.allocator_free_slice(context.allocator, buf)
+		mem.free(buf, context.allocator)
 		buf = win_bytes(next, context.allocator)
 		_ = attempt
 	}

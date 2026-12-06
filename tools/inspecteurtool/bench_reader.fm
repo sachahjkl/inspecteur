@@ -20,15 +20,15 @@ run_bench_reader :: proc(args: []string) -> cli.Exit {
 	p := project()
 	if !toolbox.build_native(p, release = !fast) { return .Failed }
 	_ = os.make_directory_all(toolbox.BUILD_DIR)
-	exe := fmt.printf_alloc(context.temp_allocator, "%s/bench_reader%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
-	defs := collections.array_alloc_make(context.temp_allocator, string, 8)
-	_ = collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false))
+	exe := fmt.temp("{}/bench_reader{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
+	defs := collections.array_make(string, 8, context.temp_allocator)
+	_ = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false))
 	opts := toolbox.Formula_Build_Options{
 		pkg             = "src",
 		out             = exe,
 		root            = toolbox.toolkit_dir(p),
 		collections     = toolbox.project_collections(p),
-		defines         = collections.array_alloc_slice(&defs),
+		defines         = collections.to_slice(&defs),
 		release         = !fast,
 		test            = true,
 		link_native     = true,

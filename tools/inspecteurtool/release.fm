@@ -26,12 +26,12 @@ DIST_FILES := [4][2]string{{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {
 // (no check of its own before the tag: the release workflow runs inspecteurtool check on the tag, then builds)
 release_config :: proc(p: toolbox.Project) -> release.Release_Options {
 	#if target.OS == .Windows {
-		files := mem.allocator_make_slice(context.allocator, [2]string, len(DIST_FILES) + 1)
+		files := (mem.make_slice([2]string, len(DIST_FILES) + 1, context.allocator) or_else nil)
 		for i in 0 ..< len(DIST_FILES) { files[i] = DIST_FILES[i] }
-		files[len(DIST_FILES)] = {fmt.printf_alloc(context.allocator, "%s/build/D3D12/LICENSE-Agility-SDK.txt", fmt.value(toolbox.toolkit_dir(p))), "LICENSE-Agility-SDK.txt"}
+		files[len(DIST_FILES)] = {fmt.to_string("{}/build/D3D12/LICENSE-Agility-SDK.txt", toolbox.toolkit_dir(p), allocator = context.allocator), "LICENSE-Agility-SDK.txt"}
 		return {project = p, dist = "build/dist", files = files, update = inspecteur_update.PRODUCT}
 	} else {
-		_ = fmt.value(0)
+		_ = 0
 		_ = mem.is_power_of_two(1)
 		return {project = p, dist = "build/dist", files = DIST_FILES[:], update = inspecteur_update.PRODUCT}
 	}

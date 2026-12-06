@@ -29,8 +29,8 @@ MANAGER_KEYS := [Manager]string{.System = "system", .User = "user"}
 Service_Action :: enum u8 { None, Start, Stop, Restart, Enable, Disable }
 
 // (whole sentences, the unit's name their %s: a language puts it where it goes)
-SERVICE_ACTION_DOING := [Service_Action]string{.None = "", .Start = i18n.later("Starting %s…"), .Stop = i18n.later("Stopping %s…"), .Restart = i18n.later("Restarting %s…"), .Enable = i18n.later("Enabling %s…"), .Disable = i18n.later("Disabling %s…")}
-SERVICE_ACTION_DONE := [Service_Action]string{.None = "", .Start = i18n.later("Started %s"), .Stop = i18n.later("Stopped %s"), .Restart = i18n.later("Restarted %s"), .Enable = i18n.later("Enabled %s"), .Disable = i18n.later("Disabled %s")}
+SERVICE_ACTION_DOING := [Service_Action]string{.None = "", .Start = i18n.later("Starting {}…"), .Stop = i18n.later("Stopping {}…"), .Restart = i18n.later("Restarting {}…"), .Enable = i18n.later("Enabling {}…"), .Disable = i18n.later("Disabling {}…")}
+SERVICE_ACTION_DONE := [Service_Action]string{.None = "", .Start = i18n.later("Started {}"), .Stop = i18n.later("Stopped {}"), .Restart = i18n.later("Restarted {}"), .Enable = i18n.later("Enabled {}"), .Disable = i18n.later("Disabled {}")}
 
 // No memory figure (the manager does not count it for this service).
 MEMORY_UNKNOWN :: max(u64)
@@ -51,7 +51,7 @@ Service :: struct {
 
 // A reading: all of its texts in its arena.
 Service_List :: struct {
-	arena:    os.Growing_Arena,
+	arena:    mem.Growing_Arena,
 	manager:  Manager,
 	units:    collections.Array(Service),
 	problem:  string,   // the manager cannot be reached: why
@@ -74,7 +74,7 @@ Service_Ask :: struct {
 // The details of one service (the Services section's pane, Ctrl+I): its unit file, since when it is in its state, its
 // tasks, its CPU time, its restarts, and its journal's last lines. All of its texts in its arena.
 Unit_Details :: struct {
-	arena:           os.Growing_Arena,
+	arena:           mem.Growing_Arena,
 	manager:         Manager,
 	name:            string,
 	file:            string,     // its unit file ("" none)
@@ -133,7 +133,7 @@ Services :: struct {
 	readings:       u64,               // counts the readings taken (the palette's Go to reads again)
 	rows:           Section_Table,
 	manager:        Manager,           // the one shown
-	next:           time.Tick,         // the next reading while the section is shown
+	next:           time.Monotonic_Instant,         // the next reading while the section is shown
 	pending:        Service_Action,    // an action asked and not answered yet
 	windows:        collections.Array(^Journal_Window),          // the services' journals on their own, a view each (journal_window.fm)
 	windows_closed: collections.Array(^Journal_Window),          // closed, freed once their reading is done
@@ -164,7 +164,7 @@ services_destroy :: proc(s: ^Services) {
 	ask_units_free(&s.ask.units)
 	service_bus_close(&s.bus)
 	journal_view_destroy(&s.pane)
-	mem.allocator_free_string(context.allocator, s.select_name)
+	mem.free(s.select_name, context.allocator)
 	service_list_free(s.list)
 	section_table_destroy(&s.rows)
 }
@@ -172,8 +172,8 @@ services_destroy :: proc(s: ^Services) {
 @(private = "file")
 service_list_free :: proc(l: ^Service_List) {
 	if l == nil { return }
-	os.growing_arena_destroy(&l.arena)
-	mem.allocator_free_ptr(context.allocator, l)
+	mem.destroy(&l.arena)
+	mem.free(l, context.allocator)
 }
 
 // Asks for a reading of the manager shown, after `action` on each of `units` when there is one.
@@ -187,29 +187,29 @@ services_ask :: proc(app: ^App, action := Service_Action.None, units: []string =
 	}
 	sync.mutex_unlock(&s.mutex)
 	tasks.job_ask(ui.chores(), &s.job)
-	s.next = time.tick_add(os.tick_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
+	s.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
 }
 
 // The units of an action, the heap's copies (the window asks, the worker takes them into its reading's arena).
 @(private = "file")
 ask_units_set :: proc(to: ^collections.Array(string), units: []string) {
 	ask_units_free(to)
-	to^ = collections.array_alloc_make(os.heap_allocator(), string, len(units))
-	for u in units { collections.array_alloc_append(to, strings.clone_or_empty(os.heap_allocator(), u)) }
+	to^ = collections.array_make(string, len(units), os.heap_allocator())
+	for u in units { collections.append(to, (strings.clone(u, os.heap_allocator()) or_else "")) }
 }
 
 @(private = "file")
 ask_units_take :: proc(from: ^collections.Array(string), a: Allocator) -> []string {
-	out := mem.allocator_make_slice(a, string, from.count)
-	for u, i in collections.array_alloc_slice(from) { out[i] = strings.clone_or_empty(a, u) }
+	out := (mem.make_slice(string, from.count, a) or_else nil)
+	for u, i in collections.to_slice(from) { out[i] = (strings.clone(u, a) or_else "") }
 	ask_units_free(from)
 	return out
 }
 
 @(private = "file")
 ask_units_free :: proc(units: ^collections.Array(string)) {
-	for u in collections.array_alloc_slice(units) { mem.allocator_free_string(os.heap_allocator(), u) }
-	collections.array_alloc_destroy(units)
+	for u in collections.to_slice(units) { mem.free(u, os.heap_allocator()) }
+	collections.destroy(units)
 	units^ = {}
 }
 
@@ -219,15 +219,15 @@ services_busy :: proc(app: ^App) -> bool { return tasks.job_busy(ui.chores(), &a
 @(private = "file")
 services_work :: proc(data: rawptr) {
 	s := (^Services)(data)
-	l := mem.allocator_new(context.allocator, Service_List)
+	l := (mem.new(Service_List, context.allocator) or_else nil)
 	// (the reading's texts in its arena; the bus's connections keep the heap: they outlive the reading)
-	a := os.growing_arena_allocator(&l.arena)
+	a := arena_allocator(&l.arena)
 	sync.mutex_lock(&s.mutex)
 	ask_manager, ask_action := s.ask.manager, s.ask.action
 	acted := ask_units_take(&s.ask.units, a)
 	s.ask.action = .None
 	sync.mutex_unlock(&s.mutex)
-	l.units = collections.array_alloc_make(a, Service, 0)
+	l.units = collections.array_make(Service, 0, a)
 	l.manager = ask_manager
 	if ask_action != .None {
 		l.action, l.acted = ask_action, acted
@@ -236,13 +236,13 @@ services_work :: proc(data: rawptr) {
 			why := s.demo != nil ? DEMO_REFUSED : service_act(&s.bus, ask_manager, ask_action, unit)
 			if why == "" { continue }
 			if l.failures == 0 {
-				msg, _ := strings.concatenate(a, []string{unit, ": ", why})
+				msg, _ := strings.concatenate([]string{unit, ": ", why}, a)
 				l.failure = msg
 			}
 			l.failures += 1
 		}
 	}
-	l.problem = strings.clone_or_empty(a, s.demo != nil ? demo_services_read(s.demo, ask_manager, &l.units, a) : services_read(&s.bus, ask_manager, &l.units, a))
+	l.problem = (strings.clone(s.demo != nil ? demo_services_read(s.demo, ask_manager, &l.units, a) : services_read(&s.bus, ask_manager, &l.units, a), a) or_else "")
 	if !ui.post(s.state, services_posted, l) { service_list_free(l) }
 }
 
@@ -265,20 +265,20 @@ services_take :: proc(app: ^App, l: ^Service_List) {
 	service_list_free(s.list)
 	s.list = l
 	s.readings += 1
-	for u in collections.array_alloc_slice(&l.units) {
+	for u in collections.to_slice(&l.units) {
 		if u.active == "active" && u.sub == "running" { l.running += 1 }
 		if u.active == "failed" { l.failed += 1 }
 	}
 	if l.action != .None {
 		s.pending = .None
 		// (the manager queued a job, which takes some time: its outcome shows at a reading soon after)
-		s.next = time.tick_add(os.tick_now(), SERVICE_AFTER_ACTION)
+		s.next = time.monotonic_advance(time.monotonic_now(), SERVICE_AFTER_ACTION)
 		n := len(l.acted)
 		switch {
-		case l.failures == 0 && n == 1: say(app, i18n.tr(SERVICE_ACTION_DONE[l.action]), fmt.value(l.acted[0]))
-		case l.failures == 0:           say(app, i18n.tr(SERVICE_ACTION_DONE[l.action]), fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "%d service", "%d services"), fmt.value(n))))
-		case l.failures == 1:           say(app, "%s", fmt.value(l.failure))
-		case:                           say(app, i18n.tr(l.failures - 1, "%s (and %d other failed)", "%s (and %d others failed)"), fmt.value(l.failure), fmt.value(l.failures - 1))
+		case l.failures == 0 && n == 1: say(app, i18n.tr(SERVICE_ACTION_DONE[l.action]), l.acted[0])
+		case l.failures == 0:           say(app, i18n.tr(SERVICE_ACTION_DONE[l.action]), fmt.temp(i18n.tr(n, "{} service", "{} services"), n))
+		case l.failures == 1:           say(app, "{}", l.failure)
+		case:                           say(app, i18n.tr(l.failures - 1, "{} (and {} other failed)", "{} (and {} others failed)"), l.failure, l.failures - 1)
 		}
 	}
 	services_rows(app)
@@ -339,10 +339,10 @@ services_rows :: proc(app: ^App) {
 	st := &s.rows
 	section_rows_reset(st, len(SERVICE_COLUMNS))
 	if s.list != nil && s.list.manager == s.manager {
-		for u in collections.array_alloc_slice(&s.list.units) {
+		for u in collections.to_slice(&s.list.units) {
 			state := unit_word(u.active)
 			if u.sub != "" && u.sub != u.active {
-				joined, _ := strings.concatenate(context.temp_allocator, []string{unit_word(u.active), " (", unit_word(u.sub), ")"})
+				joined, _ := strings.concatenate([]string{unit_word(u.active), " (", unit_word(u.sub), ")"}, context.temp_allocator)
 				state = joined
 			}
 			file, load := unit_word(u.file), unit_word(u.load)
@@ -351,7 +351,7 @@ services_rows :: proc(app: ^App) {
 			pid := u.pid > 0 ? uint_text(u64(u.pid)) : ""
 			memory := u.memory != MEMORY_UNKNOWN && u.memory > 0 ? timefmt.size(i64(u.memory)) : ""
 			// (the filter finds a row by the words shown and by systemd's own, which its documentation and journal use)
-			search, _ := strings.join(context.temp_allocator, []string{u.name, u.description, state, file, u.active, u.sub, u.file, pid}, " ")
+			search, _ := strings.join([]string{u.name, u.description, state, file, u.active, u.sub, u.file, pid}, " ", context.temp_allocator)
 			section_row(st, name_id(u.name), search, service_icon(app, u), tone)
 			ui.table_data_cell(&st.data, u.name)
 			ui.table_data_cell(&st.data, u.description)
@@ -364,8 +364,8 @@ services_rows :: proc(app: ^App) {
 	}
 	ui.table_apply(&st.table, &st.data, app.query)
 	if s.select_name != "" && s.list != nil && s.list.manager == s.manager {
-		if !ui.table_select_id(&st.table, name_id(s.select_name)) { say(app, s.manager == .System ? i18n.tr("%s is not among the system services") : i18n.tr("%s is not among the user services"), fmt.value(s.select_name)) }
-		mem.allocator_free_string(context.allocator, s.select_name)
+		if !ui.table_select_id(&st.table, name_id(s.select_name)) { say(app, s.manager == .System ? i18n.tr("{} is not among the system services") : i18n.tr("{} is not among the user services"), s.select_name) }
+		mem.free(s.select_name, context.allocator)
 		s.select_name = ""
 	}
 	// (the pane follows the selection, and each reading: the journal moves)
@@ -375,8 +375,8 @@ services_rows :: proc(app: ^App) {
 // Selects the service `name` once a reading of the manager shown lists it.
 service_select :: proc(app: ^App, name: string) {
 	s := &app.services
-	mem.allocator_free_string(context.allocator, s.select_name)
-	s.select_name = strings.clone_or_empty(context.allocator, name)
+	mem.free(s.select_name, context.allocator)
+	s.select_name = (strings.clone(name, context.allocator) or_else "")
 	services_rows(app)
 }
 
@@ -437,7 +437,7 @@ service_stem :: proc(unit: string) -> string {
 
 // The family of a service's unit, by the words of its name (in lower case).
 service_family :: proc(unit: string) -> Service_Family {
-	low := strings.to_lower_alloc(context.temp_allocator, unit)
+	low := (strings.to_lower(unit, context.temp_allocator) or_else "")
 	for f in SERVICE_FAMILIES {
 		for w in f.words { if strings.contains(low, w) { return f } }
 	}

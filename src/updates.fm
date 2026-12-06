@@ -31,7 +31,7 @@ updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if !changed { return }
 	host.host_settle(&app.main)   // (the badge and the settings show the state)
-	if words, _ := update.notice(st); words != "" { say(app, "%s", fmt.value(words)) }
+	if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 }
 
 // The new program takes over: started once this one has ended.

@@ -105,10 +105,10 @@ gpus_sample :: proc(m: ^Machine, history: bool) {
 	snap := w.snap
 	sync.mutex_unlock(&w.mutex)
 	if snap.readings == 0 { return }
-	if m.gpus.count != snap.count { _ = collections.array_alloc_resize(&m.gpus, snap.count) }
+	if m.gpus.count != snap.count { _ = collections.resize(&m.gpus, snap.count) }
 	fresh := snap.readings != m.gpu_readings
 	m.gpu_readings = snap.readings
-	for &g, i in collections.array_alloc_slice(&m.gpus) {
+	for &g, i in collections.to_slice(&m.gpus) {
 		g.read = snap.gpus[i]
 		if fresh && history {
 			ui.value_history_push(&g.util_hist, g.read.util)
@@ -125,12 +125,12 @@ gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any:
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
 	if w.snap.proc_count == 0 { return {}, false }
-	out = collections.map_alloc_make(context.temp_allocator, i32, Gpu_Proc, w.snap.proc_count)
+	out = collections.map_make(i32, Gpu_Proc, w.snap.proc_count, context.temp_allocator)
 	for p in w.snap.procs[:w.snap.proc_count] {
-		q := collections.map_alloc_get_or_zero(&out, p.pid)
+		q := (collections.get(&out, p.pid) or_else {})
 		q.bytes += p.bytes
 		q.util += p.util
-		collections.map_alloc_set(&out, p.pid, q)
+		collections.set(&out, p.pid, q)
 	}
 	return out, true
 }
@@ -153,7 +153,7 @@ gpu_run :: proc(data: rawptr) {
 		stop := w.stop
 		wanted, want_procs = w.wanted, w.want_procs
 		sync.mutex_unlock(&w.mutex)
-		mem.allocator_free_all(context.temp_allocator)
+		mem.free_all(context.temp_allocator)
 		if stop { return }
 	}
 }

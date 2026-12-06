@@ -54,14 +54,14 @@ journal_register :: proc(app: ^App) {
 // Opens the journal of the service `name` of `manager` on its own (one already open comes forward).
 journal_window_open :: proc(app: ^App, manager: Manager, name: string) {
 	instance := journal_instance(manager, name)
-	for w in collections.array_alloc_slice(&app.services.windows) {
+	for w in collections.to_slice(&app.services.windows) {
 		if w.instance == instance {
 			ui.view_open(&app.views, JOURNAL_VIEW, w, instance = w.instance, owner = &app.main.state)
 			return
 		}
 	}
 	journal_window_new(app, manager, name)
-	say(app, i18n.tr("The journal of %s on its own"), fmt.value(name))
+	say(app, i18n.tr("The journal of {} on its own"), name)
 }
 
 // At start-up: the journals open at the last quit, each where it was.
@@ -74,14 +74,14 @@ journals_restore :: proc(app: ^App) {
 // A journal of its own for the service `name` of `manager`, its reading asked, its view opened.
 @(private = "file")
 journal_window_new :: proc(app: ^App, manager: Manager, name: string) {
-	w := mem.allocator_new(context.allocator, Journal_Window)
-	w.app, w.manager, w.name = app, manager, strings.clone_or_empty(context.allocator, name)
-	w.instance = strings.clone_or_empty(context.allocator, journal_instance(manager, name))
+	w := (mem.new(Journal_Window, context.allocator) or_else nil)
+	w.app, w.manager, w.name = app, manager, (strings.clone(name, context.allocator) or_else "")
+	w.instance = (strings.clone(journal_instance(manager, name), context.allocator) or_else "")
 	// (its readings are posted to the main window, whose build takes them; the view's window is built after it)
 	journal_view_init(&w.view, app.demo, &app.main.state)
 	journal_view_ask(&w.view, manager, name, app.settings.extra.journal_boot)
-	w.view.next = time.tick_add(os.tick_now(), JOURNAL_FOLLOW_MS * time.Millisecond)
-	collections.array_alloc_append(&app.services.windows, w)
+	w.view.next = time.monotonic_advance(time.monotonic_now(), JOURNAL_FOLLOW_MS * time.Millisecond)
+	collections.append(&app.services.windows, w)
 	// (the main window owns it wherever it is opened from: it docks in the Services section of the main window)
 	ui.view_open(&app.views, JOURNAL_VIEW, w, instance = w.instance, owner = &app.main.state)
 }
@@ -90,7 +90,7 @@ journal_window_new :: proc(app: ^App, manager: Manager, name: string) {
 journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 	app := w.app
 	em := ui.font_size()
-	ui.view_title(v, fmt.printf_alloc(context.temp_allocator, i18n.tr("%s: journal"), fmt.value(w.name)))
+	ui.view_title(v, fmt.temp(i18n.tr("{}: journal"), w.name))
 	if v.shown { journal_keys(app, &w.view) }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = surface("well")})
 	body := ui.build_box({.Clip, .Draw_Background}, "###jw_body")
@@ -105,7 +105,7 @@ journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 				msg := journal_window_info(app, w)
 				if v.presentation == .External && app.status != "" && ui.now_ms() < app.status_until { msg = app.status }
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
-				ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###jw_info", fmt.value(ui.text_shown(msg))))
+				ui.label_tip(fmt.temp("{}###jw_info", ui.text_shown(msg)))
 			}
 			ui.space(ui.SPACE_2)
 		}
@@ -116,13 +116,13 @@ journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 // "a system service · in its state since …": its manager, and what its reading says.
 @(private = "file")
 journal_window_info :: proc(app: ^App, w: ^Journal_Window) -> string {
-	parts := collections.array_alloc_make(context.temp_allocator, string, 0)
-	collections.array_alloc_append(&parts, w.manager == .System ? i18n.tr("a system service") : i18n.tr("a user service"))
+	parts := collections.array_make(string, 0, context.temp_allocator)
+	collections.append(&parts, w.manager == .System ? i18n.tr("a system service") : i18n.tr("a user service"))
 	if d := w.view.details; d != nil && d.name == w.name {
-		if d.since > 0 { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr("in its state since %s"), fmt.value(started_text(app, d.since)))) }
-		if d.file != "" { collections.array_alloc_append(&parts, d.file) }
+		if d.since > 0 { collections.append(&parts, fmt.temp(i18n.tr("in its state since {}"), started_text(app, d.since))) }
+		if d.file != "" { collections.append(&parts, d.file) }
 	}
-	joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), "  ·  ")
+	joined, _ := strings.join(collections.to_slice(&parts), "  ·  ", context.temp_allocator)
 	return joined
 }
 
@@ -133,12 +133,12 @@ journals_tick :: proc(app: ^App) {
 		w := app.services.windows.data[i]
 		if !ui.view_is_open(&app.views, JOURNAL_VIEW, w.instance) {
 			_, _ = ui.view_ended(&app.views, JOURNAL_VIEW, w.instance)   // (how it ended says nothing to do)
-			collections.array_alloc_ordered_remove(&app.services.windows, i)
-			collections.array_alloc_append(&app.services.windows_closed, w)
+			collections.ordered_remove(&app.services.windows, i)
+			collections.append(&app.services.windows_closed, w)
 			continue
 		}
-		if app.settings.extra.journal_follow && !app.paused && time.tick_diff(w.view.next, os.tick_now()) >= 0 && !journal_view_busy(&w.view) {
-			w.view.next = time.tick_add(os.tick_now(), JOURNAL_FOLLOW_MS * time.Millisecond)
+		if app.settings.extra.journal_follow && !app.paused && time.monotonic_diff(w.view.next, time.monotonic_now()) >= 0 && !journal_view_busy(&w.view) {
+			w.view.next = time.monotonic_advance(time.monotonic_now(), JOURNAL_FOLLOW_MS * time.Millisecond)
 			journal_view_ask(&w.view, w.manager, w.name, app.settings.extra.journal_boot)
 		}
 	}
@@ -147,7 +147,7 @@ journals_tick :: proc(app: ^App) {
 		if journal_view_busy(&w.view) { w.drained = false; continue }
 		// (its last reading may be posted and not taken yet: the next frame's build takes it)
 		if !w.drained { w.drained = true; continue }
-		collections.array_alloc_unordered_remove(&app.services.windows_closed, i)
+		collections.unordered_remove(&app.services.windows_closed, i)
 		journal_window_free(w)
 	}
 }
@@ -156,23 +156,23 @@ journals_tick :: proc(app: ^App) {
 journals_due_ms :: proc(app: ^App) -> int {
 	if !app.settings.extra.journal_follow || app.paused { return max(int) }
 	due := max(int)
-	for w in collections.array_alloc_slice(&app.services.windows) { due = min(due, max(int(time.duration_milliseconds(time.tick_diff(os.tick_now(), w.view.next))) + 1, 1)) }
+	for w in collections.to_slice(&app.services.windows) { due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), w.view.next))) + 1, 1)) }
 	if app.services.windows_closed.count > 0 { due = min(due, 50) }   // (a closed one is freed at a next turn)
 	return due
 }
 
 // At the end, once the chores stopped and the views were destroyed: every journal freed.
 journals_destroy :: proc(app: ^App) {
-	for w in collections.array_alloc_slice(&app.services.windows) { journal_window_free(w) }
-	for w in collections.array_alloc_slice(&app.services.windows_closed) { journal_window_free(w) }
-	collections.array_alloc_destroy(&app.services.windows)
-	collections.array_alloc_destroy(&app.services.windows_closed)
+	for w in collections.to_slice(&app.services.windows) { journal_window_free(w) }
+	for w in collections.to_slice(&app.services.windows_closed) { journal_window_free(w) }
+	collections.destroy(&app.services.windows)
+	collections.destroy(&app.services.windows_closed)
 }
 
 @(private = "file")
 journal_window_free :: proc(w: ^Journal_Window) {
 	journal_view_destroy(&w.view)
-	mem.allocator_free_string(context.allocator, w.name)
-	mem.allocator_free_string(context.allocator, w.instance)
-	mem.allocator_free_ptr(context.allocator, w)
+	mem.free(w.name, context.allocator)
+	mem.free(w.instance, context.allocator)
+	mem.free(w, context.allocator)
 }

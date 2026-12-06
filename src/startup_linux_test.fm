@@ -12,8 +12,8 @@ desktop :: #import "trame:desktop"
 @(test)
 the_autostart_folders_follow_the_roots :: proc(t: ^testing.T) {
 	got := autostart_dirs(desktop.Xdg_Roots{config = []string{"/home/u/.config", "/etc/xdg", "/opt/xdg"}})
-	joined, _ := strings.join(context.temp_allocator, got, ",")
-	testing.expectf(t, slice.equal(got, []string{"/home/u/.config/autostart", "/etc/xdg/autostart", "/opt/xdg/autostart"}), "%s", fmt.value(joined))
+	joined, _ := strings.join(got, ",", context.temp_allocator)
+	testing.expectf(t, slice.equal(got, []string{"/home/u/.config/autostart", "/etc/xdg/autostart", "/opt/xdg/autostart"}), "{}", joined)
 	testing.expect_value(t, len(autostart_dirs({})), 0)
 }
 

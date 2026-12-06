@@ -41,7 +41,7 @@ START_MENU_DEPTH_MAX :: 4
 @(private = "file")
 start_menu_walk :: proc(c: ^Catalog, dir: string, depth: int) {
 	if depth > START_MENU_DEPTH_MAX { return }
-	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	for e in entries {
 		full := e.fullpath
@@ -49,16 +49,16 @@ start_menu_walk :: proc(c: ^Catalog, dir: string, depth: int) {
 			start_menu_walk(c, full, depth + 1)
 			continue
 		}
-		if !strings.has_suffix(strings.to_lower_alloc(context.temp_allocator, e.name), ".lnk") { continue }
+		if !strings.has_suffix((strings.to_lower(e.name, context.temp_allocator) or_else ""), ".lnk") { continue }
 		raw, rok := read_file_bytes(full, context.temp_allocator)
 		if !rok { continue }
 		lnk, ok := winapi.decode_lnk(raw, context.temp_allocator)
 		if !ok || lnk.target == "" { continue }
 		target := win_expand_env(lnk.target, context.temp_allocator)
-		low_target := strings.to_lower_alloc(context.temp_allocator, target)
+		low_target := (strings.to_lower(target, context.temp_allocator) or_else "")
 		if !strings.has_suffix(low_target, ".exe") { continue }
 		// Skip uninstallers and generic system hosts so they never hijack real apps.
-		base := strings.to_lower_alloc(context.temp_allocator, base_name(target))
+		base := (strings.to_lower(base_name(target), context.temp_allocator) or_else "")
 		if strings.contains(base, "unins") || base == "cmd.exe" || base == "powershell.exe" ||
 			base == "pwsh.exe" || base == "rundll32.exe" || base == "msiexec.exe" || base == "explorer.exe" {
 			continue

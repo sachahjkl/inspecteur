@@ -45,17 +45,17 @@ act_start :: proc(app: ^App, a: ^Act) {
 }
 
 act_new :: proc(kind: Act_Kind, name: string) -> ^Act {
-	a := mem.allocator_new(context.allocator, Act)
-	a.kind, a.name = kind, strings.clone_or_empty(context.allocator, name)
+	a := (mem.new(Act, context.allocator) or_else nil)
+	a.kind, a.name = kind, (strings.clone(name, context.allocator) or_else "")
 	return a
 }
 
 @(private = "file")
 act_free :: proc(a: ^Act) {
-	mem.allocator_free_string(context.allocator, a.name)
-	collections.array_alloc_destroy(&a.targets)
-	collections.array_alloc_destroy(&a.owners)
-	mem.allocator_free_ptr(context.allocator, a)
+	mem.free(a.name, context.allocator)
+	collections.destroy(&a.targets)
+	collections.destroy(&a.owners)
+	mem.free(a, context.allocator)
 }
 
 @(private = "file")
@@ -66,7 +66,7 @@ act_work :: proc(data: rawptr) {
 	a := (^Act)(data)
 	switch a.kind {
 	case .Signal:
-		for t, i in collections.array_alloc_slice(&a.targets) {
+		for t, i in collections.to_slice(&a.targets) {
 			#partial switch r, e := process.signal_process(t.pid, t.start, a.sig); r {
 			case .Done: a.sent += 1
 			case .Gone:   // (it ended in between)
@@ -109,29 +109,29 @@ act_done :: proc(data: rawptr, _: u64) {
 	case .Priority:
 		#partial switch a.result {
 		case .Gone:
-			say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
+			say(app, i18n.tr("{} has ended already"), a.name)
 		case .Done:
-			say(app, i18n.tr("%s now runs at %s"), fmt.value(a.name), fmt.value(priority_text(a.nice)))
+			say(app, i18n.tr("{} now runs at {}"), a.name, priority_text(a.nice))
 			if p := find_proc(&app.sampler, a.targets.data[0].pid, a.targets.data[0].start); p != nil { p.nice = a.nice }
 			sample_soon(app)
 		case .Denied:
-			say(app, i18n.tr("Access denied: %s"), fmt.value(i18n.tr(PRIORITY_DENIED)))
+			say(app, i18n.tr("Access denied: {}"), i18n.tr(PRIORITY_DENIED))
 		case:
-			say(app, i18n.tr("The priority of %s cannot be changed"), fmt.value(a.name))
+			say(app, i18n.tr("The priority of {} cannot be changed"), a.name)
 		}
 	case .Affinity_Read:
 		#partial switch a.result {
 		case .Done:   affinity_show(app, a.targets.data[0], a.name, a.set)
-		case .Gone:   say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
-		case .Denied: say(app, i18n.tr("Access denied: %s is another user's process"), fmt.value(a.name))
-		case:         say(app, i18n.tr("The affinity of %s cannot be read"), fmt.value(a.name))
+		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Denied: say(app, i18n.tr("Access denied: {} is another user's process"), a.name)
+		case:         say(app, i18n.tr("The affinity of {} cannot be read"), a.name)
 		}
 	case .Affinity_Set:
 		#partial switch a.result {
-		case .Done:   say(app, i18n.tr("%s runs on %s now"), fmt.value(a.name), fmt.value(cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX))))
-		case .Gone:   say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
-		case .Denied: say(app, i18n.tr("Access denied: only its owner, or %s, may change the affinity of %s"), fmt.value(ADMIN), fmt.value(a.name))
-		case:         say(app, i18n.tr("The affinity of %s cannot be changed"), fmt.value(a.name))
+		case .Done:   say(app, i18n.tr("{} runs on {} now"), a.name, cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX)))
+		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Denied: say(app, i18n.tr("Access denied: only its owner, or {}, may change the affinity of {}"), ADMIN, a.name)
+		case:         say(app, i18n.tr("The affinity of {} cannot be changed"), a.name)
 		}
 	}
 }
@@ -143,38 +143,38 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		switch a.guard {
 		case .None:
 		case .Self:           say(app, i18n.tr("Inspecteur does not suspend itself: nothing could resume it"))
-		case .Ancestor:       say(app, i18n.tr("%s runs Inspecteur: suspended, it would stop Inspecteur too"), fmt.value(a.name))
-		case .Display_Server: say(app, i18n.tr("%s draws the desktop: suspended, it would freeze every window, this one too"), fmt.value(a.name))
+		case .Ancestor:       say(app, i18n.tr("{} runs Inspecteur: suspended, it would stop Inspecteur too"), a.name)
+		case .Display_Server: say(app, i18n.tr("{} draws the desktop: suspended, it would freeze every window, this one too"), a.name)
 		}
 		return
 	}
 	// (a sentence per verb: a language words each its own way)
-	denied, failed := i18n.tr("%s is %s's: Inspecteur may not end it (only its owner, or %s, may)"), i18n.tr("%s cannot be ended (error %d)")
+	denied, failed := i18n.tr("{} is {}'s: Inspecteur may not end it (only its owner, or {}, may)"), i18n.tr("{} cannot be ended (error {})")
 	#partial switch a.sig {
 	case .Stop:
-		denied, failed = i18n.tr("%s is %s's: Inspecteur may not suspend it (only its owner, or %s, may)"), i18n.tr("%s cannot be suspended (error %d)")
+		denied, failed = i18n.tr("{} is {}'s: Inspecteur may not suspend it (only its owner, or {}, may)"), i18n.tr("{} cannot be suspended (error {})")
 	case .Continue:
-		denied, failed = i18n.tr("%s is %s's: Inspecteur may not resume it (only its owner, or %s, may)"), i18n.tr("%s cannot be resumed (error %d)")
+		denied, failed = i18n.tr("{} is {}'s: Inspecteur may not resume it (only its owner, or {}, may)"), i18n.tr("{} cannot be resumed (error {})")
 	}
 	switch {
 	case a.result == .Denied:
-		say(app, denied, fmt.value(a.name), fmt.value(a.owner), fmt.value(ADMIN))
+		say(app, denied, a.name, a.owner, ADMIN)
 	case a.result != .Done:
-		say(app, failed, fmt.value(a.name), fmt.value(a.errno))
+		say(app, failed, a.name, a.errno)
 	case a.sent > 0:
 		#partial switch a.sig {
-		case .Kill:     say(app, i18n.tr("Killed %s"), fmt.value(a.name))
-		case .Stop:     say(app, i18n.tr("Suspended %s"), fmt.value(a.name))
-		case .Continue: say(app, i18n.tr("Resumed %s"), fmt.value(a.name))
-		case:           say(app, i18n.tr("Asked %s to end"), fmt.value(a.name))
+		case .Kill:     say(app, i18n.tr("Killed {}"), a.name)
+		case .Stop:     say(app, i18n.tr("Suspended {}"), a.name)
+		case .Continue: say(app, i18n.tr("Resumed {}"), a.name)
+		case:           say(app, i18n.tr("Asked {} to end"), a.name)
 		}
 	case:
-		say(app, i18n.tr("%s has ended already"), fmt.value(a.name))
+		say(app, i18n.tr("{} has ended already"), a.name)
 	}
 	if a.sent == 0 { return }
 	#partial switch a.sig {
 	case .Stop, .Continue:
-		for t in collections.array_alloc_slice(&a.targets) {
+		for t in collections.to_slice(&a.targets) {
 			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped : .Sleeping }
 		}
 	}

@@ -98,7 +98,7 @@ Win_Info_Battery :: struct {
 }
 
 Info_Static :: struct {
-	arena:     os.Growing_Arena,
+	arena:     mem.Growing_Arena,
 	os_name:   string,
 	build:     string,
 	arch:      string,
@@ -135,8 +135,8 @@ information_destroy :: proc(inf: ^Information) {
 @(private = "file")
 win_info_free :: proc(s: ^Info_Static) {
 	if s == nil { return }
-	os.growing_arena_destroy(&s.arena)
-	mem.allocator_free_ptr(context.allocator, s)
+	mem.destroy(&s.arena)
+	mem.free(s, context.allocator)
 }
 
 information_ask :: proc(inf: ^Information) {
@@ -149,12 +149,12 @@ information_busy :: proc(inf: ^Information) -> bool { return tasks.job_busy(ui.c
 @(private = "file")
 win_information_work :: proc(data: rawptr) {
 	inf := (^Information)(data)
-	s := mem.allocator_new(context.allocator, Info_Static)
-	a := os.growing_arena_allocator(&s.arena)
-	s.gpus      = collections.array_alloc_make(a, Win_Info_Gpu, 0)
-	s.volumes   = collections.array_alloc_make(a, Win_Info_Volume, 0)
-	s.displays  = collections.array_alloc_make(a, Win_Info_Display, 0)
-	s.batteries = collections.array_alloc_make(a, Win_Info_Battery, 0)
+	s := (mem.new(Info_Static, context.allocator) or_else nil)
+	a := arena_allocator(&s.arena)
+	s.gpus      = collections.array_make(Win_Info_Gpu, 0, a)
+	s.volumes   = collections.array_make(Win_Info_Volume, 0, a)
+	s.displays  = collections.array_make(Win_Info_Display, 0, a)
+	s.batteries = collections.array_make(Win_Info_Battery, 0, a)
 	push_context(allocator = a) {
 		if inf.demo != nil { demo_info_read(s) } else { win_info_read(s) }
 	}
@@ -175,10 +175,10 @@ win_information_posted :: proc(data: rawptr, _: u64) {
 
 win_info_read :: proc(s: ^Info_Static) {
 	a := context.allocator
-	if s.gpus.allocator.procedure == nil      { s.gpus      = collections.array_alloc_make(a, Win_Info_Gpu, 0) }
-	if s.volumes.allocator.procedure == nil   { s.volumes   = collections.array_alloc_make(a, Win_Info_Volume, 0) }
-	if s.displays.allocator.procedure == nil  { s.displays  = collections.array_alloc_make(a, Win_Info_Display, 0) }
-	if s.batteries.allocator.procedure == nil { s.batteries = collections.array_alloc_make(a, Win_Info_Battery, 0) }
+	if s.gpus.allocator.procedure == nil      { s.gpus      = collections.array_make(Win_Info_Gpu, 0, a) }
+	if s.volumes.allocator.procedure == nil   { s.volumes   = collections.array_make(Win_Info_Volume, 0, a) }
+	if s.displays.allocator.procedure == nil  { s.displays  = collections.array_make(Win_Info_Display, 0, a) }
+	if s.batteries.allocator.procedure == nil { s.batteries = collections.array_make(Win_Info_Battery, 0, a) }
 
 	// Windows edition, display version, build, and UBR.
 	CV :: "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
@@ -192,18 +192,18 @@ win_info_read :: proc(s: ^Info_Static) {
 		prod, _ = strings.replace(prod, "Windows 10", "Windows 11", 1, context.temp_allocator)
 	}
 	if prod == "" { prod = "Windows" }
-	s.os_name = disp != "" ? fmt.printf_alloc(a, "%s %s", fmt.value(prod), fmt.value(disp)) : strings.clone_or_empty(a, prod)
+	s.os_name = disp != "" ? fmt.to_string("{} {}", prod, disp, allocator = a) : (strings.clone(prod, a) or_else "")
 	if build_s != "" {
-		s.build = has_ubr ? fmt.printf_alloc(a, "%s.%d", fmt.value(build_s), fmt.value(ubr)) : strings.clone_or_empty(a, build_s)
+		s.build = has_ubr ? fmt.to_string("{}.{}", build_s, ubr, allocator = a) : (strings.clone(build_s, a) or_else "")
 	}
 
-	arch := os.get_env(context.temp_allocator, "PROCESSOR_ARCHITEW6432")
-	if arch == "" { arch = os.get_env(context.temp_allocator, "PROCESSOR_ARCHITECTURE") }
+	arch := os.get_env("PROCESSOR_ARCHITEW6432", context.temp_allocator)
+	if arch == "" { arch = os.get_env("PROCESSOR_ARCHITECTURE", context.temp_allocator) }
 	if arch == "" { arch = "AMD64" }
-	s.arch = strings.clone_or_empty(a, arch)
+	s.arch = (strings.clone(arch, a) or_else "")
 
-	host := os.get_env(context.temp_allocator, "COMPUTERNAME")
-	s.hostname = strings.clone_or_empty(a, host)
+	host := os.get_env("COMPUTERNAME", context.temp_allocator)
+	s.hostname = (strings.clone(host, a) or_else "")
 	s.elevated = win_is_elevated()
 
 	// SMBIOS hardware info via GetSystemFirmwareTable('RSMB').
@@ -215,13 +215,13 @@ win_info_read :: proc(s: ^Info_Static) {
 			raw := win_bytes(int(sz))
 			if got := d.GetSystemFirmwareTable(RSMB, 0, raw_data(raw), sz); got > 0 {
 				if sm, ok := winapi.decode_smbios(raw[:min(int(got), len(raw))], context.temp_allocator); ok {
-					s.computer = strings.clone_or_empty(a, join_pair(sm.sys_vendor, sm.sys_product))
-					s.board    = strings.clone_or_empty(a, join_pair(sm.board_vendor, sm.board_product))
-					fw_parts := collections.array_alloc_make(context.temp_allocator, string, 3)
-					if sm.bios_vendor != "" { _ = collections.array_alloc_append(&fw_parts, sm.bios_vendor) }
-					if sm.bios_version != "" { _ = collections.array_alloc_append(&fw_parts, sm.bios_version) }
-					if sm.bios_date != "" { _ = collections.array_alloc_append(&fw_parts, sm.bios_date) }
-					joined, _ := strings.join(a, collections.array_alloc_slice(&fw_parts), " ")
+					s.computer = (strings.clone(join_pair(sm.sys_vendor, sm.sys_product), a) or_else "")
+					s.board    = (strings.clone(join_pair(sm.board_vendor, sm.board_product), a) or_else "")
+					fw_parts := collections.array_make(string, 3, context.temp_allocator)
+					if sm.bios_vendor != "" { _ = collections.append(&fw_parts, sm.bios_vendor) }
+					if sm.bios_version != "" { _ = collections.append(&fw_parts, sm.bios_version) }
+					if sm.bios_date != "" { _ = collections.append(&fw_parts, sm.bios_date) }
+					joined, _ := strings.join(collections.to_slice(&fw_parts), " ", a)
 					s.firmware = joined
 				}
 			}
@@ -248,7 +248,7 @@ join_pair :: proc(a, b: string) -> string {
 	if a == "" { return b }
 	if b == "" { return a }
 	if strings.has_prefix(b, a) { return b }
-	return fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(a), fmt.value(b))
+	return fmt.temp("{} {}", a, b)
 }
 
 @(private = "file")
@@ -272,10 +272,10 @@ win_info_gpus :: proc(s: ^Info_Static, a: Allocator) {
 		case 0x1002: vendor = "AMD"
 		case 0x8086: vendor = "Intel"
 		}
-		_ = collections.array_alloc_append(&s.gpus, Win_Info_Gpu{
+		_ = collections.append(&s.gpus, Win_Info_Gpu{
 			name       = win_utf16_to_utf8(desc.Description[:], a),
 			vendor     = vendor,
-			ids        = fmt.printf_alloc(a, "%04x:%04x", fmt.value(desc.VendorId), fmt.value(desc.DeviceId)),
+			ids        = fmt.to_string("{:04x}:{:04x}", desc.VendorId, desc.DeviceId, allocator = a),
 			vram_bytes = u64(desc.DedicatedVideoMemory),
 			shared_mem = u64(desc.SharedSystemMemory),
 		})
@@ -327,10 +327,10 @@ win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 				fs    = win_utf16_to_utf8(fb[:], context.temp_allocator)
 			}
 		}
-		_ = collections.array_alloc_append(&s.volumes, Win_Info_Volume{
-			drive = strings.clone_or_empty(a, drive),
-			label = strings.clone_or_empty(a, vname),
-			fs    = strings.clone_or_empty(a, fs),
+		_ = collections.append(&s.volumes, Win_Info_Volume{
+			drive = (strings.clone(drive, a) or_else ""),
+			label = (strings.clone(vname, a) or_else ""),
+			fs    = (strings.clone(fs, a) or_else ""),
 			size  = u64(total),
 			free  = u64(avail),
 		})
@@ -361,15 +361,15 @@ win_info_displays :: proc(s: ^Info_Static, a: Allocator) {
 		mode := ""
 		if win.EnumDisplaySettingsW(win.LPCWSTR(&dd.DeviceName[0]), ENUM_CURRENT_SETTINGS, &dm) {
 			if dm.dmDisplayFrequency > 0 {
-				mode = fmt.printf_alloc(context.temp_allocator, "%d×%d, %d Hz", fmt.value(dm.dmPelsWidth), fmt.value(dm.dmPelsHeight), fmt.value(dm.dmDisplayFrequency))
+				mode = fmt.temp("{}×{}, {} Hz", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency)
 			} else {
-				mode = fmt.printf_alloc(context.temp_allocator, "%d×%d", fmt.value(dm.dmPelsWidth), fmt.value(dm.dmPelsHeight))
+				mode = fmt.temp("{}×{}", dm.dmPelsWidth, dm.dmPelsHeight)
 			}
 		}
-		_ = collections.array_alloc_append(&s.displays, Win_Info_Display{
-			device = strings.clone_or_empty(a, dev_name),
-			name   = strings.clone_or_empty(a, mon_name),
-			mode   = strings.clone_or_empty(a, mode),
+		_ = collections.append(&s.displays, Win_Info_Display{
+			device = (strings.clone(dev_name, a) or_else ""),
+			name   = (strings.clone(mon_name, a) or_else ""),
+			mode   = (strings.clone(mode, a) or_else ""),
 		})
 	}
 }
@@ -378,9 +378,9 @@ win_info_displays :: proc(s: ^Info_Static, a: Allocator) {
 @(private = "file")
 win_edid_from_device_id :: proc(dev_id: string) -> string {
 	// DeviceID looks like "MONITOR\\DELA1C2\\{4d36e96e-...}\\0001"
-	parts := strings.split_alloc(context.temp_allocator, dev_id, "\\")
+	parts := (strings.split(dev_id, "\\", context.temp_allocator) or_else nil)
 	if len(parts) < 2 || parts[1] == "" { return "" }
-	base := fmt.printf_alloc(context.temp_allocator, "SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\%s", fmt.value(parts[1]))
+	base := fmt.temp("SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\{}", parts[1])
 	hk: win.HKEY
 	if win.RegOpenKeyExW(win.HKEY_LOCAL_MACHINE, win.utf8_to_wstring(base, context.temp_allocator), 0, win.KEY_READ, &hk) != 0 {
 		return ""
@@ -390,7 +390,7 @@ win_edid_from_device_id :: proc(dev_id: string) -> string {
 	sub_len := win.DWORD(len(sub_buf))
 	if RegEnumKeyExW(hk, 0, &sub_buf[0], &sub_len, nil, nil, nil, nil) != 0 { return "" }
 	inst := win_utf16_to_utf8(sub_buf[:int(sub_len)], context.temp_allocator)
-	edid_key := fmt.printf_alloc(context.temp_allocator, "%s\\%s\\Device Parameters", fmt.value(base), fmt.value(inst))
+	edid_key := fmt.temp("{}\\{}\\Device Parameters", base, inst)
 	if raw, ok := win_reg_read_binary(win.HKEY_LOCAL_MACHINE, edid_key, "EDID"); ok {
 		return winapi.decode_edid_name(raw, context.temp_allocator)
 	}
@@ -413,9 +413,9 @@ win_info_batteries :: proc(s: ^Info_Static, a: Allocator) {
 		status = sps.BatteryLifePercent >= 99 ? i18n.tr("full") : i18n.tr("plugged in")
 	}
 	health := win_query_battery_health()
-	_ = collections.array_alloc_append(&s.batteries, Win_Info_Battery{
-		name     = strings.clone_or_empty(a, i18n.tr("System battery")),
-		status   = strings.clone_or_empty(a, status),
+	_ = collections.append(&s.batteries, Win_Info_Battery{
+		name     = (strings.clone(i18n.tr("System battery"), a) or_else ""),
+		status   = (strings.clone(status, a) or_else ""),
 		capacity = int(sps.BatteryLifePercent),
 		health   = health,
 	})

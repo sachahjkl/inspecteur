@@ -20,7 +20,7 @@ build_startup :: proc(app: ^App, em: f32) {
 	if s.pending {
 		note = i18n.tr("Changing…")
 	} else if s.list != nil {
-		note = fmt.printf_alloc(context.temp_allocator, i18n.tr(s.list.items.count, "%d item, %d on", "%d items, %d on"), fmt.value(s.list.items.count), fmt.value(s.list.on_count))
+		note = fmt.temp(i18n.tr(s.list.items.count, "{} item, {} on", "{} items, {} on"), s.list.items.count, s.list.on_count)
 	}
 	section_bar(app, i18n.tr("Startup"), note, em, win_startup_actions)
 
@@ -30,7 +30,7 @@ build_startup :: proc(app: ^App, em: f32) {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.fill()})
-				ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###t", fmt.value(s.list.problem)))
+				ui.paragraph(fmt.temp("{}###t", s.list.problem))
 			}
 			ui.space(ui.SPACE_3)
 		}
@@ -89,23 +89,23 @@ win_startup_menu :: proc(app: ^App) {
 @(private = "file")
 win_startup_targets :: proc(app: ^App, on: bool) -> []Win_Startup_Item {
 	s := &app.startup
-	out := collections.array_alloc_make(context.temp_allocator, Win_Startup_Item, 0)
-	if s.list == nil { return collections.array_alloc_slice(&out) }
-	items := collections.array_alloc_slice(&s.list.items)
+	out := collections.array_make(Win_Startup_Item, 0, context.temp_allocator)
+	if s.list == nil { return collections.to_slice(&out) }
+	items := collections.to_slice(&s.list.items)
 	for r in selected_rows(&s.rows.table) {
 		if r >= len(items) { continue }
 		it := items[r]
-		if it.can_toggle && it.enabled != on { _ = collections.array_alloc_append(&out, it) }
+		if it.can_toggle && it.enabled != on { _ = collections.append(&out, it) }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 startup_toggle :: proc(app: ^App, on: bool) {
 	items := win_startup_targets(app, on)
 	if len(items) == 0 { return }
 	app.startup.pending = true
-	what := len(items) == 1 ? items[0].name : fmt.printf_alloc(context.temp_allocator, i18n.tr(len(items), "%d item", "%d items"), fmt.value(len(items)))
-	say(app, on ? i18n.tr("Enabling %s…") : i18n.tr("Disabling %s…"), fmt.value(what))
+	what := len(items) == 1 ? items[0].name : fmt.temp(i18n.tr(len(items), "{} item", "{} items"), len(items))
+	say(app, on ? i18n.tr("Enabling {}…") : i18n.tr("Disabling {}…"), what)
 	startup_ask(app, true, items, on)
 }
 
@@ -113,27 +113,27 @@ startup_open :: proc(app: ^App) {
 	it, ok := selected_startup(app)
 	if !ok || it.target_path == "" { return }
 	ui.open(it.target_path, .Reveal)
-	say(app, i18n.tr("Opened the folder of %s"), fmt.value(it.target_path))
+	say(app, i18n.tr("Opened the folder of {}"), it.target_path)
 }
 
 startup_copy :: proc(app: ^App) {
 	s := &app.startup
 	if s.list == nil { return }
-	lines := collections.array_alloc_make(context.temp_allocator, string, 0)
+	lines := collections.array_make(string, 0, context.temp_allocator)
 	name := ""
-	items := collections.array_alloc_slice(&s.list.items)
+	items := collections.to_slice(&s.list.items)
 	for r in selected_rows(&s.rows.table) {
 		if r >= len(items) || items[r].command == "" { continue }
-		_ = collections.array_alloc_append(&lines, items[r].command)
+		_ = collections.append(&lines, items[r].command)
 		name = items[r].name
 	}
 	if lines.count == 0 { return }
-	joined, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&lines), "\n")
+	joined, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, joined)
 	if lines.count == 1 {
-		announce(app, fmt.printf_alloc(context.temp_allocator, i18n.tr("Copied the command of %s"), fmt.value(name)))
+		announce(app, fmt.temp(i18n.tr("Copied the command of {}"), name))
 	} else {
-		announce(app, fmt.printf_alloc(context.temp_allocator, i18n.tr(lines.count, "Copied the command of %d item", "Copied the commands of %d items"), fmt.value(lines.count)))
+		announce(app, fmt.temp(i18n.tr(lines.count, "Copied the command of {} item", "Copied the commands of {} items"), lines.count))
 	}
 }
 
@@ -148,11 +148,11 @@ mission_startup :: proc(app: ^App, em: f32) {
 	s := &app.startup
 	if s.list == nil { mission_note(i18n.tr("Reading…"), em); return }
 	on := s.list.on_count
-	mission_note(fmt.printf_alloc(context.temp_allocator, i18n.tr(s.list.items.count, "%d item, %d on", "%d items, %d on"), fmt.value(s.list.items.count), fmt.value(on)), em)
+	mission_note(fmt.temp(i18n.tr(s.list.items.count, "{} item, {} on", "{} items, {} on"), s.list.items.count, on), em)
 	k := 0
-	for it in collections.array_alloc_slice(&s.list.items) {
+	for it in collections.to_slice(&s.list.items) {
 		if !it.enabled { continue }
-		if mission_line(app, fmt.printf_alloc(context.temp_allocator, "mc_start_%d", fmt.value(k)), it.name, i18n.tr(WIN_STARTUP_SOURCE_LABELS[it.source]), it.status, -1, "", em, {kind = .Startup, name = it.name}) {
+		if mission_line(app, fmt.temp("mc_start_{}", k), it.name, i18n.tr(WIN_STARTUP_SOURCE_LABELS[it.source]), it.status, -1, "", em, {kind = .Startup, name = it.name}) {
 			tab_show(app, .Startup)
 		}
 		k += 1

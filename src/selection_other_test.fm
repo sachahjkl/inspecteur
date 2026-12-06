@@ -9,21 +9,21 @@ mem :: #import "std:memory"
 // Ctrl+A on the services, then Stop: the running ones alone; Start: the others alone; Copy name takes them all.
 @(test)
 an_action_on_services_takes_those_it_means_something_for :: proc(t: ^testing.T) {
-	app := mem.allocator_new(context.allocator, App)
-	defer mem.allocator_free_ptr(context.allocator, app)
+	app := (mem.new(App, context.allocator) or_else nil)
+	defer mem.free(app, context.allocator)
 	s := &app.services
 	section_table_init(&s.rows, app, SERVICE_COLUMNS[:])
 	defer section_table_destroy(&s.rows)
-	list := mem.allocator_new(context.allocator, Service_List)
-	defer mem.allocator_free_ptr(context.allocator, list)
-	defer collections.array_alloc_destroy(&list.units)
-	collections.array_alloc_append(&list.units, Service{name = "a.service", active = "active", sub = "running", load = "loaded", file = "enabled"})
-	collections.array_alloc_append(&list.units, Service{name = "b.service", active = "inactive", sub = "dead", load = "loaded", file = "disabled"})
-	collections.array_alloc_append(&list.units, Service{name = "c.service", active = "active", sub = "running", load = "loaded", file = "static"})
+	list := (mem.new(Service_List, context.allocator) or_else nil)
+	defer mem.free(list, context.allocator)
+	defer collections.destroy(&list.units)
+	collections.append(&list.units, Service{name = "a.service", active = "active", sub = "running", load = "loaded", file = "enabled"})
+	collections.append(&list.units, Service{name = "b.service", active = "inactive", sub = "dead", load = "loaded", file = "disabled"})
+	collections.append(&list.units, Service{name = "c.service", active = "active", sub = "running", load = "loaded", file = "static"})
 	s.list = list
 	defer s.list = nil
 	section_rows_reset(&s.rows, len(SERVICE_COLUMNS))
-	for u in collections.array_alloc_slice(&list.units) {
+	for u in collections.to_slice(&list.units) {
 		section_row(&s.rows, name_id(u.name), u.name)
 		for _ in SERVICE_COLUMNS { ui.table_data_cell(&s.rows.data, u.name) }
 	}

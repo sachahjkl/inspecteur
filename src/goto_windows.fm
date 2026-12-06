@@ -26,18 +26,18 @@ Go_To_Win_Service_Job :: struct {
 
 go_to_services_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
-	job := mem.allocator_new(context.allocator, Go_To_Win_Service_Job)
+	job := (mem.new(Go_To_Win_Service_Job, context.allocator) or_else nil)
 	job.q = q
 	al := ui.palette_answer_allocator(&job.answer)
-	job.group = strings.clone_or_empty(al, i18n.tr("Services"))
+	job.group = (strings.clone(i18n.tr("Services"), al) or_else "")
 	if l := app.services.list; l != nil {
-		units := collections.array_alloc_slice(&l.units)
-		job.lines = mem.allocator_make_slice(al, Go_To_Win_Service_Line, len(units))
+		units := collections.to_slice(&l.units)
+		job.lines = (mem.make_slice(Go_To_Win_Service_Line, len(units), al) or_else nil)
 		for u, i in units {
 			job.lines[i] = {
-				name    = strings.clone_or_empty(al, u.name),
-				display = strings.clone_or_empty(al, u.display_name),
-				group   = strings.clone_or_empty(al, u.svchost_group),
+				name    = (strings.clone(u.name, al) or_else ""),
+				display = (strings.clone(u.display_name, al) or_else ""),
+				group   = (strings.clone(u.svchost_group, al) or_else ""),
 			}
 		}
 	}
@@ -48,11 +48,11 @@ go_to_services_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: 
 go_to_win_services_work :: proc(data: rawptr) {
 	job := (^Go_To_Win_Service_Job)(data)
 	al := ui.palette_answer_allocator(&job.answer)
-	items := mem.allocator_make_slice(al, ui.Palette_Item, len(job.lines))
+	items := (mem.make_slice(ui.Palette_Item, len(job.lines), al) or_else nil)
 	for l, i in job.lines {
 		tags: []string
 		if l.group != "" {
-			tags = mem.allocator_make_slice(al, string, 1)
+			tags = (mem.make_slice(string, 1, al) or_else nil)
 			tags[0] = l.group
 		}
 		items[i] = {id = l.name, title = l.name, detail = l.display, icon = lucide.SETTINGS, group = job.group, tags = tags}
@@ -64,7 +64,7 @@ go_to_win_services_work :: proc(data: rawptr) {
 go_to_win_services_done :: proc(data: rawptr, _: u64) {
 	job := (^Go_To_Win_Service_Job)(data)
 	_ = ui.palette_answer(job.q, &job.answer)
-	mem.allocator_free_ptr(context.allocator, job)
+	mem.free(job, context.allocator)
 }
 
 @(private = "file")
@@ -72,7 +72,7 @@ go_to_win_services_lost :: proc(data: rawptr) {
 	job := (^Go_To_Win_Service_Job)(data)
 	ui.palette_answer_free(&job.answer)
 	ui.palette_question_drop(job.q)
-	mem.allocator_free_ptr(context.allocator, job)
+	mem.free(job, context.allocator)
 }
 
 go_to_service_chosen :: proc(app: ^App, id: string) {
@@ -83,7 +83,7 @@ go_to_service_named :: proc(app: ^App, name: string) {
 	ui.line_edit_clear(&app.search)
 	query_set(app, "")
 	listed := false
-	if l := app.services.list; l != nil && l.filter == app.services.filter { for u in collections.array_alloc_slice(&l.units) { if u.name == name { listed = true; break } } }
+	if l := app.services.list; l != nil && l.filter == app.services.filter { for u in collections.to_slice(&l.units) { if u.name == name { listed = true; break } } }
 	if !listed { services_filter_switch(app, .Services) }   // (its filter hides it; selected once a reading lists it)
 	tab_show(app, .Services)
 	service_select(app, name)

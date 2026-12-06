@@ -47,10 +47,8 @@ props_view :: proc(v: ^ui.View, app: ^App) {
 			sel := int(pp.tab)
 			nothing: []string
 			if ui.tabs("props_tab", ([^]string)(&labels)[:len(Props_Tab)], nothing, &sel) { pp.tab = Props_Tab(sel) }
-			tabs_tip := fmt.printf_alloc(context.temp_allocator, "%s (%s), %s (%s)",
-				fmt.value(cmd_label(.Props_Next_Tab)), fmt.value(ui.command_shortcut(COMMANDS[.Props_Next_Tab])),
-				fmt.value(cmd_label(.Props_Previous_Tab)), fmt.value(ui.command_shortcut(COMMANDS[.Props_Previous_Tab])))
-			for i in 0 ..< len(Props_Tab) { hover_tip(fmt.printf_alloc(context.temp_allocator, "props_tab_%d", fmt.value(i)), tabs_tip) }
+			tabs_tip := fmt.temp("{} ({}), {} ({})", cmd_label(.Props_Next_Tab), ui.command_shortcut(COMMANDS[.Props_Next_Tab]), cmd_label(.Props_Previous_Tab), ui.command_shortcut(COMMANDS[.Props_Previous_Tab]))
+			for i in 0 ..< len(Props_Tab) { hover_tip(fmt.temp("props_tab_{}", i), tabs_tip) }
 			ui.spacer(ui.fill())
 			if props_tab_listed(pp.tab) { props_filter_field(app, em) }
 		}
@@ -81,23 +79,23 @@ props_title :: proc(app: ^App, p: ^Proc, em: f32) {
 		ui.space(ui.SPACE_4)
 		name := p != nil ? p.name : "?"
 		ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.25, text_pad = 0, flags = {.Selectable}})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###props_name", fmt.value(ui.text_shown(name))))
+		ui.label(fmt.temp("{}###props_name", ui.text_shown(name)))
 		if ui.tags("weak") {
 			ui.space(ui.SPACE_2)
 			bits := ""
 			if p != nil {
-				parts := collections.array_alloc_make(context.temp_allocator, string, 5)
-				_ = collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr("PID %d"), fmt.value(app.props.pid)))
-				_ = collections.array_alloc_append(&parts, state_text(p.state))
-				if p.extra.wow64 { _ = collections.array_alloc_append(&parts, "32-bit (WOW64)") }
-				if p.extra.elevated { _ = collections.array_alloc_append(&parts, i18n.tr("Elevated")) }
-				if p.extra.efficiency { _ = collections.array_alloc_append(&parts, i18n.tr("Efficiency mode")) }
-				bits, _ = strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), "  ·  ")
+				parts := collections.array_make(string, 5, context.temp_allocator)
+				_ = collections.append(&parts, fmt.temp(i18n.tr("PID {}"), app.props.pid))
+				_ = collections.append(&parts, state_text(p.state))
+				if p.extra.wow64 { _ = collections.append(&parts, "32-bit (WOW64)") }
+				if p.extra.elevated { _ = collections.append(&parts, i18n.tr("Elevated")) }
+				if p.extra.efficiency { _ = collections.append(&parts, i18n.tr("Efficiency mode")) }
+				bits, _ = strings.join(collections.to_slice(&parts), "  ·  ", context.temp_allocator)
 			} else {
-				bits = fmt.printf_alloc(context.temp_allocator, i18n.tr("PID %d"), fmt.value(app.props.pid))
+				bits = fmt.temp(i18n.tr("PID {}"), app.props.pid)
 			}
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###props_pid", fmt.value(bits)))
+			ui.label(fmt.temp("{}###props_pid", bits))
 		}
 		ui.space(ui.SPACE_2)
 	}
@@ -108,21 +106,21 @@ props_note :: proc(text: string, em: f32) {
 	ui.space(ui.SPACE_6)
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), height = ui.px(em * 2)})
-		if ui.style({text_align = .Center}) { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###note", fmt.value(text))) }
+		if ui.style({text_align = .Center}) { ui.label(fmt.temp("{}###note", text)) }
 	}
 }
 
 @(private = "file")
 props_line :: proc(label, value: string, em: f32) {
 	ui.next({width = ui.fill(), height = ui.children_sum()})
-	if ui.row(.Start, {}, fmt.printf_alloc(context.temp_allocator, "###line_%s", fmt.value(label))) {
+	if ui.row(.Start, {}, fmt.temp("###line_{}", label)) {
 		ui.space(ui.SPACE_4)
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * PROPS_KEY_EM)})
-			if ui.style({text_pad = 0}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###k", fmt.value(label))) }
+			if ui.style({text_pad = 0}) { ui.paragraph(fmt.temp("{}###k", label)) }
 		}
 		ui.next({width = ui.fill()})
-		if ui.style({text_pad = 0}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(value)))) }
+		if ui.style({text_pad = 0}) { ui.paragraph(fmt.temp("{}###v", ui.text_shown(value))) }
 		ui.space(ui.SPACE_4)
 	}
 	ui.space(ui.SPACE_1)
@@ -135,7 +133,7 @@ props_general :: proc(app: ^App, p: ^Proc, em: f32) {
 	if ui.scroll_y("###general") {
 		ui.space(ui.SPACE_3)
 		parent := i18n.tr("none")
-		if q := find_pid(&app.sampler, p.ppid); q != nil { parent = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (PID %d)"), fmt.value(q.name), fmt.value(q.pid)) }
+		if q := find_pid(&app.sampler, p.ppid); q != nil { parent = fmt.temp(i18n.tr("{} (PID {})"), q.name, q.pid) }
 		cwd, cpus := "…", ""
 		if d := pp.data; d != nil && d.read_tab == .General {
 			cwd, cpus = d.cwd, d.cpus
@@ -146,15 +144,15 @@ props_general :: proc(app: ^App, p: ^Proc, em: f32) {
 			}
 		}
 		props_line(i18n.tr("Name"), p.name, em)
-		props_line(i18n.tr("PID"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.pid)), em)
-		props_line(i18n.tr("Session"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.extra.session_id)), em)
+		props_line(i18n.tr("PID"), fmt.temp("{}", p.pid), em)
+		props_line(i18n.tr("Session"), fmt.temp("{}", p.extra.session_id), em)
 		props_line(i18n.tr("Parent"), parent, em)
 		props_line(i18n.tr("User"), p.user != "" ? p.user : i18n.tr("unknown"), em)
 		props_line(i18n.tr("Architecture"), p.extra.wow64 ? i18n.tr("32-bit (WOW64)") : i18n.tr("64-bit"), em)
 		props_line(i18n.tr("State"), state_text(p.state), em)
 		props_line(i18n.tr("Priority"), priority_text(p.nice), em)
 		props_line(i18n.tr("Efficiency mode"), p.extra.efficiency ? i18n.tr("On (EcoQoS)") : i18n.tr("Off"), em)
-		props_line(i18n.tr("Affinity"), cpus != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("processors %s"), fmt.value(cpus)) : i18n.tr("unknown"), em)
+		props_line(i18n.tr("Affinity"), cpus != "" ? fmt.temp(i18n.tr("processors {}"), cpus) : i18n.tr("unknown"), em)
 		props_line(i18n.tr("Started"), started_text(app, p.started), em)
 		if p.extra.uwp_package != "" { props_line(i18n.tr("UWP package"), p.extra.uwp_package, em) }
 		if p.extra.svchost_group != "" { props_line(i18n.tr("svchost group"), p.extra.svchost_group, em) }
@@ -162,14 +160,13 @@ props_general :: proc(app: ^App, p: ^Proc, em: f32) {
 		props_line(i18n.tr("Executable"), p.exe != "" ? p.exe : i18n.tr("Access denied"), em)
 		props_line(i18n.tr("Command line"), p.cmdline != "" ? p.cmdline : i18n.tr("none"), em)
 		props_line(i18n.tr("Working folder"), cwd, em)
-		props_line(i18n.tr("CPU"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s of the machine"), fmt.value(percent_text(f64(p.cpu), 1))), em)
-		props_line(i18n.tr("Memory"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s private, %s working set (peak %s), %s commit"),
-			fmt.value(timefmt.size(i64(p.private))), fmt.value(timefmt.size(i64(p.resident))), fmt.value(timefmt.size(i64(p.extra.peak_working_set))), fmt.value(timefmt.size(i64(p.extra.commit)))), em)
-		props_line(i18n.tr("Page faults"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.extra.page_faults)), em)
+		props_line(i18n.tr("CPU"), fmt.temp(i18n.tr("{} of the machine"), percent_text(f64(p.cpu), 1)), em)
+		props_line(i18n.tr("Memory"), fmt.temp(i18n.tr("{} private, {} working set (peak {}), {} commit"), timefmt.size(i64(p.private)), timefmt.size(i64(p.resident)), timefmt.size(i64(p.extra.peak_working_set)), timefmt.size(i64(p.extra.commit))), em)
+		props_line(i18n.tr("Page faults"), fmt.temp("{}", p.extra.page_faults), em)
 		if p.gpu_mem > 0 { props_line(i18n.tr("GPU memory"), timefmt.size(i64(p.gpu_mem)), em) }
-		if p.gpu > 0 { props_line(i18n.tr("GPU"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s of a GPU's time"), fmt.value(percent_text(f64(p.gpu)))), em) }
-		props_line(i18n.tr("Threads & Handles"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%d threads, %d handles"), fmt.value(p.threads), fmt.value(p.extra.handles)), em)
-		props_line(i18n.tr("Disk"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s read, %s written since it started"), fmt.value(timefmt.size(i64(p.io_read))), fmt.value(timefmt.size(i64(p.io_write)))), em)
+		if p.gpu > 0 { props_line(i18n.tr("GPU"), fmt.temp(i18n.tr("{} of a GPU's time"), percent_text(f64(p.gpu))), em) }
+		props_line(i18n.tr("Threads & Handles"), fmt.temp(i18n.tr("{} threads, {} handles"), p.threads, p.extra.handles), em)
+		props_line(i18n.tr("Disk"), fmt.temp(i18n.tr("{} read, {} written since it started"), timefmt.size(i64(p.io_read)), timefmt.size(i64(p.io_write))), em)
 	}
 }
 
@@ -189,23 +186,23 @@ props_history :: proc(app: ^App, p: ^Proc, em: f32) {
 			series := [1]ui.Line_Series{{values, color}}
 			shown_top := ui.line_graph_top(series[:], {top = top, floor = floor})
 			ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
-			if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###%s_caption", fmt.value(id))) {
+			if ui.row(.Center, {}, fmt.temp("###{}_caption", id)) {
 				ui.space(ui.SPACE_4)
 				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s  %s###l", fmt.value(what), fmt.value(value(ui.value_history_last(hist)))))
+				ui.label(fmt.temp("{}  {}###l", what, value(ui.value_history_last(hist))))
 				ui.spacer(ui.fill())
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, font_size = em * 0.85})
-					sub := fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, top %s"), fmt.value(span_text(hist.count, period)), fmt.value(value(shown_top)))
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###r", fmt.value(sub)))
+					sub := fmt.temp(i18n.tr("{}, top {}"), span_text(hist.count, period), value(shown_top))
+					ui.label(fmt.temp("{}###r", sub))
 				}
 				ui.space(ui.SPACE_4)
 			}
 			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.row(id = fmt.printf_alloc(context.temp_allocator, "###%s_row", fmt.value(id))) {
+			if ui.row(id = fmt.temp("###{}_row", id)) {
 				ui.space(ui.SPACE_4)
 				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.line_graph(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)), series[:], {top = shown_top, points = max(hist.count, HISTORY_POINTS), grid = true})
+				ui.line_graph(fmt.temp("###{}", id), series[:], {top = shown_top, points = max(hist.count, HISTORY_POINTS), grid = true})
 				ui.space(ui.SPACE_4)
 			}
 			ui.space(ui.SPACE_2)
@@ -226,9 +223,9 @@ props_security :: proc(app: ^App, p: ^Proc, em: f32) {
 	props_line(i18n.tr("Protection"), prot ? prot_label : i18n.tr("None"), em)
 	props_line(i18n.tr("Critical process"), p.extra.critical ? i18n.tr("Yes (terminating it crashes Windows)") : i18n.tr("No"), em)
 	if d != nil && d.read_tab == .Security {
-		props_line(i18n.tr("GDI / USER objects"), fmt.printf_alloc(context.temp_allocator, i18n.tr("GDI: %d (peak %d)  ·  USER: %d (peak %d)"), fmt.value(d.gdi_objects), fmt.value(d.gdi_peak), fmt.value(d.user_objects), fmt.value(d.user_peak)), em)
+		props_line(i18n.tr("GDI / USER objects"), fmt.temp(i18n.tr("GDI: {} (peak {})  ·  USER: {} (peak {})"), d.gdi_objects, d.gdi_peak, d.user_objects, d.user_peak), em)
 	}
-	props_line(i18n.tr("Kernel pools"), fmt.printf_alloc(context.temp_allocator, i18n.tr("Paged %s  ·  Non-paged %s"), fmt.value(timefmt.size(i64(p.extra.paged_pool))), fmt.value(timefmt.size(i64(p.extra.nonpaged_pool)))), em)
+	props_line(i18n.tr("Kernel pools"), fmt.temp(i18n.tr("Paged {}  ·  Non-paged {}"), timefmt.size(i64(p.extra.paged_pool)), timefmt.size(i64(p.extra.nonpaged_pool))), em)
 	ui.hline(ui.fill())
 	titles := [2]string{i18n.tr("Token privilege"), i18n.tr("State")}
 	widths := [2]f32{0, 16}
@@ -247,7 +244,7 @@ props_threads :: proc(app: ^App, em: f32) {
 			if ui.tags("bad") {
 				ui.icon(lucide.ALERT_TRIANGLE, em * 1.4)
 				ui.space(ui.ICON_GAP)
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###t", fmt.value(i18n.tr("Deadlock detected by Windows Wait Chain Traversal"))))
+				ui.label(fmt.temp("{}###t", i18n.tr("Deadlock detected by Windows Wait Chain Traversal")))
 			}
 		}
 	}
@@ -260,11 +257,11 @@ props_threads :: proc(app: ^App, em: f32) {
 		proc(app: ^App, row, col: int) -> string {
 			t := app.props.data.threads.data[row]
 			switch col {
-			case 0: return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(t.tid))
+			case 0: return fmt.temp("{}", t.tid)
 			case 1: return t.state
 			case 2: return t.wait_reason
 			case 3: return cpu_time_text(t.cpu_ns)
-			case 4: return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(t.priority))
+			case 4: return fmt.temp("{}", t.priority)
 			}
 			return t.wait_chain
 		}, em)
@@ -277,7 +274,7 @@ props_handles :: proc(app: ^App, em: f32) {
 		if ui.row(.Center, {.Draw_Side_Bottom}, "###handles_cap") {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
-				ui.label(fmt.printf_alloc(context.temp_allocator, i18n.tr("Showing first %d of %d handles"), fmt.value(d.handles.count), fmt.value(d.handles_total)))
+				ui.label(fmt.temp(i18n.tr("Showing first {} of {} handles"), d.handles.count, d.handles_total))
 			}
 		}
 	}
@@ -290,9 +287,9 @@ props_handles :: proc(app: ^App, em: f32) {
 		proc(app: ^App, row, col: int) -> string {
 			h := app.props.data.handles.data[row]
 			switch col {
-			case 0: return fmt.printf_alloc(context.temp_allocator, "0x%X", fmt.value(h.handle))
+			case 0: return fmt.temp("0x{:X}", h.handle)
 			case 1: return h.type
-			case 2: return fmt.printf_alloc(context.temp_allocator, "0x%08X", fmt.value(h.access))
+			case 2: return fmt.temp("0x{:08X}", h.access)
 			}
 			return h.name
 		}, em)
@@ -310,7 +307,7 @@ props_modules :: proc(app: ^App, em: f32) {
 			m := app.props.data.modules.data[row]
 			switch col {
 			case 0: return m.path
-			case 1: return fmt.printf_alloc(context.temp_allocator, "0x%016X", fmt.value(m.base))
+			case 1: return fmt.temp("0x{:016X}", m.base)
 			}
 			return timefmt.size(i64(m.size))
 		}, em)
@@ -343,41 +340,41 @@ props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count
 	case .Read:
 	}
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * HEADER_EM)), bg = surface("bar")})
-	if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, fmt.printf_alloc(context.temp_allocator, "###%s_head", fmt.value(id))) {
+	if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, fmt.temp("###{}_head", id)) {
 		ui.space(ui.SPACE_2)
 		if ui.tags("weak") {
 			for t, i in titles {
 				ui.next({width = widths[i] > 0 ? ui.px(em * widths[i]) : ui.fill(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###t%d", fmt.value(t), fmt.value(i)))
+				ui.label(fmt.temp("{}###t{}", t, i))
 			}
 		}
 	}
 	n := count(d)
-	q := strings.to_lower_alloc(context.temp_allocator, ui.line_edit_string(&pp.filter))
+	q := (strings.to_lower(ui.line_edit_string(&pp.filter), context.temp_allocator) or_else "")
 	if pp.shown_of != pp.serial || pp.shown_tab != pp.tab || pp.shown_query != q {
 		pp.shown_of, pp.shown_tab = pp.serial, pp.tab
-		mem.allocator_free_string(context.allocator, pp.shown_query)
-		pp.shown_query = strings.clone_or_empty(context.allocator, q)
-		if pp.shown.allocator.procedure == nil { pp.shown = collections.array_alloc_make(context.allocator, int, 0) }
-		if pp.shown_ids.allocator.procedure == nil { pp.shown_ids = collections.array_alloc_make(context.allocator, u64, 0) }
-		collections.array_alloc_clear(&pp.shown)
-		collections.array_alloc_clear(&pp.shown_ids)
+		mem.free(pp.shown_query, context.allocator)
+		pp.shown_query = (strings.clone(q, context.allocator) or_else "")
+		if pp.shown.allocator.procedure == nil { pp.shown = collections.array_make(int, 0, context.allocator) }
+		if pp.shown_ids.allocator.procedure == nil { pp.shown_ids = collections.array_make(u64, 0, context.allocator) }
+		collections.clear(&pp.shown)
+		collections.clear(&pp.shown_ids)
 		for i in 0 ..< n {
 			keep := q == ""
 			for k := 0; !keep && k < len(titles); k += 1 {
-				keep = strings.contains(strings.to_lower_alloc(context.temp_allocator, cell(app, i, k)), q)
+				keep = strings.contains((strings.to_lower(cell(app, i, k), context.temp_allocator) or_else ""), q)
 			}
 			if keep {
-				_ = collections.array_alloc_append(&pp.shown, i)
-				_ = collections.array_alloc_append(&pp.shown_ids, u64(i) + 1)
+				_ = collections.append(&pp.shown, i)
+				_ = collections.append(&pp.shown_ids, u64(i) + 1)
 			}
 		}
 	}
-	shown, ids := collections.array_alloc_slice(&pp.shown), collections.array_alloc_slice(&pp.shown_ids)
+	shown, ids := collections.to_slice(&pp.shown), collections.to_slice(&pp.shown_ids)
 	vl := &app.props_lists[app.props.tab]
 	rows_look(app, vl)
 	ui.next({width = ui.fill(), height = ui.fill()})
-	rows, ok := ui.vlist(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)), vl, ids)
+	rows, ok := ui.vlist(fmt.temp("###{}", id), vl, ids)
 	if !ok { return }
 	for i in rows.first ..< rows.last {
 		ui.next({height = ui.px(ui.dense(em * PROPS_ROW_EM))})
@@ -389,7 +386,7 @@ props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count
 				if k > 0 { ui.push_tags("weak") }
 				text := cell(app, shown[i], k)
 				ui.next({width = widths[k] > 0 ? ui.px(em * widths[k]) : ui.fill(), height = ui.pct(1), text_pad = 0})
-				b := ui.build_box({.Draw_Text, .Clip}, fmt.printf_alloc(context.temp_allocator, "%s###c%d", fmt.value(ui.text_shown(text)), fmt.value(k)))
+				b := ui.build_box({.Draw_Text, .Clip}, fmt.temp("{}###c{}", ui.text_shown(text), k))
 				if text_cut(b, text) { tip = text }
 				if k > 0 { ui.pop_tags() }
 			}
@@ -400,8 +397,8 @@ props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 3)})
 			if ui.style({text_align = .Center}) {
-				empty_msg := n == 0 ? i18n.tr("None") : fmt.printf_alloc(context.temp_allocator, i18n.tr("Nothing matches “%s”."), fmt.value(ui.text_shown(q)))
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###empty", fmt.value(empty_msg)))
+				empty_msg := n == 0 ? i18n.tr("None") : fmt.temp(i18n.tr("Nothing matches “{}”."), ui.text_shown(q))
+				ui.label(fmt.temp("{}###empty", empty_msg))
 			}
 		}
 	}
@@ -416,7 +413,7 @@ props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
 		if p != nil && !pp.gone {
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###prio_label", fmt.value(i18n.tr("Priority"))))
+				ui.label(fmt.temp("{}###prio_label", i18n.tr("Priority")))
 			}
 			ui.space(ui.CONTROL_GAP)
 			names: [len(PRIORITIES)]string
@@ -433,7 +430,7 @@ props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
 			if ui.tags("weak") {
 				msg := ui.now_ms() < app.status_until ? app.status : ""
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, font_size = em * 0.9})
-				ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###props_msg", fmt.value(ui.text_shown(msg))))
+				ui.label_tip(fmt.temp("{}###props_msg", ui.text_shown(msg)))
 			}
 			stopped := p.state == .Stopped
 			if props_button(app, "props_suspend", stopped ? lucide.PLAY : lucide.SQUARE, stopped ? i18n.tr("Resume") : i18n.tr("Suspend"), .Props_Suspend, em, .Primary) { props_suspend(app) }
@@ -450,7 +447,7 @@ props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
 
 @(private = "file")
 props_button :: proc(app: ^App, id, icon, label: string, c: Cmd, em: f32, intent := ui.Intent.Neutral) -> bool {
-	sig := ui.button(id, label, icon, {intent = intent, height = ui.dense(em * 2.1), tip = fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(label), fmt.value(ui.command_shortcut(COMMANDS[c])))})
+	sig := ui.button(id, label, icon, {intent = intent, height = ui.dense(em * 2.1), tip = fmt.temp("{} ({})", label, ui.command_shortcut(COMMANDS[c]))})
 	ui.act_command(sig.box, COMMANDS[c].id)
 	return sig.clicked
 }
@@ -483,7 +480,7 @@ props_filter_focus :: proc(app: ^App) {
 }
 
 hover_tip :: proc(name, text: string) {
-	key := ui.key_from_string(ui.parent_box().key, fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(name)))
+	key := ui.key_from_string(ui.parent_box().key, fmt.temp("###{}", name))
 	tip_after(ui.Signal{hovering = ui.hot_key() == key}, text)
 }
 
@@ -495,10 +492,10 @@ props_signal :: proc(app: ^App, kill: bool) {
 	p := find_proc(&app.sampler, app.props.pid, app.props.start)
 	if p == nil { return }
 	c := Chosen{
-		name    = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (PID %d)"), fmt.value(p.name), fmt.value(p.pid)),
-		targets = collections.array_alloc_make(context.allocator, Target, 1),
+		name    = fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid),
+		targets = collections.array_make(Target, 1, context.allocator),
 	}
-	_ = collections.array_alloc_append(&c.targets, Target{p.pid, p.start})
-	defer collections.array_alloc_destroy(&c.targets)
+	_ = collections.append(&c.targets, Target{p.pid, p.start})
+	defer collections.destroy(&c.targets)
 	if kill { confirm_ask(app, c, .Kill) } else { signal_or_confirm(app, &c, .Terminate) }
 }

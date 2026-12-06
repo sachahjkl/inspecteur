@@ -28,43 +28,43 @@ Tile :: struct {
 
 summary_build :: proc(app: ^App, em: f32) {
 	m := &app.machine
-	tiles := collections.array_alloc_make(context.temp_allocator, Tile, 0)
+	tiles := collections.array_make(Tile, 0, context.temp_allocator)
 	mem := m.mem.total > 0 ? f32(f64(mem_used(m)) / f64(m.mem.total)) : 0
 	cpu_series := [1]Series{{&m.cpu_hist, hue(app, HUE_CPU), ""}}
-	collections.array_alloc_append(&tiles, Tile{"cpu", i18n.tr("CPU"), percent_text(f64(m.cpu)), cpu_series[:], 100, 0, m.cpu / 100, {.Cpu, 0}})
+	collections.append(&tiles, Tile{"cpu", i18n.tr("CPU"), percent_text(f64(m.cpu)), cpu_series[:], 100, 0, m.cpu / 100, {.Cpu, 0}})
 	mem_series := [1]Series{{&m.mem_hist, hue(app, HUE_MEMORY), ""}}
-	collections.array_alloc_append(&tiles, Tile{"memory", i18n.tr("Memory"), timefmt.size(i64(mem_used(m))), mem_series[:], 100, 0, mem, {.Memory, 0}})
+	collections.append(&tiles, Tile{"memory", i18n.tr("Memory"), timefmt.size(i64(mem_used(m))), mem_series[:], 100, 0, mem, {.Memory, 0}})
 	busiest, active := 0, f32(0)
-	for d, i in collections.array_alloc_slice(&m.disks) { if d.active > active { busiest, active = i, d.active } }
+	for d, i in collections.to_slice(&m.disks) { if d.active > active { busiest, active = i, d.active } }
 	disk_series := [1]Series{{&m.disk_hist, hue(app, HUE_DISK), ""}}
 	if m.disks.count > 0 {
-		collections.array_alloc_append(&tiles, Tile{"disk", i18n.tr("Disk"), timefmt.rate(f64(m.disk_rate)), disk_series[:], 0, DISK_FLOOR, active / 100, {.Disk, busiest}})
+		collections.append(&tiles, Tile{"disk", i18n.tr("Disk"), timefmt.rate(f64(m.disk_rate)), disk_series[:], 0, DISK_FLOOR, active / 100, {.Disk, busiest}})
 	}
 	net_series := [1]Series{{&m.net_hist, hue(app, HUE_NETWORK), ""}}
 	if m.nets.count > 0 {
-		collections.array_alloc_append(&tiles, Tile{"network", i18n.tr("Network"), bits_text(m.net_rate), net_series[:], 0, NET_FLOOR, -1, {.Network, 0}})
+		collections.append(&tiles, Tile{"network", i18n.tr("Network"), bits_text(m.net_rate), net_series[:], 0, NET_FLOOR, -1, {.Network, 0}})
 	}
 	gpu_series: [1]Series
 	if m.gpus.count > 0 {
 		g := &m.gpus.data[0]
 		value := g.read.asleep ? i18n.tr("asleep") : g.read.has_util ? percent_text(f64(g.read.util)) : "–"
 		gpu_series[0] = Series{&g.util_hist, hue(app, HUE_GPU), ""}
-		collections.array_alloc_append(&tiles, Tile{"gpu", i18n.tr("GPU"), value, gpu_series[:], 100, 0, g.read.has_util ? g.read.util / 100 : -1, {.Gpu, 0}})
+		collections.append(&tiles, Tile{"gpu", i18n.tr("GPU"), value, gpu_series[:], 100, 0, g.read.has_util ? g.read.util / 100 : -1, {.Gpu, 0}})
 	}
 	temp_series := [1]Series{{&m.temp_hist, hue(app, HUE_HEAT), ""}}
 	if m.temp_count > 0 {
 		c := m.temps[0].celsius
-		collections.array_alloc_append(&tiles, Tile{"temperature", i18n.tr("Temperature"), fmt.printf_alloc(context.temp_allocator, "%.0f °C", fmt.value(c)), temp_series[:], TEMP_TOP, 0, (c - SUMMARY_TEMP_COOL) / (SUMMARY_TEMP_HOT - SUMMARY_TEMP_COOL), {.Cpu, 0}})
+		collections.append(&tiles, Tile{"temperature", i18n.tr("Temperature"), fmt.temp("{:.0f} °C", c), temp_series[:], TEMP_TOP, 0, (c - SUMMARY_TEMP_COOL) / (SUMMARY_TEMP_HOT - SUMMARY_TEMP_COOL), {.Cpu, 0}})
 	}
 	if m.has_pressure {
 		worst := pressure_worst(m)
 		p := m.pressure[worst].some10
-		collections.array_alloc_append(&tiles, Tile{"pressure", fmt.printf_alloc(context.temp_allocator, i18n.tr("Pressure, %s"), fmt.value(i18n.tr(PRESSURE_NAMES[worst]))), percent_text(f64(p), 1), pressure_series(app), 0, PRESSURE_FLOOR, p / SUMMARY_PRESSURE_FULL, {.Pressure, 0}})
+		collections.append(&tiles, Tile{"pressure", fmt.temp(i18n.tr("Pressure, {}"), i18n.tr(PRESSURE_NAMES[worst])), percent_text(f64(p), 1), pressure_series(app), 0, PRESSURE_FLOOR, p / SUMMARY_PRESSURE_FULL, {.Pressure, 0}})
 	}
 
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * SUMMARY_EM)), bg = surface("bar")})
 	if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, "###summary") {
-		for t, i in collections.array_alloc_slice(&tiles) {
+		for t, i in collections.to_slice(&tiles) {
 			if i > 0 { vrule(em, 2) }
 			summary_tile(app, t, em)
 		}
@@ -75,7 +75,7 @@ summary_build :: proc(app: ^App, em: f32) {
 summary_tile :: proc(app: ^App, t: Tile, em: f32) {
 	ui.next({width = ui.fill(), height = ui.pct(1)})
 	sig: ui.Signal
-	if ui.row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.printf_alloc(context.temp_allocator, "###sum_%s", fmt.value(t.id))) {
+	if ui.row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###sum_{}", t.id)) {
 		sig = ui.signal(ui.parent_box())
 		// the stripe: the colour of the load (green to red), or the accent for what has no scale
 		stripe := t.load >= 0 ? heat_hue(t.load, ui.luminance(ui.color("background")) < HEAT_DARK_PAGE) : ui.color("accent")
@@ -90,11 +90,11 @@ summary_tile :: proc(app: ^App, t: Tile, em: f32) {
 			ui.spacer(ui.fill())
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 1.2), font_size = em * 0.82, text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###title", fmt.value(t.title)))
+				ui.label(fmt.temp("{}###title", t.title))
 			}
 			// (content: a click on the tile opens its tab, a drag selects the value)
 			ui.next({width = ui.fill(), height = ui.px(em * 1.35), text_pad = 0, flags = {.Selectable}})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###value", fmt.value(t.value)))
+			ui.label(fmt.temp("{}###value", t.value))
 			ui.spacer(ui.fill())
 		}
 		ui.space(ui.SPACE_2)
@@ -102,7 +102,7 @@ summary_tile :: proc(app: ^App, t: Tile, em: f32) {
 		ui.sparkline("###spark", line_series(t.series), t.top, HISTORY_POINTS, t.floor)
 		ui.space(ui.SPACE_2)
 	}
-	tip_after(sig, fmt.printf_alloc(context.temp_allocator, i18n.tr("%s: %s. Show it in Performance"), fmt.value(t.title), fmt.value(t.value)))
+	tip_after(sig, fmt.temp(i18n.tr("{}: {}. Show it in Performance"), t.title, t.value))
 	if sig.clicked {
 		tab_show(app, .Performance)
 		app.device = t.device

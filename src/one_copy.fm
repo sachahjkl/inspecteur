@@ -35,7 +35,7 @@ one_copy_quit :: proc() -> bool { return instance.quit(one_copy_options()) }
 // ends; else `owner` is this one's to serve (First), or nothing (another copy, or one that does not answer).
 one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: instance.Owner, owns: bool) {
 	token := platform.activation_token_from_env(context.temp_allocator)
-	message := fmt.printf_alloc(context.temp_allocator, "%s\n%s", fmt.value(asked ? TAB_LABELS[tab] : ""), fmt.value(token))
+	message := fmt.temp("{}\n{}", asked ? TAB_LABELS[tab] : "", token)
 	outcome, o := instance.acquire(one_copy_options(), transmute([]u8)message)
 	switch outcome {
 	case .Forwarded:      return true, {}, false
@@ -49,7 +49,7 @@ one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: inst
 one_copy_serve :: proc(app: ^App, owner: instance.Owner) {
 	app.one_copy = instance.serve_start(owner, proc(user: rawptr, message: []u8) {
 		app := (^App)(user)
-		text := strings.clone_or_empty(os.heap_allocator(), string(message))   // (the call's own: freed by one_copy_show)
+		text := (strings.clone(string(message), os.heap_allocator()) or_else "")   // (the call's own: freed by one_copy_show)
 		ui.post(&app.main.state, one_copy_show, rawptr(raw_data(text)), u64(len(text)))
 	}, app)
 }
@@ -62,7 +62,7 @@ one_copy_stop :: proc(app: ^App) {
 @(private = "file")
 one_copy_show :: proc(data: rawptr, word: u64) {
 	text := string(([^]u8)(data)[:word])
-	defer mem.allocator_free_string(os.heap_allocator(), text)
+	defer mem.free(text, os.heap_allocator())
 	if the_app != nil { one_copy_receive(the_app, text) }
 }
 

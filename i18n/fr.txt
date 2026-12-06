@@ -1,116 +1,116 @@
 # The texts in fr (docs/i18n.md). Written by the i18n command: a translation left empty is the English.
 language fr
 
-en %s has ended already
-fr %s est déjà terminé
+en {} has ended already
+fr {} est déjà terminé
 
-en %s now runs at %s
-fr %s tourne maintenant en %s
+en {} now runs at {}
+fr {} tourne maintenant en {}
 
-en Access denied: %s
-fr Accès refusé : %s
+en Access denied: {}
+fr Accès refusé : {}
 
-en The priority of %s cannot be changed
-fr La priorité de %s ne peut pas être changée
+en The priority of {} cannot be changed
+fr La priorité de {} ne peut pas être changée
 
-en Access denied: %s is another user's process
-fr Accès refusé : %s est un processus d'un autre utilisateur
+en Access denied: {} is another user's process
+fr Accès refusé : {} est un processus d'un autre utilisateur
 
-en The affinity of %s cannot be read
-fr L'affinité de %s ne peut pas être lue
+en The affinity of {} cannot be read
+fr L'affinité de {} ne peut pas être lue
 
-en %s runs on %s now
-fr %s tourne maintenant sur %s
+en {} runs on {} now
+fr {} tourne maintenant sur {}
 
-en Access denied: only its owner, or %s, may change the affinity of %s
-fr Accès refusé : seul son propriétaire, ou %s, peut changer l'affinité de %s
+en Access denied: only its owner, or {}, may change the affinity of {}
+fr Accès refusé : seul son propriétaire, ou {}, peut changer l'affinité de {}
 
-en The affinity of %s cannot be changed
-fr L'affinité de %s ne peut pas être changée
+en The affinity of {} cannot be changed
+fr L'affinité de {} ne peut pas être changée
 
 en Inspecteur does not suspend itself: nothing could resume it
 fr Inspecteur ne se suspend pas lui-même : rien ne pourrait le reprendre
 
-en %s runs Inspecteur: suspended, it would stop Inspecteur too
-fr %s exécute Inspecteur : suspendu, il arrêterait aussi Inspecteur
+en {} runs Inspecteur: suspended, it would stop Inspecteur too
+fr {} exécute Inspecteur : suspendu, il arrêterait aussi Inspecteur
 
-en %s draws the desktop: suspended, it would freeze every window, this one too
-fr %s dessine le bureau : suspendu, il figerait toutes les fenêtres, celle-ci aussi
+en {} draws the desktop: suspended, it would freeze every window, this one too
+fr {} dessine le bureau : suspendu, il figerait toutes les fenêtres, celle-ci aussi
 
-en %s is %s's: Inspecteur may not end it (only its owner, or %s, may)
-fr %s appartient à %s : Inspecteur ne peut pas le terminer (seul son propriétaire, ou %s, le peut)
+en {} is {}'s: Inspecteur may not end it (only its owner, or {}, may)
+fr {} appartient à {} : Inspecteur ne peut pas le terminer (seul son propriétaire, ou {}, le peut)
 
-en %s cannot be ended (error %d)
-fr %s ne peut pas être terminé (erreur %d)
+en {} cannot be ended (error {})
+fr {} ne peut pas être terminé (erreur {})
 
-en %s is %s's: Inspecteur may not suspend it (only its owner, or %s, may)
-fr %s appartient à %s : Inspecteur ne peut pas le suspendre (seul son propriétaire, ou %s, le peut)
+en {} is {}'s: Inspecteur may not suspend it (only its owner, or {}, may)
+fr {} appartient à {} : Inspecteur ne peut pas le suspendre (seul son propriétaire, ou {}, le peut)
 
-en %s cannot be suspended (error %d)
-fr %s ne peut pas être suspendu (erreur %d)
+en {} cannot be suspended (error {})
+fr {} ne peut pas être suspendu (erreur {})
 
-en %s is %s's: Inspecteur may not resume it (only its owner, or %s, may)
-fr %s appartient à %s : Inspecteur ne peut pas le reprendre (seul son propriétaire, ou %s, le peut)
+en {} is {}'s: Inspecteur may not resume it (only its owner, or {}, may)
+fr {} appartient à {} : Inspecteur ne peut pas le reprendre (seul son propriétaire, ou {}, le peut)
 
-en %s cannot be resumed (error %d)
-fr %s ne peut pas être repris (erreur %d)
+en {} cannot be resumed (error {})
+fr {} ne peut pas être repris (erreur {})
 
-en Killed %s
-fr Arrêt forcé de %s
+en Killed {}
+fr Arrêt forcé de {}
 
-en Suspended %s
-fr %s suspendu
+en Suspended {}
+fr {} suspendu
 
-en Resumed %s
-fr %s repris
+en Resumed {}
+fr {} repris
 
-en Asked %s to end
-fr Fin demandée à %s
+en Asked {} to end
+fr Fin demandée à {}
 
-en Refused: %s is a critical Windows process (ending it crashes the system)
-fr Refusé : %s est un processus critique de Windows (le terminer plante le système)
+en Refused: {} is a critical Windows process (ending it crashes the system)
+fr Refusé : {} est un processus critique de Windows (le terminer plante le système)
 
-en Refused: %s is a protected process (%s)
-fr Refusé : %s est un processus protégé (%s)
+en Refused: {} is a protected process ({})
+fr Refusé : {} est un processus protégé ({})
 
-en Efficiency mode enabled for %s
-fr Mode efficacité activé pour %s
+en Efficiency mode enabled for {}
+fr Mode efficacité activé pour {}
 
-en Efficiency mode disabled for %s
-fr Mode efficacité désactivé pour %s
+en Efficiency mode disabled for {}
+fr Mode efficacité désactivé pour {}
 
-en Access denied: run Inspecteur as an administrator to change Efficiency mode for %s
-fr Accès refusé : lancez Inspecteur en tant qu'administrateur pour changer le mode efficacité de %s
+en Access denied: run Inspecteur as an administrator to change Efficiency mode for {}
+fr Accès refusé : lancez Inspecteur en tant qu'administrateur pour changer le mode efficacité de {}
 
-en Efficiency mode cannot be changed for %s
-fr Le mode efficacité ne peut pas être changé pour %s
+en Efficiency mode cannot be changed for {}
+fr Le mode efficacité ne peut pas être changé pour {}
 
-en Access denied: run Inspecteur as an administrator to read the affinity of %s
-fr Accès refusé : lancez Inspecteur en tant qu'administrateur pour lire l'affinité de %s
+en Access denied: run Inspecteur as an administrator to read the affinity of {}
+fr Accès refusé : lancez Inspecteur en tant qu'administrateur pour lire l'affinité de {}
 
-en Windows itself suspended %s: it resumes when it is shown
-fr Windows a lui-même suspendu %s : il reprend quand on l'affiche
+en Windows itself suspended {}: it resumes when it is shown
+fr Windows a lui-même suspendu {} : il reprend quand on l'affiche
 
-en Nothing was done: whether %s is suspended cannot be read
-fr Rien n'a été fait : impossible de savoir si %s est suspendu
+en Nothing was done: whether {} is suspended cannot be read
+fr Rien n'a été fait : impossible de savoir si {} est suspendu
 
-en Access denied for %s: run Inspecteur as an administrator (protected system processes remain blocked)
-fr Accès refusé pour %s : lancez Inspecteur en tant qu'administrateur (les processus système protégés restent bloqués)
+en Access denied for {}: run Inspecteur as an administrator (protected system processes remain blocked)
+fr Accès refusé pour {} : lancez Inspecteur en tant qu'administrateur (les processus système protégés restent bloqués)
 
-en %s cannot be changed (error %d)
-fr %s ne peut pas être modifié (erreur %d)
+en {} cannot be changed (error {})
+fr {} ne peut pas être modifié (erreur {})
 
-en Asked %s to close its window
-fr Fermeture de fenêtre demandée à %s
+en Asked {} to close its window
+fr Fermeture de fenêtre demandée à {}
 
-en Ended %s
-fr %s terminé
+en Ended {}
+fr {} terminé
 
 en Affinity
 fr Affinité
 
-en %s (PID %d)
-fr %s (PID %d)
+en {} (PID {})
+fr {} (PID {})
 
 en Choose at least one processor
 fr Choisissez au moins un processeur
@@ -118,14 +118,14 @@ fr Choisissez au moins un processeur
 en The demo's processes are not the system's: nothing was changed
 fr Les processus de la démo ne sont pas ceux du système : rien n'a été changé
 
-en Affinity of %s (PID %d)
-fr Affinité de %s (PID %d)
+en Affinity of {} (PID {})
+fr Affinité de {} (PID {})
 
 en The logical processors it may run on: each of its threads runs on these alone.
 fr Les processeurs logiques sur lesquels il peut tourner : chacun de ses threads tourne sur eux seuls.
 
-en CPU %d
-fr CPU %d
+en CPU {}
+fr CPU {}
 
 en All
 fr Tous
@@ -244,11 +244,11 @@ fr Admin
 en EcoQoS
 fr EcoQoS
 
-en Light colours: %s has no light version, %s has
-fr Couleurs claires : %s n'a pas de version claire, %s en a une
+en Light colours: {} has no light version, {} has
+fr Couleurs claires : {} n'a pas de version claire, {} en a une
 
-en Dark colours: %s has no dark version, %s has
-fr Couleurs sombres : %s n'a pas de version sombre, %s en a une
+en Dark colours: {} has no dark version, {} has
+fr Couleurs sombres : {} n'a pas de version sombre, {} en a une
 
 en Light colours
 fr Couleurs claires
@@ -577,10 +577,10 @@ fr Adresse locale
 en Remote address
 fr Adresse distante
 
-en %d socket, %d listening or open
-en+ %d sockets, %d listening or open
-fr %d socket, %d à l'écoute ou ouverts
-fr+ %d sockets, %d à l'écoute ou ouverts
+en {} socket, {} listening or open
+en+ {} sockets, {} listening or open
+fr {} socket, {} à l'écoute ou ouverts
+fr+ {} sockets, {} à l'écoute ou ouverts
 
 en Reading…
 fr Lecture…
@@ -588,24 +588,24 @@ fr Lecture…
 en No socket.
 fr Aucun socket.
 
-en %d processes
-en+ %d processes
-fr %d processus
-fr+ %d processus
+en {} processes
+en+ {} processes
+fr {} processus
+fr+ {} processus
 
-en PID %d has ended already
-fr Le PID %d est déjà terminé
+en PID {} has ended already
+fr Le PID {} est déjà terminé
 
-en PID %d has ended
-fr Le PID %d est terminé
+en PID {} has ended
+fr Le PID {} est terminé
 
 en Copied
 fr Copié
 
-en %d address
-en+ %d addresses
-fr %d adresse
-fr+ %d adresses
+en {} address
+en+ {} addresses
+fr {} adresse
+fr+ {} adresses
 
 en Enabled
 fr Activé
@@ -628,40 +628,40 @@ fr Activé (par défaut)
 en Waiting
 fr En attente
 
-en The processors are %.0f%% busy. The busiest: %s.
-fr Les processeurs sont occupés à %.0f %%. Les plus actifs : %s.
+en The processors are {:.0f}% busy. The busiest: {}.
+fr Les processeurs sont occupés à {:.0f} %. Les plus actifs : {}.
 
-en Tasks waited for a processor %.0f%% of the last 10 seconds.
-fr Des tâches ont attendu un processeur %.0f %% des 10 dernières secondes.
+en Tasks waited for a processor {:.0f}% of the last 10 seconds.
+fr Des tâches ont attendu un processeur {:.0f} % des 10 dernières secondes.
 
-en Tasks waited for memory %.0f%% of the last 10 seconds.
-fr Des tâches ont attendu la mémoire %.0f %% des 10 dernières secondes.
+en Tasks waited for memory {:.0f}% of the last 10 seconds.
+fr Des tâches ont attendu la mémoire {:.0f} % des 10 dernières secondes.
 
-en Tasks waited for the disks %.0f%% of the last 10 seconds.
-fr Des tâches ont attendu les disques %.0f %% des 10 dernières secondes.
+en Tasks waited for the disks {:.0f}% of the last 10 seconds.
+fr Des tâches ont attendu les disques {:.0f} % des 10 dernières secondes.
 
-en The memory is %.0f%% in use (%s of %s). The largest: %s.
-fr La mémoire est utilisée à %.0f %% (%s sur %s). Les plus gros : %s.
+en The memory is {:.0f}% in use ({} of {}). The largest: {}.
+fr La mémoire est utilisée à {:.0f} % ({} sur {}). Les plus gros : {}.
 
-en %s of the swap is in use: pages wait on the disk.
-fr %s du swap est utilisé : des pages attendent sur le disque.
+en {} of the swap is in use: pages wait on the disk.
+fr {} du swap est utilisé : des pages attendent sur le disque.
 
-en The disk %s is busy %.0f%% of the time. Reading and writing the most: %s.
-fr Le disque %s est occupé %.0f %% du temps. Ceux qui lisent et écrivent le plus : %s.
+en The disk {} is busy {:.0f}% of the time. Reading and writing the most: {}.
+fr Le disque {} est occupé {:.0f} % du temps. Ceux qui lisent et écrivent le plus : {}.
 
-en The GPU %s is %.0f%% busy.
-fr Le GPU %s est occupé à %.0f %%.
+en The GPU {} is {:.0f}% busy.
+fr Le GPU {} est occupé à {:.0f} %.
 
-en The processor is hot: %.0f °C.
-fr Le processeur est chaud : %.0f °C.
+en The processor is hot: {:.0f} °C.
+fr Le processeur est chaud : {:.0f} °C.
 
-en The processor slowed for its heat %d time since Inspecteur started.
-en+ The processor slowed for its heat %d times since Inspecteur started.
-fr Le processeur a ralenti à cause de sa chaleur %d fois depuis le lancement d'Inspecteur.
-fr+ Le processeur a ralenti à cause de sa chaleur %d fois depuis le lancement d'Inspecteur.
+en The processor slowed for its heat {} time since Inspecteur started.
+en+ The processor slowed for its heat {} times since Inspecteur started.
+fr Le processeur a ralenti à cause de sa chaleur {} fois depuis le lancement d'Inspecteur.
+fr+ Le processeur a ralenti à cause de sa chaleur {} fois depuis le lancement d'Inspecteur.
 
-en Nothing stands out: the processors are %.0f%% busy and the memory has room.
-fr Rien ne ressort : les processeurs sont occupés à %.0f %% et la mémoire a de la place.
+en Nothing stands out: the processors are {:.0f}% busy and the memory has room.
+fr Rien ne ressort : les processeurs sont occupés à {:.0f} % et la mémoire a de la place.
 
 en none
 fr aucun
@@ -672,14 +672,14 @@ fr Les processus de la démo ne sont pas ceux du système : aucune image mémoir
 en A dump is being written already
 fr Une image mémoire est déjà en cours d'écriture
 
-en Writing a dump of %s…
-fr Écriture d'une image mémoire de %s…
+en Writing a dump of {}…
+fr Écriture d'une image mémoire de {}…
 
-en No dump: %s
-fr Pas d'image mémoire : %s
+en No dump: {}
+fr Pas d'image mémoire : {}
 
-en Wrote the dump %s
-fr Image mémoire écrite : %s
+en Wrote the dump {}
+fr Image mémoire écrite : {}
 
 en gdb's gcore writes it into ~/.cache/FromentSoftware/Inspecteur/dumps.
 fr gcore de gdb l'écrit dans ~/.cache/FromentSoftware/Inspecteur/dumps.
@@ -693,8 +693,8 @@ fr le processus est terminé
 en the process ended while it was read
 fr le processus s'est terminé pendant sa lecture
 
-en the kernel lets only a process's parents or root read its memory (kernel.yama.ptrace_scope = %s)
-fr le noyau ne laisse que les parents d'un processus ou root lire sa mémoire (kernel.yama.ptrace_scope = %s)
+en the kernel lets only a process's parents or root read its memory (kernel.yama.ptrace_scope = {})
+fr le noyau ne laisse que les parents d'un processus ou root lire sa mémoire (kernel.yama.ptrace_scope = {})
 
 en gcore could not read it
 fr gcore n'a pas pu le lire
@@ -714,8 +714,8 @@ fr MiniDumpWriteDump n'est pas disponible dans dbghelp.dll
 en refused: critical Windows processes are not dumped
 fr refusé : aucune image mémoire n'est créée pour les processus critiques de Windows
 
-en refused: protected process (%s) cannot be read
-fr refusé : le processus protégé (%s) ne peut pas être lu
+en refused: protected process ({}) cannot be read
+fr refusé : le processus protégé ({}) ne peut pas être lu
 
 en access denied: run Inspecteur as an administrator to dump this process
 fr accès refusé : lancez Inspecteur en tant qu'administrateur pour créer une image mémoire de ce processus
@@ -723,41 +723,41 @@ fr accès refusé : lancez Inspecteur en tant qu'administrateur pour créer une 
 en the process memory cannot be opened
 fr la mémoire du processus ne peut pas être ouverte
 
-en cannot create dump file (error %d)
-fr impossible de créer le fichier d'image mémoire (erreur %d)
+en cannot create dump file (error {})
+fr impossible de créer le fichier d'image mémoire (erreur {})
 
 en its memory cannot be read whole (error 299): it is still starting, it ends, or it changes too fast
 fr sa mémoire ne peut pas être lue en entier (erreur 299) : il démarre encore, se termine ou change trop vite
 
-en MiniDumpWriteDump failed (error %s)
-fr MiniDumpWriteDump a échoué (erreur %s)
+en MiniDumpWriteDump failed (error {})
+fr MiniDumpWriteDump a échoué (erreur {})
 
-en %d day, %d h %d min
-en+ %d days, %d h %d min
-fr %d jour, %d h %d min
-fr+ %d jours, %d h %d min
+en {} day, {} h {} min
+en+ {} days, {} h {} min
+fr {} jour, {} h {} min
+fr+ {} jours, {} h {} min
 
-en %d second
-en+ %d seconds
-fr %d seconde
-fr+ %d secondes
+en {} second
+en+ {} seconds
+fr {} seconde
+fr+ {} secondes
 
-en %d minute
-en+ %d minutes
-fr %d minute
-fr+ %d minutes
+en {} minute
+en+ {} minutes
+fr {} minute
+fr+ {} minutes
 
 en Show
 fr Afficher
 
-en PID %d
-fr PID %d
+en PID {}
+fr PID {}
 
-en PID %d is not in the processes' last sample
-fr Le PID %d n'est pas dans la dernière mesure des processus
+en PID {} is not in the processes' last sample
+fr Le PID {} n'est pas dans la dernière mesure des processus
 
-en %s GPU (card%d)
-fr GPU %s (card%d)
+en {} GPU (card{})
+fr GPU {} (card{})
 
 en Display controller
 fr Contrôleur d'affichage
@@ -813,11 +813,11 @@ fr Swap
 en Memory
 fr Mémoire
 
-en PCI %s at %s, driver %s
-fr PCI %s en %s, pilote %s
+en PCI {} at {}, driver {}
+fr PCI {} en {}, pilote {}
 
-en PCI %s at %s
-fr PCI %s en %s
+en PCI {} at {}
+fr PCI {} en {}
 
 en Graphics
 fr Carte graphique
@@ -825,8 +825,8 @@ fr Carte graphique
 en Disk
 fr Disque
 
-en %s free of %s (%s, %s)
-fr %s libres sur %s (%s, %s)
+en {} free of {} ({}, {})
+fr {} libres sur {} ({}, {})
 
 en Storage
 fr Stockage
@@ -846,30 +846,30 @@ fr Écran
 en This window's screen
 fr L'écran de cette fenêtre
 
-en %d×%d logical pixels, %.0f Hz
-fr %d×%d pixels logiques, %.0f Hz
+en {}×{} logical pixels, {:.0f} Hz
+fr {}×{} pixels logiques, {:.0f} Hz
 
 en Displays
 fr Écrans
 
-en %s; holds %s of its design capacity
-fr %s ; garde %s de sa capacité d'origine
+en {}; holds {} of its design capacity
+fr {} ; garde {} de sa capacité d'origine
 
 en Battery
 fr Batterie
 
-en %d core
-en+ %d cores
-fr %d cœur
-fr+ %d cœurs
+en {} core
+en+ {} cores
+fr {} cœur
+fr+ {} cœurs
 
-en %d logical processor
-en+ %d logical processors
-fr %d processeur logique
-fr+ %d processeurs logiques
+en {} logical processor
+en+ {} logical processors
+fr {} processeur logique
+fr+ {} processeurs logiques
 
-en %s, %d sockets
-fr %s, %d sockets
+en {}, {} sockets
+fr {}, {} sockets
 
 en charging
 fr en charge
@@ -886,16 +886,16 @@ fr pas en charge
 en This computer and its system
 fr Cet ordinateur et son système
 
-en Copied the system's information (%d lines)
-en+ Copied the system's information (%d lines)
-fr Informations du système copiées (%d ligne)
-fr+ Informations du système copiées (%d lignes)
+en Copied the system's information ({} lines)
+en+ Copied the system's information ({} lines)
+fr Informations du système copiées ({} ligne)
+fr+ Informations du système copiées ({} lignes)
 
-en %s, kernel %s
-fr %s, noyau %s
+en {}, kernel {}
+fr {}, noyau {}
 
-en GPU %d
-fr GPU %d
+en GPU {}
+fr GPU {}
 
 en OS build
 fr Build du système
@@ -918,14 +918,14 @@ fr Fichier d'échange
 en Kernel pools
 fr Pools du noyau
 
-en Paged %s, non-paged %s
-fr Paginé %s, non paginé %s
+en Paged {}, non-paged {}
+fr Paginé {}, non paginé {}
 
-en %s, PCI %s, %s dedicated VRAM
-fr %s, PCI %s, %s de VRAM dédiée
+en {}, PCI {}, {} dedicated VRAM
+fr {}, PCI {}, {} de VRAM dédiée
 
-en %s free of %s (%s)
-fr %s libres sur %s (%s)
+en {} free of {} ({})
+fr {} libres sur {} ({})
 
 en Windows
 fr Windows
@@ -951,29 +951,29 @@ fr Sélectionnez un service : son journal s'affiche ici.
 en No entry is shown: another level, or another search, shows some.
 fr Aucune entrée affichée : un autre niveau, ou une autre recherche, en affiche.
 
-en All %d
-fr Toutes %d
+en All {}
+fr Toutes {}
 
-en Warnings %d
-fr Avertissements %d
+en Warnings {}
+fr Avertissements {}
 
-en Errors %d
-fr Erreurs %d
+en Errors {}
+fr Erreurs {}
 
-en Every entry (%s)
-fr Toutes les entrées (%s)
+en Every entry ({})
+fr Toutes les entrées ({})
 
-en Warnings and worse (%s)
-fr Avertissements et erreurs (%s)
+en Warnings and worse ({})
+fr Avertissements et erreurs ({})
 
-en Errors and worse (%s)
-fr Erreurs et erreurs critiques (%s)
+en Errors and worse ({})
+fr Erreurs et erreurs critiques ({})
 
-en The entries of this boot (%s)
-fr Les entrées de ce démarrage (%s)
+en The entries of this boot ({})
+fr Les entrées de ce démarrage ({})
 
-en The last entries, from any boot (%s)
-fr Les dernières entrées, de tout démarrage (%s)
+en The last entries, from any boot ({})
+fr Les dernières entrées, de tout démarrage ({})
 
 en This boot
 fr Ce démarrage
@@ -981,22 +981,22 @@ fr Ce démarrage
 en Every boot
 fr Tous les démarrages
 
-en Following: new entries come in at the end (%s stops)
-fr Suivi : les nouvelles entrées arrivent à la fin (%s l'arrête)
+en Following: new entries come in at the end ({} stops)
+fr Suivi : les nouvelles entrées arrivent à la fin ({} l'arrête)
 
-en Search the journal (%s)
-fr Rechercher dans le journal (%s)
+en Search the journal ({})
+fr Rechercher dans le journal ({})
 
-en %d entry
-en+ %d entries
-fr %d entrée
-fr+ %d entrées
+en {} entry
+en+ {} entries
+fr {} entrée
+fr+ {} entrées
 
-en %d of %d
-fr %d sur %d
+en {} of {}
+fr {} sur {}
 
-en %s, process %d
-fr %s, processus %d
+en {}, process {}
+fr {}, processus {}
 
 en Copied the entry
 fr Entrée copiée
@@ -1022,19 +1022,19 @@ fr Suivi du journal : les nouvelles entrées arrivent à la fin
 en The journal is not read again
 fr Le journal n'est plus relu
 
-en Copied %d entry
-en+ Copied %d entries
-fr %d entrée copiée
-fr+ %d entrées copiées
+en Copied {} entry
+en+ Copied {} entries
+fr {} entrée copiée
+fr+ {} entrées copiées
 
 en Journal
 fr Journal
 
-en The journal of %s on its own
-fr Le journal de %s, à part
+en The journal of {} on its own
+fr Le journal de {}, à part
 
-en %s: journal
-fr %s : journal
+en {}: journal
+fr {} : journal
 
 en a system service
 fr un service du système
@@ -1042,8 +1042,8 @@ fr un service du système
 en a user service
 fr un service de l'utilisateur
 
-en in its state since %s
-fr dans cet état depuis %s
+en in its state since {}
+fr dans cet état depuis {}
 
 en I/O
 fr E/S
@@ -1057,29 +1057,29 @@ fr Tunnel
 en Virtual
 fr Virtuel
 
-en %s (%d processes)
-en+ %s (%d processes)
-fr %s (%d processus)
-fr+ %s (%d processus)
+en {} ({} processes)
+en+ {} ({} processes)
+fr {} ({} processus)
+fr+ {} ({} processus)
 
-en %s (%d instances)
-en+ %s (%d instances)
-fr %s (%d instance)
-fr+ %s (%d instances)
+en {} ({} instances)
+en+ {} ({} instances)
+fr {} ({} instance)
+fr+ {} ({} instances)
 
-en %s and %d process under it
-en+ %s and %d processes under it
-fr %s et %d processus sous lui
-fr+ %s et %d processus sous lui
+en {} and {} process under it
+en+ {} and {} processes under it
+fr {} et {} processus sous lui
+fr+ {} et {} processus sous lui
 
-en Searched the web for %s
-fr Recherche de %s sur le web
+en Searched the web for {}
+fr Recherche de {} sur le web
 
-en Create a dump file of %s?
-fr Créer un fichier d'image mémoire de %s ?
+en Create a dump file of {}?
+fr Créer un fichier d'image mémoire de {} ?
 
-en Its memory is written to a file of %s at most: anything it held, passwords and documents too. %s
-fr Sa mémoire est écrite dans un fichier de %s au plus : tout ce qu'il contenait, mots de passe et documents compris. %s
+en Its memory is written to a file of {} at most: anything it held, passwords and documents too. {}
+fr Sa mémoire est écrite dans un fichier de {} au plus : tout ce qu'il contenait, mots de passe et documents compris. {}
 
 en Create
 fr Créer
@@ -1096,17 +1096,17 @@ fr Détacher
 en Pin
 fr Épingler
 
-en Opened the folder of %s
-fr Dossier de %s ouvert
+en Opened the folder of {}
+fr Dossier de {} ouvert
 
-en Copied the command line of %s
-fr Ligne de commande de %s copiée
+en Copied the command line of {}
+fr Ligne de commande de {} copiée
 
 en The demo's processes are not the system's: nothing was sent
 fr Les processus de la démo ne sont pas ceux du système : rien n'a été envoyé
 
-en %s, PID %d
-fr %s, PID %d
+en {}, PID {}
+fr {}, PID {}
 
 en It draws the desktop: the session ends with it, and every program of the session with it. 
 fr Il dessine le bureau : la session se termine avec lui, et tous les programmes de la session avec elle. 
@@ -1126,11 +1126,11 @@ fr Il est demandé à chacun de s'arrêter.
 en It is asked to end.
 fr Il lui est demandé de s'arrêter.
 
-en Kill %s?
-fr Forcer l'arrêt de %s ?
+en Kill {}?
+fr Forcer l'arrêt de {} ?
 
-en End %s?
-fr Terminer %s ?
+en End {}?
+fr Terminer {} ?
 
 en End tree
 fr Terminer l'arborescence
@@ -1141,17 +1141,17 @@ fr Forcer l'arrêt
 en End
 fr Terminer
 
-en The demo's processes are not the system's: %s was not sent to %s
-fr Les processus de la démo ne sont pas ceux du système : %s n'a pas été envoyé à %s
+en The demo's processes are not the system's: {} was not sent to {}
+fr Les processus de la démo ne sont pas ceux du système : {} n'a pas été envoyé à {}
 
-en The demo's processes are not the system's: %s does not run at %s
-fr Les processus de la démo ne sont pas ceux du système : %s ne tourne pas à %s
+en The demo's processes are not the system's: {} does not run at {}
+fr Les processus de la démo ne sont pas ceux du système : {} ne tourne pas à {}
 
-en %s runs at the highest priority offered already
-fr %s tourne déjà à la plus haute priorité proposée
+en {} runs at the highest priority offered already
+fr {} tourne déjà à la plus haute priorité proposée
 
-en %s runs at the lowest priority offered already
-fr %s tourne déjà à la plus basse priorité proposée
+en {} runs at the lowest priority offered already
+fr {} tourne déjà à la plus basse priorité proposée
 
 en Hang up (SIGHUP)
 fr Raccrocher (SIGHUP)
@@ -1195,21 +1195,21 @@ fr Ils s'arrêtent, leurs processus se terminent, et ils redémarrent.
 en It stops, its processes end, and it starts again.
 fr Il s'arrête, ses processus se terminent, et il redémarre.
 
-en Stop %d service?
-en+ Stop %d services?
-fr Arrêter %d service ?
-fr+ Arrêter %d services ?
+en Stop {} service?
+en+ Stop {} services?
+fr Arrêter {} service ?
+fr+ Arrêter {} services ?
 
-en Stop %s?
-fr Arrêter %s ?
+en Stop {}?
+fr Arrêter {} ?
 
-en Restart %d service?
-en+ Restart %d services?
-fr Redémarrer %d service ?
-fr+ Redémarrer %d services ?
+en Restart {} service?
+en+ Restart {} services?
+fr Redémarrer {} service ?
+fr+ Redémarrer {} services ?
 
-en Restart %s?
-fr Redémarrer %s ?
+en Restart {}?
+fr Redémarrer {} ?
 
 en Disable efficiency mode
 fr Désactiver le mode efficacité
@@ -1217,8 +1217,8 @@ fr Désactiver le mode efficacité
 en Enable efficiency mode
 fr Activer le mode efficacité
 
-en The demo's processes are not the system's: Efficiency mode was not changed for %s
-fr Les processus de la démo ne sont pas ceux du système : le mode efficacité n'a pas été changé pour %s
+en The demo's processes are not the system's: Efficiency mode was not changed for {}
+fr Les processus de la démo ne sont pas ceux du système : le mode efficacité n'a pas été changé pour {}
 
 en They stop. One that running services need is not stopped: the footer names them.
 fr Ils s'arrêtent. Un service dont des services en cours ont besoin n'est pas arrêté : le pied de la fenêtre les nomme.
@@ -1244,11 +1244,11 @@ fr Top CPU
 en Busiest: memory
 fr Top mémoire
 
-en %d of %d panels: a right click at the top of one moves it
-fr %d panneaux sur %d : un clic droit en haut de l'un d'eux le déplace
+en {} of {} panels: a right click at the top of one moves it
+fr {} panneaux sur {} : un clic droit en haut de l'un d'eux le déplace
 
-en %s closed: the panels' menu brings it back
-fr %s fermé : le menu des panneaux le fait revenir
+en {} closed: the panels' menu brings it back
+fr {} fermé : le menu des panneaux le fait revenir
 
 en Panels
 fr Panneaux
@@ -1262,19 +1262,16 @@ fr Sous tension
 en Healthy
 fr En forme
 
-en CPU %s
-fr CPU %s
+en A click, or {}: why it is slow, in full.
+fr Un clic, ou {} : pourquoi c'est lent, en détail.
 
-en A click, or %s: why it is slow, in full.
-fr Un clic, ou %s : pourquoi c'est lent, en détail.
+en {} now; {} listening, {} connected
+fr {} maintenant ; {} à l'écoute, {} connectés
 
-en %s now; %d listening, %d connected
-fr %s maintenant ; %d à l'écoute, %d connectés
-
-en %d socket
-en+ %d sockets
-fr %d socket
-fr+ %d sockets
+en {} socket
+en+ {} sockets
+fr {} socket
+fr+ {} sockets
 
 en Show in Processes
 fr Afficher dans Processus
@@ -1291,38 +1288,38 @@ fr Global
 en Logical processors
 fr Processeurs logiques
 
-en One graph for all the processors (%s)
-fr Un graphique pour tous les processeurs (%s)
+en One graph for all the processors ({})
+fr Un graphique pour tous les processeurs ({})
 
-en One graph per logical processor (%s)
-fr Un graphique par processeur logique (%s)
+en One graph per logical processor ({})
+fr Un graphique par processeur logique ({})
 
-en Disk %d (%s)
-fr Disque %d (%s)
+en Disk {} ({})
+fr Disque {} ({})
 
-en %s  S: %s R: %s
-fr %s  E : %s R : %s
+en {}  S: {} R: {}
+fr {}  E : {} R : {}
 
-en %s  asleep
-fr %s  en veille
+en {}  asleep
+fr {}  en veille
 
 en Pressure
 fr Pression
 
-en %s waits %s
-fr %s : attente %s
+en {} waits {}
+fr {} : attente {}
 
-en %% Utilization of each logical processor over %s
-fr %% d'utilisation de chaque processeur logique sur %s
+en % Utilization of each logical processor over {}
+fr % d'utilisation de chaque processeur logique sur {}
 
 en % Utilization
 fr % d'utilisation
 
-en Temperature (%s)
-fr Température (%s)
+en Temperature ({})
+fr Température ({})
 
-en L%d cache
-fr Cache L%d
+en L{} cache
+fr Cache L{}
 
 en Base speed
 fr Vitesse de base
@@ -1339,16 +1336,16 @@ fr Charge moyenne
 en Core temperatures
 fr Températures des cœurs
 
-en %.0f to %.0f °C
-fr %.0f à %.0f °C
+en {:.0f} to {:.0f} °C
+fr {:.0f} à {:.0f} °C
 
 en Slowed for its heat
 fr Ralenti par la chaleur
 
-en %d time since Inspecteur started
-en+ %d times since Inspecteur started
-fr %d fois depuis le lancement d'Inspecteur
-fr+ %d fois depuis le lancement d'Inspecteur
+en {} time since Inspecteur started
+en+ {} times since Inspecteur started
+fr {} fois depuis le lancement d'Inspecteur
+fr+ {} fois depuis le lancement d'Inspecteur
 
 en Utilization
 fr Utilisation
@@ -1416,8 +1413,8 @@ fr Réception
 en Send
 fr Envoi
 
-en %s\nand %d more
-fr %s\net %d de plus
+en {}\nand {} more
+fr {}\net {} de plus
 
 en Adapter
 fr Carte
@@ -1443,8 +1440,8 @@ fr Utilisation de la mémoire dédiée
 en This GPU is asleep: the system turned it off while nothing uses it. Reading it would wake it.
 fr Ce GPU est en veille : le système l'a éteint tant que rien ne l'utilise. Le lire le réveillerait.
 
-en This GPU's driver tells no utilization without %s.
-fr Le pilote de ce GPU ne donne aucune utilisation sans %s.
+en This GPU's driver tells no utilization without {}.
+fr Le pilote de ce GPU ne donne aucune utilisation sans {}.
 
 en Dedicated memory
 fr Mémoire dédiée
@@ -1473,23 +1470,23 @@ fr le temps d'attente des tâches pour une ressource
 en % of the time some task waited, over 10 s
 fr % du temps où une tâche a attendu, sur 10 s
 
-en %s, some
-fr %s, certaines
+en {}, some
+fr {}, certaines
 
-en %s, some task
-fr %s, certaines tâches
+en {}, some task
+fr {}, certaines tâches
 
-en %s over 10 s, %s over 60 s
-fr %s sur 10 s, %s sur 60 s
+en {} over 10 s, {} over 60 s
+fr {} sur 10 s, {} sur 60 s
 
-en %s, every task
-fr %s, toutes les tâches
+en {}, every task
+fr {}, toutes les tâches
 
-en %s is pinned over the others
-fr %s est épinglé au-dessus des autres
+en {} is pinned over the others
+fr {} est épinglé au-dessus des autres
 
-en %s is unpinned
-fr %s est détaché
+en {} is unpinned
+fr {} est détaché
 
 en General
 fr Général
@@ -1515,35 +1512,35 @@ fr Accès refusé (processus d'un autre utilisateur)
 en Parent
 fr Parent
 
-en processors %s
-fr processeurs %s
+en processors {}
+fr processeurs {}
 
 en Working folder
 fr Dossier de travail
 
-en %s of the machine
-fr %s de la machine
+en {} of the machine
+fr {} de la machine
 
-en %s private, %s resident (with the pages it shares with other processes)
-fr %s privée, %s résidente (avec les pages qu'il partage avec d'autres processus)
+en {} private, {} resident (with the pages it shares with other processes)
+fr {} privée, {} résidente (avec les pages qu'il partage avec d'autres processus)
 
-en %s of a GPU's time
-fr %s du temps d'un GPU
+en {} of a GPU's time
+fr {} du temps d'un GPU
 
-en %s read, %s written since it started
-fr %s lus, %s écrits depuis son lancement
+en {} read, {} written since it started
+fr {} lus, {} écrits depuis son lancement
 
 en Its history starts at the next samples.
 fr Son historique commence aux prochaines mesures.
 
-en %s, top %s
-fr %s, maximum %s
+en {}, top {}
+fr {}, maximum {}
 
-en Access denied: another user's process. Only its owner, or %s, may read it.
-fr Accès refusé : processus d'un autre utilisateur. Seul son propriétaire, ou %s, peut le lire.
+en Access denied: another user's process. Only its owner, or {}, may read it.
+fr Accès refusé : processus d'un autre utilisateur. Seul son propriétaire, ou {}, peut le lire.
 
-en Nothing matches “%s”.
-fr Rien ne correspond à « %s ».
+en Nothing matches “{}”.
+fr Rien ne correspond à « {} ».
 
 en TID
 fr TID
@@ -1605,8 +1602,8 @@ fr Services hébergés
 en Access denied
 fr Accès refusé
 
-en %s private, %s working set (peak %s), %s commit
-fr %s privée, %s de plage de travail (pic %s), %s allouée
+en {} private, {} working set (peak {}), {} commit
+fr {} privée, {} de plage de travail (pic {}), {} allouée
 
 en Page faults
 fr Défauts de page
@@ -1614,8 +1611,8 @@ fr Défauts de page
 en Threads & Handles
 fr Fils et handles
 
-en %d threads, %d handles
-fr %d fils, %d handles
+en {} threads, {} handles
+fr {} fils, {} handles
 
 en Integrity level
 fr Niveau d'intégrité
@@ -1644,11 +1641,11 @@ fr Non
 en GDI / USER objects
 fr Objets GDI / USER
 
-en GDI: %d (peak %d)  ·  USER: %d (peak %d)
-fr GDI : %d (pic %d)  ·  USER : %d (pic %d)
+en GDI: {} (peak {})  ·  USER: {} (peak {})
+fr GDI : {} (pic {})  ·  USER : {} (pic {})
 
-en Paged %s  ·  Non-paged %s
-fr Paginé %s  ·  Non paginé %s
+en Paged {}  ·  Non-paged {}
+fr Paginé {}  ·  Non paginé {}
 
 en Token privilege
 fr Privilège du jeton
@@ -1662,8 +1659,8 @@ fr Raison d'attente
 en Wait chain
 fr Chaîne d'attente
 
-en Showing first %d of %d handles
-fr Affichage des %d premiers handles sur %d
+en Showing first {} of {} handles
+fr Affichage des {} premiers handles sur {}
 
 en Handle
 fr Handle
@@ -1734,35 +1731,35 @@ fr Mort
 en Idle
 fr Inactif
 
-en Starting %s…
-fr Démarrage de %s…
+en Starting {}…
+fr Démarrage de {}…
 
-en Stopping %s…
-fr Arrêt de %s…
+en Stopping {}…
+fr Arrêt de {}…
 
-en Restarting %s…
-fr Redémarrage de %s…
+en Restarting {}…
+fr Redémarrage de {}…
 
-en Enabling %s…
-fr Activation de %s…
+en Enabling {}…
+fr Activation de {}…
 
-en Disabling %s…
-fr Désactivation de %s…
+en Disabling {}…
+fr Désactivation de {}…
 
-en Started %s
-fr %s démarré
+en Started {}
+fr {} démarré
 
-en Stopped %s
-fr %s arrêté
+en Stopped {}
+fr {} arrêté
 
-en Restarted %s
-fr %s redémarré
+en Restarted {}
+fr {} redémarré
 
-en Enabled %s
-fr %s activé
+en Enabled {}
+fr {} activé
 
-en Disabled %s
-fr %s désactivé
+en Disabled {}
+fr {} désactivé
 
 en Warnings
 fr Avertissements
@@ -1776,15 +1773,15 @@ fr Description
 en Load
 fr Chargement
 
-en %d service
-en+ %d services
-fr %d service
-fr+ %d services
+en {} service
+en+ {} services
+fr {} service
+fr+ {} services
 
-en %s (and %d other failed)
-en+ %s (and %d others failed)
-fr %s (et %d autre a échoué)
-fr+ %s (et %d autres ont échoué)
+en {} (and {} other failed)
+en+ {} (and {} others failed)
+fr {} (et {} autre a échoué)
+fr+ {} (et {} autres ont échoué)
 
 ctx systemd
 en active
@@ -1926,11 +1923,11 @@ ctx systemd
 en merged
 fr fusionné
 
-en %s is not among the system services
-fr %s n'est pas parmi les services du système
+en {} is not among the system services
+fr {} n'est pas parmi les services du système
 
-en %s is not among the user services
-fr %s n'est pas parmi les services de l'utilisateur
+en {} is not among the user services
+fr {} n'est pas parmi les services de l'utilisateur
 
 en The system's service manager cannot be reached.
 fr Le gestionnaire de services du système est injoignable.
@@ -1950,8 +1947,8 @@ fr le gestionnaire de services n'a pas répondu
 en the service manager did not reload
 fr le gestionnaire de services ne s'est pas rechargé
 
-en not allowed: %s (a system service needs an administrator's permission)
-fr non autorisé : %s (un service du système demande l'autorisation d'un administrateur)
+en not allowed: {} (a system service needs an administrator's permission)
+fr non autorisé : {} (un service du système demande l'autorisation d'un administrateur)
 
 en access denied
 fr accès refusé
@@ -1971,10 +1968,10 @@ fr Aucune entrée du journal que cet utilisateur peut lire.
 en Waiting for the service manager…
 fr En attente du gestionnaire de services…
 
-en %d service, %d running
-en+ %d services, %d running
-fr %d service, %d en cours
-fr+ %d services, %d en cours
+en {} service, {} running
+en+ {} services, {} running
+fr {} service, {} en cours
+fr+ {} services, {} en cours
 
 en No service.
 fr Aucun service.
@@ -1982,24 +1979,24 @@ fr Aucun service.
 en No service selected
 fr Aucun service sélectionné
 
-en %s since %s
-fr %s depuis %s
+en {} since {}
+fr {} depuis {}
 
-en %d task
-en+ %d tasks
-fr %d tâche
-fr+ %d tâches
+en {} task
+en+ {} tasks
+fr {} tâche
+fr+ {} tâches
 
-en CPU time %s
-fr Temps CPU %s
+en CPU time {}
+fr Temps CPU {}
 
-en restarted %d time
-en+ restarted %d times
-fr redémarré %d fois
-fr+ redémarré %d fois
+en restarted {} time
+en+ restarted {} times
+fr redémarré {} fois
+fr+ redémarré {} fois
 
-en Hide the details (%s)
-fr Masquer les détails (%s)
+en Hide the details ({})
+fr Masquer les détails ({})
 
 en The selected service's details and journal
 fr Les détails et le journal du service sélectionné
@@ -2007,14 +2004,14 @@ fr Les détails et le journal du service sélectionné
 en Details hidden
 fr Détails masqués
 
-en Opened %s
-fr %s ouvert
+en Opened {}
+fr {} ouvert
 
-en The system's services (%s)
-fr Les services du système (%s)
+en The system's services ({})
+fr Les services du système ({})
 
-en The user's services (%s)
-fr Les services de l'utilisateur (%s)
+en The user's services ({})
+fr Les services de l'utilisateur ({})
 
 en Hide the details
 fr Masquer les détails
@@ -2028,20 +2025,20 @@ fr Inspecteur tourne sous lui : Inspecteur se termine avec lui.
 en Inspecteur runs in it: Inspecteur ends with it.
 fr Inspecteur tourne dedans : Inspecteur se termine avec lui.
 
-en %d name
-en+ %d names
-fr %d nom
-fr+ %d noms
+en {} name
+en+ {} names
+fr {} nom
+fr+ {} noms
 
-en %d service of the system: %d running, %d failed
-en+ %d services of the system: %d running, %d failed
-fr %d service du système : %d en cours, %d en échec
-fr+ %d services du système : %d en cours, %d en échec
+en {} service of the system: {} running, {} failed
+en+ {} services of the system: {} running, {} failed
+fr {} service du système : {} en cours, {} en échec
+fr+ {} services du système : {} en cours, {} en échec
 
-en %d service of the user: %d running, %d failed
-en+ %d services of the user: %d running, %d failed
-fr %d service de l'utilisateur : %d en cours, %d en échec
-fr+ %d services de l'utilisateur : %d en cours, %d en échec
+en {} service of the user: {} running, {} failed
+en+ {} services of the user: {} running, {} failed
+fr {} service de l'utilisateur : {} en cours, {} en échec
+fr+ {} services de l'utilisateur : {} en cours, {} en échec
 
 en No service failed.
 fr Aucun service en échec.
@@ -2061,11 +2058,11 @@ fr Journal des événements
 en The selected service's details and Event Log
 fr Les détails et le journal des événements du service sélectionné
 
-en Depends on: %s
-fr Dépend de : %s
+en Depends on: {}
+fr Dépend de : {}
 
-en Active dependents: %s
-fr Dépendants actifs : %s
+en Active dependents: {}
+fr Dépendants actifs : {}
 
 en Search Event Log…
 fr Rechercher dans le journal des événements…
@@ -2088,11 +2085,11 @@ fr Il héberge le compositeur de bureau.
 en Inspecteur runs under this service.
 fr Inspecteur tourne sous ce service.
 
-en Active dependent services: %s.
-fr Services dépendants actifs : %s.
+en Active dependent services: {}.
+fr Services dépendants actifs : {}.
 
-en Event Log: %s
-fr Journal des événements : %s
+en Event Log: {}
+fr Journal des événements : {}
 
 en Following the Event Log
 fr Suivi du journal des événements
@@ -2100,10 +2097,10 @@ fr Suivi du journal des événements
 en Event Log paused
 fr Journal des événements en pause
 
-en %d Windows service: %d running, %d automatic stopped
-en+ %d Windows services: %d running, %d automatic stopped
-fr %d service Windows : %d en cours, %d automatique arrêté
-fr+ %d services Windows : %d en cours, %d automatiques arrêtés
+en {} Windows service: {} running, {} automatic stopped
+en+ {} Windows services: {} running, {} automatic stopped
+fr {} service Windows : {} en cours, {} automatique arrêté
+fr+ {} services Windows : {} en cours, {} automatiques arrêtés
 
 en Stopped
 fr Arrêté
@@ -2117,20 +2114,20 @@ fr Partagés (svchost)
 en Drivers
 fr Pilotes
 
-en Pausing %s…
-fr Mise en pause de %s…
+en Pausing {}…
+fr Mise en pause de {}…
 
-en Resuming %s…
-fr Reprise de %s…
+en Resuming {}…
+fr Reprise de {}…
 
-en Changing startup type of %s…
-fr Modification du type de démarrage de %s…
+en Changing startup type of {}…
+fr Modification du type de démarrage de {}…
 
-en Paused %s
-fr %s mis en pause
+en Paused {}
+fr {} mis en pause
 
-en Changed startup type of %s
-fr Type de démarrage de %s modifié
+en Changed startup type of {}
+fr Type de démarrage de {} modifié
 
 en Boot
 fr Amorçage
@@ -2171,8 +2168,8 @@ fr Groupe
 en Account
 fr Compte
 
-en %s is not among the services listed
-fr %s n'est pas parmi les services listés
+en {} is not among the services listed
+fr {} n'est pas parmi les services listés
 
 en Protected (Windows)
 fr Protégé (Windows)
@@ -2186,26 +2183,26 @@ fr Protégé (antivirus)
 en Service Control Manager is not available.
 fr Le gestionnaire de contrôle des services n'est pas disponible.
 
-en Cannot open Service Control Manager (error %d).
-fr Impossible d'ouvrir le gestionnaire de contrôle des services (erreur %d).
+en Cannot open Service Control Manager (error {}).
+fr Impossible d'ouvrir le gestionnaire de contrôle des services (erreur {}).
 
-en Cannot list Windows services (error %d).
-fr Impossible de lister les services Windows (erreur %d).
+en Cannot list Windows services (error {}).
+fr Impossible de lister les services Windows (erreur {}).
 
-en error %d
-fr erreur %d
+en error {}
+fr erreur {}
 
-en it stopped again (error %d)
-fr il s'est arrêté de nouveau (erreur %d)
+en it stopped again (error {})
+fr il s'est arrêté de nouveau (erreur {})
 
-en it is still in this state: %s
-fr il est encore dans cet état : %s
+en it is still in this state: {}
+fr il est encore dans cet état : {}
 
 en administrator privileges required
 fr privilèges d'administrateur requis
 
-en these services need it and run: %s
-fr ces services en ont besoin et sont en cours : %s
+en these services need it and run: {}
+fr ces services en ont besoin et sont en cours : {}
 
 en dependent services are still running
 fr des services dépendants sont encore en cours d'exécution
@@ -2216,26 +2213,26 @@ fr Le gestionnaire de contrôle des services est indisponible
 en access denied: run Inspecteur as an administrator (protected services remain blocked)
 fr accès refusé : lancez Inspecteur en tant qu'administrateur (les services protégés restent bloqués)
 
-en cannot open service (error %d)
-fr impossible d'ouvrir le service (erreur %d)
+en cannot open service (error {})
+fr impossible d'ouvrir le service (erreur {})
 
-en protected service (%s) cannot be modified
-fr le service protégé (%s) ne peut pas être modifié
+en protected service ({}) cannot be modified
+fr le service protégé ({}) ne peut pas être modifié
 
-en start failed (error %d)
-fr échec du démarrage (erreur %d)
+en start failed (error {})
+fr échec du démarrage (erreur {})
 
-en stop failed (error %d)
-fr échec de l'arrêt (erreur %d)
+en stop failed (error {})
+fr échec de l'arrêt (erreur {})
 
-en pause failed (error %d)
-fr échec de la mise en pause (erreur %d)
+en pause failed (error {})
+fr échec de la mise en pause (erreur {})
 
-en resume failed (error %d)
-fr échec de la reprise (erreur %d)
+en resume failed (error {})
+fr échec de la reprise (erreur {})
 
-en cannot change startup type (error %d)
-fr impossible de changer le type de démarrage (erreur %d)
+en cannot change startup type (error {})
+fr impossible de changer le type de démarrage (erreur {})
 
 en Windows Event Log API (wevtapi.dll) is unavailable.
 fr L'API du journal des événements Windows (wevtapi.dll) est indisponible.
@@ -2363,21 +2360,21 @@ fr Commande
 en File
 fr Fichier
 
-en Enabled %s: it starts with the session
-fr %s activé : il démarre avec la session
+en Enabled {}: it starts with the session
+fr {} activé : il démarre avec la session
 
-en Disabled %s: it no longer starts with the session
-fr %s désactivé : il ne démarre plus avec la session
+en Disabled {}: it no longer starts with the session
+fr {} désactivé : il ne démarre plus avec la session
 
-en Enabled %d item: it starts with the session
-en+ Enabled %d items: they start with the session
-fr %d élément activé : il démarre avec la session
-fr+ %d éléments activés : ils démarrent avec la session
+en Enabled {} item: it starts with the session
+en+ Enabled {} items: they start with the session
+fr {} élément activé : il démarre avec la session
+fr+ {} éléments activés : ils démarrent avec la session
 
-en Disabled %d item: it no longer starts with the session
-en+ Disabled %d items: they no longer start with the session
-fr %d élément désactivé : il ne démarre plus avec la session
-fr+ %d éléments désactivés : ils ne démarrent plus avec la session
+en Disabled {} item: it no longer starts with the session
+en+ Disabled {} items: they no longer start with the session
+fr {} élément désactivé : il ne démarre plus avec la session
+fr+ {} éléments désactivés : ils ne démarrent plus avec la session
 
 en Not in this desktop
 fr Pas dans ce bureau
@@ -2400,35 +2397,35 @@ fr pas une entrée de démarrage automatique
 en its file is gone
 fr son fichier a disparu
 
-en cannot remove %s
-fr impossible de supprimer %s
+en cannot remove {}
+fr impossible de supprimer {}
 
-en cannot write %s
-fr impossible d'écrire %s
+en cannot write {}
+fr impossible d'écrire {}
 
 en Changing…
 fr Modification…
 
-en %d item, %d on
-en+ %d items, %d on
-fr %d élément, %d actifs
-fr+ %d éléments, %d actifs
+en {} item, {} on
+en+ {} items, {} on
+fr {} élément, {} actifs
+fr+ {} éléments, {} actifs
 
 en Nothing starts with the session.
 fr Rien ne démarre avec la session.
 
-en %d item
-en+ %d items
-fr %d élément
-fr+ %d éléments
+en {} item
+en+ {} items
+fr {} élément
+fr+ {} éléments
 
-en Copied the command of %s
-fr Commande de %s copiée
+en Copied the command of {}
+fr Commande de {} copiée
 
-en Copied the command of %d item
-en+ Copied the commands of %d items
-fr Commande de %d élément copiée
-fr+ Commandes de %d éléments copiées
+en Copied the command of {} item
+en+ Copied the commands of {} items
+fr Commande de {} élément copiée
+fr+ Commandes de {} éléments copiées
 
 en Nothing starts with Windows.
 fr Rien ne démarre avec Windows.
@@ -2460,21 +2457,21 @@ fr Source
 en Location
 fr Emplacement
 
-en Enabled %s in StartupApproved
-fr %s activé dans StartupApproved
+en Enabled {} in StartupApproved
+fr {} activé dans StartupApproved
 
-en Disabled %s in StartupApproved
-fr %s désactivé dans StartupApproved
+en Disabled {} in StartupApproved
+fr {} désactivé dans StartupApproved
 
-en Enabled %d startup item
-en+ Enabled %d startup items
-fr %d élément de démarrage activé
-fr+ %d éléments de démarrage activés
+en Enabled {} startup item
+en+ Enabled {} startup items
+fr {} élément de démarrage activé
+fr+ {} éléments de démarrage activés
 
-en Disabled %d startup item
-en+ Disabled %d startup items
-fr %d élément de démarrage désactivé
-fr+ %d éléments de démarrage désactivés
+en Disabled {} startup item
+en+ Disabled {} startup items
+fr {} élément de démarrage désactivé
+fr+ {} éléments de démarrage désactivés
 
 en The tasks that start at logon are listed to an administrator alone.
 fr Seul un administrateur voit les tâches lancées à l'ouverture de session.
@@ -2485,17 +2482,17 @@ fr Les éléments du Planificateur de tâches se modifient dans le Planificateur
 en administrator privileges required for system-wide startup entries
 fr privilèges d'administrateur requis pour les entrées de démarrage système
 
-en cannot open StartupApproved key (error %d)
-fr impossible d'ouvrir la clé StartupApproved (erreur %d)
+en cannot open StartupApproved key (error {})
+fr impossible d'ouvrir la clé StartupApproved (erreur {})
 
-en cannot write StartupApproved value (error %d)
-fr impossible d'écrire la valeur StartupApproved (erreur %d)
+en cannot write StartupApproved value (error {})
+fr impossible d'écrire la valeur StartupApproved (erreur {})
 
-en Pressure, %s
-fr Pression, %s
+en Pressure, {}
+fr Pression, {}
 
-en %s: %s. Show it in Performance
-fr %s : %s. L'afficher dans Performances
+en {}: {}. Show it in Performance
+fr {} : {}. L'afficher dans Performances
 
 en The summary of the machine is shown
 fr Le résumé de la machine est affiché
@@ -2533,8 +2530,8 @@ fr Les processus ne peuvent pas être lus (/proc)
 en This GPU's numbers come with NVIDIA's driver library (libnvidia-ml), not found or not answering.
 fr Les chiffres de ce GPU viennent de la bibliothèque du pilote NVIDIA (libnvidia-ml), introuvable ou muette.
 
-en nice %d
-fr nice %d
+en nice {}
+fr nice {}
 
 en Available
 fr Disponible
@@ -2608,43 +2605,43 @@ fr Moyenne-haute
 en Protected
 fr Protégée
 
-en %d app
-en+ %d apps
-fr %d application
-fr+ %d applications
+en {} app
+en+ {} apps
+fr {} application
+fr+ {} applications
 
-en %d background process
-en+ %d background processes
-fr %d processus d'arrière-plan
-fr+ %d processus d'arrière-plan
+en {} background process
+en+ {} background processes
+fr {} processus d'arrière-plan
+fr+ {} processus d'arrière-plan
 
-en %d process, as a tree
-en+ %d processes, as a tree
-fr %d processus, en arborescence
-fr+ %d processus, en arborescence
+en {} process, as a tree
+en+ {} processes, as a tree
+fr {} processus, en arborescence
+fr+ {} processus, en arborescence
 
-en No process matches “%s”.
-fr Aucun processus ne correspond à « %s ».
+en No process matches “{}”.
+fr Aucun processus ne correspond à « {} ».
 
-en %s, %d process
-en+ %s, %d processes
-fr %s, %d processus
-fr+ %s, %d processus
+en {}, {} process
+en+ {}, {} processes
+fr {}, {} processus
+fr+ {}, {} processus
 
-en Apps (%d)
-fr Applications (%d)
+en Apps ({})
+fr Applications ({})
 
-en Pinned (%d)
-fr Épinglés (%d)
+en Pinned ({})
+fr Épinglés ({})
 
-en Background processes (%d)
-fr Processus d'arrière-plan (%d)
+en Background processes ({})
+fr Processus d'arrière-plan ({})
 
 en Open while the filter finds some of its processes
 fr Ouvert tant que le filtre trouve certains de ses processus
 
-en CPU over the last %s: %s on average, %s at most
-fr CPU sur les dernières %s : %s en moyenne, %s au plus
+en CPU over the last {}: {} on average, {} at most
+fr CPU sur les dernières {} : {} en moyenne, {} au plus
 
 en not available on this system
 fr indisponible sur ce système
@@ -2670,24 +2667,21 @@ fr Filtrer le démarrage…
 en Filter connections…
 fr Filtrer les connexions…
 
-en %s of %d CPUs
-en+ %s of %d CPUs
-fr %s de %d processeur
-fr+ %s de %d processeurs
+en {} of {} CPUs
+en+ {} of {} CPUs
+fr {} de {} processeur
+fr+ {} de {} processeurs
 
-en %s of %s
-fr %s sur %s
+en Selected: {}, PID {}
+fr Sélection : {}, PID {}
 
-en Selected: %s, PID %d
-fr Sélection : %s, PID %d
+en Selected: {} rows
+fr Sélection : {} lignes
 
-en Selected: %d rows
-fr Sélection : %d lignes
-
-en Selected: %s, %d process
-en+ Selected: %s, %d processes
-fr Sélection : %s, %d processus
-fr+ Sélection : %s, %d processus
+en Selected: {}, {} process
+en+ Selected: {}, {} processes
+fr Sélection : {}, {} processus
+fr+ Sélection : {}, {} processus
 
 en As the system
 fr Comme le système
@@ -2698,8 +2692,8 @@ fr Sombre
 en Light
 fr Clair
 
-en Colours: light or dark (%s), the theme
-fr Couleurs : clair ou sombre (%s), le thème
+en Colours: light or dark ({}), the theme
+fr Couleurs : clair ou sombre ({}), le thème
 
 en Version
 fr Version
@@ -2728,37 +2722,37 @@ fr En pause tant que Ctrl est enfoncée
 en Refresh paused: F5 reads again, Ctrl+Space resumes
 fr Actualisation en pause : F5 actualise, Ctrl+Espace reprend
 
-en Refresh every %s
-fr Intervalle d'actualisation : %s
+en Refresh every {}
+fr Intervalle d'actualisation : {}
 
-en Refresh every %s: the graphs span %s
-fr Intervalle d'actualisation : %s ; les graphiques couvrent %s
+en Refresh every {}: the graphs span {}
+fr Intervalle d'actualisation : {} ; les graphiques couvrent {}
 
-en Refresh: paused. %s (%s), Resume (%s)
-fr Actualisation : en pause. %s (%s), Reprendre (%s)
+en Refresh: paused. {} ({}), Resume ({})
+fr Actualisation : en pause. {} ({}), Reprendre ({})
 
-en Refresh: every %s. %s (%s), Pause (%s)
-fr Actualisation : intervalle de %s. %s (%s), Pause (%s)
+en Refresh: every {}. {} ({}), Pause ({})
+fr Actualisation : intervalle de {}. {} ({}), Pause ({})
 
 en Read again now
 fr Actualiser maintenant
 
-en Zoom %s
-fr Zoom %s
+en Zoom {}
+fr Zoom {}
 
-en Zoom %s (Ctrl+0: %s)
-fr Zoom %s (Ctrl+0 : %s)
+en Zoom {} (Ctrl+0: {})
+fr Zoom {} (Ctrl+0 : {})
 
-en Show its window: %s
-fr Afficher sa fenêtre : %s
+en Show its window: {}
+fr Afficher sa fenêtre : {}
 
-en Show its windows (%d), one after the other
-en+ Show its windows (%d), one after the other
-fr Afficher ses fenêtres (%d), l'une après l'autre
-fr+ Afficher ses fenêtres (%d), l'une après l'autre
+en Show its windows ({}), one after the other
+en+ Show its windows ({}), one after the other
+fr Afficher ses fenêtres ({}), l'une après l'autre
+fr+ Afficher ses fenêtres ({}), l'une après l'autre
 
-en The window of %s comes to the front
-fr La fenêtre de %s passe au premier plan
+en The window of {} comes to the front
+fr La fenêtre de {} passe au premier plan
 
 en That window has closed
 fr Cette fenêtre s'est fermée

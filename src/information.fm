@@ -20,7 +20,7 @@ Info_Battery :: struct { name, status, model, technology: string, capacity, heal
 
 // What is read on the thread: all of its texts in its arena.
 Info_Static :: struct {
-	arena:     os.Growing_Arena,
+	arena:     mem.Growing_Arena,
 	os_name, kernel, arch, hostname: string,
 	computer, board, firmware: string,
 	desktop, session, display: string,
@@ -53,8 +53,8 @@ information_destroy :: proc(inf: ^Information) {
 @(private = "file")
 info_free :: proc(s: ^Info_Static) {
 	if s == nil { return }
-	os.growing_arena_destroy(&s.arena)
-	mem.allocator_free_ptr(context.allocator, s)
+	mem.destroy(&s.arena)
+	mem.free(s, context.allocator)
 }
 
 // Asks for a reading (the first time the section is shown, and on F5).
@@ -69,11 +69,11 @@ information_busy :: proc(inf: ^Information) -> bool { return tasks.job_busy(ui.c
 @(private = "file")
 information_work :: proc(data: rawptr) {
 	inf := (^Information)(data)
-	s := mem.allocator_new(context.allocator, Info_Static)
+	s := (mem.new(Info_Static, context.allocator) or_else nil)
 	{
 		saved := context
 		_ctx := context
-		_ctx.allocator = os.growing_arena_allocator(&s.arena)
+		_ctx.allocator = arena_allocator(&s.arena)
 		context = _ctx
 		if inf.demo != nil { demo_info_read(s) } else { info_read(s) }
 		context = saved

@@ -14,18 +14,8 @@ timefmt :: #import "trame:timefmt"
 
 // Shared file-reading helper for inspecteur.
 read_file_bytes :: proc(path: string, allocator: Allocator = context.temp_allocator) -> ([]u8, bool) {
-	f, opened := os.file_open_handle(path, {.Read})
-	if !opened { return nil, false }
-	defer _ = os.file_close_handle(&f)
-	out := collections.array_alloc_make(allocator, u8)
-	buf: [4096]u8
-	for {
-		n, rok := os.file_read_handle(&f, buf[:])
-		if !rok { collections.array_alloc_destroy(&out); return nil, false }
-		if n == 0 { break }
-		if !collections.array_alloc_append_slice(&out, buf[:n]) { collections.array_alloc_destroy(&out); return nil, false }
-	}
-	return collections.array_alloc_slice(&out), true
+	data, err := os.read_entire_file(path, allocator)
+	return data, err == .None
 }
 
 // A rate in bytes per second in a table's cell: "" when nothing moves (an empty cell reads faster than a column of
@@ -34,8 +24,8 @@ rate_text :: proc(bytes_per_s: f64) -> string { return bytes_per_s < 1 ? "" : ti
 
 uint_text :: proc(n: u64, allocator: Allocator = context.temp_allocator) -> string {
 	buf: [24]u8
-	s := strconv.format_uint(buf[:], n, 10) or_else ""
-	return strings.clone_or_empty(allocator, s)
+	s := strconv.format_u64(buf[:], n, 10) or_else ""
+	return (strings.clone(s, allocator) or_else "")
 }
 
 // A name in lower case for the catalog's keys (ASCII: names and ids, not prose).
@@ -46,16 +36,16 @@ cpu_time_text :: proc(ns: u64) -> string {
 	s := f64(ns) / 1e9
 	// (every number a person reads with the language's decimal mark: i18n.decimal, i18n.percent)
 	switch {
-	case s < 60:   return fmt.printf_alloc(context.temp_allocator, "%s s", fmt.value(i18n.decimal(s, 2)))
-	case s < 3600: return i18n.decimal_marks(fmt.printf_alloc(context.temp_allocator, "%d:%05.2f", fmt.value(int(s) / 60), fmt.value(s - f64(int(s) / 60 * 60))))
+	case s < 60:   return fmt.temp("{} s", i18n.decimal(s, 2))
+	case s < 3600: return i18n.decimal_marks(fmt.temp("{}:{:05.2f}", int(s) / 60, s - f64(int(s) / 60 * 60)))
 	}
-	return fmt.printf_alloc(context.temp_allocator, "%d:%02d:%02d", fmt.value(int(s) / 3600), fmt.value((int(s) / 60) % 60), fmt.value(int(s) % 60))
+	return fmt.temp("{}:{:02d}:{:02d}", int(s) / 3600, (int(s) / 60) % 60, int(s) % 60)
 }
 
 mhz_text :: proc(mhz: f32) -> string {
 	if mhz <= 0 { return "–" }
-	if mhz >= 1000 { return fmt.printf_alloc(context.temp_allocator, "%s GHz", fmt.value(i18n.decimal(f64(mhz) / 1000, 2))) }
-	return fmt.printf_alloc(context.temp_allocator, "%.0f MHz", fmt.value(mhz))
+	if mhz >= 1000 { return fmt.temp("{} GHz", i18n.decimal(f64(mhz) / 1000, 2)) }
+	return fmt.temp("{:.0f} MHz", mhz)
 }
 
 // A share of 0..100 as the language writes a percent: "34%" in English, "34 %" in French.
@@ -65,11 +55,11 @@ percent_text :: proc(v: f64, decimals := 0) -> string { return i18n.percent(v / 
 bits_text :: proc(bytes_per_s: f64) -> string {
 	b := bytes_per_s * 8
 	switch {
-	case b >= 1e9: return fmt.printf_alloc(context.temp_allocator, "%s Gbit/s", fmt.value(i18n.decimal(b / 1e9, 1)))
-	case b >= 1e6: return fmt.printf_alloc(context.temp_allocator, "%s Mbit/s", fmt.value(i18n.decimal(b / 1e6, 1)))
-	case b >= 1e3: return fmt.printf_alloc(context.temp_allocator, "%.0f kbit/s", fmt.value(b / 1e3))
+	case b >= 1e9: return fmt.temp("{} Gbit/s", i18n.decimal(b / 1e9, 1))
+	case b >= 1e6: return fmt.temp("{} Mbit/s", i18n.decimal(b / 1e6, 1))
+	case b >= 1e3: return fmt.temp("{:.0f} kbit/s", b / 1e3)
 	}
-	return fmt.printf_alloc(context.temp_allocator, "%.0f bit/s", fmt.value(b))
+	return fmt.temp("{:.0f} bit/s", b)
 }
 
 // A duration in words: "3 days, 4 h 12 min", "10 h 47 min", "5 min", "40 s".
@@ -77,34 +67,34 @@ duration_words :: proc(seconds: f64) -> string {
 	s := i64(seconds)
 	days, hours, minutes := s / 86400, (s / 3600) % 24, (s / 60) % 60
 	switch {
-	case days > 0:    return fmt.printf_alloc(context.temp_allocator, i18n.tr(int(days), "%d day, %d h %d min", "%d days, %d h %d min"), fmt.value(days), fmt.value(hours), fmt.value(minutes))
-	case hours > 0:   return fmt.printf_alloc(context.temp_allocator, "%d h %d min", fmt.value(hours), fmt.value(minutes))
-	case minutes > 0: return fmt.printf_alloc(context.temp_allocator, "%d min", fmt.value(minutes))
+	case days > 0:    return fmt.temp(i18n.tr(int(days), "{} day, {} h {} min", "{} days, {} h {} min"), days, hours, minutes)
+	case hours > 0:   return fmt.temp("{} h {} min", hours, minutes)
+	case minutes > 0: return fmt.temp("{} min", minutes)
 	}
-	return fmt.printf_alloc(context.temp_allocator, "%d s", fmt.value(s))
+	return fmt.temp("{} s", s)
 }
 
 // A graph's span in words, its points times the period: "60 seconds", "2 minutes", "2 min 30 s".
 span_text :: proc(points, period_ms: int) -> string {
 	s := points * period_ms / 1000
 	switch {
-	case s < 120:    return fmt.printf_alloc(context.temp_allocator, i18n.tr(s, "%d second", "%d seconds"), fmt.value(s))
-	case s % 60 == 0: return fmt.printf_alloc(context.temp_allocator, i18n.tr(s / 60, "%d minute", "%d minutes"), fmt.value(s / 60))
+	case s < 120:    return fmt.temp(i18n.tr(s, "{} second", "{} seconds"), s)
+	case s % 60 == 0: return fmt.temp(i18n.tr(s / 60, "{} minute", "{} minutes"), s / 60)
 	}
-	return fmt.printf_alloc(context.temp_allocator, "%d min %d s", fmt.value(s / 60), fmt.value(s % 60))
+	return fmt.temp("{} min {} s", s / 60, s % 60)
 }
 
 // The processors a set holds, as runs: "0-3, 8, 10-15" ("none" for none).
 cpu_list_text :: proc(cpus: []bool) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i := 0; i < len(cpus); {
 		if !cpus[i] { i += 1; continue }
 		j := i
 		for j + 1 < len(cpus) && cpus[j + 1] { j += 1 }
-		if b.length > 0 { strings.allocator_builder_append_string(&b, ", ") }
-		if j > i { fmt.printf_builder(&b, "%d-%d", fmt.value(i), fmt.value(j)) } else { fmt.printf_builder(&b, "%d", fmt.value(i)) }
+		if b.length > 0 { strings.builder_write_string(&b, ", ") }
+		if j > i { fmt.write(&b, "{}-{}", i, j) } else { fmt.write(&b, "{}", i) }
 		i = j + 1
 	}
 	if b.length == 0 { return i18n.tr("none") }
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }

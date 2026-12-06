@@ -54,7 +54,7 @@ build_performance :: proc(app: ^App, em: f32) {
 	if ui.row(.Center, {.Draw_Side_Bottom}, "###bar") {
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###bar_title", fmt.value(i18n.tr("Performance"))))
+		ui.label(fmt.temp("{}###bar_title", i18n.tr("Performance")))
 		ui.spacer(ui.fill())
 		if app.device.kind == .Cpu {
 			labels := []string{i18n.tr("Overall"), i18n.tr("Logical processors")}
@@ -63,8 +63,8 @@ build_performance :: proc(app: ^App, em: f32) {
 			// (the key that switches them, in each segment's tooltip)
 			key := ui.command_shortcut(COMMANDS[.Cpu_Grid])
 			tips := []string{
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("One graph for all the processors (%s)"), fmt.value(key)),
-				fmt.printf_alloc(context.temp_allocator, i18n.tr("One graph per logical processor (%s)"), fmt.value(key)),
+				fmt.temp(i18n.tr("One graph for all the processors ({})"), key),
+				fmt.temp(i18n.tr("One graph per logical processor ({})"), key),
 			}
 			if ui.segmented("###cpu_view", labels, &sel, tips) { cpu_grid_set(app, sel == 1) }
 		}
@@ -77,26 +77,26 @@ build_performance :: proc(app: ^App, em: f32) {
 		if ui.parent(list) {
 			ui.next({width = ui.fill(), height = ui.fill()})
 			if ui.scroll_y("###devices_scroll") {
-				temp_str := m.temp_count > 0 ? fmt.printf_alloc(context.temp_allocator, "  %.0f °C", fmt.value(m.temps[0].celsius)) : ""
-				device_row(app, {.Cpu, 0}, i18n.tr("CPU"), fmt.printf_alloc(context.temp_allocator, "%s  %s%s", fmt.value(percent_text(f64(m.cpu))), fmt.value(mhz_text(m.mhz)), fmt.value(temp_str)), []Series{{&m.cpu_hist, hue(app, HUE_CPU), ""}}, 100, 0, em)
-				device_row(app, {.Memory, 0}, i18n.tr("Memory"), fmt.printf_alloc(context.temp_allocator, "%s / %s (%s)", fmt.value(timefmt.size(i64(mem_used(m)))), fmt.value(timefmt.size(i64(m.mem.total))), fmt.value(percent_text(f64(ui.value_history_last(&m.mem_hist))))), []Series{{&m.mem_hist, hue(app, HUE_MEMORY), ""}}, 100, 0, em)
-				for &d, i in collections.array_alloc_slice(&m.disks) {
-					device_row(app, {.Disk, i}, fmt.printf_alloc(context.temp_allocator, i18n.tr("Disk %d (%s)"), fmt.value(i), fmt.value(d.name)), fmt.printf_alloc(context.temp_allocator, "%s  %s", fmt.value(i18n.tr(d.kind)), fmt.value(percent_text(f64(d.active)))), []Series{{&d.active_hist, hue(app, HUE_DISK), ""}}, 100, 0, em)
+				temp_str := m.temp_count > 0 ? fmt.temp("  {:.0f} °C", m.temps[0].celsius) : ""
+				device_row(app, {.Cpu, 0}, i18n.tr("CPU"), fmt.temp("{}  {}{}", percent_text(f64(m.cpu)), mhz_text(m.mhz), temp_str), []Series{{&m.cpu_hist, hue(app, HUE_CPU), ""}}, 100, 0, em)
+				device_row(app, {.Memory, 0}, i18n.tr("Memory"), fmt.temp("{} / {} ({})", timefmt.size(i64(mem_used(m))), timefmt.size(i64(m.mem.total)), percent_text(f64(ui.value_history_last(&m.mem_hist)))), []Series{{&m.mem_hist, hue(app, HUE_MEMORY), ""}}, 100, 0, em)
+				for &d, i in collections.to_slice(&m.disks) {
+					device_row(app, {.Disk, i}, fmt.temp(i18n.tr("Disk {} ({})"), i, d.name), fmt.temp("{}  {}", i18n.tr(d.kind), percent_text(f64(d.active))), []Series{{&d.active_hist, hue(app, HUE_DISK), ""}}, 100, 0, em)
 				}
-				for &n, i in collections.array_alloc_slice(&m.nets) {
-					device_row(app, {.Network, i}, i18n.tr(n.kind), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s  S: %s R: %s"), fmt.value(n.name), fmt.value(bits_text(n.tx_rate)), fmt.value(bits_text(n.rx_rate))), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), ""}, {&n.tx_hist, hue(app, HUE_SECOND), ""}}, 0, NET_FLOOR, em)
+				for &n, i in collections.to_slice(&m.nets) {
+					device_row(app, {.Network, i}, i18n.tr(n.kind), fmt.temp(i18n.tr("{}  S: {} R: {}"), n.name, bits_text(n.tx_rate), bits_text(n.rx_rate)), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), ""}, {&n.tx_hist, hue(app, HUE_SECOND), ""}}, 0, NET_FLOOR, em)
 				}
-				for &g, i in collections.array_alloc_slice(&m.gpus) {
+				for &g, i in collections.to_slice(&m.gpus) {
 					sub := gpu_name(&g.read)
 					switch {
-					case g.read.asleep:   sub = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s  asleep"), fmt.value(sub))
-					case g.read.has_util: sub = fmt.printf_alloc(context.temp_allocator, "%s  %s", fmt.value(sub), fmt.value(percent_text(f64(g.read.util))))
+					case g.read.asleep:   sub = fmt.temp(i18n.tr("{}  asleep"), sub)
+					case g.read.has_util: sub = fmt.temp("{}  {}", sub, percent_text(f64(g.read.util)))
 					}
-					device_row(app, {.Gpu, i}, fmt.printf_alloc(context.temp_allocator, i18n.tr("GPU %d"), fmt.value(i)), sub, []Series{{&g.util_hist, hue(app, HUE_GPU), ""}}, 100, 0, em)
+					device_row(app, {.Gpu, i}, fmt.temp(i18n.tr("GPU {}"), i), sub, []Series{{&g.util_hist, hue(app, HUE_GPU), ""}}, 100, 0, em)
 				}
 				if m.has_pressure {
 					worst := pressure_worst(m)
-					device_row(app, {.Pressure, 0}, i18n.tr("Pressure"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s waits %s"), fmt.value(i18n.tr(PRESSURE_NAMES[worst])), fmt.value(percent_text(f64(m.pressure[worst].some10), 1))), pressure_series(app), 0, PRESSURE_FLOOR, em)
+					device_row(app, {.Pressure, 0}, i18n.tr("Pressure"), fmt.temp(i18n.tr("{} waits {}"), i18n.tr(PRESSURE_NAMES[worst]), percent_text(f64(m.pressure[worst].some10), 1)), pressure_series(app), 0, PRESSURE_FLOOR, em)
 				}
 			}
 		}
@@ -127,15 +127,15 @@ build_performance :: proc(app: ^App, em: f32) {
 // The device after (`dir` 1) or before (-1) the one shown, in the list's order.
 device_step :: proc(app: ^App, dir: int) {
 	m := &app.machine
-	list := collections.array_alloc_make(context.temp_allocator, Device, 0)
-	collections.array_alloc_append(&list, Device{.Cpu, 0})
-	collections.array_alloc_append(&list, Device{.Memory, 0})
-	for i in 0 ..< m.disks.count { collections.array_alloc_append(&list, Device{.Disk, i}) }
-	for i in 0 ..< m.nets.count { collections.array_alloc_append(&list, Device{.Network, i}) }
-	for i in 0 ..< m.gpus.count { collections.array_alloc_append(&list, Device{.Gpu, i}) }
-	if m.has_pressure { collections.array_alloc_append(&list, Device{.Pressure, 0}) }
+	list := collections.array_make(Device, 0, context.temp_allocator)
+	collections.append(&list, Device{.Cpu, 0})
+	collections.append(&list, Device{.Memory, 0})
+	for i in 0 ..< m.disks.count { collections.append(&list, Device{.Disk, i}) }
+	for i in 0 ..< m.nets.count { collections.append(&list, Device{.Network, i}) }
+	for i in 0 ..< m.gpus.count { collections.append(&list, Device{.Gpu, i}) }
+	if m.has_pressure { collections.append(&list, Device{.Pressure, 0}) }
 	at := 0
-	for d, i in collections.array_alloc_slice(&list) { if d == app.device { at = i } }
+	for d, i in collections.to_slice(&list) { if d == app.device { at = i } }
 	app.device = list.data[clamp(at + dir, 0, list.count - 1)]
 }
 
@@ -173,7 +173,7 @@ Series :: struct {
 
 // The series as the toolkit's graph takes them.
 line_series :: proc(series: []Series) -> []ui.Line_Series {
-	out := mem.allocator_make_slice(context.temp_allocator, ui.Line_Series, len(series))
+	out := (mem.make_slice(ui.Line_Series, len(series), context.temp_allocator) or_else nil)
 	for s, i in series { out[i] = {ui.value_history_values(s.hist), s.color} }
 	return out
 }
@@ -191,7 +191,7 @@ device_row :: proc(app: ^App, d: Device, title, sub: string, series: []Series, t
 	if on { flags += {.Draw_Background} }
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * DEVICE_ROW_EM)), bg = on ? ui.color("border") : nil})
 	sig: ui.Signal
-	if ui.row(.Center, flags, fmt.printf_alloc(context.temp_allocator, "###dev_%d_%d", fmt.value(int(d.kind)), fmt.value(d.index))) {
+	if ui.row(.Center, flags, fmt.temp("###dev_{}_{}", int(d.kind), d.index)) {
 		sig = ui.signal(ui.parent_box())
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.px(em * SPARK_W_EM), height = ui.px(em * SPARK_H_EM)})
@@ -205,10 +205,10 @@ device_row :: proc(app: ^App, d: Device, title, sub: string, series: []Series, t
 		if ui.column() {
 			ui.spacer(ui.fill())
 			ui.next({width = ui.fill(), height = ui.px(em * 1.35), text_pad = 0})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###t", fmt.value(title)))
+			ui.label(fmt.temp("{}###t", title))
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 1.25), text_pad = 0, font_size = em * 0.86})
-				sub_box := ui.build_box({.Draw_Text}, fmt.printf_alloc(context.temp_allocator, "%s###s", fmt.value(ui.text_shown(sub))))
+				sub_box := ui.build_box({.Draw_Text}, fmt.temp("{}###s", ui.text_shown(sub)))
 				// (a subtitle too long for the list says itself whole when the pointer rests on the device)
 				if text_cut(sub_box, sub) { tip_after(sig, sub) }
 			}
@@ -231,11 +231,11 @@ page_title :: proc(title, what: string, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(em * 2.4)})
 	if ui.row(.Center, {}, "###page_title") {
 		ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.7, text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###title", fmt.value(title)))
+		ui.label(fmt.temp("{}###title", title))
 		ui.spacer(ui.fill())
 		if ui.tags("weak") {
 			ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.05, text_pad = 0})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###what", fmt.value(ui.text_shown(what))))
+			ui.label(fmt.temp("{}###what", ui.text_shown(what)))
 		}
 	}
 	ui.space(ui.LINE_GAP)
@@ -247,29 +247,29 @@ captioned_graph :: proc(app: ^App, id, what: string, series: []Series, top: f32,
 	shown_top := ui.line_graph_top(lines, {top = top, floor = floor})
 	// what it shows, the legend of its series (a swatch and a name each), its top
 	ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
-	if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###%s_caption", fmt.value(id))) {
+	if ui.row(.Center, {}, fmt.temp("###{}_caption", id)) {
 		if ui.tags("weak") {
 			if ui.style({font_size = em * 0.85, text_pad = 0}) {
 				ui.next({width = ui.text_size(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###l", fmt.value(what)))
+				ui.label(fmt.temp("{}###l", what))
 				for s, i in series {
 					if s.name == "" { continue }
 					// (from `em`: ui.space would measure in the captions' smaller text)
 					ui.spacer(ui.px(em * ui.ITEM_GAP))
 					ui.next({width = ui.px(em * 0.75), height = ui.px(em * 0.75), bg = s.color})
-					ui.build_box({.Draw_Background}, fmt.printf_alloc(context.temp_allocator, "###swatch%d", fmt.value(i)))
+					ui.build_box({.Draw_Background}, fmt.temp("###swatch{}", i))
 					ui.spacer(ui.px(em * ui.ICON_GAP))
 					ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###name%d", fmt.value(s.name), fmt.value(i)))
+					ui.label(fmt.temp("{}###name{}", s.name, i))
 				}
 				ui.spacer(ui.fill())
 				ui.next({width = ui.text_size(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###r", fmt.value(top_text(shown_top))))
+				ui.label(fmt.temp("{}###r", top_text(shown_top)))
 			}
 		}
 	}
 	ui.next({width = ui.fill(), height = height})
-	ui.line_graph(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)), lines, {top = shown_top, points = HISTORY_POINTS, grid = true})
+	ui.line_graph(fmt.temp("###{}", id), lines, {top = shown_top, points = HISTORY_POINTS, grid = true})
 	caption(span_text(HISTORY_POINTS, period_ms > 0 ? period_ms : app.settings.refresh_ms), "0", em)
 }
 
@@ -280,16 +280,16 @@ caption :: proc(left, right: string, em: f32) {
 		if ui.tags("weak") {
 			if ui.style({font_size = em * 0.85, text_pad = 0}) {
 				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###l", fmt.value(left)))
+				ui.label(fmt.temp("{}###l", left))
 				ui.next({width = ui.text_size(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###r", fmt.value(right)))
+				ui.label(fmt.temp("{}###r", right))
 			}
 		}
 	}
 }
 
 percent_top :: proc(v: f32) -> string { return percent_text(f64(v)) }
-celsius_top :: proc(v: f32) -> string { return fmt.printf_alloc(context.temp_allocator, "%.0f °C", fmt.value(v)) }
+celsius_top :: proc(v: f32) -> string { return fmt.temp("{:.0f} °C", v) }
 rate_top :: proc(v: f32) -> string { return timefmt.rate(f64(v)) }
 
 // The numbers under the graphs: big ones on the left, a table of details on the right.
@@ -327,13 +327,13 @@ stats_big :: proc(big: []Stat, em: f32) {
 	if ui.flow({em * ui.SPACE_2, em * ui.SPACE_2}, "###big") {
 		for s, i in big {
 			ui.next({width = ui.px(em * STAT_W_EM), height = ui.children_sum(), axis = .Y})
-			if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###big%d", fmt.value(i))) {
+			if ui.column(id = fmt.temp("###big{}", i)) {
 				if ui.tags("weak") {
 					ui.next({width = ui.fill(), height = ui.px(em * 1.3), font_size = em * 0.86, text_pad = 0})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###l", fmt.value(s.label)))
+					ui.label(fmt.temp("{}###l", s.label))
 				}
 				ui.next({width = ui.fill(), height = ui.px(em * 1.8), font_size = em * 1.3, text_pad = 0, flags = {.Selectable}})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(s.value))))
+				ui.label(fmt.temp("{}###v", ui.text_shown(s.value)))
 			}
 		}
 	}
@@ -345,15 +345,15 @@ stats_details :: proc(details: []Stat, em: f32) {
 	if ui.column(id = "###details") {
 		for s, i in details {
 			ui.next({width = ui.fill(), height = ui.children_sum()})
-			if ui.row(.Start, {}, fmt.printf_alloc(context.temp_allocator, "###d%d", fmt.value(i))) {
+			if ui.row(.Start, {}, fmt.temp("###d{}", i)) {
 				// (the label is a paragraph too: a longer language's words wrap in its column instead of being cut)
 				if ui.tags("weak") {
 					ui.next({width = ui.px(em * STAT_LABEL_EM)})
-					if ui.style({text_pad = 0}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###l", fmt.value(s.label))) }
+					if ui.style({text_pad = 0}) { ui.paragraph(fmt.temp("{}###l", s.label)) }
 				}
 				ui.space(ui.SPACE_2)
 				ui.next({width = ui.fill()})
-				if ui.style({text_pad = 0}) { ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(s.value)))) }
+				if ui.style({text_pad = 0}) { ui.paragraph(fmt.temp("{}###v", ui.text_shown(s.value))) }
 			}
 		}
 	}
@@ -372,31 +372,31 @@ cpu_page :: proc(app: ^App, em: f32) {
 		cols := 1
 		for cols * cols < n { cols += 1 }
 		rows := (n + cols - 1) / cols
-		caption(fmt.printf_alloc(context.temp_allocator, i18n.tr("%% Utilization of each logical processor over %s"), fmt.value(span_text(HISTORY_POINTS, app.settings.refresh_ms))), percent_text(100), em)
+		caption(fmt.temp(i18n.tr("% Utilization of each logical processor over {}"), span_text(HISTORY_POINTS, app.settings.refresh_ms)), percent_text(100), em)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column(id = "###grid") {
 			for r in 0 ..< rows {
 				if r > 0 { ui.space(ui.SPACE_2) }
 				ui.next({width = ui.fill(), height = ui.fill()})
-				if ui.row(id = fmt.printf_alloc(context.temp_allocator, "###grid_row%d", fmt.value(r))) {
+				if ui.row(id = fmt.temp("###grid_row{}", r)) {
 					for k in 0 ..< cols {
 						i := r * cols + k
 						if k > 0 { ui.space(ui.SPACE_2) }
 						ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 						if i >= n { ui.spacer(ui.fill()); continue }
-						if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###core_box%d", fmt.value(i))) {
+						if ui.column(id = fmt.temp("###core_box{}", i)) {
 							// (each processor's number and frequency over its graph)
 							if ui.tags("weak") {
 								mhz := i < m.core_mhz.count ? m.core_mhz.data[i] : 0
 								ui.next({width = ui.fill(), height = ui.px(em * 1.3), font_size = em * 0.8, text_pad = 0})
 								celsius := i < m.core_celsius.count ? m.core_celsius.data[i] : 0
-								cpu_lbl := fmt.printf_alloc(context.temp_allocator, i18n.tr("CPU %d"), fmt.value(i))
-								mhz_str := mhz > 0 ? fmt.printf_alloc(context.temp_allocator, "  %s", fmt.value(mhz_text(mhz))) : ""
-								cel_str := celsius > 0 ? fmt.printf_alloc(context.temp_allocator, "  %.0f °C", fmt.value(celsius)) : ""
-								ui.label(fmt.printf_alloc(context.temp_allocator, "%s%s%s###core_label", fmt.value(cpu_lbl), fmt.value(mhz_str), fmt.value(cel_str)))
+								cpu_lbl := fmt.temp(i18n.tr("CPU {}"), i)
+								mhz_str := mhz > 0 ? fmt.temp("  {}", mhz_text(mhz)) : ""
+								cel_str := celsius > 0 ? fmt.temp("  {:.0f} °C", celsius) : ""
+								ui.label(fmt.temp("{}{}{}###core_label", cpu_lbl, mhz_str, cel_str))
 							}
 							ui.next({width = ui.fill(), height = ui.fill()})
-							ui.line_graph(fmt.printf_alloc(context.temp_allocator, "###core_%d", fmt.value(i)), line_series([]Series{{&m.core_hist.data[i], c, ""}}), {top = 100, points = HISTORY_POINTS, grid = true})
+							ui.line_graph(fmt.temp("###core_{}", i), line_series([]Series{{&m.core_hist.data[i], c, ""}}), {top = 100, points = HISTORY_POINTS, grid = true})
 						}
 					}
 				}
@@ -406,45 +406,45 @@ cpu_page :: proc(app: ^App, em: f32) {
 		captioned_graph(app, "cpu_graph", i18n.tr("% Utilization"), []Series{{&m.cpu_hist, c, ""}}, 100, percent_top, em, ui.fill())
 		if m.temp_count > 0 {
 			ui.space(ui.SPACE_2)
-			captioned_graph(app, "cpu_temp", fmt.printf_alloc(context.temp_allocator, i18n.tr("Temperature (%s)"), fmt.value(temp_label(&m.temps[0]))), []Series{{&m.temp_hist, hue(app, HUE_HEAT), ""}}, TEMP_TOP, celsius_top, em, ui.px(em * SMALL_GRAPH_EM))
+			captioned_graph(app, "cpu_temp", fmt.temp(i18n.tr("Temperature ({})"), temp_label(&m.temps[0])), []Series{{&m.temp_hist, hue(app, HUE_HEAT), ""}}, TEMP_TOP, celsius_top, em, ui.px(em * SMALL_GRAPH_EM))
 		}
 	}
 	threads := app.ranking.threads   // (summed at the sample)
-	caches := collections.array_alloc_make(context.temp_allocator, Stat, 0)
+	caches := collections.array_make(Stat, 0, context.temp_allocator)
 	for size, level in m.info.cache {
-		if size > 0 { collections.array_alloc_append(&caches, Stat{fmt.printf_alloc(context.temp_allocator, i18n.tr("L%d cache"), fmt.value(level + 1)), timefmt.size(i64(size))}) }
+		if size > 0 { collections.append(&caches, Stat{fmt.temp(i18n.tr("L{} cache"), level + 1), timefmt.size(i64(size))}) }
 	}
-	details := collections.array_alloc_make(context.temp_allocator, Stat, 0)
-	if m.info.base_mhz > 0 { collections.array_alloc_append(&details, Stat{i18n.tr("Base speed"), mhz_text(m.info.base_mhz)}) }
-	if m.info.max_mhz > 0 { collections.array_alloc_append(&details, Stat{i18n.tr("Maximum speed"), mhz_text(m.info.max_mhz)}) }
-	collections.array_alloc_append(&details, Stat{i18n.tr("Sockets"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(m.info.sockets))})
-	collections.array_alloc_append(&details, Stat{i18n.tr("Cores"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(m.info.cores))})
-	collections.array_alloc_append(&details, Stat{i18n.tr("Logical processors"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(m.core_total.count))})
-	collections.array_alloc_append_slice(&details, collections.array_alloc_slice(&caches))
+	details := collections.array_make(Stat, 0, context.temp_allocator)
+	if m.info.base_mhz > 0 { collections.append(&details, Stat{i18n.tr("Base speed"), mhz_text(m.info.base_mhz)}) }
+	if m.info.max_mhz > 0 { collections.append(&details, Stat{i18n.tr("Maximum speed"), mhz_text(m.info.max_mhz)}) }
+	collections.append(&details, Stat{i18n.tr("Sockets"), fmt.temp("{}", m.info.sockets)})
+	collections.append(&details, Stat{i18n.tr("Cores"), fmt.temp("{}", m.info.cores)})
+	collections.append(&details, Stat{i18n.tr("Logical processors"), fmt.temp("{}", m.core_total.count)})
+	collections.append_slice(&details, collections.to_slice(&caches))
 	if m.has_load {
-		collections.array_alloc_append(&details, Stat{i18n.tr("Load average"), fmt.printf_alloc(context.temp_allocator, "%s  %s  %s", fmt.value(i18n.decimal(f64(m.load[0]), 2)), fmt.value(i18n.decimal(f64(m.load[1]), 2)), fmt.value(i18n.decimal(f64(m.load[2]), 2)))})
+		collections.append(&details, Stat{i18n.tr("Load average"), fmt.temp("{}  {}  {}", i18n.decimal(f64(m.load[0]), 2), i18n.decimal(f64(m.load[1]), 2), i18n.decimal(f64(m.load[2]), 2))})
 	}
 	// (the first sensor is the big Temperature; a machine with none, a CI runner's, has no others)
-	if m.temp_count > 1 { for &t in m.temps[1:m.temp_count] { collections.array_alloc_append(&details, Stat{temp_label(&t), fmt.printf_alloc(context.temp_allocator, "%.0f °C", fmt.value(t.celsius))}) } }
+	if m.temp_count > 1 { for &t in m.temps[1:m.temp_count] { collections.append(&details, Stat{temp_label(&t), fmt.temp("{:.0f} °C", t.celsius)}) } }
 	// (each core's is in the logical processors' view)
-	if low, high, ok := core_celsius_range(m); ok { collections.array_alloc_append(&details, Stat{i18n.tr("Core temperatures"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%.0f to %.0f °C"), fmt.value(low), fmt.value(high))}) }
-	if m.throttled > m.throttled_before { collections.array_alloc_append(&details, Stat{i18n.tr("Slowed for its heat"), fmt.printf_alloc(context.temp_allocator, i18n.tr(int(m.throttled - m.throttled_before), "%d time since Inspecteur started", "%d times since Inspecteur started"), fmt.value(m.throttled - m.throttled_before))}) }
-	big := collections.array_alloc_make(context.temp_allocator, Stat, 0)
-	collections.array_alloc_append(&big, Stat{i18n.tr("Utilization"), percent_text(f64(m.cpu))})
-	collections.array_alloc_append(&big, Stat{i18n.tr("Speed"), mhz_text(m.mhz)})
-	if m.temp_count > 0 { collections.array_alloc_append(&big, Stat{i18n.tr("Temperature"), fmt.printf_alloc(context.temp_allocator, "%.0f °C", fmt.value(m.temps[0].celsius))}) }
-	collections.array_alloc_append(&big, Stat{i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
-	collections.array_alloc_append(&big, Stat{i18n.tr("Processes"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(app.sampler.procs.count))})
-	collections.array_alloc_append(&big, Stat{i18n.tr("Threads"), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(threads))})
-	collections.array_alloc_append(&big, Stat{i18n.tr(HANDLES_LABEL), fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(m.handles))})
-	stats_block(collections.array_alloc_slice(&big), collections.array_alloc_slice(&details), em)
+	if low, high, ok := core_celsius_range(m); ok { collections.append(&details, Stat{i18n.tr("Core temperatures"), fmt.temp(i18n.tr("{:.0f} to {:.0f} °C"), low, high)}) }
+	if m.throttled > m.throttled_before { collections.append(&details, Stat{i18n.tr("Slowed for its heat"), fmt.temp(i18n.tr(int(m.throttled - m.throttled_before), "{} time since Inspecteur started", "{} times since Inspecteur started"), m.throttled - m.throttled_before)}) }
+	big := collections.array_make(Stat, 0, context.temp_allocator)
+	collections.append(&big, Stat{i18n.tr("Utilization"), percent_text(f64(m.cpu))})
+	collections.append(&big, Stat{i18n.tr("Speed"), mhz_text(m.mhz)})
+	if m.temp_count > 0 { collections.append(&big, Stat{i18n.tr("Temperature"), fmt.temp("{:.0f} °C", m.temps[0].celsius)}) }
+	collections.append(&big, Stat{i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
+	collections.append(&big, Stat{i18n.tr("Processes"), fmt.temp("{}", app.sampler.procs.count)})
+	collections.append(&big, Stat{i18n.tr("Threads"), fmt.temp("{}", threads)})
+	collections.append(&big, Stat{i18n.tr(HANDLES_LABEL), fmt.temp("{}", m.handles)})
+	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
 }
 
 @(private = "file")
 memory_page :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	mf := m.mem
-	page_title(i18n.tr("Memory"), fmt.printf_alloc(context.temp_allocator, "%s", fmt.value(timefmt.size(i64(mf.total)))), em)
+	page_title(i18n.tr("Memory"), fmt.temp("{}", timefmt.size(i64(mf.total))), em)
 	c := hue(app, HUE_MEMORY)
 	captioned_graph(app, "memory_graph", i18n.tr("Memory usage"), []Series{{&m.mem_hist, c, ""}}, 100, proc(v: f32) -> string { return percent_text(100) }, em, ui.fill())
 	// the composition: in use (what the kernel cannot take back), the cache it takes back when asked (available beyond the
@@ -461,12 +461,12 @@ memory_page :: proc(app: ^App, em: f32) {
 
 @(private = "file")
 disk_page :: proc(app: ^App, d: ^Disk, em: f32) {
-	page_title(fmt.printf_alloc(context.temp_allocator, i18n.tr("Disk %d (%s)"), fmt.value(app.device.index), fmt.value(d.name)), d.model, em)
+	page_title(fmt.temp(i18n.tr("Disk {} ({})"), app.device.index, d.name), d.model, em)
 	c := hue(app, HUE_DISK)
 	captioned_graph(app, "disk_active", i18n.tr("Active time"), []Series{{&d.active_hist, c, ""}}, 100, percent_top, em, ui.fill())
 	ui.space(ui.SPACE_2)
 	captioned_graph(app, "disk_rate", i18n.tr("Transfer rate"), []Series{{&d.read_hist, c, i18n.tr("Read")}, {&d.write_hist, hue(app, HUE_SECOND), i18n.tr("Write")}}, 0, rate_top, em, ui.fill(), DISK_FLOOR)
-	mounts, _ := strings.join(context.temp_allocator, collections.array_alloc_slice(&d.mounts), ", ")
+	mounts, _ := strings.join(collections.to_slice(&d.mounts), ", ", context.temp_allocator)
 	stats_block([]Stat{
 		{i18n.tr("Active time"), percent_text(f64(d.active))}, {i18n.tr("Read speed"), timefmt.rate(f64(d.read_rate))}, {i18n.tr("Write speed"), timefmt.rate(f64(d.write_rate))},
 	}, []Stat{
@@ -478,28 +478,28 @@ disk_page :: proc(app: ^App, d: ^Disk, em: f32) {
 net_page :: proc(app: ^App, n: ^Net, em: f32) {
 	page_title(i18n.tr(n.kind), n.name, em)
 	captioned_graph(app, "net_rate", i18n.tr("Throughput"), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), i18n.tr("Receive")}, {&n.tx_hist, hue(app, HUE_SECOND), i18n.tr("Send")}}, 0, proc(v: f32) -> string { return bits_text(f64(v)) }, em, ui.fill(), NET_FLOOR)
-	v4 := collections.array_alloc_make(context.temp_allocator, string, 0)
-	v6 := collections.array_alloc_make(context.temp_allocator, string, 0)
-	for a in collections.array_alloc_slice(&n.addrs) { if strings.contains(a, ":") { collections.array_alloc_append(&v6, a) } else { collections.array_alloc_append(&v4, a) } }
+	v4 := collections.array_make(string, 0, context.temp_allocator)
+	v6 := collections.array_make(string, 0, context.temp_allocator)
+	for a in collections.to_slice(&n.addrs) { if strings.contains(a, ":") { collections.append(&v6, a) } else { collections.append(&v4, a) } }
 	// (the first ones: an interface may have many temporary IPv6 addresses)
 	join :: proc(list: []string) -> string {
 		if len(list) == 0 { return i18n.tr("none") }
-		shown, _ := strings.join(context.temp_allocator, list[:min(len(list), ADDRESSES_SHOWN)], "\n")
-		return len(list) > ADDRESSES_SHOWN ? fmt.printf_alloc(context.temp_allocator, i18n.tr("%s\nand %d more"), fmt.value(shown), fmt.value(len(list) - ADDRESSES_SHOWN)) : shown
+		shown, _ := strings.join(list[:min(len(list), ADDRESSES_SHOWN)], "\n", context.temp_allocator)
+		return len(list) > ADDRESSES_SHOWN ? fmt.temp(i18n.tr("{}\nand {} more"), shown, len(list) - ADDRESSES_SHOWN) : shown
 	}
 	stats_block([]Stat{
 		{i18n.tr("Send"), bits_text(n.tx_rate)}, {i18n.tr("Receive"), bits_text(n.rx_rate)},
 	}, []Stat{
 		{i18n.tr("Adapter"), n.name}, {i18n.tr("Type"), i18n.tr(n.kind)}, {i18n.tr("State"), n.up ? i18n.tr("connected") : i18n.tr("not connected")},
-		{i18n.tr("Link speed"), n.speed_mbps > 0 ? fmt.printf_alloc(context.temp_allocator, "%d Mbit/s", fmt.value(n.speed_mbps)) : i18n.tr("unknown")},
-		{i18n.tr("MAC address"), n.mac}, {"IPv4", join(collections.array_alloc_slice(&v4))}, {"IPv6", join(collections.array_alloc_slice(&v6))},
+		{i18n.tr("Link speed"), n.speed_mbps > 0 ? fmt.temp("{} Mbit/s", n.speed_mbps) : i18n.tr("unknown")},
+		{i18n.tr("MAC address"), n.mac}, {"IPv4", join(collections.to_slice(&v4))}, {"IPv6", join(collections.to_slice(&v6))},
 	}, em)
 }
 
 @(private = "file")
 gpu_page :: proc(app: ^App, g: ^Gpu, em: f32) {
 	r := &g.read
-	page_title(fmt.printf_alloc(context.temp_allocator, i18n.tr("GPU %d"), fmt.value(app.device.index)), gpu_name(r), em)
+	page_title(fmt.temp(i18n.tr("GPU {}"), app.device.index), gpu_name(r), em)
 	gpu_ms := int(time.duration_milliseconds(GPU_PERIOD))
 	if r.has_util {
 		captioned_graph(app, "gpu_util", i18n.tr("Utilization"), []Series{{&g.util_hist, hue(app, HUE_GPU), ""}}, 100, percent_top, em, ui.fill(), period_ms = gpu_ms)
@@ -516,24 +516,24 @@ gpu_page :: proc(app: ^App, g: ^Gpu, em: f32) {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 3)})
 			switch {
-			case r.asleep:             ui.label(fmt.printf_alloc(context.temp_allocator, "%s###none", fmt.value(i18n.tr("This GPU is asleep: the system turned it off while nothing uses it. Reading it would wake it."))))
-			case r.vendor == "NVIDIA": ui.label(fmt.printf_alloc(context.temp_allocator, "%s###none", fmt.value(i18n.tr(GPU_NVIDIA_MISSING))))
-			case:                      ui.label(fmt.printf_alloc(context.temp_allocator, "%s###none", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr("This GPU's driver tells no utilization without %s."), fmt.value(ADMIN)))))
+			case r.asleep:             ui.label(fmt.temp("{}###none", i18n.tr("This GPU is asleep: the system turned it off while nothing uses it. Reading it would wake it.")))
+			case r.vendor == "NVIDIA": ui.label(fmt.temp("{}###none", i18n.tr(GPU_NVIDIA_MISSING)))
+			case:                      ui.label(fmt.temp("{}###none", fmt.temp(i18n.tr("This GPU's driver tells no utilization without {}."), ADMIN)))
 			}
 		}
 		ui.spacer(ui.fill())
 	}
-	big := collections.array_alloc_make(context.temp_allocator, Stat, 0)
-	if r.has_util { collections.array_alloc_append(&big, Stat{i18n.tr("Utilization"), percent_text(f64(r.util))}) }
-	if r.has_mem { collections.array_alloc_append(&big, Stat{i18n.tr("Dedicated memory"), fmt.printf_alloc(context.temp_allocator, "%s / %s", fmt.value(timefmt.size(i64(r.mem_used))), fmt.value(timefmt.size(i64(r.mem_total))))}) }
-	if r.has_temp { collections.array_alloc_append(&big, Stat{i18n.tr("Temperature"), fmt.printf_alloc(context.temp_allocator, "%.0f °C", fmt.value(r.temp_c))}) }
-	if r.has_power { collections.array_alloc_append(&big, Stat{i18n.tr("Power"), fmt.printf_alloc(context.temp_allocator, "%.0f W", fmt.value(r.power_w))}) }
-	details := collections.array_alloc_make(context.temp_allocator, Stat, 0)
-	collections.array_alloc_append(&details, Stat{i18n.tr("Vendor"), r.vendor})
-	collections.array_alloc_append(&details, Stat{i18n.tr("State"), r.asleep ? i18n.tr("asleep") : i18n.tr("awake")})
-	if r.has_clock { collections.array_alloc_append(&details, Stat{i18n.tr("Clock"), mhz_text(r.clock_mhz)}) }
-	if r.driver_len > 0 { collections.array_alloc_append(&details, Stat{i18n.tr("Driver version"), gpu_driver(r)}) }
-	stats_block(collections.array_alloc_slice(&big), collections.array_alloc_slice(&details), em)
+	big := collections.array_make(Stat, 0, context.temp_allocator)
+	if r.has_util { collections.append(&big, Stat{i18n.tr("Utilization"), percent_text(f64(r.util))}) }
+	if r.has_mem { collections.append(&big, Stat{i18n.tr("Dedicated memory"), fmt.temp("{} / {}", timefmt.size(i64(r.mem_used)), timefmt.size(i64(r.mem_total)))}) }
+	if r.has_temp { collections.append(&big, Stat{i18n.tr("Temperature"), fmt.temp("{:.0f} °C", r.temp_c)}) }
+	if r.has_power { collections.append(&big, Stat{i18n.tr("Power"), fmt.temp("{:.0f} W", r.power_w)}) }
+	details := collections.array_make(Stat, 0, context.temp_allocator)
+	collections.append(&details, Stat{i18n.tr("Vendor"), r.vendor})
+	collections.append(&details, Stat{i18n.tr("State"), r.asleep ? i18n.tr("asleep") : i18n.tr("awake")})
+	if r.has_clock { collections.append(&details, Stat{i18n.tr("Clock"), mhz_text(r.clock_mhz)}) }
+	if r.driver_len > 0 { collections.append(&details, Stat{i18n.tr("Driver version"), gpu_driver(r)}) }
+	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
 }
 
 // The pressure's graph: the share of the time some task waited, for each resource, over 10 s.
@@ -541,7 +541,7 @@ PRESSURE_FLOOR :: 10   // percent: a calm machine does not fill its graph with n
 PRESSURE_HUES := [Pressure_Kind]int{.Cpu = HUE_CPU, .Memory = HUE_MEMORY, .Io = HUE_DISK}
 
 pressure_series :: proc(app: ^App) -> []Series {
-	out := mem.allocator_make_slice(context.temp_allocator, Series, len(Pressure_Kind))
+	out := (mem.make_slice(Series, len(Pressure_Kind), context.temp_allocator) or_else nil)
 	for k in Pressure_Kind { out[int(k)] = {&app.machine.pressure_hist[k], hue(app, PRESSURE_HUES[k]), i18n.tr(PRESSURE_NAMES[k])} }
 	return out
 }
@@ -558,15 +558,15 @@ pressure_page :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	page_title(i18n.tr("Pressure"), i18n.tr("the time tasks waited for a resource"), em)
 	captioned_graph(app, "pressure_graph", i18n.tr("% of the time some task waited, over 10 s"), pressure_series(app), 0, percent_top, em, ui.fill(), PRESSURE_FLOOR)
-	big := collections.array_alloc_make(context.temp_allocator, Stat, 0)
-	details := collections.array_alloc_make(context.temp_allocator, Stat, 0)
+	big := collections.array_make(Stat, 0, context.temp_allocator)
+	details := collections.array_make(Stat, 0, context.temp_allocator)
 	for k in Pressure_Kind {
 		p := m.pressure[k]
-		collections.array_alloc_append(&big, Stat{fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, some"), fmt.value(i18n.tr(PRESSURE_NAMES[k]))), percent_text(f64(p.some10), 1)})
-		collections.array_alloc_append(&details, Stat{fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, some task"), fmt.value(i18n.tr(PRESSURE_NAMES[k]))), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s over 10 s, %s over 60 s"), fmt.value(percent_text(f64(p.some10), 1)), fmt.value(percent_text(f64(p.some60), 1)))})
-		collections.array_alloc_append(&details, Stat{fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, every task"), fmt.value(i18n.tr(PRESSURE_NAMES[k]))), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s over 10 s, %s over 60 s"), fmt.value(percent_text(f64(p.full10), 1)), fmt.value(percent_text(f64(p.full60), 1)))})
+		collections.append(&big, Stat{fmt.temp(i18n.tr("{}, some"), i18n.tr(PRESSURE_NAMES[k])), percent_text(f64(p.some10), 1)})
+		collections.append(&details, Stat{fmt.temp(i18n.tr("{}, some task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.some10), 1), percent_text(f64(p.some60), 1))})
+		collections.append(&details, Stat{fmt.temp(i18n.tr("{}, every task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.full10), 1), percent_text(f64(p.full60), 1))})
 	}
-	stats_block(collections.array_alloc_slice(&big), collections.array_alloc_slice(&details), em)
+	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
 }
 
 ////////////////////////////////
@@ -582,7 +582,7 @@ composition_bar :: proc(parts: []Bar_Part, total: u64, em: f32) {
 			share := total > 0 ? f32(f64(p.bytes) / f64(total)) : 0
 			if share <= 0 { continue }
 			ui.next({width = ui.pct(share), height = ui.pct(1), bg = p.color})
-			ui.build_box({.Draw_Background, .Draw_Border}, fmt.printf_alloc(context.temp_allocator, "###part%d", fmt.value(i)))
+			ui.build_box({.Draw_Background, .Draw_Border}, fmt.temp("###part{}", i))
 		}
 	}
 	ui.space(ui.SPACE_1)
@@ -590,11 +590,11 @@ composition_bar :: proc(parts: []Bar_Part, total: u64, em: f32) {
 	if ui.row(.Center, {}, "###legend") {
 		for p, i in parts {
 			ui.next({width = ui.px(em * 0.8), height = ui.px(em * 0.8), bg = p.color})
-			ui.build_box({.Draw_Background}, fmt.printf_alloc(context.temp_allocator, "###swatch%d", fmt.value(i)))
+			ui.build_box({.Draw_Background}, fmt.temp("###swatch{}", i))
 			ui.space(ui.ICON_GAP)
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 0.86, text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s %s###legend%d", fmt.value(p.label), fmt.value(timefmt.size(i64(p.bytes))), fmt.value(i)))
+				ui.label(fmt.temp("{} {}###legend{}", p.label, timefmt.size(i64(p.bytes)), i))
 			}
 			ui.space(ui.ITEM_GAP)
 		}

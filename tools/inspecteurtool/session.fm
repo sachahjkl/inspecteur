@@ -30,22 +30,22 @@ SWAY_CONFIG :: "for_window [app_id=\"inspecteur\"] floating enable, resize set 1
 // `files`: what inspecteur reads at its start, written in the session's folders (live: desktop entries of its own).
 // `why` says what failed (toolbox.program_session_stop still cleans up).
 session_start :: proc(s: ^toolbox.Program_Session, dir: string, args: []string = nil, renderer: string = "pixman", user_bus: bool = false, setup: bool = false, own_cache: bool = false, files: []toolbox.Program_File = nil) -> (why: string) {
-	env := collections.array_alloc_make(context.temp_allocator, string)
+	env := collections.array_make(string, 0, context.temp_allocator)
 	// (the toolkit's isolation replaces DBUS_SESSION_BUS_ADDRESS: GT_TEST_BUS names the bus it lets through)
 	if bus := live_user_bus(); user_bus && bus != "" {
-		_ = collections.array_alloc_append(&env, fmt.printf_alloc(context.temp_allocator, "%s=%s", fmt.value(base.ISOLATION_BUS_ENV), fmt.value(bus)))
+		_ = collections.append(&env, fmt.temp("{}={}", base.ISOLATION_BUS_ENV, bus))
 	}
-	command := collections.array_alloc_make(context.temp_allocator, string)
-	_ = collections.array_alloc_append(&command, PROGRAM)
-	if !setup { _ = collections.array_alloc_append_slice(&command, []string{"--pref", "install.choice=standalone"}) }
+	command := collections.array_make(string, 0, context.temp_allocator)
+	_ = collections.append(&command, PROGRAM)
+	if !setup { _ = collections.append_slice(&command, []string{"--pref", "install.choice=standalone"}) }
 	// (a finished act is said in the window: a notification of the system would reach the person's desktop)
-	_ = collections.array_alloc_append_slice(&command, []string{"--pref", "general.messages=window"})
+	_ = collections.append_slice(&command, []string{"--pref", "general.messages=window"})
 	// (English whatever the person's locale: live reads the window's English texts, the pictures are of the English)
-	_ = collections.array_alloc_append_slice(&command, []string{"--pref", "general.language=en"})
-	_ = collections.array_alloc_append_slice(&command, args)
+	_ = collections.append_slice(&command, []string{"--pref", "general.language=en"})
+	_ = collections.append_slice(&command, args)
 	// (its output goes to the session's inspecteur.log: the session's default for build/inspecteur)
 	return toolbox.program_session_start(s, dir, {
-		command = collections.array_alloc_slice(&command), env = collections.array_alloc_slice(&env), files = files,
+		command = collections.to_slice(&command), env = collections.to_slice(&env), files = files,
 		desktop = {config = SWAY_CONFIG, renderer = renderer, homes = true, cache = own_cache},
 	})
 }
@@ -53,17 +53,17 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, args: []string =
 // The session bus that live gives inspecteur, "" none: in CI alone (CI set), where no person's desktop is behind it.
 // On a desktop the toolkit's isolation stands: inspecteur never reaches the person's bus, and live skips what needs it.
 live_user_bus :: proc() -> string {
-	if os.get_env(context.temp_allocator, "CI") == "" { return "" }
+	if os.get_env("CI", context.temp_allocator) == "" { return "" }
 	return user_bus_address()
 }
 
 // The tool's own session bus (its systemd-run --user): DBUS_SESSION_BUS_ADDRESS, else the socket of the user's service
 // manager, $XDG_RUNTIME_DIR/bus (a CI runner has the manager and not the variable); "" when there is neither.
 user_bus_address :: proc() -> string {
-	if bus := os.get_env(context.temp_allocator, "DBUS_SESSION_BUS_ADDRESS"); bus != "" { return bus }
-	rt := os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR")
-	if rt != "" && os.path_exists(fmt.printf_alloc(context.temp_allocator, "%s/bus", fmt.value(rt))) {
-		return fmt.printf_alloc(context.temp_allocator, "unix:path=%s/bus", fmt.value(rt))
+	if bus := os.get_env("DBUS_SESSION_BUS_ADDRESS", context.temp_allocator); bus != "" { return bus }
+	rt := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
+	if rt != "" && os.exists(fmt.temp("{}/bus", rt)) {
+		return fmt.temp("unix:path={}/bus", rt)
 	}
 	return ""
 }

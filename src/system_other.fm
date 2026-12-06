@@ -27,18 +27,18 @@ PROCS_READ_FAILED: string  = i18n.later("The processes cannot be read (/proc)")
 HANDLES_LABEL: string      = i18n.later("Open files")
 GPU_NVIDIA_MISSING: string = i18n.later("This GPU's numbers come with NVIDIA's driver library (libnvidia-ml), not found or not answering.")
 
-priority_text :: proc(nice: i8) -> string { return fmt.printf_alloc(context.temp_allocator, i18n.tr("nice %d"), fmt.value(nice)) }
+priority_text :: proc(nice: i8) -> string { return fmt.temp(i18n.tr("nice {}"), nice) }
 
 memory_page_stats :: proc(m: ^Machine, in_use: u64) -> (big, details: []Stat) {
 	mm := m.mem
 	swap_used := mm.swap_total - min(mm.swap_total, mm.swap_free)
-	b := mem.allocator_make_slice(context.temp_allocator, Stat, 5)
+	b := (mem.make_slice(Stat, 5, context.temp_allocator) or_else nil)
 	b[0] = {i18n.tr("In use"), timefmt.size(i64(in_use))}
 	b[1] = {i18n.tr("Available"), timefmt.size(i64(mm.available))}
 	b[2] = {i18n.tr("Free"), timefmt.size(i64(mm.free))}
-	b[3] = {i18n.tr("Committed"), fmt.printf_alloc(context.temp_allocator, "%s / %s", fmt.value(timefmt.size(i64(mm.committed))), fmt.value(timefmt.size(i64(mm.commit_limit))))}
-	b[4] = {i18n.tr("Swap"), fmt.printf_alloc(context.temp_allocator, "%s / %s", fmt.value(timefmt.size(i64(swap_used))), fmt.value(timefmt.size(i64(mm.swap_total))))}
-	d := mem.allocator_make_slice(context.temp_allocator, Stat, 6)
+	b[3] = {i18n.tr("Committed"), fmt.temp("{} / {}", timefmt.size(i64(mm.committed)), timefmt.size(i64(mm.commit_limit)))}
+	b[4] = {i18n.tr("Swap"), fmt.temp("{} / {}", timefmt.size(i64(swap_used)), timefmt.size(i64(mm.swap_total)))}
+	d := (mem.make_slice(Stat, 6, context.temp_allocator) or_else nil)
 	d[0] = {i18n.tr("Total"), timefmt.size(i64(mm.total))}
 	d[1] = {i18n.tr("Files cached"), timefmt.size(i64(mm.cached))}
 	d[2] = {i18n.tr("Disk buffers"), timefmt.size(i64(mm.buffers))}

@@ -29,12 +29,12 @@ demo_services_read :: proc(d: ^Demo, filter: Win_Service_Filter, out: ^collectio
 	_ = d
 	_ = a
 	if filter == .Drivers {
-		for s in DEMO_WIN_DRIVERS { _ = collections.array_alloc_append(out, s) }
+		for s in DEMO_WIN_DRIVERS { _ = collections.append(out, s) }
 		return ""
 	}
 	for s in DEMO_WIN_SERVICES {
 		if filter == .Shared && s.svchost_group == "" { continue }
-		_ = collections.array_alloc_append(out, s)
+		_ = collections.append(out, s)
 	}
 	return ""
 }
@@ -43,32 +43,32 @@ demo_service_details :: proc(d: ^Demo, det: ^Win_Service_Details, a: Allocator) 
 	_ = d
 	for s in DEMO_WIN_SERVICES {
 		if s.name != det.name { continue }
-		det.binary_path   = strings.clone_or_empty(a, s.binary_path)
-		det.account       = strings.clone_or_empty(a, s.account)
-		det.svchost_group = strings.clone_or_empty(a, s.svchost_group)
-		det.protection    = strings.clone_or_empty(a, win_service_protection_label(s.protection))
-		det.description   = strings.clone_or_empty(a, s.display_name)
-		_ = collections.array_alloc_append(&det.dependencies, "RpcSs")
-		_ = collections.array_alloc_append(&det.events, Win_Event_Entry{
+		det.binary_path   = (strings.clone(s.binary_path, a) or_else "")
+		det.account       = (strings.clone(s.account, a) or_else "")
+		det.svchost_group = (strings.clone(s.svchost_group, a) or_else "")
+		det.protection    = (strings.clone(win_service_protection_label(s.protection), a) or_else "")
+		det.description   = (strings.clone(s.display_name, a) or_else "")
+		_ = collections.append(&det.dependencies, "RpcSs")
+		_ = collections.append(&det.events, Win_Event_Entry{
 			timestamp = "2026-11-25 09:01:12", level = 4, event_id = 7036, provider = "Service Control Manager",
-			message = fmt.printf_alloc(a, "The %s service entered the running state.", fmt.value(s.display_name)),
+			message = fmt.to_string("The {} service entered the running state.", s.display_name, allocator = a),
 		})
-		_ = collections.array_alloc_append(&det.events, Win_Event_Entry{
+		_ = collections.append(&det.events, Win_Event_Entry{
 			timestamp = "2026-11-25 09:01:10", level = 4, event_id = 7040, provider = "Service Control Manager",
-			message = fmt.printf_alloc(a, "The start type of %s service is Automatic.", fmt.value(s.display_name)),
+			message = fmt.to_string("The start type of {} service is Automatic.", s.display_name, allocator = a),
 		})
 		return
 	}
-	det.event_problem = strings.clone_or_empty(a, i18n.tr("No recent entries for this service in the System Event Log."))
+	det.event_problem = (strings.clone(i18n.tr("No recent entries for this service in the System Event Log."), a) or_else "")
 }
 
 demo_startup_read :: proc(d: ^Demo, out: ^collections.Array(Win_Startup_Item), a: Allocator) -> string {
 	_ = d
 	_ = a
-	_ = collections.array_alloc_append(out, Win_Startup_Item{source = .HKCU_Run, id = "OneDrive", name = "OneDrive", command = "\"C:\\Users\\alex\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background", location = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", target_path = "C:\\Users\\alex\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe", enabled = true, status = i18n.tr("Enabled"), can_toggle = true})
-	_ = collections.array_alloc_append(out, Win_Startup_Item{source = .HKLM_Run, id = "SecurityHealth", name = "Windows Security notification icon", command = "%windir%\\system32\\SecurityHealthSystray.exe", location = "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", target_path = "C:\\Windows\\System32\\SecurityHealthSystray.exe", enabled = true, status = i18n.tr("Enabled"), can_toggle = true, needs_admin = true})
-	_ = collections.array_alloc_append(out, Win_Startup_Item{source = .User_Folder, id = "Syncthing.lnk", name = "Syncthing", command = "C:\\Program Files\\Syncthing\\syncthing.exe --no-console", location = "C:\\Users\\alex\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Syncthing.lnk", target_path = "C:\\Program Files\\Syncthing\\syncthing.exe", enabled = false, status = i18n.tr("Disabled"), can_toggle = true})
-	_ = collections.array_alloc_append(out, Win_Startup_Item{source = .Task_Scheduler, id = "PowerToys", name = "PowerToys Autorun", command = "C:\\Program Files\\PowerToys\\PowerToys.exe", location = "C:\\Windows\\System32\\Tasks\\PowerToys", target_path = "C:\\Program Files\\PowerToys\\PowerToys.exe", enabled = true, status = i18n.tr("Enabled"), can_toggle = false, needs_admin = true})
+	_ = collections.append(out, Win_Startup_Item{source = .HKCU_Run, id = "OneDrive", name = "OneDrive", command = "\"C:\\Users\\alex\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background", location = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", target_path = "C:\\Users\\alex\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe", enabled = true, status = i18n.tr("Enabled"), can_toggle = true})
+	_ = collections.append(out, Win_Startup_Item{source = .HKLM_Run, id = "SecurityHealth", name = "Windows Security notification icon", command = "%windir%\\system32\\SecurityHealthSystray.exe", location = "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", target_path = "C:\\Windows\\System32\\SecurityHealthSystray.exe", enabled = true, status = i18n.tr("Enabled"), can_toggle = true, needs_admin = true})
+	_ = collections.append(out, Win_Startup_Item{source = .User_Folder, id = "Syncthing.lnk", name = "Syncthing", command = "C:\\Program Files\\Syncthing\\syncthing.exe --no-console", location = "C:\\Users\\alex\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Syncthing.lnk", target_path = "C:\\Program Files\\Syncthing\\syncthing.exe", enabled = false, status = i18n.tr("Disabled"), can_toggle = true})
+	_ = collections.append(out, Win_Startup_Item{source = .Task_Scheduler, id = "PowerToys", name = "PowerToys Autorun", command = "C:\\Program Files\\PowerToys\\PowerToys.exe", location = "C:\\Windows\\System32\\Tasks\\PowerToys", target_path = "C:\\Program Files\\PowerToys\\PowerToys.exe", enabled = true, status = i18n.tr("Enabled"), can_toggle = false, needs_admin = true})
 	return ""
 }
 
@@ -82,46 +82,46 @@ demo_info_read :: proc(s: ^Info_Static) {
 	s.board    = "ASUSTeK COMPUTER INC. TUF GAMING B650-PLUS"
 	s.firmware = "American Megatrends Inc. 1813 10/14/2024"
 	s.cpu      = demo_cpu_info()
-	_ = collections.array_alloc_append(&s.gpus, Win_Info_Gpu{name = "NVIDIA GeForce RTX 4070", vendor = "NVIDIA", ids = "10de:2786", vram_bytes = 12 * 1024 * 1024 * 1024})
-	_ = collections.array_alloc_append(&s.volumes, Win_Info_Volume{drive = "C:\\", label = "Windows", fs = "NTFS", size = 980 * 1024 * 1024 * 1024, free = 512 * 1024 * 1024 * 1024})
-	_ = collections.array_alloc_append(&s.volumes, Win_Info_Volume{drive = "D:\\", label = "Data", fs = "NTFS", size = 3700 * 1024 * 1024 * 1024, free = 2100 * 1024 * 1024 * 1024})
-	_ = collections.array_alloc_append(&s.displays, Win_Info_Display{device = "\\\\.\\DISPLAY1", name = "DELL U2723QE", mode = "3840×2160, 60 Hz"})
+	_ = collections.append(&s.gpus, Win_Info_Gpu{name = "NVIDIA GeForce RTX 4070", vendor = "NVIDIA", ids = "10de:2786", vram_bytes = 12 * 1024 * 1024 * 1024})
+	_ = collections.append(&s.volumes, Win_Info_Volume{drive = "C:\\", label = "Windows", fs = "NTFS", size = 980 * 1024 * 1024 * 1024, free = 512 * 1024 * 1024 * 1024})
+	_ = collections.append(&s.volumes, Win_Info_Volume{drive = "D:\\", label = "Data", fs = "NTFS", size = 3700 * 1024 * 1024 * 1024, free = 2100 * 1024 * 1024 * 1024})
+	_ = collections.append(&s.displays, Win_Info_Display{device = "\\\\.\\DISPLAY1", name = "DELL U2723QE", mode = "3840×2160, 60 Hz"})
 }
 
 demo_props_read :: proc(d: ^Demo, pid: i32, p: ^Props_Data, a: Allocator) {
 	q, ok := demo_proc_of(pid)
 	if !ok { p.cwd_read, p.list_read, p.sec_read = .Gone, .Gone, .Gone; return }
 	p.cwd, p.cwd_read, p.list_read, p.sec_read = "C:\\Users\\alex", .Read, .Read, .Read
-	p.cpus = fmt.printf_alloc(a, "0-%d", fmt.value(DEMO_LOGICAL - 1))
+	p.cpus = fmt.to_string("0-{}", DEMO_LOGICAL - 1, allocator = a)
 	p.gdi_objects, p.gdi_peak = 42, 64
 	p.user_objects, p.user_peak = 28, 35
 	switch p.read_tab {
 	case .General, .History:
 	case .Security:
-		_ = collections.array_alloc_append(&p.privileges, Win_Privilege_Row{"SeChangeNotifyPrivilege", i18n.tr("Enabled (default)")})
-		_ = collections.array_alloc_append(&p.privileges, Win_Privilege_Row{"SeShutdownPrivilege", i18n.tr("Disabled")})
-		_ = collections.array_alloc_append(&p.privileges, Win_Privilege_Row{"SeUndockPrivilege", i18n.tr("Disabled")})
+		_ = collections.append(&p.privileges, Win_Privilege_Row{"SeChangeNotifyPrivilege", i18n.tr("Enabled (default)")})
+		_ = collections.append(&p.privileges, Win_Privilege_Row{"SeShutdownPrivilege", i18n.tr("Disabled")})
+		_ = collections.append(&p.privileges, Win_Privilege_Row{"SeUndockPrivilege", i18n.tr("Disabled")})
 	case .Threads:
 		for k in 0 ..< int(q.threads) {
-			_ = collections.array_alloc_append(&p.threads, Win_Thread_Row{
+			_ = collections.append(&p.threads, Win_Thread_Row{
 				tid = q.pid + i32(k), state = i18n.tr("Waiting"), wait_reason = "UserRequest",
 				cpu_ns = u64(1 + k * 2) * 1_000_000_000 / u64(k + 1), priority = 8,
 			})
 		}
 	case .Handles:
-		_ = collections.array_alloc_append(&p.handles, Win_Handle_Row{0x0044, "File", 0x00120089, "\\Device\\HarddiskVolume3\\Users\\alex\\Documents"})
-		_ = collections.array_alloc_append(&p.handles, Win_Handle_Row{0x0088, "Key", 0x00020019, "\\REGISTRY\\USER\\S-1-5-21\\Software\\FromentSoftware"})
-		_ = collections.array_alloc_append(&p.handles, Win_Handle_Row{0x00C0, "Mutant", 0x001F0001, "\\Sessions\\1\\BaseNamedObjects\\InspecteurLock"})
+		_ = collections.append(&p.handles, Win_Handle_Row{0x0044, "File", 0x00120089, "\\Device\\HarddiskVolume3\\Users\\alex\\Documents"})
+		_ = collections.append(&p.handles, Win_Handle_Row{0x0088, "Key", 0x00020019, "\\REGISTRY\\USER\\S-1-5-21\\Software\\FromentSoftware"})
+		_ = collections.append(&p.handles, Win_Handle_Row{0x00C0, "Mutant", 0x001F0001, "\\Sessions\\1\\BaseNamedObjects\\InspecteurLock"})
 		p.handles_total = 3
 	case .Modules:
-		_ = collections.array_alloc_append(&p.modules, Win_Module_Row{"C:\\Windows\\System32\\ntdll.dll", 0x00007FF8A0000000, 2_200_000})
-		_ = collections.array_alloc_append(&p.modules, Win_Module_Row{"C:\\Windows\\System32\\kernel32.dll", 0x00007FF89F000000, 810_000})
-		_ = collections.array_alloc_append(&p.modules, Win_Module_Row{"C:\\Windows\\System32\\user32.dll", 0x00007FF89E000000, 1_750_000})
+		_ = collections.append(&p.modules, Win_Module_Row{"C:\\Windows\\System32\\ntdll.dll", 0x00007FF8A0000000, 2_200_000})
+		_ = collections.append(&p.modules, Win_Module_Row{"C:\\Windows\\System32\\kernel32.dll", 0x00007FF89F000000, 810_000})
+		_ = collections.append(&p.modules, Win_Module_Row{"C:\\Windows\\System32\\user32.dll", 0x00007FF89E000000, 1_750_000})
 	case .Environment:
-		_ = collections.array_alloc_append(&p.env, "COMPUTERNAME=WORKSTATION")
-		_ = collections.array_alloc_append(&p.env, "LOCALAPPDATA=C:\\Users\\alex\\AppData\\Local")
-		_ = collections.array_alloc_append(&p.env, "OS=Windows_NT")
-		_ = collections.array_alloc_append(&p.env, "USERNAME=alex")
+		_ = collections.append(&p.env, "COMPUTERNAME=WORKSTATION")
+		_ = collections.append(&p.env, "LOCALAPPDATA=C:\\Users\\alex\\AppData\\Local")
+		_ = collections.append(&p.env, "OS=Windows_NT")
+		_ = collections.append(&p.env, "USERNAME=alex")
 	}
 	_ = d
 }

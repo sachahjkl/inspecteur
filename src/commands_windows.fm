@@ -148,16 +148,16 @@ STARTUP_TYPE_ARGUMENTS := [?]config.Def{{name = "startup_type", title = i18n.lat
 command_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string) {
 	switch argument {
 	case "priority":
-		labels = mem.allocator_make_slice(context.temp_allocator, string, len(PRIORITIES))
-		values = mem.allocator_make_slice(context.temp_allocator, string, len(PRIORITIES))
-		for q, i in PRIORITIES { labels[i], values[i] = q.name, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(q.nice)) }
+		labels = (mem.make_slice(string, len(PRIORITIES), context.temp_allocator) or_else nil)
+		values = (mem.make_slice(string, len(PRIORITIES), context.temp_allocator) or_else nil)
+		for q, i in PRIORITIES { labels[i], values[i] = q.name, fmt.temp("{}", q.nice) }
 	case "period":
-		labels = mem.allocator_make_slice(context.temp_allocator, string, len(REFRESH_SPEEDS))
-		values = mem.allocator_make_slice(context.temp_allocator, string, len(REFRESH_SPEEDS))
-		for sp, i in REFRESH_SPEEDS { labels[i], values[i] = sp.name, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(sp.ms)) }
+		labels = (mem.make_slice(string, len(REFRESH_SPEEDS), context.temp_allocator) or_else nil)
+		values = (mem.make_slice(string, len(REFRESH_SPEEDS), context.temp_allocator) or_else nil)
+		for sp, i in REFRESH_SPEEDS { labels[i], values[i] = sp.name, fmt.temp("{}", sp.ms) }
 	case "startup_type":
-		labels = mem.allocator_make_slice(context.temp_allocator, string, len(WIN_EDITABLE_STARTUPS))
-		values = mem.allocator_make_slice(context.temp_allocator, string, len(WIN_EDITABLE_STARTUPS))
+		labels = (mem.make_slice(string, len(WIN_EDITABLE_STARTUPS), context.temp_allocator) or_else nil)
+		values = (mem.make_slice(string, len(WIN_EDITABLE_STARTUPS), context.temp_allocator) or_else nil)
 		for st, i in WIN_EDITABLE_STARTUPS {
 			labels[i] = WIN_STARTUP_TYPE_LABELS[st]
 			values[i] = WIN_STARTUP_TYPE_KEYS[st]
@@ -174,9 +174,9 @@ cmd_run_with :: proc(app: ^App, c: Cmd, arguments: []string) {
 	case .Set_Priority:
 		p := selected_proc(app)
 		if p == nil || !selected_is_process(app) { return }
-		for q in PRIORITIES { if fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(q.nice)) == value { set_priority(app, p, q.nice); return } }
+		for q in PRIORITIES { if fmt.temp("{}", q.nice) == value { set_priority(app, p, q.nice); return } }
 	case .Refresh_Speed:
-		for sp in REFRESH_SPEEDS { if fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(sp.ms)) == value { refresh_speed_set(app, sp.ms); return } }
+		for sp in REFRESH_SPEEDS { if fmt.temp("{}", sp.ms) == value { refresh_speed_set(app, sp.ms); return } }
 	case .Service_Startup_Type:
 		for st in WIN_EDITABLE_STARTUPS {
 			if WIN_STARTUP_TYPE_KEYS[st] == value { service_set_startup_selected(app, st); return }

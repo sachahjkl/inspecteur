@@ -24,5 +24,5 @@ send_a_signal_takes_its_form_s_signal :: proc(t: ^testing.T) {
 	testing.expect(t, slice.contains(values, "SIGUSR1"), "SIGUSR1 is offered")
 	testing.expect(t, cmd_can(app, .Send_Signal), "a process is selected")
 	cmd_run_with(app, .Send_Signal, []string{"SIGUSR1"})
-	testing.expectf(t, strings.contains(app.status, "SIGUSR1") && strings.contains(app.status, "a (PID 20)") && !strings.contains(app.status, "PID 21"), "the footer: %q", fmt.value(app.status))
+	testing.expectf(t, strings.contains(app.status, "SIGUSR1") && strings.contains(app.status, "a (PID 20)") && !strings.contains(app.status, "PID 21"), "the footer: {:q}", app.status)
 }

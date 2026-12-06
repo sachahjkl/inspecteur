@@ -30,7 +30,7 @@ MISSION_SPACE  :: "mission"
 @(private = "file")
 views_file :: proc(app: ^App) -> string {
 	if app.demo != nil { return "" }
-	res, _ := strings.concatenate(context.temp_allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"})
+	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, context.temp_allocator)
 	return res
 }
 

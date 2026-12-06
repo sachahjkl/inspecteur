@@ -104,19 +104,19 @@ Sampler :: struct {
 }
 
 sampler_destroy :: proc(s: ^Sampler) {
-	for &p in collections.array_alloc_slice(&s.procs) { proc_free(&p) }
-	collections.array_alloc_destroy(&s.procs)
-	collections.array_alloc_destroy(&s.scratch)
+	for &p in collections.to_slice(&s.procs) { proc_free(&p) }
+	collections.destroy(&s.procs)
+	collections.destroy(&s.scratch)
 	s^ = {}
 }
 
 proc_free :: proc(p: ^Proc) {
-	mem.allocator_free_string(context.allocator, p.name)
-	mem.allocator_free_string(context.allocator, p.cmdline)
-	mem.allocator_free_string(context.allocator, p.exe)
-	mem.allocator_free_string(context.allocator, p.unit)
-	mem.allocator_free_string(context.allocator, p.search)
-	if p.hist != nil { mem.allocator_free_ptr(context.allocator, p.hist) }
+	mem.free(p.name, context.allocator)
+	mem.free(p.cmdline, context.allocator)
+	mem.free(p.exe, context.allocator)
+	mem.free(p.unit, context.allocator)
+	mem.free(p.search, context.allocator)
+	if p.hist != nil { mem.free(p.hist, context.allocator) }
 	proc_free_extra(p)
 }
 
@@ -127,7 +127,7 @@ sampler_apply :: proc(s: ^Sampler, r: ^Reading, d_total_ns: u64, catalog: ^Catal
 	dt := s.last_ns > 0 ? f64(r.now_ns - s.last_ns) / 1e9 : 0
 	s.last_ns = r.now_ns
 	s.samples += 1
-	procs_merge(s, collections.array_alloc_slice(&r.procs), collections.array_alloc_slice(&r.facts), dt, d_total_ns, catalog, r.ask.history, r.now_ns)
+	procs_merge(s, collections.to_slice(&r.procs), collections.to_slice(&r.facts), dt, d_total_ns, catalog, r.ask.history, r.now_ns)
 }
 
 // How long a process that ended keeps its row (in red, fading: table_view.fm), its rates at 0.
@@ -149,14 +149,14 @@ proc_ended :: proc(p: ^Proc, now_ns: i64) -> bool {
 // a new one (a new pid, or a pid with another start) is learnt from its facts (`facts`, beside `counters`: those the
 // reader read; none, or not read: its command name alone).
 procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts, dt: f64, d_total_ns: u64, catalog: ^Catalog, history := true, now_ns: i64 = 0) {
-	collections.array_alloc_clear(&s.scratch)
-	_ = collections.array_alloc_reserve(&s.scratch, len(counters))
+	collections.clear(&s.scratch)
+	_ = collections.reserve(&s.scratch, len(counters))
 	old := 0
 	changed := false
 	for c, i in counters {
 		for old < s.procs.count && s.procs.data[old].pid < c.pid {
 			changed = changed || !s.procs.data[old].ended
-			if proc_ended(&s.procs.data[old], now_ns) { collections.array_alloc_append(&s.scratch, s.procs.data[old]) } else { changed = true }
+			if proc_ended(&s.procs.data[old], now_ns) { collections.append(&s.scratch, s.procs.data[old]) } else { changed = true }
 			old += 1
 		}
 		p: Proc
@@ -180,16 +180,16 @@ procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts,
 		// (a process seen for the first time has no rates yet: its first point is its second sample's; lazy allocation
 		// avoids allocating 3.6 KiB per short-lived process that disappears before its second sample)
 		if history && known {
-			if p.hist == nil { p.hist = mem.allocator_new(context.allocator, Proc_History) }
+			if p.hist == nil { p.hist = (mem.new(Proc_History, context.allocator) or_else nil) }
 			ui.value_history_push(&p.hist.cpu, p.cpu)
 			ui.value_history_push(&p.hist.memory, f32(p.private))
 			ui.value_history_push(&p.hist.disk, f32(p.read_rate + p.write_rate))
 		}
-		collections.array_alloc_append(&s.scratch, p)
+		collections.append(&s.scratch, p)
 	}
 	for ; old < s.procs.count; old += 1 {
 		changed = changed || !s.procs.data[old].ended
-		if proc_ended(&s.procs.data[old], now_ns) { collections.array_alloc_append(&s.scratch, s.procs.data[old]) } else { changed = true }
+		if proc_ended(&s.procs.data[old], now_ns) { collections.append(&s.scratch, s.procs.data[old]) } else { changed = true }
 	}
 	s.procs, s.scratch = s.scratch, s.procs
 	if changed { s.changes += 1 }
@@ -198,12 +198,12 @@ procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts,
 @(private = "file")
 proc_learn :: proc(p: ^Proc, c: Proc_Counters, f: Proc_Facts, catalog: ^Catalog) {
 	p.pid, p.start, p.started, p.user = c.pid, c.start, f.started, f.user
-	p.name = strings.clone_or_empty(context.allocator, f.name != "" ? f.name : c.comm)
-	p.cmdline = strings.clone_or_empty(context.allocator, f.cmdline)
-	p.exe = strings.clone_or_empty(context.allocator, f.exe)
-	if strings.has_suffix(f.scope, ".service") { p.unit, p.unit_user = strings.clone_or_empty(context.allocator, f.scope), f.user_unit }
-	joined, _ := strings.concatenate(context.temp_allocator, []string{p.name, " ", p.cmdline})
-	p.search = strings.to_lower_alloc(context.allocator, joined)
+	p.name = (strings.clone(f.name != "" ? f.name : c.comm, context.allocator) or_else "")
+	p.cmdline = (strings.clone(f.cmdline, context.allocator) or_else "")
+	p.exe = (strings.clone(f.exe, context.allocator) or_else "")
+	if strings.has_suffix(f.scope, ".service") { p.unit, p.unit_user = (strings.clone(f.scope, context.allocator) or_else ""), f.user_unit }
+	joined, _ := strings.concatenate([]string{p.name, " ", p.cmdline}, context.temp_allocator)
+	p.search = (strings.to_lower(joined, context.allocator) or_else "")
 	p.entry = catalog != nil ? catalog_match(catalog, p.name, p.exe, f.scope, p.cmdline) : -1
 	proc_learn_extra(p, c, f)
 }

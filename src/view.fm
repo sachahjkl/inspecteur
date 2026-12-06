@@ -192,17 +192,17 @@ processes_keys :: proc(app: ^App, field_keeps: bool) {
 
 // The Processes table's rows as the selection sees them now (a sample may have made them again since the last build).
 process_rows :: proc(app: ^App) -> ui.Item_Rows {
-	return {count = app.table.ids.count, ids = collections.array_alloc_slice(&app.table.ids), selectable = collections.array_alloc_slice(&app.table.selectable)}
+	return {count = app.table.ids.count, ids = collections.to_slice(&app.table.ids), selectable = collections.to_slice(&app.table.selectable)}
 }
 
 // A table's rows as the selection sees them now (table_apply may have made them again since the last build).
-table_rows_now :: proc(t: ^ui.Table) -> ui.Item_Rows { return {count = t.ids.count, ids = collections.array_alloc_slice(&t.ids)} }
+table_rows_now :: proc(t: ^ui.Table) -> ui.Item_Rows { return {count = t.ids.count, ids = collections.to_slice(&t.ids)} }
 
 // Whether a row's children (an app's group's processes, a process's in the tree) are shown.
 row_open :: proc(app: ^App, r: Row) -> bool {
 	t := &app.table
-	if r.kind == .App { return collections.map_alloc_get_or_zero(&t.expanded, t.groups.data[r.index].key) }
-	return r.branch && !collections.map_alloc_get_or_zero(&t.collapsed, proc_key(app.sampler.procs.data[r.index]))
+	if r.kind == .App { return (collections.get(&t.expanded, t.groups.data[r.index].key) or_else {}) }
+	return r.branch && !(collections.get(&t.collapsed, proc_key(app.sampler.procs.data[r.index])) or_else {})
 }
 
 // Whether the selected row's group (or a process's children, in the tree) can be opened (`open`) or closed; Left on a
@@ -258,41 +258,41 @@ processes_reveal :: proc(app: ^App, pid: i32, start: u64) -> bool {
 	p := find_proc(&app.sampler, pid, start)
 	if p == nil { return false }
 	at := -1
-	for &q, i in collections.array_alloc_slice(&app.sampler.procs) { if &q == p { at = i; break } }
+	for &q, i in collections.to_slice(&app.sampler.procs) { if &q == p { at = i; break } }
 	ui.line_edit_clear(&app.search)
 	query_set(app, "")
-	mem.allocator_free_string(context.allocator, app.table.query)
+	mem.free(app.table.query, context.allocator)
 	app.table.query = ""
 	if at >= 0 && at < app.table.owner.count {
-		if o := app.table.owner.data[at]; o >= 0 { collections.map_alloc_set(&app.table.expanded, u64(app.sampler.procs.data[o].entry) | APP_ID_MARK, true) }
+		if o := app.table.owner.data[at]; o >= 0 { collections.set(&app.table.expanded, u64(app.sampler.procs.data[o].entry) | APP_ID_MARK, true) }
 	}
 	// (in the tree: its line of parents opened)
 	for q, steps := find_pid(&app.sampler, p.ppid), 0; q != nil && steps < 64; steps += 1 {
-		collections.map_alloc_delete_key(&app.table.collapsed, proc_key(q^))
+		collections.remove(&app.table.collapsed, proc_key(q^))
 		if q.ppid <= 0 || q.ppid == q.pid { break }
 		q = find_pid(&app.sampler, q.ppid)
 	}
 	tab_show(app, .Processes)
 	rows_again(app)
 	key := proc_key(p^)
-	for id, i in collections.array_alloc_slice(&app.table.ids) { if id == key { select_row(app, i); break } }
+	for id, i in collections.to_slice(&app.table.ids) { if id == key { select_row(app, i); break } }
 	return true
 }
 
 // The filter's text, in lower case (owned): each section with a table applies it when it differs from its own.
 query_set :: proc(app: ^App, q: string) {
-	mem.allocator_free_string(context.allocator, app.query)
-	app.query = strings.clone_or_empty(context.allocator, q)
+	mem.free(app.query, context.allocator)
+	app.query = (strings.clone(q, context.allocator) or_else "")
 }
 
 // Opens or closes an app's group, or in the tree a process's children; the selection stays on it.
 group_toggle :: proc(app: ^App, r: Row) {
 	if r.kind == .App {
 		key := app.table.groups.data[r.index].key
-		if collections.map_alloc_get_or_zero(&app.table.expanded, key) { collections.map_alloc_delete_key(&app.table.expanded, key) } else { collections.map_alloc_set(&app.table.expanded, key, true) }
+		if (collections.get(&app.table.expanded, key) or_else {}) { collections.remove(&app.table.expanded, key) } else { collections.set(&app.table.expanded, key, true) }
 	} else if r.branch {
 		key := proc_key(app.sampler.procs.data[r.index])
-		if collections.map_alloc_get_or_zero(&app.table.collapsed, key) { collections.map_alloc_delete_key(&app.table.collapsed, key) } else { collections.map_alloc_set(&app.table.collapsed, key, true) }
+		if (collections.get(&app.table.collapsed, key) or_else {}) { collections.remove(&app.table.collapsed, key) } else { collections.set(&app.table.collapsed, key, true) }
 	}
 	rows_again(app)
 	app.vl.reveal = REVEAL_BUILDS
@@ -317,7 +317,7 @@ tree_view_switch :: proc(app: ^App) {
 vrule :: proc(em: f32, height: f32 = 1.2) {
 	ui.spacer(ui.px(em * ui.SPACE_1))
 	ui.next({width = ui.px(max(1, ui.scale())), height = ui.px(em * height), bg = ui.color("border")})
-	ui.build_box({.Draw_Background}, fmt.printf_alloc(context.temp_allocator, "###rule%d", fmt.value(ui.parent_box().child_count)))
+	ui.build_box({.Draw_Background}, fmt.temp("###rule{}", ui.parent_box().child_count))
 	ui.spacer(ui.px(em * ui.SPACE_1))
 }
 
@@ -375,7 +375,7 @@ build_sidebar :: proc(app: ^App, em: f32) {
 			if on { flags += {.Draw_Background} }
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * SIDE_ROW_EM)), bg = on ? ui.color("border") : nil})
 			sig: ui.Signal
-			if ui.row(.Center, flags, fmt.printf_alloc(context.temp_allocator, "###side_%d", fmt.value(int(tab)))) {
+			if ui.row(.Center, flags, fmt.temp("###side_{}", int(tab))) {
 				sig = ui.signal(ui.parent_box())
 				ui.act_command(ui.parent_box(), COMMANDS[Cmd(int(Cmd.Show_Mission_Control) + int(tab))].id)
 				ui.space(ui.SPACE_2)
@@ -383,7 +383,7 @@ build_sidebar :: proc(app: ^App, em: f32) {
 				ui.icon(TAB_ICONS[tab], em * 1.6, on ? ui.color("accent") : nil)
 				ui.space(ui.ICON_GAP)
 				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###t", fmt.value(i18n.tr(TAB_LABELS[tab]))))
+				ui.label(fmt.temp("{}###t", i18n.tr(TAB_LABELS[tab])))
 				if !on { ui.pop_tags() }
 			}
 			if sig.clicked { tab_show(app, tab) }
@@ -402,7 +402,7 @@ build_filter :: proc(app: ^App, em: f32) {
 	res := ui.search_band("filter", &app.search, {placeholder = i18n.tr(FILTER_HINTS[tab_listed(app.tab) ? app.tab : .Processes])})
 	app.search_key = res.box.key
 	tip_after(res.signal, i18n.tr("Filter: type anywhere (Ctrl+F); Escape clears it"))
-	if q := strings.to_lower_alloc(context.temp_allocator, ui.line_edit_string(&app.search)); q != app.query {
+	if q := (strings.to_lower(ui.line_edit_string(&app.search), context.temp_allocator) or_else ""); q != app.query {
 		query_set(app, q)
 		// (a section with no table: the filter is for the processes)
 		if !tab_listed(app.tab) { tab_show(app, .Processes) }
@@ -423,16 +423,16 @@ build_meters :: proc(app: ^App, em: f32) {
 	ui.hline(ui.fill())
 	ui.space(ui.SPACE_2)
 	// (the share of every logical processor, as the CPU % of the processes: "of 16 CPUs" as Linux counts them)
-	meter(app, "cpu", lucide.CPU, i18n.tr("CPU"), fmt.printf_alloc(context.temp_allocator, i18n.tr(app.machine.core_total.count, "%s of %d CPUs", "%s of %d CPUs"), fmt.value(percent_text(f64(app.machine.cpu))), fmt.value(app.machine.core_total.count)), app.machine.cpu / 100, em)
+	meter(app, "cpu", lucide.CPU, i18n.tr("CPU"), fmt.temp(i18n.tr(app.machine.core_total.count, "{} of {} CPUs", "{} of {} CPUs"), percent_text(f64(app.machine.cpu)), app.machine.core_total.count), app.machine.cpu / 100, em)
 	mem_frac := app.machine.mem.total > 0 ? f32(f64(mem_used(&app.machine)) / f64(app.machine.mem.total)) : 0
-	meter(app, "memory", lucide.LAYERS_2, i18n.tr("Memory"), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s of %s"), fmt.value(timefmt.size(i64(mem_used(&app.machine)))), fmt.value(timefmt.size(i64(app.machine.mem.total)))), mem_frac, em)
+	meter(app, "memory", lucide.LAYERS_2, i18n.tr("Memory"), fmt.temp(i18n.tr("{} of {}"), timefmt.size(i64(mem_used(&app.machine))), timefmt.size(i64(app.machine.mem.total))), mem_frac, em)
 	ui.space(ui.SPACE_3)
 }
 
 @(private = "file")
 meter :: proc(app: ^App, id, icon, title, value: string, used: f32, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.7))})
-	if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###meter_%s", fmt.value(id))) {
+	if ui.row(.Center, {}, fmt.temp("###meter_{}", id)) {
 		ui.space(ui.SPACE_2)
 		if ui.tags("weak") { ui.icon(icon, em * 1.6) }
 		ui.space(ui.ICON_GAP)
@@ -442,11 +442,11 @@ meter :: proc(app: ^App, id, icon, title, value: string, used: f32, em: f32) {
 			ui.next({width = ui.fill(), height = ui.px(em * 1.4)})
 			if ui.row(.Center) {
 				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###t", fmt.value(title)))
+				ui.label(fmt.temp("{}###t", title))
 				ui.spacer(ui.fill())
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, font_size = em * 0.88})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(value)))
+					ui.label(fmt.temp("{}###v", value))
 				}
 			}
 			ui.space(ui.SPACE_1)
@@ -480,22 +480,22 @@ build_footer :: proc(app: ^App, em: f32) {
 					#partial switch r.kind {
 					case .Process:
 						p := app.sampler.procs.data[r.index]
-						msg = fmt.printf_alloc(context.temp_allocator, i18n.tr("Selected: %s, PID %d"), fmt.value(p.name), fmt.value(p.pid))
-						if n := app.vl.selected.count; n > 1 { msg = fmt.printf_alloc(context.temp_allocator, i18n.tr("Selected: %d rows"), fmt.value(n)) }
+						msg = fmt.temp(i18n.tr("Selected: {}, PID {}"), p.name, p.pid)
+						if n := app.vl.selected.count; n > 1 { msg = fmt.temp(i18n.tr("Selected: {} rows"), n) }
 					case .App:
 						g := app.table.groups.data[r.index]
-						msg = fmt.printf_alloc(context.temp_allocator, i18n.tr(g.count, "Selected: %s, %d process", "Selected: %s, %d processes"), fmt.value(app.catalog.entries.data[g.entry].name), fmt.value(g.count))
-						if n := app.vl.selected.count; n > 1 { msg = fmt.printf_alloc(context.temp_allocator, i18n.tr("Selected: %d rows"), fmt.value(n)) }
+						msg = fmt.temp(i18n.tr(g.count, "Selected: {}, {} process", "Selected: {}, {} processes"), app.catalog.entries.data[g.entry].name, g.count)
+						if n := app.vl.selected.count; n > 1 { msg = fmt.temp(i18n.tr("Selected: {} rows"), n) }
 					}
 				}
 			}
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.label_tip(fmt.printf_alloc(context.temp_allocator, "%s###msg", fmt.value(ui.text_shown(msg))))
+				ui.label_tip(fmt.temp("{}###msg", ui.text_shown(msg)))
 			}
 			counter(app, "f_cpu", lucide.CPU, percent_text(f64(app.machine.cpu)), em)
 			counter(app, "f_mem", lucide.LAYERS_2, percent_text(app.machine.mem.total > 0 ? 100 * f64(mem_used(&app.machine)) / f64(app.machine.mem.total) : 0), em)
-			counter(app, "f_procs", lucide.LAYOUT_LIST, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(app.sampler.procs.count)), em)
+			counter(app, "f_procs", lucide.LAYOUT_LIST, fmt.temp("{}", app.sampler.procs.count), em)
 			counter(app, "f_refresh", app.paused || app.held ? lucide.PAUSE : lucide.REFRESH_CW, refresh_text(app), em)
 		}
 		ui.space(ui.SPACE_2)
@@ -506,13 +506,13 @@ build_footer :: proc(app: ^App, em: f32) {
 @(private = "file")
 counter :: proc(app: ^App, id, icon, value: string, em: f32) {
 	ui.next({width = ui.children_sum(), height = ui.pct(1)})
-	if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id))) {
+	if ui.row(.Center, {}, fmt.temp("###{}", id)) {
 		vrule(em)
 		ui.spacer(ui.px(em * ui.SPACE_1))
 		if ui.tags("weak") { ui.icon(icon, em * 1.5) }
 		ui.spacer(ui.px(em * ui.ICON_GAP))
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(value)))
+		ui.label(fmt.temp("{}###v", value))
 		ui.spacer(ui.px(em * ui.SPACE_2))
 	}
 }
@@ -534,7 +534,7 @@ THEME_MODE_KEYS := [ui.Theme_Mode]string{.System = "system", .Dark = "dark", .Li
 @(private = "file")
 theme_button :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.px(em * 2.4), height = ui.px(em * 2.1)})
-	sig := ui.button("theme", icon = lucide.SUN_MOON, o = {tip = fmt.printf_alloc(context.temp_allocator, i18n.tr("Colours: light or dark (%s), the theme"), fmt.value(ui.command_shortcut(COMMANDS[.Light_Dark]))), lit = ui.menu_is_open(THEME_MENU)})
+	sig := ui.button("theme", icon = lucide.SUN_MOON, o = {tip = fmt.temp(i18n.tr("Colours: light or dark ({}), the theme"), ui.command_shortcut(COMMANDS[.Light_Dark])), lit = ui.menu_is_open(THEME_MENU)})
 	if sig.clicked { ui.menu_open(THEME_MENU, sig.box.rect) }
 	if ui.menu(THEME_MENU) {
 		ui.menu_heading(i18n.tr("Version"))
@@ -546,7 +546,7 @@ theme_button :: proc(app: ^App, em: f32) {
 		ui.menu_separator()
 		if ui.menu_submenu(i18n.tr("Theme")) {
 			// (the toolkit's themes, then the user's own: the themes file)
-			for t in collections.array_alloc_slice(&app.themes_file.all) {
+			for t in collections.to_slice(&app.themes_file.all) {
 				if ui.menu_item(t.name, checked = app.settings.look.theme == t.name).clicked { look_set(app, prefs_page.THEME_PREF, t.name) }
 			}
 		}
@@ -565,7 +565,7 @@ REFRESH_SPEEDS := [4]Refresh_Speed{{i18n.later("High: 0.5 s"), 500}, {i18n.later
 refresh_text :: proc(app: ^App) -> string {
 	if app.paused { return i18n.tr("Paused") }
 	if app.held { return i18n.tr("Paused while Ctrl is held") }
-	return app.settings.refresh_ms % 1000 == 0 ? fmt.printf_alloc(context.temp_allocator, "%d s", fmt.value(app.settings.refresh_ms / 1000)) : fmt.printf_alloc(context.temp_allocator, "%s s", fmt.value(i18n.decimal(f64(app.settings.refresh_ms) / 1000, 1)))
+	return app.settings.refresh_ms % 1000 == 0 ? fmt.temp("{} s", app.settings.refresh_ms / 1000) : fmt.temp("{} s", i18n.decimal(f64(app.settings.refresh_ms) / 1000, 1))
 }
 
 // Pauses the refresh, or resumes it (then a sample at once).
@@ -576,17 +576,17 @@ refresh_pause :: proc(app: ^App, pause: bool) {
 	} else {
 		app.sample_extra = true
 		sample_ask(app)
-		say(app, i18n.tr("Refresh every %s"), fmt.value(refresh_text(app)))
+		say(app, i18n.tr("Refresh every {}"), refresh_text(app))
 	}
 }
 
 // Sets the refresh's period (written to processes.refresh_ms); the refresh resumes.
 refresh_speed_set :: proc(app: ^App, ms: int) {
 	app.settings.refresh_ms = ms
-	pref_set(&app.prefs, "processes.refresh_ms", fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(ms)))
+	pref_set(&app.prefs, "processes.refresh_ms", fmt.temp("{}", ms))
 	app.paused = false
-	app.next_sample = time.tick_add(os.tick_now(), time.Duration(ms) * time.Millisecond)
-	say(app, i18n.tr("Refresh every %s: the graphs span %s"), fmt.value(refresh_text(app)), fmt.value(span_text(HISTORY_POINTS, ms)))
+	app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(ms) * time.Millisecond)
+	say(app, i18n.tr("Refresh every {}: the graphs span {}"), refresh_text(app), span_text(HISTORY_POINTS, ms))
 }
 
 REFRESH_MENU :: "inspecteur_refresh"
@@ -598,7 +598,7 @@ refresh_menu_open :: proc(app: ^App) {
 @(private = "file")
 refresh_button :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.px(em * 2.4), height = ui.px(em * 2.1)})
-	tip := app.paused ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Refresh: paused. %s (%s), Resume (%s)"), fmt.value(cmd_label(.Refresh_Speed)), fmt.value(ui.command_shortcut(COMMANDS[.Refresh_Speed])), fmt.value(ui.command_shortcut(COMMANDS[.Pause_Refresh]))) : fmt.printf_alloc(context.temp_allocator, i18n.tr("Refresh: every %s. %s (%s), Pause (%s)"), fmt.value(refresh_text(app)), fmt.value(cmd_label(.Refresh_Speed)), fmt.value(ui.command_shortcut(COMMANDS[.Refresh_Speed])), fmt.value(ui.command_shortcut(COMMANDS[.Pause_Refresh])))
+	tip := app.paused ? fmt.temp(i18n.tr("Refresh: paused. {} ({}), Resume ({})"), cmd_label(.Refresh_Speed), ui.command_shortcut(COMMANDS[.Refresh_Speed]), ui.command_shortcut(COMMANDS[.Pause_Refresh])) : fmt.temp(i18n.tr("Refresh: every {}. {} ({}), Pause ({})"), refresh_text(app), cmd_label(.Refresh_Speed), ui.command_shortcut(COMMANDS[.Refresh_Speed]), ui.command_shortcut(COMMANDS[.Pause_Refresh]))
 	sig := ui.button("refresh", icon = app.paused ? lucide.PAUSE : lucide.REFRESH_CW, o = {tip = tip, lit = ui.menu_is_open(REFRESH_MENU)})
 	app.refresh_rect = sig.box.rect
 	// (Refresh speed's key opens this menu: the button is the command's place)
@@ -626,6 +626,6 @@ zoom_follow :: proc(app: ^App) {
 	z := ui.zoom(&app.main.state)
 	if abs(z - app.settings.zoom) < 0.001 { return }
 	app.settings.zoom = z
-	pref_set(&app.prefs, ZOOM_PREF, fmt.printf_alloc(context.temp_allocator, "%.3f", fmt.value(z)))
-	if abs(z - 1) < 0.001 { say(app, i18n.tr("Zoom %s"), fmt.value(i18n.percent(f64(z)))) } else { say(app, i18n.tr("Zoom %s (Ctrl+0: %s)"), fmt.value(i18n.percent(f64(z))), fmt.value(i18n.percent(1))) }
+	pref_set(&app.prefs, ZOOM_PREF, fmt.temp("{:.3f}", z))
+	if abs(z - 1) < 0.001 { say(app, i18n.tr("Zoom {}"), i18n.percent(f64(z))) } else { say(app, i18n.tr("Zoom {} (Ctrl+0: {})"), i18n.percent(f64(z)), i18n.percent(1)) }
 }

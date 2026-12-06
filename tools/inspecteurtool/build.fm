@@ -67,37 +67,27 @@ run_prepare :: proc(args: []string) -> cli.Exit {
 // Reads a file into `allocator`, returning (bytes, true) on success.
 @(private)
 tool_read_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
-	f, opened := os.file_open_handle(path, {.Read})
-	if !opened { return nil, false }
-	defer _ = os.file_close_handle(&f)
-	out := collections.array_alloc_make(allocator, u8)
-	buf: [4096]u8
-	for {
-		n, rok := os.file_read_handle(&f, buf[:])
-		if !rok { collections.array_alloc_destroy(&out); return nil, false }
-		if n == 0 { break }
-		if !collections.array_alloc_append_slice(&out, buf[:n]) { collections.array_alloc_destroy(&out); return nil, false }
-	}
-	return collections.array_alloc_slice(&out), true
+	data, err := os.read_entire_file(path, allocator)
+	return data, err == .None
 }
 
 // Enforces porting.md's architectural rule: platform differences live in whole per-OS files selected by build suffixes,
 // never in `#if target.OS` branches sprinkled inside src/.
 check_no_target_os :: proc(_: toolbox.Project) -> bool {
-	entries, err := os.read_directory_entries_err(context.temp_allocator, "src")
+	entries, err := os.read_directory("src", context.temp_allocator)
 	if err != .None { _ = os.write_standard_error("check: cannot read src/\n"); return false }
 	ok := true
 	for e in entries {
 		if e.type == .Directory || !strings.has_suffix(e.name, ".fm") { continue }
-		path := fmt.printf_alloc(context.temp_allocator, "src/%s", fmt.value(e.name))
+		path := fmt.temp("src/{}", e.name)
 		data, r_ok := tool_read_file(context.temp_allocator, path)
 		if !r_ok { continue }
 		text := string(data)
 		line_no := 0
-		for line in strings.split_lines_iterator(&text) {
+		for line in strings.lines_iterator(&text) {
 			line_no += 1
 			if strings.contains(line, "target.OS") || strings.contains(line, "ODIN_OS") {
-				_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "%s:%d: use a per-OS file suffix instead of target.OS\n", fmt.value(path), fmt.value(line_no)))
+				_ = os.write_standard_error(fmt.temp("{}:{}: use a per-OS file suffix instead of target.OS\n", path, line_no))
 				ok = false
 			}
 		}
