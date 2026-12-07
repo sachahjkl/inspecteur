@@ -28,7 +28,6 @@ PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 
 // inspecteur's identity in the standard settings: its theme and its name. The rest is the toolkit's, as in its other
 // programs (prefs_page.STANDARD_DEFAULTS; update.base_url empty: the repository's latest release, updates.fm).
-@(private = "file")
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name = "Graphite", APP_TITLE
@@ -96,32 +95,6 @@ Settings :: struct {
 	rows:           prefs_page.Rows_Look,    // appearance.rows.zebra, rules
 	system_title:   bool,                    // window.system_title
 	zoom:           f32,                     // appearance.zoom
-}
-
-prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator)
-	return res
-}
-
-// The user's own themes, beside the preferences (prefs_page.Themes_File).
-themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator)
-	return res
-}
-
-// The registry with the user's file and `args`' --pref read in. Returns the arguments that are not preferences.
-prefs_open :: proc(p: ^config.Prefs, args: []string) -> (rest: []string, problems: []string) {
-	p^ = config.prefs_make()
-	// (the descriptions that name the program live as long as the registry: the process's)
-	prefs_page.standard_register(p, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults())
-	config.register(p, PREF_DEFS[:])
-	config.register(p, OS_PREF_DEFS[:])
-	config.register(p, PREF_DEFS_AFTER[:])
-	prefs_page.changelog_register(p)   // (the version last started: What's new after an update)
-	_, file_problems := config.load_file(p, prefs_file(), .User)
-	rest_arr, problems_arr := config.apply_args(p, args, context.temp_allocator)
-	collections.append_slice(&problems_arr, collections.to_slice(&file_problems))
-	return collections.to_slice(&rest_arr), collections.to_slice(&problems_arr)
 }
 
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {

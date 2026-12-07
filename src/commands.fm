@@ -23,7 +23,6 @@ fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 i18n :: #import "trame:i18n"
-#import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
@@ -77,14 +76,6 @@ window_keys :: proc(app: ^App) {
 		if COMMANDS[c].scope != .Window { continue }
 		if ui.command_pressed(COMMANDS[c], !cmd_can(app, c)) { cmd_run(app, c) }
 	}
-}
-
-// Where the palette's choices are kept: <state>/FromentSoftware/Inspecteur/palette_choices.txt; none (in memory only) in the demo,
-// whose pictures must not depend on what the user chose.
-palette_choices_file :: proc(app: ^App) -> string {
-	if app.demo != nil { return "" }
-	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, context.temp_allocator)
-	return res
 }
 
 // The palette (gui_toolkit's, its docs/palette.md): its sources are the toolkit's commands source (inspecteur's

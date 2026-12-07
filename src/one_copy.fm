@@ -1,20 +1,15 @@
 #module inspecteur
 
-// One Inspecteur at a time (the toolkit's trame:instance): a second start (Ctrl+Shift+Escape again, the CPU Meter's button,
-// the menu's entry) hands its section and its activation token to the one that runs, which shows that section and
-// comes to the front; the second start then ends. A copy of another executable (a Nix store's after an update, a build
-// beside it) runs on its own. The demo and --first-frame (the tools) are never forwarded. --status pings it and --quit
-// asks it to end (gui_toolkit's src/md/features/quit.md).
+// One Inspecteur at a time (trame:instance, instance.Launch and host.instance_serve): a second start (Ctrl+Shift+Escape
+// again, the CPU Meter's button, the menu's entry) hands its section and its activation token to the one that runs, which
+// shows that section and comes to the front; the second start then ends. A copy of another executable (a Nix store's
+// after an update, a build beside it) runs on its own. The demo and --first-frame (the tools) are never forwarded.
+// --status pings it and --quit asks it to end (gui_toolkit's src/md/features/quit.md).
 
-fmt :: #import "std:format"
-mem :: #import "std:memory"
-#import "std:os"
-#import "std:strings"
 #import "trame:host"
 instance :: #import "trame:instance"
 #import "trame:platform"
 process :: #import "trame:process"
-#import "trame:ui"
 
 // How long a second start waits for the first while it is starting or closing.
 @(private = "file") ONE_COPY_WAIT_MS :: 3000
@@ -35,8 +30,9 @@ one_copy_quit :: proc() -> bool { return instance.quit(one_copy_options()) }
 // ends; else `owner` is this one's to serve (First), or nothing (another copy, or one that does not answer).
 one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: instance.Owner, owns: bool) {
 	token := platform.activation_token_from_env(context.temp_allocator)
-	message := fmt.temp("{}\n{}", asked ? TAB_LABELS[tab] : "", token)
-	outcome, o := instance.acquire(one_copy_options(), transmute([]u8)message)
+	args := [1]string{TAB_LABELS[tab]}
+	message := instance.launch_encode({token = token, args = asked ? args[:] : nil})
+	outcome, o := instance.acquire(one_copy_options(), message)
 	switch outcome {
 	case .Forwarded:      return true, {}, false
 	case .First:          return false, o, true
@@ -47,40 +43,22 @@ one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: inst
 
 // Serves the name once the window is open: a message of a second start is the window's at its next build.
 one_copy_serve :: proc(app: ^App, owner: instance.Owner) {
-	app.one_copy = instance.serve_start(owner, proc(user: rawptr, message: []u8) {
-		app := (^App)(user)
-		text := (strings.clone(string(message), os.heap_allocator()) or_else "")   // (the call's own: freed by one_copy_show)
-		ui.post(&app.main.state, one_copy_show, rawptr(raw_data(text)), u64(len(text)))
-	}, app)
+	_ = host.instance_serve(&app.one_copy, &app.main, owner, one_copy_launch)
 }
 
 one_copy_stop :: proc(app: ^App) {
-	if app.one_copy != nil { instance.serve_stop(app.one_copy) }
+	host.instance_serve_stop(&app.one_copy)
 }
 
-// (the interface's thread) What the server took, handed from its thread.
-@(private = "file")
-one_copy_show :: proc(data: rawptr, word: u64) {
-	text := string(([^]u8)(data)[:word])
-	defer mem.free(text, os.heap_allocator())
-	if the_app != nil { one_copy_receive(the_app, text) }
-}
-
-// (the interface's thread) A message of another start: a ping (--status) asks nothing; a quit (--quit, an installer)
-// ends Inspecteur as closing its window does, so that the loop's end keeps the preferences and the views; anything
-// else is a second start's section and token: that section, the window to the front.
-one_copy_receive :: proc(app: ^App, text: string) {
-	switch text {
-	case instance.MESSAGE_PING: return
-	case instance.MESSAGE_QUIT:
-		platform.request_close(app.main.win)
-		return
+// (the interface's thread) A second start's launch: shows its section when one was asked; the host raises the window
+// with the launch's activation token and settles the frames.
+one_copy_launch :: proc(h: ^host.Host, l: instance.Launch) -> bool {
+	app := (^App)(h.user)
+	if len(l.args) > 0 {
+		if t, ok := tab_of(l.args[0]); ok {
+			app.settings_open = false
+			tab_show(app, t)
+		}
 	}
-	section, _, token := strings.partition(text, "\n")
-	if t, ok := tab_of(section); ok && section != "" {
-		app.settings_open = false
-		tab_show(app, t)
-	}
-	platform.raise_window_token(app.main.win, token)
-	host.host_settle(&app.main)
+	return true
 }

@@ -94,8 +94,9 @@ desktop_files` writes the same entry and icons for the Nix package.
 key of `src/update/product.fm` (its private half is the release workflow's secret `UPDATE_SIGNING_KEY`, and
 `secrets/production.yaml` with SOPS), downloads the program and puts it in place; it runs at the next start.
 `settings_view.fm` shows the preferences' registry with the toolkit's `trame:prefs_page` (the layouts of the tables are
-`hidden`: the tables set them). The look, the text, the scrolling, the input, the delays, the rendering, the updates and
-the messages are the toolkit's standard settings (`prefs_page.standard_register` in `settings.fm`): `standard_watch`
+`hidden`: the tables set them). The program's standard paths (`prefs`, `themes.txt`, `views.txt`, `palette_choices.txt`)
+come from `prefs_page.program_files` in `main.fm`, and `prefs_page.prefs_open` opens the registry with the toolkit's
+standard settings (`STANDARD_ALL + {.Rows}`), inspecteur's own definitions, and `--pref` overrides: `standard_watch`
 applies them to the main window as they change, and the views' windows follow its style (the toolkit's
 `style_follow`); the theme is shown by `app_params` from `appearance_read`, over the toolkit's themes and the user's own
 (`themes.txt`, `prefs_page.Themes_File`).

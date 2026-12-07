@@ -21,7 +21,6 @@ instance :: #import "trame:instance"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
-process :: #import "trame:process"
 #import "trame:render"
 setup :: #import "trame:setup"
 #import "trame:ui"
@@ -40,6 +39,7 @@ App :: struct {
 	shared:      host.Shared,
 	main:        host.Host,
 	icons:       font.Font_Id,               // Lucide
+	files:       prefs_page.Program_Files,   // standard config and state file paths (borrowed from main)
 	prefs:       config.Prefs,
 	prefs_writer: config.User_Writer,        // writes the user's file off the loop: each round saves what changed
 	placement:    prefs_page.Placement_Keeper,   // the window's place, the toolkit's window.placement
@@ -97,10 +97,10 @@ App :: struct {
 	about_open:  bool,                       // the About modal (Shift+F1, view.fm)
 	settings_page: prefs_page.Page,
 	updates:     prefs_page.Updates,         // the updates (updates.fm); its updater nil in the demo
-	restart:     bool,                       // at the end, the new program starts (an update in place)
+	start:       ^host.Program_Start,        // its executable and restart_after_exit (main.fm)
 	closing:     bool,                       // the window closed: what the chores posted is freed, not shown
 	windows:     collections.Array(App_Window),   // the apps' windows, read at each sample (window_list.fm)
-	one_copy:    ^instance.Server,           // the name of the one Inspecteur that runs, served (one_copy.fm)
+	one_copy:    host.Instance_Service,      // the name of the one Inspecteur that runs, served (one_copy.fm)
 	tz_offset_min: int,                      // local time offset from UTC in minutes, for processes' start and journal
 	tz_set:      bool,
 	search:      ui.Line_Edit,
@@ -114,8 +114,7 @@ App :: struct {
 	dump:        Dump,                       // a dump file written by a task of the chores (dump.fm)
 	props_lists: [Props_Tab]ui.Virtual_List,
 	announcer:   ui.Announcer,               // what a finished act says (copied)
-	status:      string,                     // a message for the status bar (owned), until status_until (ui clock, ms)
-	status_until: f64,
+	status:      ui.Status_Line,             // a message for the status bar (ui.status_say)
 	// what the samples and the frames cost (--first-frame prints it at the end: the tools measure the program)
 	refresh_time, frame_time: time.Duration,
 	refreshes, frames: int,
@@ -130,7 +129,8 @@ Run_Options :: struct {
 	from_task_manager: bool,       // started in place of Task Manager (Windows): the install is never offered
 	owner:       instance.Owner,   // the one Inspecteur's name, this start's (one_copy_acquire)
 	owns:        bool,
-	last_crash:  string,           // the report of the last run, which crashed or was killed ("": it ended cleanly): the crash bar
+	files:       prefs_page.Program_Files,   // standard config and state file paths
+	start:       ^host.Program_Start,        // log, crash report, executable and restart_after_exit
 }
 
 // The App of the process (a call posted from another thread finds it).
@@ -142,6 +142,8 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	defer mem.free(app, context.allocator)
 	the_app = app
 	defer the_app = nil
+	app.files = opts.files
+	app.start = opts.start
 	app.prefs = prefs^
 	prefs^ = {}
 	app.settings = prefs_read(&app.prefs)
@@ -149,7 +151,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// (the language before anything is formatted for display: the first build, the window's toasts, the demo's texts)
 	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
 	// (no file read here: the user's themes come at the first builds, read by a task)
-	prefs_page.themes_file_init(&app.themes_file, themes_file(), ui.THEMES[:])
+	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES[:])
 	demo: Demo
 	if opts.demo {
 		demo_init(&demo)
@@ -174,17 +176,18 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	t_read := time.monotonic_now()
 	platform.set_app_id(APP_NAME)
 	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title}, view_build, app) {
+		if opts.owns { instance.owner_stop(&opts.owner) }
 		log.error("no window")
 		return false
 	}
 	// (from here the program ends through the loop's end, which stops the writer)
-	config.user_writer_start(&app.prefs_writer, &app.prefs, prefs_file())
+	config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs)
 	h := &app.main
 	win := h.win
 	app.announcer.window = win
 	app.announcer.state = &app.main.state   // (a command runs between builds too: its toast goes to this window)
 	// (program_start wrote its warning in the log)
-	if opts.last_crash != "" { crash_bar.init(&app.crash_bar, opts.last_crash) }
+	if opts.start != nil && opts.start.last_crash != "" { crash_bar.init(&app.crash_bar, opts.start.last_crash) }
 	sampling_attach(app, &h.state)
 	app.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
 	if logo, ok := setup.logo_make(&app.shared.r, identity.ICONS[4].png); ok {
@@ -200,8 +203,8 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// command's own key acts once in between)
 	ui.keymap_known(&app.keymap, (COMMANDS)[:])
 	ui.keymap_use(&h.state, &app.keymap)
-	// (the file is read by a task: the window's state is made, its chores run it)
-	ui.palette_memory_open(&app.palette, &h.state, palette_choices_file(app))
+	// (the file is read by a task: the window's state is made, its chores run it; none in the demo)
+	ui.palette_memory_open(&app.palette, &h.state, app.demo == nil ? app.files.palette_choices : "")
 	// (the zoom, the rounding, the scrolling, the delays, partial redraw, the person's keys...: applied now, then each as
 	// it changes)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
@@ -273,7 +276,10 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 		if app.demo == nil { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
 		// (what this round changed in the preferences: the writer's thread writes the file)
 		config.user_writer_save(&app.prefs_writer, &app.prefs)
-		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The preferences cannot be written")) }
+		if config.user_writer_failed(&app.prefs_writer) {
+			say(app, i18n.tr("The preferences cannot be written"))
+			host.host_settle(h)
+		}
 	}
 
 	if opts.first_frame {
@@ -323,7 +329,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	ranking_destroy(&app.ranking)
 	sampling_destroy(&app.sampling)
 	machine_destroy(&app.machine)
-	mem.free(app.status, context.allocator)
+	ui.status_destroy(&app.status)
 	row_menu_destroy(&app.menu)
 	for u in app.own_units { mem.free(u, context.allocator) }
 	mem.free(app.own_units, context.allocator)
@@ -337,9 +343,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// (after the watch, whose writer of keys.custom it calls, and after the window and the palette that read it)
 	ui.keymap_destroy(&app.keymap)
 	config.prefs_destroy(&app.prefs)
-	// (an update in place: the new program, once this one has let go of the window)
-	if app.restart && !setup.launch(process.executable_path(), nil) { log.error("the new program does not start") }
-	prefs_page.install_launch(&app.install)   // (the installed copy the install's dialog opened, likewise)
+	prefs_page.install_launch(&app.install)   // (the installed copy the install's dialog opened, once the instance is free)
 	return true
 }
 
@@ -478,10 +482,7 @@ announce :: proc(app: ^App, title: string, body := "") {
 
 // Shows a message in the status bar for a few seconds.
 say :: proc(app: ^App, format: string, args: ..any) {
-	mem.free(app.status, context.allocator)
-	app.status = fmt.to_string(format, ..args, allocator = context.allocator)
-	app.status_until = ui.now_ms() + STATUS_SHOWN_MS
-	ui.wake_within(&app.main.state, STATUS_SHOWN_MS + 1)
+	ui.status_say(&app.status, format, ..args, shown_ms = STATUS_SHOWN_MS)
 }
 
 STATUS_SHOWN_MS :: 4000

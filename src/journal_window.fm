@@ -103,7 +103,9 @@ journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 			if ui.tags("weak") {
 				// (in a window of its own, what its commands said: the main window's footer is elsewhere)
 				msg := journal_window_info(app, w)
-				if v.presentation == .External && app.status != "" && ui.now_ms() < app.status_until { msg = app.status }
+				if v.presentation == .External {
+					if s := ui.status_text(&app.status); s != "" { msg = s }
+				}
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
 				ui.label_tip(fmt.temp("{}###jw_info", ui.text_shown(msg)))
 			}

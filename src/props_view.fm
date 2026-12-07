@@ -344,7 +344,7 @@ props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
 			if props_button(app, "props_affinity", lucide.MICROCHIP, i18n.tr("Affinity…"), .Props_Affinity, em) { cmd_run(app, .Props_Affinity) }
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
-				msg := ui.now_ms() < app.status_until ? app.status : ""
+				msg := ui.status_text(&app.status)
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, font_size = em * 0.9})
 				ui.label_tip(fmt.temp("{}###props_msg", ui.text_shown(msg)))
 			}

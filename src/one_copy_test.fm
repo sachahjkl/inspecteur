@@ -1,14 +1,19 @@
 #module inspecteur
 
+fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:testing"
+time :: #import "std:temporal"
+config :: #import "trame:config"
+#import "trame:host"
 instance :: #import "trame:instance"
 #import "trame:platform"
+#import "trame:ui"
 
 // --quit ends the running Inspecteur as closing its window does: its loop (app_run) ends at is_closed, then keeps the
-// preferences and the views. A ping (--status) changes nothing: a running copy must not close because it was asked
-// whether it runs. An offscreen window: nothing appears on the desktop.
+// preferences and the views. A ping (--status) changes nothing, and a second start's launch shows the section it asked
+// for and closes settings. Runs on an offscreen window so nothing appears on the desktop.
 @(test)
 one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
 	push_context(allocator = os.heap_allocator()) {
@@ -17,13 +22,38 @@ one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
 		defer platform.destroy_window(win)
 		app := (mem.new(App, context.allocator) or_else nil)
 		defer mem.free(app, context.allocator)
+		app.prefs = config.prefs_make()
+		defer config.prefs_destroy(&app.prefs)
+		config.register(&app.prefs, PREF_DEFS_AFTER[:])
+		app.tab = .Startup
+		app.settings_open = true
 		app.main.win = win
+		app.main.user = app
+		ui.init(&app.main.state, nil, nil)
+		defer ui.destroy(&app.main.state)
 
-		one_copy_receive(app, instance.MESSAGE_PING)
+		name := fmt.to_string("inspecteur.test.one_copy.{}.{}", os.pid(), i64(time.instant_now()))
+		defer mem.free(name, context.allocator)
+		o := instance.Instance_Options{name = name, wait_ms = 2000}
+		outcome, owner := instance.acquire(o, nil)
+		if !testing.expect_value(t, outcome, instance.Outcome.First) { return }
+		one_copy_serve(app, owner)
+		defer one_copy_stop(app)
+
+		testing.expect(t, instance.running(o), "a ping is answered")
+		ui.drain_posts(&app.main.state)
 		platform.poll_events(win, false)
 		testing.expect(t, !platform.is_closed(win), "a ping leaves the window open")
 
-		one_copy_receive(app, instance.MESSAGE_QUIT)
+		m := instance.launch_encode({token = "tok", args = {"Processes"}})
+		testing.expect_value(t, instance.send(o, m), instance.Outcome.Forwarded)
+		ui.drain_posts(&app.main.state)
+		testing.expect_value(t, app.tab, Tab.Processes)
+		testing.expect(t, !app.settings_open, "a launch with a section leaves settings")
+		testing.expect_value(t, config.string_of(&app.prefs, "view.section"), "processes")
+
+		testing.expect(t, instance.quit(o), "a quit is taken")
+		ui.drain_posts(&app.main.state)
 		platform.poll_events(win, false)
 		testing.expect(t, platform.is_closed(win), "a quit closes the window, as its Quit does")
 	}

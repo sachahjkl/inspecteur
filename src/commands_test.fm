@@ -125,7 +125,7 @@ demo_rows :: proc() -> ^App {
 }
 
 demo_rows_free :: proc(app: ^App) {
-	mem.free(app.status, context.allocator)
+	ui.status_destroy(&app.status)
 	mem.free(app.demo, context.allocator)
 	catalog_destroy(&app.catalog)
 	table_destroy(&app.table)
@@ -156,13 +156,12 @@ set_the_priority_takes_its_form_s_priority :: proc(t: ^testing.T) {
 	last := PRIORITIES[len(PRIORITIES) - 1]
 	testing.expect(t, cmd_can(app, .Set_Priority), "a process is selected")
 	cmd_run_with(app, .Set_Priority, []string{values[len(values) - 1]})
-	testing.expectf(t, strings.contains(app.status, priority_text(last.nice)) && strings.contains(app.status, "a (PID 20)"), "the footer: {:q}", app.status)
+	testing.expectf(t, strings.contains(app.status.text, priority_text(last.nice)) && strings.contains(app.status.text, "a (PID 20)"), "the footer: {:q}", app.status.text)
 	// (nothing selected: the command cannot act, and nothing is said)
-	mem.free(app.status, context.allocator)
-	app.status = ""
+	ui.status_clear(&app.status)
 	app.vl.sel = -1
 	cmd_run_with(app, .Set_Priority, []string{values[0]})
-	testing.expect_value(t, app.status, "")
+	testing.expect_value(t, app.status.text, "")
 }
 
 // Refresh speed with its form's value: the refresh takes that period, written to the preferences; a value the list does
@@ -171,7 +170,7 @@ set_the_priority_takes_its_form_s_priority :: proc(t: ^testing.T) {
 refresh_speed_takes_its_form_s_period :: proc(t: ^testing.T) {
 	app := (mem.new(App, context.allocator) or_else nil)
 	defer mem.free(app, context.allocator)
-	defer mem.free(app.status, context.allocator)
+	defer ui.status_destroy(&app.status)
 	app.prefs = config.prefs_make()
 	defer config.prefs_destroy(&app.prefs)
 	config.register(&app.prefs, PREF_DEFS[:])

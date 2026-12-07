@@ -34,8 +34,8 @@ updates_follow :: proc(app: ^App) {
 	if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 }
 
-// The new program takes over: started once this one has ended.
+// The new program takes over: started by host.program_end once this one has ended its session.
 updates_restart :: proc(app: ^App) {
-	app.restart = true
+	if app.start != nil { host.restart_after_exit(app.start) }
 	platform.request_close(app.main.win)
 }

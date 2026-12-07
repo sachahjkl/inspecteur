@@ -14,6 +14,7 @@ cli :: #import "trame:cli"
 config :: #import "trame:config"
 #import "trame:host"
 #import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
 process :: #import "trame:process"
 setup :: #import "trame:setup"
 
@@ -67,21 +68,24 @@ run :: proc(given_args: []string) -> cli.Exit {
 	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" {
 		_ = os.write_standard_error(fmt.temp("inspecteur: the folders were not all moved to {}: {}\n", APP_FOLDER, why))
 	}
+	files := prefs_page.program_files(APP_FOLDER)
+	defer prefs_page.program_files_destroy(&files)
+	defs := [3][]config.Def{PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
 	prefs: config.Prefs
-	given, problems := prefs_open(&prefs, all_args)
+	given_arr, problems_arr := prefs_page.prefs_open(&prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], all_args)
 	defer config.prefs_destroy(&prefs)
-	for p in problems {
+	for p in collections.to_slice(&problems_arr) {
 		_ = os.write_standard_error(fmt.temp("inspecteur: {}\n", p))
 	}
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
-	cmd, rest := setup.command_of(given[:])
+	cmd, rest := setup.command_of(collections.to_slice(&given_arr))
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 	args := collections.to_slice(&rest)
 	verb := len(args) > 0 ? args[0] : ""
 	switch verb {
 	case "", "--first-frame", "--section", "--demo":
 		// (the section shown last; --section another)
-		opts := Run_Options{tab = .Processes, setup = cmd == .Setup, from_task_manager = from_task_manager}
+		opts := Run_Options{tab = .Processes, setup = cmd == .Setup, from_task_manager = from_task_manager, files = files}
 		if tab, ok := tab_of(config.string_of(&prefs, "view.section")); ok { opts.tab = tab }
 		for i := 0; i < len(args); i += 1 {
 			switch args[i] {
@@ -129,15 +133,15 @@ run :: proc(given_args: []string) -> cli.Exit {
 }
 
 // The window's run, with its log (trame:log, in the state folder) and its crash reports (trame:crash), started by the
-// toolkit's host.program_start: a crash leaves a report, which the next start says (Run_Options.last_crash). Nothing
-// is sent anywhere.
+// toolkit's host.program_start: a crash leaves a report, which the next start says (Run_Options.start.last_crash), and
+// an update's restart runs at program_end once the session has closed. Nothing is sent anywhere.
 app_run_kept :: proc(prefs: ^config.Prefs, opts: Run_Options) -> (ok: bool) {
 	// (the files keep the technical name; their folders are the vendor's)
 	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	defer host.program_end(&p)
 	push_context(logger = p.logger) {
 		o := opts
-		o.last_crash = p.last_crash
+		o.start = &p
 		return app_run(prefs, o)
 	}
 }

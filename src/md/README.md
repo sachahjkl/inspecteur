@@ -30,7 +30,12 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - The updates: started with the window (never in the demo), checking nothing by themselves until the install's reading
   says this copy is the installed one and update.auto is on; the toolkit's `prefs_page.updates_follow` applies it at
   each turn of the loop. Starting them only once the install was read, as before, kept a state of the program's own
-  for what the toolkit now decides.
+  for what the toolkit now decides. "Restart now" calls `host.restart_after_exit` on `Program_Start`, so `host.program_end`
+  ends the crash session and launches the startup executable path after the single-instance server (`host.instance_serve`)
+  and window have closed.
+- Program files and preferences start through `prefs_page.program_files` and `prefs_page.prefs_open`; status bar
+  messages live in `ui.Status_Line`; second-start hand-over encodes the requested section in `instance.Launch` and
+  serves it through `host.instance_serve`.
 
 ## Subtleties
 

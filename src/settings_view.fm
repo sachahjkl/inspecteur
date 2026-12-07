@@ -65,7 +65,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		updater = app.updates.updater, restart = proc(user: rawptr) { updates_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		version = APP_TITLE + " " + APP_VERSION,
-		file = prefs_file(),
+		file = app.files.prefs,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
 		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
 	}

@@ -495,9 +495,8 @@ build_footer :: proc(app: ^App, em: f32) {
 			if prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { updates_restart((^App)(user)) }, app) != nil { ui.space(ui.SPACE_2) }
 		}
 		if ui.style({font_size = em * 0.92}) {
-			msg := app.status
-			if msg == "" || ui.now_ms() > app.status_until {
-				msg = ""
+			msg := ui.status_text(&app.status)
+			if msg == "" {
 				if r, ok := selected_row(app); ok && app.tab == .Processes {
 					#partial switch r.kind {
 					case .Process:
