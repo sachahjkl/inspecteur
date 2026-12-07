@@ -19,7 +19,7 @@ mem :: #import "std:memory"
 #import "std:slice"
 #import "std:strings"
 strconv :: #import "std:text/strconv"
-#import "trame:ascii"
+#import "std:text/ascii"
 #import "trame:ui"
 
 column_of :: proc(key: string) -> (c: Column, ok: bool) {

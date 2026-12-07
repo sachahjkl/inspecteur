@@ -13,7 +13,7 @@ fmt :: #import "std:format"
 time :: #import "std:temporal"
 strconv :: #import "std:text/strconv"
 cdp :: #import "trame:cdp"
-json :: #import "trame:json"
+json :: #import "std:encoding/json"
 tk_process :: #import "trame:process"
 toolbox :: #import "trame:toolbox"
 
@@ -280,7 +280,7 @@ props_is :: proc(c: ^cdp.Client, pid: string) -> bool {
 click_last :: proc(c: ^cdp.Client, text: string) -> bool {
 	boxes := cdp.find(c, text)
 	if len(boxes) == 0 { return false }
-	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"text":{},"index":{}}}`, json.quote(text), len(boxes) - 1))
+	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"text":{},"index":{}}}`, (json.quote(text, context.temp_allocator) or_else `""`), len(boxes) - 1))
 	return ok
 }
 

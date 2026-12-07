@@ -8,7 +8,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 strconv :: #import "std:text/strconv"
-ascii :: #import "trame:ascii"
+ascii :: #import "std:text/ascii"
 i18n :: #import "trame:i18n"
 timefmt :: #import "trame:timefmt"
 
@@ -29,7 +29,7 @@ uint_text :: proc(n: u64, allocator: Allocator = context.temp_allocator) -> stri
 }
 
 // A name in lower case for the catalog's keys (ASCII: names and ids, not prose).
-key_of :: proc(name: string, allocator: Allocator = context.temp_allocator) -> string { return ascii.lower(name, allocator) }
+key_of :: proc(name: string, allocator: Allocator = context.temp_allocator) -> string { return (ascii.lower(name, allocator) or_else "") }
 
 // CPU time: "12.34 s", "3:05.20" (minutes), "2:03:05" (hours).
 cpu_time_text :: proc(ns: u64) -> string {

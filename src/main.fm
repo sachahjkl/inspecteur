@@ -9,7 +9,7 @@
 fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
-ascii :: #import "trame:ascii"
+ascii :: #import "std:text/ascii"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
 #import "trame:host"
