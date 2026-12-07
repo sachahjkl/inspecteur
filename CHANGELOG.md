@@ -3,6 +3,18 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.35.0] - 2026-12-07 06:15
+
+### Added
+- **About dialog.** Press Shift+F1 or choose About Inspecteur from the command palette to view version details, copy diagnostics, open What's new, and follow project links.
+
+### Changed
+- **Formula v0.8.0 and Trame v0.383.0**: Updated the Formula toolchain to v0.8.0 and the Trame UI toolkit to v0.383.0.
+- **Formula and Trame runtime**: Inspecteur is now built in Formula on Trame (`ext/gui_toolkit`), keeping all Linux and Windows monitoring, process control, performance, services, startup, connections, information, and headless testing features.
+
+### Fixed
+- **Restart after an in-place update**: Restarting after an update now ends the session and launches the new executable path recorded at startup via Trame v0.384.0 (`host.restart_after_exit`), instead of restarting into a renamed old binary on Linux.
+
 ## [0.34.0] - 2026-12-02 23:08
 
 ### Changed
@@ -462,6 +474,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.35.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.35.0
 [0.34.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.34.0
 [0.33.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.33.0
 [0.32.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.32.0
