@@ -1,7 +1,7 @@
 #module inspecteur
 
 // The Processes tab: its bar (the counts, End task), the columns' header (click: sort; again: reverse), the rows
-// (processes.fm): only those in view are built.
+//: only those in view are built.
 
 #import "std:collections"
 fmt :: #import "std:format"

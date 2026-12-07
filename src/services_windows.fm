@@ -137,7 +137,7 @@ win_evt :: proc() -> ^Win_Evt_Procs {
 	return &win_evt_procs
 }
 
-// Package-visible SCM wrappers shared with processes_windows.fm.
+// Package-visible SCM wrappers shared with processes windows module.
 win_scm_open :: proc(access: win.DWORD) -> win.HANDLE {
 	s := win_scm()
 	if s.OpenSCManagerW == nil { return nil }

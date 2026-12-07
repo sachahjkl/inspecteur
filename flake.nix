@@ -9,10 +9,10 @@
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Real flake input so inspecteur reuses its cached
+    # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so inspecteur reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
-    gui_toolkit = {
-      url = "github:sachahjkl/trame/ecd19bf0d1c409ca0868aee923adf05f88191c73";
+    trame = {
+      url = "github:sachahjkl/trame/c0e84ed9e6a1824e83c554c3151bcd28867df8e2";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -26,15 +26,15 @@
   outputs = {
     nixpkgs,
     git-hooks,
-    gui_toolkit,
+    trame,
     ...
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) formula;
-    trameNative = gui_toolkit.packages.${system}.native;
+    inherit (trame.packages.${system}) formula;
+    trameNative = trame.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -80,8 +80,8 @@
       # (the toolkit from its input; TRAME_NATIVE_PREBUILT hands trame build_native the cached .#native library directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
-        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
-        chmod -R u+w $sourceRoot/ext/gui_toolkit
+        cp -r ${trame} $sourceRoot/ext/trame
+        chmod -R u+w $sourceRoot/ext/trame
       '';
 
       TRAME_NATIVE_PREBUILT = trameNative;
@@ -95,8 +95,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit-obj \
-          --collection trame=ext/gui_toolkit/src \
-          --collection vendor=ext/gui_toolkit/vendor \
+          --collection trame=ext/trame/src \
+          --collection vendor=ext/trame/vendor \
           tools/inspecteurtool -o build/inspecteurtool.o
         cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool
         rm -f build/inspecteurtool.o

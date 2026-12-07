@@ -2,8 +2,8 @@
 
 // The preferences: one registry (trame:config). The user's file is $XDG_CONFIG_HOME/FromentSoftware/Inspecteur/prefs; `--pref name=value`
 // overrides a preference for one run. The look, the text, the scrolling, the input, the delays, the rendering, the
-// updates and the messages are the toolkit's standard settings (prefs_page.standard_register, gui_toolkit
-// docs/settings.md); inspecteur's own come after them, each with its line in docs/configuration.md (settings_test.fm
+// updates and the messages are the toolkit's standard settings (prefs_page.standard_register, trame
+// docs/settings.md); inspecteur's own come after each with its line in docs/configuration.md (settings test checks it).
 // checks it).
 
 #import "std:collections"
@@ -19,7 +19,7 @@ prefs_page :: #import "trame:prefs_page"
 // The technical name (the binary, the package, the instance's socket, the URLs); APP_TITLE is the name a person reads.
 APP_NAME  :: "inspecteur"
 APP_TITLE :: "Inspecteur"
-// The program's folders: its vendor's, then its own (gui_toolkit src/md/features/folders.md). The runtime folder keeps
+// The program's folders: its vendor's, then its own (trame src/md/features/folders.md). The runtime folder keeps
 // APP_NAME, so an older and a newer copy still meet there.
 APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
@@ -27,7 +27,7 @@ APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 
 // inspecteur's identity in the standard settings: its theme and its name. The rest is the toolkit's, as in its other
-// programs (prefs_page.STANDARD_DEFAULTS; update.base_url empty: the repository's latest release, updates.fm).
+// programs (prefs page STANDARD DEFAULTS; update base url empty: the repository's latest release, updates module).
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name = "Graphite", APP_TITLE
@@ -39,7 +39,7 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 @(rodata)
 ROWS_DEFAULTS := [2]prefs_page.Standard_Value{{prefs_page.ROWS_ZEBRA_PREF, "true"}, {prefs_page.ROWS_RULES_PREF, "true"}}
 
-// The index of processes.columns in PREF_DEFS (its default is the columns shown by default: processes.fm).
+// The index of processes columns in PREF DEFS (its default is the columns shown by default: processes module).
 PREF_COLUMNS :: 0
 
 PREF_DEFS := [9]config.Def{
@@ -54,8 +54,8 @@ PREF_DEFS := [9]config.Def{
 	{name = "processes.summary", title = i18n.later("Summary"), description = i18n.later("Show the summary of the machine over the Processes table: CPU, memory, disks, network, GPU, temperature and pressure, each with its last minute. Ctrl+B shows or hides it."), kind = .Bool, default = {b = true}, tags = []string{"header", "overview"}},
 }
 
-// (after the services' preferences, which each system has of its own: OS_PREF_DEFS, settings_other.fm and
-// settings_windows.fm. The order is the order they are listed in.)
+// (after the services' preferences, which each system has of its own: OS PREF DEFS, settings other module and
+// settings windows module. The order is the order they are listed in.)
 PREF_DEFS_AFTER := [10]config.Def{
 	{name = "startup.widths", description = "The widths of the Startup table's columns that were resized, in ems (command=24).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "startup.order", description = "The order of the Startup table's columns, apart by commas (name,status,command).", kind = .String, default = {s = ""}, hidden = true},

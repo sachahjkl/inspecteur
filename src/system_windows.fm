@@ -32,7 +32,7 @@ PROCS_READ_FAILED: string  = i18n.later("The processes cannot be read")
 HANDLES_LABEL: string      = i18n.later("Handles")
 GPU_NVIDIA_MISSING: string = i18n.later("NVIDIA's driver library (nvml.dll) was not found or did not answer.")
 
-// The install's box that puts Inspecteur in place of Task Manager (setup.fm): Windows has one by name, and
+// The install's box that puts Inspecteur in place of Task Manager: Windows has one by name, and
 // Ctrl+Shift+Esc is its key.
 SETUP_TASK_MANAGER_WORDS: string = i18n.later("Open Ctrl+Shift+Esc and Task Manager with Inspecteur (in place of Task Manager)")
 

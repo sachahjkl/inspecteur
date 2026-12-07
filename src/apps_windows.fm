@@ -3,7 +3,7 @@
 // Windows application catalog and native executable icon loading:
 // - Walks User and Common Start Menu Programs folders, parses .lnk shortcuts via winapi.decode_lnk,
 //   and registers each target executable with its Start Menu display name and executable path as its icon key.
-// - icon_load_native extracts the real executable/shortcut icon via gui_toolkit's desktop.file_icon.
+// - icon_load_native extracts the real executable/shortcut icon via trame's desktop.file_icon.
 
 #import "std:os"
 filepath :: #import "std:path"

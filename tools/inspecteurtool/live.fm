@@ -1,7 +1,7 @@
 #+build linux
 #module inspecteurtool
 
-// live: the real program against a real compositor that nobody sees (session.fm), driven over the DevTools protocol
+// live: the real program against a real compositor that nobody sees, driven over the DevTools protocol
 // as a person would: the rows are there, a search finds one process, a header sorts and sorts back, the row's menu, the
 // tabs, then End task and Kill on processes this test started itself (`sleep` with a mark of its own in its command
 // line, searched for, and checked by its pid before any key is pressed). Each wait is for a condition, with a bound.
@@ -91,8 +91,8 @@ live_window :: proc(l: ^Live) {
 	down := column_numbers(c, "c1")
 	check(l, turns(down, ascending = false) <= 1, "the rows go by PID, highest first ({} turns)", turns(down, false))
 
-	// the Services, Connections and Information sections (live_sections.fm), the Performance section, the columns,
-	// the theme (live_more.fm)
+	// the Services, Connections and Information sections, the Performance section, the columns,
+	// the theme
 	live_services(l)
 	live_startup(l)
 	live_connections(l)

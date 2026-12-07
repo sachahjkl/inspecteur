@@ -1,6 +1,6 @@
 # The install's choices
 
-Inspecteur installs itself with gui_toolkit's setup (`src/setup.fm`, the toolkit's docs/setup.md). Its own boxes are
+Inspecteur installs itself with trame's setup (`src/setup.fm`, the toolkit's docs/setup.md). Its own boxes are
 the parts of the integration that it offers: each box is tied to its part, so with an install there it shows what the
 system has, and what is ticked is what Install writes.
 
@@ -11,7 +11,7 @@ system has, and what is ticked is what Install writes.
 - **Open Ctrl+Shift+Esc and Task Manager with Inspecteur (in place of Task Manager)**, off at first, on Windows only,
   with "Everyone on this computer": Task Manager is the machine's, so it runs the install for everyone, which is in
   Program Files where only an administrator writes. With "Only me" the box is off and says why. The toolkit's
-  `Part.Task_Manager` does the work; its reasons are in gui_toolkit's src/md/features/default-task-manager.md and
+  `Part.Task_Manager` does the work; its reasons are in trame's src/md/features/default-task-manager.md and
   install-scope.md. Linux has no system task manager and no shortcut that the system owns: no box.
 
 The words of the task manager's box are Windows' (`SETUP_TASK_MANAGER_WORDS`, system_windows.fm): Task Manager is a
@@ -24,7 +24,7 @@ Windows starts the Debugger of taskmgr.exe, the install for everyone, with taskm
 is the plain one.
 
 - Elevated (an administrator's Ctrl+Shift+Esc: Windows elevates taskmgr.exe with no prompt), Inspecteur is restricted by
-  the toolkit (gui_toolkit's src/md/features/elevated-process.md): its Installation and Updates pages say why they do
+  the toolkit (trame's src/md/features/elevated-process.md): its Installation and Updates pages say why they do
   nothing, "Open file location", a link or a terminal open nothing, and its title says "(Administrator)".
 - A start from Task Manager never offers the install (`Run_Options.from_task_manager`): who presses Ctrl+Shift+Esc wants
   a task manager, not a setup dialog.

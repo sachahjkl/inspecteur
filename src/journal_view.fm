@@ -1,12 +1,12 @@
 #+build !windows
 #module inspecteur
 
-// The details' journal (the Services section's pane, services_view.fm): the selected service's journal entries, each
+// The details' journal (the Services section's pane): the selected service's journal entries, each
 // with its time, its level in its colour, its program and process, and its message. Over them a bar: the level kept
 // (all, warnings, errors, each with its count: Alt+L), this boot or every boot (Alt+B), following (Alt+F: read again
 // every JOURNAL_FOLLOW_MS, new entries come in at the end while the view is there), a search of its own (Ctrl+J) and
 // Copy (Alt+C: the entries shown). Under them, the selected entry whole: its date, its level, its program, its message
-// wrapped (Alt+Shift+C copies it). A journal on its own (journal_window.fm) is built by the same procedures.
+// wrapped (Alt+Shift+C copies it). A journal on its own is built by the same procedures.
 
 #import "std:collections"
 fmt :: #import "std:format"

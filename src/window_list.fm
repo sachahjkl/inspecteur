@@ -2,9 +2,9 @@
 
 // The apps' windows: the session's windows as the system tells them, each by its app's entry of the catalog. A row of an
 // app, or of a process of one, has a button that shows its window (Show its window): it comes to the front. Read again at
-// each sample; the demo's are made up. The system's side is in window_list_other.fm (trame:platform toplevels: Wayland's
+// each sample; the demo's are made up. The system's side is in window list other module (trame platform toplevels: Wayland's
 // wlr-foreign-toplevel, where the compositor offers it; the app id matched as the processes are, catalog_match) and
-// window_list_windows.fm.
+// window list windows module.
 
 #import "std:collections"
 fmt :: #import "std:format"

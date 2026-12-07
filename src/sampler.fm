@@ -1,6 +1,6 @@
 #module inspecteur
 
-// The processes: a reading of the system's (processes_linux.fm: procs_read, proc_facts) made into the processes the
+// The processes: a reading of the system's (procs_read, proc_facts) made into the processes the
 // window shows. A process is the pair (pid, start): a pid used again is a new process. What does not change in its life
 // (its name, command line, executable, owner, app) is learnt once, when it is first seen; what moves (its CPU time, its
 // memory, its disk bytes) is read at each sample, and its rates are the differences over the time between two samples.
@@ -74,12 +74,12 @@ Proc :: struct {
 	unit:       string,   // owned: the service it is a process of ("sshd.service"), "" none (Go to service)
 	unit_user:  bool,     // that service is the user's service manager's
 	search:     string,   // owned: the name and the command line in lower case (the filter reads it)
-	entry:      int,      // the desktop entry the process itself matches (apps.fm), -1: none
+	entry:      int,      // the desktop entry the process itself matches, -1: none
 	cpu_ns:     u64,      // at the last sample
 	cpu:        f32,      // percent of the machine since the last sample
 	resident:   u64,
 	private:    u64,
-	gpu_mem:    u64,      // video memory, bytes (gpu.fm; 0: none, or no GPU tells it)
+	gpu_mem:    u64,      // video memory, bytes (0: none, or no GPU tells it)
 	gpu:        f32,      // percent of a GPU's time it kept busy, summed over the GPUs (0: none, or no GPU tells it)
 	threads:    i32,
 	state:      Proc_State,
@@ -94,7 +94,7 @@ Proc :: struct {
 	extra:      Proc_Extra,
 }
 
-// The window's processes. The system's are read off its thread (sample.fm); a reading becomes these (sampler_apply).
+// The window's processes. The system's are read off its thread; a reading becomes these (sampler_apply).
 Sampler :: struct {
 	procs:   collections.Array(Proc),   // sorted by pid
 	scratch: collections.Array(Proc),   // double-buffered backing slice reused by procs_merge
@@ -120,8 +120,8 @@ proc_free :: proc(p: ^Proc) {
 	proc_free_extra(p)
 }
 
-// The processes of a reading (sample.fm). `d_total_ns`: the time of all the machine's processors since the last
-// sample (machine.fm): a process's CPU % is its share. `catalog`: matches each new process to an app (nil: none).
+// The processes of a reading. `d_total_ns`: the time of all the machine's processors since the last
+// sample: a process's CPU % is its share. `catalog`: matches each new process to an app (nil: none).
 // The reading's `ask.history`: the sample is one of the period's, which the processes' histories get a point of.
 sampler_apply :: proc(s: ^Sampler, r: ^Reading, d_total_ns: u64, catalog: ^Catalog) {
 	dt := s.last_ns > 0 ? f64(r.now_ns - s.last_ns) / 1e9 : 0
@@ -130,7 +130,7 @@ sampler_apply :: proc(s: ^Sampler, r: ^Reading, d_total_ns: u64, catalog: ^Catal
 	procs_merge(s, collections.to_slice(&r.procs), collections.to_slice(&r.facts), dt, d_total_ns, catalog, r.ask.history, r.now_ns)
 }
 
-// How long a process that ended keeps its row (in red, fading: table_view.fm), its rates at 0.
+// How long a process that ended keeps its row (in red, fading: table view module), its rates at 0.
 ENDED_KEEP_NS :: 2 * 1_000_000_000
 
 // Keeps a process that ended for ENDED_KEEP_NS (its rates at 0), or frees it after; true when it is kept.

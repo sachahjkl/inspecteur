@@ -3,16 +3,16 @@
 // The window: the title bar (the window's own), then the sidebar beside the section shown, and a footer under it.
 //
 //   ┌ title bar ──────────────────────────────────────────────┐
-//   │ sidebar: the filter   │ the section (table_view.fm)     │
+// │ sidebar: the filter │ the section │
 //   │ the sections          │                                  │
 //   │ CPU, memory meters    ├──────────────────────────────────┤
 //   │                       │ footer: a message │ the counters │
 //   └───────────────────────┴──────────────────────────────────┘
 //
-// The views (views.fm) dock at the window's edges around all of it, float over it, or go to windows of their own.
+// The views dock at the window's edges around all of it, float over it, or go to windows of their own.
 //
 // Every colour is the theme's: the surfaces are its page, its bars and its wells (surface), the lines its border.
-// Typing anywhere filters the section shown; every other key is a command's (commands.fm), or the table's: Up, Down,
+// Typing anywhere filters the section shown; every other key is a command's, or the table's: Up, Down,
 // Page Up, Page Down, Home, End move in it.
 
 #import "std:collections"

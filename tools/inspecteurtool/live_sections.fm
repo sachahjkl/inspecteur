@@ -1,7 +1,7 @@
 #+build linux
 #module inspecteurtool
 
-// live's checks of the Services, Startup, Connections and Information sections (live.fm runs them). Each acts only on
+// live's checks of the Services, Startup, Connections and Information sections (live check module runs them). Each acts only on
 // what the test made itself: its own listening socket, its own autostart entry in the session's configuration, its own
 // transient user service, checked by name before anything is pressed.
 
@@ -15,7 +15,7 @@ time :: #import "std:temporal"
 cdp :: #import "trame:cdp"
 toolbox :: #import "trame:toolbox"
 
-// The sidebar's rows (view.fm: ###side_<tab>), in the order of the Tab enum.
+// The sidebar's rows (###side_<tab>), in the order of the Tab enum.
 SIDE_PROCESSES   :: "side_1"
 SIDE_SERVICES    :: "side_3"
 SIDE_STARTUP     :: "side_4"

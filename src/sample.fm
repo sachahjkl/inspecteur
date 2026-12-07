@@ -60,7 +60,7 @@ Reading :: struct {
 	procs:        collections.Array(Proc_Counters),
 	facts:        collections.Array(Proc_Facts),   // beside procs: what does not change of a process new to the reader (`read`)
 	catalog:      ^Catalog,                    // the first reading's: the desktop entries
-	// the first reading's (session): what Inspecteur is in the session, which its guards read (menu.fm: guard_of)
+	// the first reading's (session): what Inspecteur is in the session, which its guards read (guard_of)
 	session:      bool,
 	own_pid:      i32,
 	display_server: i32,                       // the compositor's pid (0: unknown)

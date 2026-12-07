@@ -2,7 +2,7 @@
 
 // "Why is it slow?" (F2): what the last sample says of the machine, in sentences, the worst first: the processors and
 // who keeps them busy, the time tasks waited (pressure), the memory and the swap, the disks, the GPU, the heat. Read from
-// the machine and the processes already sampled: nothing is read for it. A view ("diagnosis": views.fm), a dialog at
+// the machine and the processes already sampled: nothing is read for it. A view ("diagnosis": views module), a dialog at
 // home.
 
 #import "std:collections"

@@ -1,7 +1,7 @@
 #+build !windows
 #module inspecteur
 
-// The Startup section (startup.fm): what starts with the session. Its bar, a row's menu and the keys (commands.fm)
+// The Startup section: what starts with the session. Its bar, a row's menu and the keys
 // act on the items selected: Enable (it starts with the session), Disable, Enable or disable (Space: the cursor's item
 // says which, the others selected go the same way), Copy command; and on the cursor's: Open file location (its file's
 // folder in the file manager).

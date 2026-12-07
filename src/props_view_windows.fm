@@ -1,6 +1,6 @@
 #module inspecteur
 
-// Windows Properties view (props_windows.fm): 7 Windows-native tabs:
+// Windows Properties view: 7 Windows-native tabs:
 // General (UWP, WOW64, svchost, commit/peak/faults), History, Security & Resources
 // (Integrity, Elevation, PPL, Critical, EcoQoS, GDI/USER objects + peaks, Pools, Token Privileges),
 // Threads & Wait Chain (deadlock banner + wait reasons + blocking chains), Handles, Modules, Environment.

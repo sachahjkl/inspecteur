@@ -1,7 +1,7 @@
 #module inspecteur
 
 // Windows process memory dump via MiniDumpWriteDump (dbghelp.dll, loaded dynamically).
-// Runs on a worker thread (called from menu.fm's dump task), verifies (pid, creation_time)
+// Runs on a worker thread (called from menu module's dump task), verifies (pid, creation_time)
 // on the open process handle, refuses critical and protected (PPL) processes cleanly, and writes
 // into %LOCALAPPDATA%\FromentSoftware\Inspecteur\dumps.
 

@@ -12,13 +12,13 @@ inspecteur --pref appearance.mode=light --pref processes.refresh_ms=2000
 ## The common settings
 
 The look, the text and its fonts, the scrolling, the input, the delays and menus, the rendering, the updates and where
-messages show are the settings every program of gui_toolkit has, with the same names: its
-[docs/settings.md](https://github.com/sachahjkl/gui_toolkit/blob/main/docs/settings.md) lists them with their defaults.
+messages show are the settings every program of trame has, with the same names: its
+[docs/settings.md](https://github.com/sachahjkl/trame/blob/main/docs/settings.md) lists them with their defaults.
 The ones Inspecteur reads itself, with their defaults:
 
 | Name | Inspecteur's default | What it does here |
 |---|---|---|
-| `appearance.theme` | Graphite | The window's colours: a theme of gui_toolkit by its name (Graphite, Midnight, Nord, Gruvbox, Tokyo Night, Catppuccin...), or one of the user's own themes (below). The title bar's colours button lists them too. |
+| `appearance.theme` | Graphite | The window's colours: a theme of trame by its name (Graphite, Midnight, Nord, Gruvbox, Tokyo Night, Catppuccin...), or one of the user's own themes (below). The title bar's colours button lists them too. |
 | `appearance.mode` | system | The theme's version: `system`, `dark` or `light`. Ctrl+Shift+L switches light and dark. A theme of one version (Graphite is dark only) gives way to Silver when the other version is chosen. |
 | `appearance.finish` | machined | How surfaces are drawn: `machined`, `edged`, `flat`, `gradient` or `glass`. |
 | `appearance.font_size` | 14 | The text size at a zoom of 100 %, in logical pixels (10 to 24): every size of the window follows it. |
@@ -46,7 +46,7 @@ the next two seconds.
 
 Where each dialog and each panel is shown (a dialog, floating in the window, in a window of its own, docked), the sizes
 the user gave them, the layout of Mission Control and of the Services section, and which ones were open at the last
-quit are kept in `$XDG_STATE_HOME/FromentSoftware/Inspecteur/views.txt` (gui_toolkit's views). It is not a preference: deleting it
+quit are kept in `$XDG_STATE_HOME/FromentSoftware/Inspecteur/views.txt` (trame's views). It is not a preference: deleting it
 puts every one of them back as at the first start.
 
 ## Inspecteur's settings

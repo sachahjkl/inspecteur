@@ -1,6 +1,6 @@
 #module inspecteur
 
-// Setup: inspecteur installs itself for the user from the copy that was downloaded (gui_toolkit's setup and its
+// Setup: inspecteur installs itself for the user from the copy that was downloaded (trame's setup and its
 // prefs_page.Install: docs/setup.md, docs/prefs_page.md): the program in ~/.local/share/inspecteur, its menu entry (a
 // section per action of its right click), its icons and the install's manifest, which Uninstall reads. A start of a copy
 // that is not installed offers it, once per version, unless the user keeps this copy standalone (install.choice). The
@@ -14,7 +14,7 @@
 //   inspecteur --setup       the window, the install's dialog open
 //
 // On Windows an install for everyone offers Inspecteur in place of Task Manager (src/md/features/install.md): Windows
-// then starts that install with taskmgr's path (main.fm, setup.task_manager_start).
+// then starts that install with taskmgr's path (setup.task_manager_start).
 
 #import "std:os"
 desktop :: #import "trame:desktop"

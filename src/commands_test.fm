@@ -11,7 +11,7 @@ lucide :: #import "trame:lucide"
 #import "trame:testkit/session"
 #import "trame:ui"
 
-// A key that types text works only while no field has the keyboard (gui_toolkit's src/md/features/commands.md): Space
+// A key that types text works only while no field has the keyboard (trame's src/md/features/commands.md): Space
 // toggles a startup entry from the list, and is the filter's while it has the keyboard. A new one is listed here on
 // purpose.
 @(test)
@@ -35,7 +35,7 @@ the_window_commands :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&COMMANDS))), 0)
 }
 
-// The palette's prefixes are those meant (gui_toolkit's one table): the commands and the views' moves, Go to (the
+// The palette's prefixes are those meant (trame's one table): the commands and the views' moves, Go to (the
 // processes and the services), the settings.
 @(test)
 the_palettes_prefixes :: proc(t: ^testing.T) {

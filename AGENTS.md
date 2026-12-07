@@ -1,6 +1,6 @@
 # inspecteur
 
-A system monitor for Linux (Wayland first) and Windows (10 / 11), in Formula, on the `ext/gui_toolkit` submodule (Trame, collections `trame` and `vendor`).
+A system monitor for Linux (Wayland first) and Windows (10 / 11), in Formula, on the `ext/trame` submodule (Trame, collections `trame` and `vendor`).
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/architecture.md](docs/architecture.md),
 [docs/development.md](docs/development.md).
@@ -9,7 +9,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 
 Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `tools/inspecteurtool` once:
 
-    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.o && cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
+    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o && cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 
 - `build [release]` builds `build/inspecteur` (`build.sh` / `build.bat` are shortcuts).
 - `check`: `formula check` for Linux and Windows and of `tools/inspecteurtool`, the unit tests, THIRD-PARTY-NOTICES up to date, a release build. `live`: the real program
@@ -21,7 +21,7 @@ Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `to
 
 ## Rules
 
-- What more than one program needs goes in gui_toolkit, generic, with its docs, test and changelog fragment; inspecteur
+- What more than one program needs goes in trame, generic, with its docs, test and changelog fragment; inspecteur
   then points to the toolkit's new tag.
 - A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it).
 - Tests never touch the person's desktop: `live`, `shots` and `bench` run in a sway of their own. A test sends a signal
@@ -51,7 +51,7 @@ Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `to
   `## Later`, each a list. Each entry starts with a bold summary, then one or two sentences on what it gives the user. No
   dates, no front matter.
 - When a work is done, remove its entry in the same commit as its changelog fragment.
-- Work that touches several programs goes in the roadmap of gui_toolkit.
+- Work that touches several programs goes in the roadmap of trame.
 - `inspecteurtool check` checks its format with the changelog's.
 
 ## Intent

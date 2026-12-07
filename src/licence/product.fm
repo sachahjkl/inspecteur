@@ -1,5 +1,5 @@
 // What inspecteur's licence is to the toolkit's licence package (trame:licence, docs/licence.md): its name in the payload,
-// its key's tag, what its signatures cover, its file and its editions. The program checks with it (src/licence.fm),
+// its key's tag, what its signatures cover, its file and its editions. The program checks with it,
 // inspecteurtool signs and checks with it (`inspecteurtool licence`), and the licence Worker is set from the same values
 // (its products/inspecteur.jsonc).
 #module inspecteur_licence

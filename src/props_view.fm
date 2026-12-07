@@ -1,10 +1,10 @@
 #+build !windows
 #module inspecteur
 
-// The Properties of a process (props.fm): a view ("props": views.fm), a resizable dialog at home, which the user can
+// The Properties of a process: a view ("props": views module), a resizable dialog at home, which the user can
 // float, dock or put in a window of its own. Its first line says which process; its tabs show its details, its threads,
 // its open files, its modules, its environment; its foot sets its priority, suspends or resumes it, ends or kills it. A
-// list it may not read says "Access denied". Its keys are the Properties group's of commands.fm (Ctrl+Tab, Ctrl+P,
+// list it may not read says "Access denied". Its keys are the Properties group's of commands module (Ctrl+Tab, Ctrl+P,
 // Delete, Shift+Delete, Ctrl+Up, Ctrl+Down, Escape), read while it has the keyboard.
 
 #import "std:collections"
@@ -370,7 +370,7 @@ props_button :: proc(app: ^App, id, icon, label: string, c: Cmd, em: f32, intent
 	return sig.clicked
 }
 
-// The keys of the dialog (the Properties group of commands.fm). While its filter has the keyboard and some text, the
+// The keys of the dialog (the Properties group of commands module). While its filter has the keyboard and some text, the
 // filter keeps its editing keys (Delete erases a character there, not the process).
 @(private = "file")
 props_keys :: proc(app: ^App) {

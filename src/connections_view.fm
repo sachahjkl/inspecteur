@@ -1,7 +1,7 @@
 #module inspecteur
 
-// The Connections section (connections.fm): a table of the sockets and their processes. Its bar, a row's menu and the
-// keys (commands.fm) act on the processes of the sockets selected: End task, Kill (after a confirmation), Copy address
+// The Connections section: a table of the sockets and their processes. Its bar, a row's menu and the
+// keys act on the processes of the sockets selected: End task, Kill (after a confirmation), Copy address
 // (the remote address, else the local one); and on the cursor's: Open in Processes (the process, selected there).
 
 #import "std:collections"

@@ -1,7 +1,7 @@
 #module inspecteur
 
 // The Connections section's model: the TCP and UDP sockets of the machine, IPv4 and IPv6, each with the process that
-// holds it when the user may know it. The reading is the system's (connections_linux.fm: sockets_read); it runs in a
+// holds it when the user may know it. The reading is the system's (sockets_read); it runs in a
 // tasks.Job on the toolkit's chores, whose reading comes back to the window by ui.post, and only while the section is
 // shown: telling each socket's process costs some milliseconds.
 
@@ -48,7 +48,7 @@ Socket :: struct {
 
 Connections :: struct {
 	job:     tasks.Job,
-	reader:  Socket_Reader,                // the job's own (connections_linux.fm)
+	reader:  Socket_Reader,                // the job's own
 	demo:    ^Demo,                        // not nil: the sockets are the demo's
 	state:   ^ui.State,                    // the window a reading is posted to
 	sockets: collections.Array(Socket),    // the window's

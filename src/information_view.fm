@@ -1,7 +1,7 @@
 #+build !windows
 #module inspecteur
 
-// The Information section: what the system is, in groups of lines (information.fm reads it). "Copy all" (Ctrl+C)
+// The Information section: what the system is, in groups of lines (information module reads it). "Copy all" (Ctrl+C)
 // copies the same lines as plain text; F5 reads them again.
 
 #import "std:collections"

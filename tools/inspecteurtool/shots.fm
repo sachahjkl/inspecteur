@@ -2,8 +2,8 @@
 #module inspecteurtool
 
 // shots: the pictures of the README and the documentation, the program's own frames (over the DevTools protocol,
-// session.fm). The program runs with --demo: its processes, devices, services, sockets and system are made up
-// (src/demo.fm), so that no picture shows anything of the machine it is made on (its host and user names, its home
+// session module). The program runs with --demo: its processes, devices, services, sockets and system are made up
+//, so that no picture shows anything of the machine it is made on (its host and user names, its home
 // folder, its addresses, its services and apps). Nothing of the person's session is used: no session bus.
 //
 //   inspecteurtool shots [--out folder]      (default: docs/screenshots)

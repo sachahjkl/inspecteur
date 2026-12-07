@@ -81,7 +81,7 @@ Information.
   journal and Mission Control's panels each float in the window, go to a window of their own, or dock at an edge, from
   the small icon of their header, their menu (a right click on it) or the palette. Each is shown as it was left.
 - **Settings** (Ctrl+, or the title bar's button): every preference on a page, searched as you type, applied at once.
-- **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L); the zoom with Ctrl+wheel, Ctrl+=, Ctrl+- and Ctrl+0.
+- **Themes**: every theme of trame, light or dark (Ctrl+Shift+L); the zoom with Ctrl+wheel, Ctrl+=, Ctrl+- and Ctrl+0.
 - **One Inspecteur at a time**: a second start shows its section in the one that runs.
 
 ![a group open and the row's menu](docs/screenshots/menu.png)
@@ -180,6 +180,6 @@ headless sway), `shots`, `bench`, `logo`, `desktop_files`, `notices`. See [docs/
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The program embeds and links works under their own licences (gui_toolkit, its fonts, the
+MIT, see [LICENSE](LICENSE). The program embeds and links works under their own licences (trame, its fonts, the
 [Lucide](https://lucide.dev) icons, the text library's Rust crates): see
 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).

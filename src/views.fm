@@ -1,6 +1,6 @@
 #module inspecteur
 
-// The views (gui_toolkit's views, its docs/views.md): Properties, the affinity, "Why is it slow?", the service's details,
+// The views (trame's views, its docs/views.md): Properties, the affinity, "Why is it slow?", the service's details,
 // a service's journal and the eight panels of Mission Control. Each is a build procedure on the App, declared once; the
 // toolkit builds it where the user puts it (a dialog, a floating window inside the window, a window of its own, a
 // panel docked at an edge of the window or of the Services and Mission Control sections) and keeps that choice, the

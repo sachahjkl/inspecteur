@@ -31,7 +31,7 @@ SWAY_CONFIG :: "for_window [app_id=\"inspecteur\"] floating enable, resize set 1
 // `why` says what failed (toolbox.program_session_stop still cleans up).
 session_start :: proc(s: ^toolbox.Program_Session, dir: string, args: []string = nil, renderer: string = "pixman", user_bus: bool = false, setup: bool = false, own_cache: bool = false, files: []toolbox.Program_File = nil) -> (why: string) {
 	env := collections.array_make(string, 0, context.temp_allocator)
-	// (the toolkit's isolation replaces DBUS_SESSION_BUS_ADDRESS: GT_TEST_BUS names the bus it lets through)
+	// (the toolkit's isolation replaces DBUS_SESSION_BUS_ADDRESS: TRAME_TEST_BUS names the bus it lets through)
 	if bus := live_user_bus(); user_bus && bus != "" {
 		_ = collections.append(&env, fmt.temp("{}={}", base.ISOLATION_BUS_ENV, bus))
 	}

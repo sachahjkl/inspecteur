@@ -8,7 +8,7 @@ cd inspecteur
 nix develop        # the pinned Formula compiler, clang/lld, sway for live, shots and bench, the git hooks
 ```
 
-Without Nix: Formula (`ext/gui_toolkit`), clang and lld, fontconfig; sway for the tests
+Without Nix: Formula (`ext/trame`), clang and lld, fontconfig; sway for the tests
 that run the window.
 
 ## inspecteurtool
@@ -16,7 +16,7 @@ that run the window.
 Every step is a command of `tools/inspecteurtool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.o
+formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
 cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 ./build/inspecteurtool help
 ```
@@ -39,7 +39,7 @@ cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && 
 | `package [version]`, `notes <version>`, `ship <patch\|minor\|major\|x.y.z>` | the release's archive (the program, LICENSE, THIRD-PARTY-NOTICES, README, CHANGELOG) and its SHA-256; the changelog's section; the release itself from a clean `master`, the fragments assembled (Trame's `trame:release` and `trame:changelog`) |
 | `changelog new <type> <subject> <text>`, `check`, `preview` | a fragment of `changelog.d/`; all of them well formed (`check` runs it); what the next version brings |
 
-`TRAME=<folder>` builds against another checkout of gui_toolkit.
+`TRAME=<folder>` builds against another checkout of trame.
 
 The commands are given to the toolkit's dispatcher (`toolbox.tool_main`); `build`, `test`, `check`, `changelog`,
 `site`, `logo`, `notices`, `package`, `notes` and `ship` are the toolkit's own commands over the project
@@ -54,7 +54,7 @@ The session has a runtime folder, a configuration folder and a data folder of it
 file; the others keep the person's, as fontconfig's cache costs most of a second to build again), and no
 `XDG_CURRENT_DESKTOP`; the install's dialog is not offered unless a test asks for it. The toolkit's isolation gives inspecteur no session bus.
 In CI alone (`CI` set), `live` hands it the runner's bus (`DBUS_SESSION_BUS_ADDRESS`, else the user manager's
-`$XDG_RUNTIME_DIR/bus`) through `GT_TEST_BUS`, so that the Services section reaches the user's service manager; on a
+`$XDG_RUNTIME_DIR/bus`) through `TRAME_TEST_BUS`, so that the Services section reaches the user's service manager; on a
 desktop, inspecteur never reaches the person's bus. `live` acts only on what it made itself, and checks it before it
 presses a key that acts:
 
@@ -104,7 +104,7 @@ box tree, clicks, types and takes pictures.
 
 ```sh
 TRAME_DEVTOOLS=9222 build/inspecteur
-ext/gui_toolkit/build/trame cdp --port 9222 tree , shot window.png
+ext/trame/build/trame cdp --port 9222 tree , shot window.png
 ```
 
 ## A change
@@ -116,7 +116,7 @@ ext/gui_toolkit/build/trame cdp --port 9222 tree , shot window.png
   the palette and the sheet of the keys list it. A test checks that no key does two things in one place.
 - A reading of the system goes in a `*_linux.fm` or `*_windows.fm` file, behind the plain structs of its model, and gets its demo's
   counterpart in `src/demo.fm` (see [src/md/infrastructure/porting.md](../src/md/infrastructure/porting.md)).
-- What another program could use goes in gui_toolkit, generic, with its documentation, its test and its changelog
+- What another program could use goes in trame, generic, with its documentation, its test and its changelog
   fragment; inspecteur then points to the toolkit's new tag.
 - Write what a user sees changed as a fragment of `changelog.d/` (`inspecteurtool changelog new <type> <subject> <text>`;
   `changelog.d/README.md`). Never edit `CHANGELOG.md`: `ship` assembles the fragments into the version's section.

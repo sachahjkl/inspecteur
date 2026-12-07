@@ -2,7 +2,7 @@
 
 // Every action of the window, in one table (the toolkit's ui.Command): its id, its name, its group and its keys. The keys
 // are read here (commands_keys), and the same table gives the menus' and the tooltips' key texts (cmd_tip, cmd_item), the
-// command palette (gui_toolkit's: Ctrl+K, Ctrl+Shift+P; every action of the section shown and of the window, the
+// command palette (trame's: Ctrl+K, Ctrl+Shift+P; every action of the section shown and of the window, the
 // settings, the views' moves, and `@` the processes and the services, searched as you type) and the sheet of the keys
 // (F1). The person's keys and aliases (app.keymap, set from the palette) take the place of a command's own keys in each.
 //
@@ -10,13 +10,13 @@
 // under it, so it never follows a rename of the enum or of the label.
 //
 // A command of a section acts in that section only; one of the Window or Sections groups, wherever the window is. A
-// command of the Properties group acts while the Properties are open (props_view.fm reads its keys).
+// command of the Properties group acts while the Properties are open (props view module reads its keys).
 //
 // A button that runs a command states it at its build (ui.act_command, through cmd_button and tool_button): Shift+Enter
 // on the command in the palette goes to that button.
 //
-// The actions of a system (Cmd, COMMANDS, the palette's values, cmd_can, cmd_run) are in commands_other.fm (Linux,
-// macOS) and commands_windows.fm.
+// The actions of a system (Cmd, COMMANDS, the palette's values, cmd can, cmd run) are in commands other module (Linux,
+// macOS) and commands windows module.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -78,9 +78,9 @@ window_keys :: proc(app: ^App) {
 	}
 }
 
-// The palette (gui_toolkit's, its docs/palette.md): its sources are the toolkit's commands source (inspecteur's
+// The palette (trame's, its docs/palette.md): its sources are the toolkit's commands source (inspecteur's
 // commands: those of the window, of the sections and of the section shown) with the views' moves beside it, the
-// toolkit's settings source, and inspecteur's Go to (`@`: the processes and the services, goto.fm).
+// toolkit's settings source, and inspecteur's Go to (`@`: the processes and the services).
 //
 // The commands source gets a table made again only when the section shown changes, and a `disabled` read again only
 // when what cmd_can reads changes (Palette_Can: a few numbers of the state, compared at each build, never the commands

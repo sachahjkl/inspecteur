@@ -1,12 +1,12 @@
 // inspecteurtool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/inspecteurtool -o build/inspecteurtool.o
+//   formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
 //   cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 //   ./build/inspecteurtool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
 //
 // What it needs is on the path: git, formula, cc, tar; sway for live, shots and bench.
-// TRAME=<folder>: another checkout of gui_toolkit (its root, not its src). The dispatcher, the changelog's, the site's,
+// TRAME=<folder>: another checkout of trame (its root, not its src). The dispatcher, the changelog's, the site's,
 // the release's, the logo's, the notices' and the build, test and check commands are the toolkit's (trame:toolbox,
 // docs/toolbox.md).
 #module inspecteurtool
@@ -20,10 +20,10 @@ inspecteur_licence :: #import "../../src/licence"
 inspecteur_update :: #import "../../src/update"
 
 // The development pair's private key, public on purpose ("inspecteur-dev-licence-seed-01!!"): the tests, the pictures
-// and the shop's sandbox register with it; only a debug build of inspecteur accepts it (src/licence/product.fm).
+// and the shop's sandbox register with it; only a debug build of inspecteur accepts it.
 DEV_SEED :: "aW5zcGVjdGV1ci1kZXYtbGljZW5jZS1zZWVkLTAxISE"
 
-// The `licence` and `paddle` commands: inspecteur's licence (src/licence.fm), its development pair, its Paddle
+// The `licence` and `paddle` commands: inspecteur's licence, its development pair, its Paddle
 // catalogue.
 LICENCE_TOOL :: toolbox.Licence_Tool{
 	product  = inspecteur_licence.PRODUCT,

@@ -1,6 +1,6 @@
 #module inspecteur
 
-// Windows System Information view (information_windows.fm): Windows edition/build,
+// Windows System Information view: Windows edition/build,
 // elevation status, SMBIOS computer/board/firmware, CPU, memory/pagefile/pools, DXGI GPUs,
 // physical disks & NTFS/ReFS volumes, network adapters, displays, and battery health.
 

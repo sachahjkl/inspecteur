@@ -2,7 +2,7 @@
 
 // The affinity of a process (Set affinity…, Ctrl+Shift+A, in the Processes section and the Properties): the logical
 // processors it may run on, a box each. The toolkit reads and sets it on every thread of the process, pinned by its pid
-// and its start time (process.affinity, process.set_affinity). A view ("affinity": views.fm), a dialog at home.
+// and its start time (process affinity, process set affinity). A view ("affinity": views module), a dialog at home.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -28,7 +28,7 @@ affinity_register :: proc(app: ^App) {
 	ui.view_register(&app.views, AFFINITY_VIEW, affinity_view, ui.View_Options{title = i18n.later("Affinity"), icon = lucide.MICROCHIP, width_em = AFFINITY_W_EM})
 }
 
-// Reads the process's affinity (acts.fm), then opens the dialog (affinity_show); says why when it cannot be read.
+// Reads the process's affinity, then opens the dialog (affinity_show); says why when it cannot be read.
 affinity_open :: proc(app: ^App, p: ^Proc) {
 	if app.demo != nil {
 		all: process.Cpu_Set
@@ -68,7 +68,7 @@ affinity_set :: proc(a: ^Affinity) -> (set: process.Cpu_Set, n: int) {
 	return
 }
 
-// The processors chosen, set (a task of the chores: acts.fm). False: none is chosen, the view stays.
+// The processors chosen, set (a task of the chores: acts module). False: none is chosen, the view stays.
 @(private = "file")
 affinity_apply :: proc(app: ^App) -> bool {
 	a := &app.affinity

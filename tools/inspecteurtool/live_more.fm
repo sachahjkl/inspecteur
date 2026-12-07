@@ -1,7 +1,7 @@
 #+build linux
 #module inspecteurtool
 
-// live's checks of the Performance section, the table's columns, the theme's menu and the Properties dialog (live.fm
+// live's checks of the Performance section, the table's columns, the theme's menu and the Properties dialog (live check module
 // runs them). A graph is checked by its pixels: drawn, it holds colours other than its background, its grid and its
 // frame.
 

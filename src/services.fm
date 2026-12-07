@@ -2,7 +2,7 @@
 #module inspecteur
 
 // The Services section's model: the services of the system's service manager or of the user's, their state, whether
-// they start by themselves, their main process and memory. The system's side is services_linux.fm (systemd over
+// they start by themselves, their main process and memory. The system's side is services linux module (systemd over
 // D-Bus): services_read lists, service_act starts, stops, restarts, enables or disables. Both run in a tasks.Job on the
 // toolkit's chores, whose reading comes back to the window by ui.post: a call to the manager can wait for an
 // authorization for seconds. The list is read while the section is shown, every services.refresh_ms, and at once after
@@ -120,11 +120,11 @@ JOURNAL_LINES :: 1000
 JOURNAL_FOLLOW_MS :: 2000
 
 Services :: struct {
-	pane:           Journal_View,      // the details' view: the selected service's details and journal (journal.fm)
+	pane:           Journal_View,      // the details' view: the selected service's details and journal
 	select_name:    string,            // owned: a service to select once a reading lists it (Go to service)
 	details_for:    u64,               // the service the details were asked for (its name's id)
 	job:            tasks.Job,
-	bus:            Service_Bus,       // the job's own (services_linux.fm)
+	bus:            Service_Bus,       // the job's own
 	demo:           ^Demo,             // not nil: the services are the demo's
 	state:          ^ui.State,         // the window a reading is posted to
 	mutex:          sync.Mutex,
@@ -135,7 +135,7 @@ Services :: struct {
 	manager:        Manager,           // the one shown
 	next:           time.Monotonic_Instant,         // the next reading while the section is shown
 	pending:        Service_Action,    // an action asked and not answered yet
-	windows:        collections.Array(^Journal_Window),          // the services' journals on their own, a view each (journal_window.fm)
+	windows:        collections.Array(^Journal_Window),          // the services' journals on their own, a view each
 	windows_closed: collections.Array(^Journal_Window),          // closed, freed once their reading is done
 }
 

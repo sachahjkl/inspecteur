@@ -3,7 +3,7 @@
 // The summary at the top of the Processes section (processes.summary, Ctrl+B): the machine on one line, a tile per
 // device (CPU, memory, disks, network, the first GPU, the processor's temperature, the pressure), each its value, a
 // sparkline of its last minute and a stripe in the colour of its load. A click on a tile shows its device in the
-// Performance section. It reads nothing: the sample's numbers (machine.fm).
+// Performance section. It reads nothing: the sample's numbers.
 
 #import "std:collections"
 fmt :: #import "std:format"

@@ -1,6 +1,6 @@
 #module inspecteur
 
-// The GPUs, read on a thread of their own every GPU_PERIOD (gpu_linux.fm: gpu_read): a GPU's driver can take
+// The GPUs, read on a thread of their own every GPU_PERIOD (gpu_read): a GPU's driver can take
 // milliseconds to answer, and its library a second to start; the window's thread never waits for them. The window takes
 // the last reading at each sample (gpus_sample); its graphs get a point per reading.
 //

@@ -1,6 +1,6 @@
 #module inspecteur
 
-// inspecteur's licence (trame:licence, gui_toolkit docs/licence.md): a signed key, checked on this computer with no
+// inspecteur's licence (trame:licence, trame docs/licence.md): a signed key, checked on this computer with no
 // network. A licence changes nothing of what inspecteur does: it says who supports it. The settings show it on the
 // toolkit's Licence page (prefs_page.Licence): its state, Buy a licence, a key to paste, a file to choose, Remove. The
 // store's file ($XDG_CONFIG_HOME/inspecteur/licence.inspecteurlicence) is touched only in the page's tasks.

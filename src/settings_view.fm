@@ -1,6 +1,6 @@
 #module inspecteur
 
-// The settings: gui_toolkit's page of the preferences (trame:prefs_page), in place of the sidebar and the section. The title
+// The settings: trame's page of the preferences (trame:prefs_page), in place of the sidebar and the section. The title
 // bar's button, Ctrl+, or the palette opens it; Escape or Ctrl+, again goes back. Each change is applied at once: the
 // toolkit's standard settings by prefs_page.standard_watch (the main window; the views' windows follow its style),
 // inspecteur's by settings_changed. The loop's writer saves the file off this thread.

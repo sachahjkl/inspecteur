@@ -1,7 +1,7 @@
 # Architecture
 
 Inspecteur is one program in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/trame)
-(the `ext/gui_toolkit` submodule, the collections `trame` and `vendor`). This page says how its parts fit. The reasons behind them (the
+(the `ext/trame` submodule, the collections `trame` and `vendor`). This page says how its parts fit. The reasons behind them (the
 decisions, the refused alternatives, the subtle points) are in [src/md](../src/md/README.md).
 
 ## The window's thread, and the readers' threads
@@ -103,7 +103,7 @@ applies them to the main window as they change, and the views' windows follow it
 
 ## The views
 
-`views.fm` declares inspecteur's views (gui_toolkit's views, its `docs/views.md`): Properties (`props`), the
+`views.fm` declares inspecteur's views (trame's views, its `docs/views.md`): Properties (`props`), the
 affinity, "Why is it slow?", the service's details (`service`), a service's journal (`journal`, an instance per
 service) and Mission Control's eight panels (`mission/<panel>`). Each is a build procedure on the App; the toolkit
 builds it where the user puts it: a dialog, floating in the window, in a window of its own (a `host.Host` the toolkit

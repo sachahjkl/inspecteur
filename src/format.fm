@@ -1,6 +1,6 @@
 #module inspecteur
 
-// Numbers as the window shows them: CPU time, frequencies, graph spans (pure: format_test.fm reads them). Sizes, rates,
+// Numbers as the window shows them: CPU time, frequencies, graph spans (pure: format test reads them). Sizes, rates,
 // durations in words and the uptime are the toolkit's (trame:timefmt: size, rate, duration, stopwatch).
 
 #import "std:collections"

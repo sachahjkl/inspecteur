@@ -1,9 +1,9 @@
 #module inspecteur
 
-// The palette's Go to (`@`, gui_toolkit's prefix of the things one opens or switches to): the processes of the last
+// The palette's Go to (`@`, trame's prefix of the things one opens or switches to): the processes of the last
 // sample and the services of the last reading, in the plain search too. Choosing one selects its row: a process in
-// Processes (the filter cleared, its group open), a service in Services (goto_other.fm: its manager's, the system's or
-// the user's; goto_windows.fm).
+// Processes (the filter cleared, its group open), a service in Services (goto other module: its manager's, the system's or
+// the user's; goto windows module).
 //
 // Each source answers once per version: the processes' when a sample brought a process or took one away
 // (Sampler.changes), the services' at each reading (Services.readings). Its answer is built on a chore, in the answer's

@@ -1,12 +1,12 @@
 #+build !windows
 #module inspecteur
 
-// The Services section (services.fm): a table of the services of the system's manager or of the user's (System and
-// User at the right of its bar, Ctrl+U). Its bar, a row's menu and the keys (commands.fm) act on the services
+// The Services section: a table of the services of the system's manager or of the user's (System and
+// User at the right of its bar, Ctrl+U). Its bar, a row's menu and the keys act on the services
 // selected: Start, Stop, Restart, Enable (it starts by itself, at boot or with the user's session), Disable (each on
 // those it means something for), Copy name; and on the cursor's: Open in Processes (its main process, selected there).
 //
-// The selected service's details and journal are a view ("service": views.fm), docked at first under the table, in
+// The selected service's details and journal are a view ("service": views module), docked at first under the table, in
 // the section's dock space: the user resizes it by the line above it, floats it, puts it in a window of its own or
 // docks it elsewhere. A journal on its own docks there too, a tab beside it.
 

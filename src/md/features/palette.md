@@ -1,6 +1,6 @@
 # The command palette
 
-inspecteur's palette is gui_toolkit's, the one every program has (its intent: gui_toolkit's
+inspecteur's palette is trame's, the one every program has (its intent: trame's
 `src/md/features/palette.md`; its API: `docs/palette.md`). inspecteur gives it sources and acts on the choices of its
 own. The code is `src/commands.fm` (the commands) and `src/go_to.fm` (Go to).
 
@@ -87,7 +87,7 @@ acts on.
   `the_command_ids` (commands_test.fm) checks every id with `ui.command_ids_check`.
 - **The person's keys: one `ui.Keymap` for the process** (`app.keymap`), read by the main window
   (`ui.keymap_use`), known from `COMMANDS` before the first frame, kept in the settings by `prefs_page.standard_watch`.
-  Ctrl+Enter on a command in the palette sets a key, Alt+Enter an alias (gui_toolkit's `src/md/features/keymap.md`).
+  Ctrl+Enter on a command in the palette sets a key, Alt+Enter an alias (trame's `src/md/features/keymap.md`).
   The settings' Keys page shows the two texts and their reset.
 - **The palette's own command is the toolkit's whole.** `COMMANDS` has no line for it: `ui.palette_keys` reads its
   keys, the sheet lists it, the title bar's button calls `ui.palette_toggle` with the tooltip of `ui.palette_command()`.

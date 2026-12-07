@@ -71,13 +71,13 @@ Table :: struct {
 	collapsed:  collections.Map(u64, bool), // in the tree, the processes whose children are closed away, by key
 	shown_tree: int,                        // in the tree, the processes the filter shows
 	columns:    [len(Column)]ui.Table_Column,          // what the layout's columns are (table_columns_init)
-	layout:     ui.Table_Layout,            // the columns shown, their widths, the sort (the header edits it; settings.fm saves it)
+	layout:     ui.Table_Layout,            // the columns shown, their widths, the sort (the header edits it; settings module saves it)
 	query:      string,                     // the filter, in lower case (owned)
 }
 
 // The columns of the table for the toolkit's header: texts at the left, numbers at the right; a pid and a nice value
 // sorted from the lowest at the first click, an amount from the largest. Those shown by default are processes.columns'
-// default (settings.fm).
+// default.
 table_columns_init :: proc(t: ^Table) {
 	shown := columns_of(PREF_DEFS[PREF_COLUMNS].default.s)
 	for c in Column {

@@ -1,7 +1,7 @@
 #module inspecteur
 
 // The window and its loop. The loop sleeps in the toolkit's wait until input or the next sample (processes.refresh_ms):
-// a sample reads the machine and the processes (machine.fm, sampler.fm), groups the processes (processes.fm) and
+// a sample reads the machine and the processes, groups the processes and
 // the window is built again. Between two samples, with no input, nothing runs.
 
 #import "std:collections"
@@ -48,18 +48,18 @@ App :: struct {
 	theme_shown: ui.Theme_Shown,
 	themes_file: prefs_page.Themes_File,     // the toolkit's themes, then the user's own (themes.txt beside the preferences)
 	standard:    prefs_page.Standard_Watch,  // the toolkit's standard settings, applied as they change
-	licence:     prefs_page.Licence,         // who supports inspecteur (licence.fm): the settings' Licence page
+	licence:     prefs_page.Licence,         // who supports inspecteur: the settings' Licence page
 
 	demo:        ^Demo,                      // not nil: every reading is the demo's (--demo: the pictures of the documentation)
 	own_pid:     i32,                        // Inspecteur's (the first reading's, as the two below)
-	display_server: i32,                     // the pid of the compositor that shows the window (session_linux.fm), 0: unknown
-	own_units:   []string,                   // the units Inspecteur runs in, the outermost first (session_linux.fm; owned)
-	sampling:    Sampling,                   // the readings of the machine and the processes, off the window's thread (sample.fm)
+	display_server: i32,                     // the pid of the compositor that shows the window, 0: unknown
+	own_units:   []string,                   // the units Inspecteur runs in, the outermost first (owned)
+	sampling:    Sampling,                   // the readings of the machine and the processes, off the window's thread
 	sampler:     Sampler,
-	ranking:     Ranking,                    // the busiest processes, made at each sample (diagnosis.fm)
-	machine:     Machine,                    // the CPU, the memory, the disks, the network, the GPUs (machine.fm, gpu.fm)
+	ranking:     Ranking,                    // the busiest processes, made at each sample
+	machine:     Machine,                    // the CPU, the memory, the disks, the network, the GPUs
 	catalog:     Catalog,
-	app_icons:   collections.Map(string, Icon),   // the apps' icons by name (apps.fm)
+	app_icons:   collections.Map(string, Icon),   // the apps' icons by name
 	logo:        Icon,                       // Inspecteur's own row in Apps (assets/logo_64.png)
 	table:       Table,
 	next_sample: time.Monotonic_Instant,
@@ -69,49 +69,49 @@ App :: struct {
 
 	tab:         Tab,
 	query:       string,                     // the filter, in lower case (owned): each section with a table applies it
-	connections: Connections,                // the sockets (connections.fm), read only while their section is shown
-	services:    Services,                   // systemd's services (services.fm), read every few seconds while shown
-	startup:     Startup,                    // what starts with the session (startup.fm), read when shown, on F5, after a change
-	information: Information,                // what the system is (information.fm), read when first shown and on F5
-	device:      Device,                     // the Performance section's device shown (perf_view.fm)
+	connections: Connections,                // the sockets, read only while their section is shown
+	services:    Services,                   // systemd's services, read every few seconds while shown
+	startup:     Startup,                    // what starts with the session, read when shown, on F5, after a change
+	information: Information,                // what the system is, read when first shown and on F5
+	device:      Device,                     // the Performance section's device shown
 	cpu_grid:    bool,                       // the CPU's page shows a graph per logical processor
 	bar_rect:    ui.Rect,                    // the Processes section's bar, as last laid out (the columns' menu opens under it)
-	palette:     ui.Command_Palette,         // the command palette, and what the user chose in it (commands.fm)
-	palette_list: Palette_List,              // its commands source's table, made again only when it changes (commands.fm)
+	palette:     ui.Command_Palette,         // the command palette, and what the user chose in it
+	palette_list: Palette_List,              // its commands source's table, made again only when it changes
 	palette_settings: prefs_page.Palette_Settings,   // its settings source (`:`)
-	go_to:       Go_To,                      // its Go to sources (`@`): the processes and the services (goto.fm)
+	go_to:       Go_To,                      // its Go to sources (`@`): the processes and the services
 	rows_made:   int,                        // counts rows_again: what the commands can act on may have changed
 	rows_changes: u64,                       // sampler.changes at the last rows_again: a sort on what does not change keeps its rows
 	had_gpu_procs: bool,                     // the last sample gave some process GPU numbers
 	themes_changed: bool,                    // the last sample saw another themes file than the one read
-	sheet:       ui.Shortcuts_Sheet,         // the sheet of the keys (commands.fm)
+	sheet:       ui.Shortcuts_Sheet,         // the sheet of the keys
 	sheet_commands: collections.Array(ui.Command),   // its list, made at its first opening
 	keymap:      ui.Keymap,                  // the person's keys and aliases of the commands (keys.custom, keys.aliases), set from the palette
-	views:       ui.Views,                   // the dialogs, the panels, the windows of their own, and how each was last shown (views.fm)
-	mission:     Mission_Control,            // the Mission Control section: its panels (mission_control.fm)
-	install:     prefs_page.Install,         // the install: its offer, its dialog, the settings' page (setup.fm)
+	views:       ui.Views,                   // the dialogs, the panels, the windows of their own, and how each was last shown
+	mission:     Mission_Control,            // the Mission Control section: its panels
+	install:     prefs_page.Install,         // the install: its offer, its dialog, the settings' page
 	changelog:   prefs_page.Changelog,       // What's new: CHANGELOG.md on a page of the settings, said once after an update
 	setup_due:   bool,                       // --setup: the install's view opens in the first build
 	crash_bar:   crash_bar.Bar,              // the last run's crash report, said at the top of the window
-	settings_open: bool,                     // the settings' page shows in place of the sections (settings_view.fm)
-	about_open:  bool,                       // the About modal (Shift+F1, view.fm)
+	settings_open: bool,                     // the settings' page shows in place of the sections
+	about_open:  bool,                       // the About modal (Shift+F1)
 	settings_page: prefs_page.Page,
-	updates:     prefs_page.Updates,         // the updates (updates.fm); its updater nil in the demo
-	start:       ^host.Program_Start,        // its executable and restart_after_exit (main.fm)
+	updates:     prefs_page.Updates,         // the updates; its updater nil in the demo
+	start:       ^host.Program_Start,        // its executable and restart_after_exit
 	closing:     bool,                       // the window closed: what the chores posted is freed, not shown
-	windows:     collections.Array(App_Window),   // the apps' windows, read at each sample (window_list.fm)
-	one_copy:    host.Instance_Service,      // the name of the one Inspecteur that runs, served (one_copy.fm)
+	windows:     collections.Array(App_Window),   // the apps' windows, read at each sample
+	one_copy:    host.Instance_Service,      // the name of the one Inspecteur that runs, served
 	tz_offset_min: int,                      // local time offset from UTC in minutes, for processes' start and journal
 	tz_set:      bool,
 	search:      ui.Line_Edit,
 	search_key:  ui.Key,
 	vl:          ui.Virtual_List,            // the rows (vl.sel: the selected row)
 	sel_rect:    ui.Rect,                    // the selected row, as last built (where the Menu key opens the menu)
-	menu:        Row_Menu,                   // the row's menu, the confirmation of a kill (menu.fm)
+	menu:        Row_Menu,                   // the row's menu, the confirmation of a kill
 	sample_extra: bool,                      // the next sample comes sooner than the period (after an action): no point of the graphs
-	props:       Props,                      // the Properties dialog (props.fm, props_view.fm)
-	affinity:    Affinity,                   // the affinity dialog (affinity_view.fm)
-	dump:        Dump,                       // a dump file written by a task of the chores (dump.fm)
+	props:       Props,                      // the Properties dialog
+	affinity:    Affinity,                   // the affinity dialog
+	dump:        Dump,                       // a dump file written by a task of the chores
 	props_lists: [Props_Tab]ui.Virtual_List,
 	announcer:   ui.Announcer,               // what a finished act says (copied)
 	status:      ui.Status_Line,             // a message for the status bar (ui.status_say)

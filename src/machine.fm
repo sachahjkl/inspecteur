@@ -1,7 +1,7 @@
 #module inspecteur
 
 // The machine as a whole, for the Performance section: the CPU (all of it and each logical processor), the memory, each
-// disk, each network interface (the GPUs: gpu.fm). A sample takes the system's counters (machine_linux.fm:
+// disk, each network interface (the GPUs: gpu module). A sample takes the system's counters (machine linux module:
 // machine_read) and makes rates of them, and keeps the last HISTORY_POINTS values of each graph whatever section is
 // shown: the graphs are full when it is opened.
 //
@@ -128,7 +128,7 @@ Net :: struct {
 	rx_hist, tx_hist: History,
 }
 
-// The window's machine. The system's counters are read off its thread (sample.fm); a reading becomes these
+// The window's machine. The system's counters are read off its thread; a reading becomes these
 // (machine_apply).
 Machine :: struct {
 	// the CPU
@@ -211,7 +211,7 @@ net_free :: proc(n: ^Net) {
 
 mem_used :: proc(m: ^Machine) -> u64 { return m.mem.total - min(m.mem.available, m.mem.total) }
 
-// The machine of a reading (sample.fm): its devices when they were listed, its counters, the CPU's details and
+// The machine of a reading: its devices when they were listed, its counters, the CPU's details and
 // frequencies when they were read. The reading's `ask.history`: the sample is one of the period's, which the graphs get a
 // point of (not one made sooner, after a signal).
 machine_apply :: proc(m: ^Machine, r: ^Reading) {

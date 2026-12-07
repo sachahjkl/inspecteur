@@ -3,9 +3,9 @@
 
 // The Information section's model: what the system is. What does not change while the program runs (the system, the
 // computer, the processor, the GPUs, the file systems, the screens, the batteries) is read in a job of the chores
-// (information_linux.fm: info_read) when the section is first shown, and again on F5: a file system on a network that
+// (info_read) when the section is first shown, and again on F5: a file system on a network that
 // does not answer must not stop the window. What changes (the uptime, the memory, the network's addresses) comes from the
-// last sample of Performance (machine.fm) when the section is built.
+// last sample of Performance when the section is built.
 
 #import "std:collections"
 mem :: #import "std:memory"

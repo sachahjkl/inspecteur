@@ -1,7 +1,7 @@
 #module inspecteur
 
 // What can be done to a process: its menu (a right click on its row, the Menu key, Shift+F10), the toolbar, the keys
-// (commands.fm), the Properties dialog.
+//, the Properties dialog.
 //
 //   End task            Delete        the process is asked to end (SIGTERM): it may save, or refuse
 //   Kill…               Shift+Delete  it ends at once (SIGKILL), after a confirmation
@@ -9,7 +9,7 @@
 //   Raise, lower the priority   Ctrl+Up, Ctrl+Down
 //   Open file location  Ctrl+O        the executable's folder in the file manager
 //   Copy command line   Ctrl+C
-//   Properties          Alt+Enter     its details, threads, files, modules and environment (props_view.fm)
+// Properties Alt+Enter its details, threads, files, modules and environment
 //
 // On an app's row, End task asks the app's processes to end (group_roots: each instance's first process): the
 // processes under them end with them, as when the app's windows are closed. Kill ends every process of the group.
@@ -300,7 +300,7 @@ suspend_selected :: proc(app: ^App) {
 	suspend_or_resume(app, p)
 }
 
-// Its state is read when the act runs (acts.fm), not the last sample's: the process may have been resumed since.
+// Its state is read when the act runs, not the last sample's: the process may have been resumed since.
 suspend_or_resume :: proc(app: ^App, p: ^Proc) {
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: nothing was sent")); return }
 	a := act_new(.Suspend, fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid))
@@ -388,7 +388,7 @@ confirm_act :: proc(app: ^App) {
 	}
 }
 
-// Sends `sig` to each process chosen that is still that process (acts.fm); what came of it is said when it is done.
+// Sends `sig` to each process chosen that is still that process; what came of it is said when it is done.
 send_signal :: proc(app: ^App, c: ^Chosen, sig: process.Signal) {
 	// (the demo says what it would have sent, and to which: the act is seen with no process of the system touched)
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: {} was not sent to {}"), signal_name(sig), c.name); return }

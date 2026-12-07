@@ -1,6 +1,6 @@
 #module inspecteur
 
-// Updates: gui_toolkit's (prefs_page.updates_*, over trame:update: its docs/update.md and docs/prefs_page.md) check
+// Updates: trame's (prefs_page.updates_*, over trame:update: its docs/update.md and docs/prefs_page.md) check
 // inspecteur's latest release a while after the start and then every day, download the program it names, check it
 // against its signed manifest (src/update: inspecteur's product and key) and put it in place of this one. Only the
 // installed copy does it by itself (update.auto, applied as the install's reading comes in): a build, or a copy run where

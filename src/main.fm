@@ -1,8 +1,8 @@
 // inspecteur: a task manager and system monitor, on Trame.
 //
-// One window of six sections (app.fm, view.fm): the processes, grouped into apps and background processes, sorted by
+// One window of six sections: the processes, grouped into apps and background processes, sorted by
 // any column, filtered as you type; the machine's performance; the services; what starts with the session; the network
-// connections; what the system is. The system's side of each is in a *_linux.fm or *_windows.fm file (docs/architecture.md).
+// connections; what the system is. The system's side of each is in a platform-specific or Windows file (docs/architecture.md).
 #module inspecteur
 
 #import "std:collections"

@@ -2,7 +2,7 @@
 
 // A dump file of a process's memory (Create dump file…, Ctrl+Shift+D, asked first): written by a task of the toolkit's
 // chores, as a large process takes seconds. The footer says where it went, or why none was written (nothing opens by
-// itself: the file may be large and private). The system's side is dump_linux.fm (process_dump).
+// itself: the file may be large and private). The system's side is dump linux module (process dump).
 
 fmt :: #import "std:format"
 mem :: #import "std:memory"

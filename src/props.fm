@@ -2,7 +2,7 @@
 #module inspecteur
 
 // The Properties of one process: its details, its threads, its open files, its modules, its environment (the system's:
-// props_linux.fm). Only the tab shown is read: when the dialog opens, when another tab is shown, and again every
+// props linux module). Only the tab shown is read: when the dialog opens, when another tab is shown, and again every
 // PROPS_REFRESH_MS while the process lives (its threads, its files, its maps move). Once the process is gone, nothing is
 // read: the dialog says it ended. A list the user may not read (another user's process) says "Access denied". A reading
 // runs on the chores (a file of /proc can make a read wait) and comes back at a next build; its strings are in its
@@ -71,7 +71,7 @@ Props :: struct {
 	nice_sel:    int,          // the priority menu's choice (PRIORITIES)
 	filter:      ui.Line_Edit, // the filter of the lists (Ctrl+F)
 	filter_key:  ui.Key,
-	// the rows the filter keeps, made again when the reading, the tab or the filter changes (props_view.fm)
+	// the rows the filter keeps, made again when the reading, the tab or the filter changes
 	shown:       collections.Array(int),
 	shown_ids:   collections.Array(u64),   // their ids in the list
 	shown_of:    int,          // the reading they are of (serial)
@@ -79,7 +79,7 @@ Props :: struct {
 	shown_query: string,       // owned
 }
 
-// A priority offered (PRIORITIES, the system's: system_linux.fm): its name and its value as a nice value (-20 the
+// A priority offered (PRIORITIES, the system's: system linux module): its name and its value as a nice value (-20 the
 // highest, 19 the lowest).
 Priority :: struct { name: string, nice: i8 }
 
@@ -98,7 +98,7 @@ props_data_free :: proc(d: ^Props_Data) {
 	mem.free(d, context.allocator)
 }
 
-// The Properties of the process (pid, start), in their view (props_view.fm): an open one shows this process now.
+// The Properties of the process (pid, start), in their view: an open one shows this process now.
 props_open :: proc(app: ^App, pid: i32, start: u64) {
 	p := &app.props
 	p.pid, p.start, p.tab, p.gone = pid, start, .General, false

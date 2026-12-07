@@ -1,10 +1,9 @@
 #module inspecteur
 
 // Which processes are apps. Wayland does not let a program see the other programs' windows, so an app is what the
-// desktop's menu knows: an entry of the catalog (apps_linux.fm reads the XDG desktop entries) whose program, id or
+// desktop's menu knows: an entry of the catalog (apps linux module reads the XDG desktop entries) whose program, id or
 // window class names the process. A process matches by its own name or executable first, then by the unit its launcher
 // made for it (Linux: the systemd scope app-<launcher>-<desktop id>-<random>.scope). Its children belong to the same app
-// (processes.fm).
 //
 // The app's icon is the entry's, from the person's icon theme (the toolkit's desktop.theme_icon: the theme, what it
 // inherits, hicolor, pixmaps; PNG or SVG), drawn from a texture made the first time it is shown.

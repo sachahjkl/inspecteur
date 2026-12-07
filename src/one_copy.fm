@@ -4,7 +4,7 @@
 // again, the CPU Meter's button, the menu's entry) hands its section and its activation token to the one that runs, which
 // shows that section and comes to the front; the second start then ends. A copy of another executable (a Nix store's
 // after an update, a build beside it) runs on its own. The demo and --first-frame (the tools) are never forwarded.
-// --status pings it and --quit asks it to end (gui_toolkit's src/md/features/quit.md).
+// --status pings it and --quit asks it to end (trame's src/md/features/quit.md).
 
 #import "trame:host"
 instance :: #import "trame:instance"

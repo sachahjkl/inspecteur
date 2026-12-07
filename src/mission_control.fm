@@ -2,7 +2,7 @@
 
 // Mission Control: the whole machine on one page, in panels the user arranges: the machine's tiles and graphs, what the
 // diagnosis says, the busiest processes by CPU and by memory, the services (the failed ones first), the network's
-// sockets, what starts with the session, the system. Each panel is a view ("mission/<panel>": views.fm) docked in the
+// sockets, what starts with the session, the system. Each panel is a view ("mission/<panel>": views module) docked in the
 // section's dock space: its zones (the top, the left, the centre, the right, the bottom) hold stacks of panels, a tab
 // each when a stack holds more than one; the lines between them resize them. A panel moves by its menu (a right click at
 // its top, or its tab), by a drag of its tab, or by the palette: to another zone or stack, floating in the window, in a

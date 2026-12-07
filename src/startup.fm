@@ -2,7 +2,7 @@
 #module inspecteur
 
 // The Startup section's model: what starts with the user's session, whether it is on, and turning it on or off. The
-// system's side is startup_linux.fm (the XDG autostart entries and the user's systemd services that the session's
+// system's side is startup linux module (the XDG autostart entries and the user's systemd services that the session's
 // targets want): startup_read lists, startup_set_enabled turns one on or off. Both run in a tasks.Job on the toolkit's
 // chores, whose reading comes back to the window by ui.post: they read files and ask the user's service manager. The list
 // is read when the section is shown, on F5 and after a change.
@@ -64,7 +64,7 @@ Startup_Ask :: struct {
 
 Startup :: struct {
 	job:     tasks.Job,
-	bus:     Startup_Bus,      // the job's own (startup_linux.fm)
+	bus:     Startup_Bus,      // the job's own
 	demo:    ^Demo,            // not nil: the items are the demo's
 	state:   ^ui.State,        // the window a reading is posted to
 	mutex:   sync.Mutex,

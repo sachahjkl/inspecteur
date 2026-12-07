@@ -1,7 +1,7 @@
 #+build linux
 #module inspecteurtool
 
-// bench: how fast a release build starts and how little it costs at rest, in a sway nobody sees (session.fm) that
+// bench: how fast a release build starts and how little it costs at rest, in a sway nobody sees that
 // draws with the GPU (its Vulkan renderer), as a desktop does: inspecteur then draws on the GPU too. (On sway's CPU
 // renderer, live's, it would draw with Mesa's software Vulkan: other numbers.)
 //
