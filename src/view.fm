@@ -68,7 +68,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		// open: its keys, Escape and the letters that search it, are its own until it closes)
 		if !ui.menu_any_open() { window_keys(app) }
 		// (a dialog holds the keyboard; a view that has it otherwise leaves the window's commands alone to the content)
-		free_keys := !ui.views_hold_keys(&app.views) && !ui.menu_any_open()
+		free_keys := !ui.views_hold_keys(&app.views) && !ui.menu_any_open() && !app.about_open
 		in_view := focus_in_view(app)
 		if free_keys && app.settings_open {
 			if !in_view { settings_keys(app) }   // (the page's own: its search takes what is typed)
@@ -111,7 +111,29 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		mission_closed_say(app)
 		row_menu_build(app, em)
 		if prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) }   // (the installed copy runs)
+		about_modal_build(app)
 	}
+}
+
+@(private = "file")
+about_modal_build :: proc(app: ^App) {
+	if !app.about_open { return }
+	links := [1]ui.About_Link{{label = i18n.tr("Repository"), url = "https://github.com/sachahjkl/inspecteur"}}
+	ui.about_modal("about", &app.about_open, {
+		name         = APP_TITLE,
+		version      = APP_VERSION,
+		tagline      = i18n.tr("System monitor"),
+		copyright    = "Froment Software",
+		website_url  = "https://inspecteur.froment.software/",
+		releases_url = "https://github.com/sachahjkl/inspecteur/releases",
+		links        = links[:],
+		on_whats_new = proc(user: rawptr) {
+			a := (^App)(user)
+			a.settings_open = true
+			prefs_page.show(&a.settings_page, &a.prefs, settings_options(a), prefs_page.CHANGELOG_PAGE)
+		},
+		user         = app,
+	})
 }
 
 @(private = "file")

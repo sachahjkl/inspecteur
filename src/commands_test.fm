@@ -28,7 +28,7 @@ the_keys_that_type_text :: proc(t: ^testing.T) {
 the_window_commands :: proc(t: ^testing.T) {
 	palette := ui.palette_command()
 	for c in Cmd {
-		want := c == .Shortcuts || c == .Settings
+		want := c == .Shortcuts || c == .About || c == .Settings
 		testing.expectf(t, (COMMANDS[c].scope == .Window) == want, "{}: the window's is {}", COMMANDS[c].id, want)
 		for k in COMMANDS[c].keys { testing.expectf(t, !slice.contains(palette.keys, k), "{} takes a palette key", COMMANDS[c].id) }
 	}

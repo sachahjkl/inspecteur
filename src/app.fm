@@ -94,6 +94,7 @@ App :: struct {
 	setup_due:   bool,                       // --setup: the install's view opens in the first build
 	crash_bar:   crash_bar.Bar,              // the last run's crash report, said at the top of the window
 	settings_open: bool,                     // the settings' page shows in place of the sections (settings_view.fm)
+	about_open:  bool,                       // the About modal (Shift+F1, view.fm)
 	settings_page: prefs_page.Page,
 	updates:     prefs_page.Updates,         // the updates (updates.fm); its updater nil in the demo
 	restart:     bool,                       // at the end, the new program starts (an update in place)

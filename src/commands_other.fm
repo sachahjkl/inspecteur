@@ -13,7 +13,7 @@ update :: #import "trame:update"
 
 Cmd :: enum u8 {
 	// Window
-	Shortcuts, Filter, Clear_Filter, Read_Again, Pause_Refresh, Refresh_Speed, Zoom_In, Zoom_Out, Zoom_Reset,
+	Shortcuts, About, Filter, Clear_Filter, Read_Again, Pause_Refresh, Refresh_Speed, Zoom_In, Zoom_Out, Zoom_Reset,
 	Light_Dark, Settings, Check_Updates, Diagnose,
 	// Sections
 	Show_Mission_Control, Show_Processes, Show_Performance, Show_Services, Show_Startup, Show_Connections, Show_Information, Next_Section, Previous_Section,
@@ -40,6 +40,7 @@ Cmd :: enum u8 {
 
 COMMANDS := [Cmd]ui.Command{
 	.Shortcuts        = {id = "shortcuts", icon = lucide.KEYBOARD, label = i18n.later("Keyboard shortcuts"), group = i18n.later("Window"), keys = {{.F1, {}}}, tags = {"keys", "help", "keyboard"}, scope = .Window},
+	.About            = {id = "about", icon = lucide.INFO, label = i18n.later("About Inspecteur"), group = i18n.later("Window"), keys = {{.F1, {.Shift}}}, tags = {"version", "licence", "info"}, scope = .Window},
 	.Filter           = {id = "filter", icon = lucide.FILTER, label = i18n.later("Filter"), group = i18n.later("Window"), keys = {{.F, {.Ctrl}}}},
 	.Clear_Filter     = {id = "clear_filter", icon = lucide.X, label = i18n.later("Clear the filter"), group = i18n.later("Window"), keys = {{.Escape, {}}}},
 	.Read_Again       = {id = "read_again", icon = lucide.REFRESH_CW, label = i18n.later("Read again"), group = i18n.later("Window"), keys = {{.F5, {}}}, tags = {"refresh", "reload"}},
@@ -248,7 +249,7 @@ palette_can :: proc(app: ^App) -> Palette_Can {
 cmd_can :: proc(app: ^App, c: Cmd) -> bool {
 	p := selected_proc(app)
 	switch c {
-	case .Shortcuts, .Filter, .Read_Again, .Light_Dark, .Settings, .Pause_Refresh, .Refresh_Speed, .Diagnose: return true
+	case .Shortcuts, .About, .Filter, .Read_Again, .Light_Dark, .Settings, .Pause_Refresh, .Refresh_Speed, .Diagnose: return true
 	case .Check_Updates: return app.updates.updater != nil
 	case .Zoom_In:    return ui.zoom(&app.main.state) < ui.ZOOM_MAX
 	case .Zoom_Out:   return ui.zoom(&app.main.state) > ui.ZOOM_MIN
@@ -297,6 +298,7 @@ cmd_can :: proc(app: ^App, c: Cmd) -> bool {
 cmd_run :: proc(app: ^App, c: Cmd) {
 	switch c {
 	case .Shortcuts:        shortcuts_open(app)
+	case .About:            app.about_open = !app.about_open
 	// (its text selected: what is typed then replaces it, as in a browser's Ctrl+F)
 	case .Filter:           if app.search_key != 0 { ui.set_focus(app.search_key); ui.line_edit_select_all(&app.search) }
 	case .Clear_Filter:     ui.line_edit_clear(&app.search)

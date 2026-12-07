@@ -265,6 +265,9 @@ fr Raccourcis clavier
 en Window
 fr Fenêtre
 
+en About Inspecteur
+fr À propos d'Inspecteur
+
 en Filter
 fr Filtrer
 
@@ -2645,6 +2648,12 @@ fr CPU sur les dernières {} : {} en moyenne, {} au plus
 
 en not available on this system
 fr indisponible sur ce système
+
+en Repository
+fr Dépôt
+
+en System monitor
+fr Moniteur système
 
 en Every process under its parent
 fr Chaque processus sous son parent
