@@ -40,7 +40,7 @@ info_report :: proc(app: ^App) -> []Info_Group {
 		add(&lines, i18n.tr("Architecture"), s.arch)
 		add(&lines, i18n.tr("Computer name"), s.hostname)
 	}
-	add(&lines, i18n.tr("Up for"), duration_words(m.uptime))
+	add(&lines, i18n.tr("Up for"), timefmt.duration(m.uptime * 1000, style = .Words))
 	if s != nil {
 		add(&lines, i18n.tr("Desktop"), s.desktop)
 		add(&lines, i18n.tr("Session"), s.display != "" ? s.display : s.session)

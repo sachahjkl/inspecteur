@@ -42,7 +42,7 @@ summary_build :: proc(app: ^App, em: f32) {
 	}
 	net_series := [1]Series{{&m.net_hist, hue(app, HUE_NETWORK), ""}}
 	if m.nets.count > 0 {
-		collections.append(&tiles, Tile{"network", i18n.tr("Network"), bits_text(m.net_rate), net_series[:], 0, NET_FLOOR, -1, {.Network, 0}})
+		collections.append(&tiles, Tile{"network", i18n.tr("Network"), timefmt.rate(m.net_rate, {bits = true}), net_series[:], 0, NET_FLOOR, -1, {.Network, 0}})
 	}
 	gpu_series: [1]Series
 	if m.gpus.count > 0 {

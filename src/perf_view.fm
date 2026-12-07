@@ -84,7 +84,7 @@ build_performance :: proc(app: ^App, em: f32) {
 					device_row(app, {.Disk, i}, fmt.temp(i18n.tr("Disk {} ({})"), i, d.name), fmt.temp("{}  {}", i18n.tr(d.kind), percent_text(f64(d.active))), []Series{{&d.active_hist, hue(app, HUE_DISK), ""}}, 100, 0, em)
 				}
 				for &n, i in collections.to_slice(&m.nets) {
-					device_row(app, {.Network, i}, i18n.tr(n.kind), fmt.temp(i18n.tr("{}  S: {} R: {}"), n.name, bits_text(n.tx_rate), bits_text(n.rx_rate)), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), ""}, {&n.tx_hist, hue(app, HUE_SECOND), ""}}, 0, NET_FLOOR, em)
+					device_row(app, {.Network, i}, i18n.tr(n.kind), fmt.temp(i18n.tr("{}  S: {} R: {}"), n.name, timefmt.rate(n.tx_rate, {bits = true}), timefmt.rate(n.rx_rate, {bits = true})), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), ""}, {&n.tx_hist, hue(app, HUE_SECOND), ""}}, 0, NET_FLOOR, em)
 				}
 				for &g, i in collections.to_slice(&m.gpus) {
 					sub := gpu_name(&g.read)
@@ -477,7 +477,7 @@ disk_page :: proc(app: ^App, d: ^Disk, em: f32) {
 @(private = "file")
 net_page :: proc(app: ^App, n: ^Net, em: f32) {
 	page_title(i18n.tr(n.kind), n.name, em)
-	captioned_graph(app, "net_rate", i18n.tr("Throughput"), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), i18n.tr("Receive")}, {&n.tx_hist, hue(app, HUE_SECOND), i18n.tr("Send")}}, 0, proc(v: f32) -> string { return bits_text(f64(v)) }, em, ui.fill(), NET_FLOOR)
+	captioned_graph(app, "net_rate", i18n.tr("Throughput"), []Series{{&n.rx_hist, hue(app, HUE_NETWORK), i18n.tr("Receive")}, {&n.tx_hist, hue(app, HUE_SECOND), i18n.tr("Send")}}, 0, proc(v: f32) -> string { return timefmt.rate(f64(v), {bits = true}) }, em, ui.fill(), NET_FLOOR)
 	v4 := collections.array_make(string, 0, context.temp_allocator)
 	v6 := collections.array_make(string, 0, context.temp_allocator)
 	for a in collections.to_slice(&n.addrs) { if strings.contains(a, ":") { collections.append(&v6, a) } else { collections.append(&v4, a) } }
@@ -488,7 +488,7 @@ net_page :: proc(app: ^App, n: ^Net, em: f32) {
 		return len(list) > ADDRESSES_SHOWN ? fmt.temp(i18n.tr("{}\nand {} more"), shown, len(list) - ADDRESSES_SHOWN) : shown
 	}
 	stats_block([]Stat{
-		{i18n.tr("Send"), bits_text(n.tx_rate)}, {i18n.tr("Receive"), bits_text(n.rx_rate)},
+		{i18n.tr("Send"), timefmt.rate(n.tx_rate, {bits = true})}, {i18n.tr("Receive"), timefmt.rate(n.rx_rate, {bits = true})},
 	}, []Stat{
 		{i18n.tr("Adapter"), n.name}, {i18n.tr("Type"), i18n.tr(n.kind)}, {i18n.tr("State"), n.up ? i18n.tr("connected") : i18n.tr("not connected")},
 		{i18n.tr("Link speed"), n.speed_mbps > 0 ? fmt.temp("{} Mbit/s", n.speed_mbps) : i18n.tr("unknown")},

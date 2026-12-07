@@ -735,11 +735,6 @@ fr sa mémoire ne peut pas être lue en entier (erreur 299) : il démarre encore
 en MiniDumpWriteDump failed (error {})
 fr MiniDumpWriteDump a échoué (erreur {})
 
-en {} day, {} h {} min
-en+ {} days, {} h {} min
-fr {} jour, {} h {} min
-fr+ {} jours, {} h {} min
-
 en {} second
 en+ {} seconds
 fr {} seconde

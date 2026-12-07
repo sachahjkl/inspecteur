@@ -1,7 +1,7 @@
 #module inspecteur
 
-// Numbers as the window shows them: durations, frequencies (pure: format_test.fm reads them). Sizes, rates and the
-// uptime are the toolkit's (trame:timefmt: size, rate, stopwatch).
+// Numbers as the window shows them: CPU time, frequencies, graph spans (pure: format_test.fm reads them). Sizes, rates,
+// durations in words and the uptime are the toolkit's (trame:timefmt: size, rate, duration, stopwatch).
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -50,29 +50,6 @@ mhz_text :: proc(mhz: f32) -> string {
 
 // A share of 0..100 as the language writes a percent: "34%" in English, "34 %" in French.
 percent_text :: proc(v: f64, decimals := 0) -> string { return i18n.percent(v / 100, decimals) }
-
-// A network rate in bits per second, as links are told ("12.4 Mbit/s").
-bits_text :: proc(bytes_per_s: f64) -> string {
-	b := bytes_per_s * 8
-	switch {
-	case b >= 1e9: return fmt.temp("{} Gbit/s", i18n.decimal(b / 1e9, 1))
-	case b >= 1e6: return fmt.temp("{} Mbit/s", i18n.decimal(b / 1e6, 1))
-	case b >= 1e3: return fmt.temp("{:.0f} kbit/s", b / 1e3)
-	}
-	return fmt.temp("{:.0f} bit/s", b)
-}
-
-// A duration in words: "3 days, 4 h 12 min", "10 h 47 min", "5 min", "40 s".
-duration_words :: proc(seconds: f64) -> string {
-	s := i64(seconds)
-	days, hours, minutes := s / 86400, (s / 3600) % 24, (s / 60) % 60
-	switch {
-	case days > 0:    return fmt.temp(i18n.tr(int(days), "{} day, {} h {} min", "{} days, {} h {} min"), days, hours, minutes)
-	case hours > 0:   return fmt.temp("{} h {} min", hours, minutes)
-	case minutes > 0: return fmt.temp("{} min", minutes)
-	}
-	return fmt.temp("{} s", s)
-}
 
 // A graph's span in words, its points times the period: "60 seconds", "2 minutes", "2 min 30 s".
 span_text :: proc(points, period_ms: int) -> string {

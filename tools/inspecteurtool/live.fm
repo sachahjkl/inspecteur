@@ -25,20 +25,11 @@ LIVE_DIR :: "build/live"
 Live :: struct {
 	using session: toolbox.Program_Session,
 	c:             cdp.Client,
-	failures:      int,
-	checks:        int,
+	checks:        toolbox.Checks,
 }
 
 check :: proc(l: ^Live, ok: bool, what: string, args: ..any) -> bool {
-	l.checks += 1
-	msg := fmt.temp(what, ..args)
-	if ok {
-		_ = os.write_standard_output(fmt.temp("  ok    {}\n", msg))
-	} else {
-		l.failures += 1
-		_ = os.write_standard_output(fmt.temp("  FAIL  {}\n", msg))
-	}
-	return ok
+	return toolbox.check(&l.checks, ok, what, ..args)
 }
 
 @(private)
@@ -76,9 +67,9 @@ run_live :: proc(args: []string) -> cli.Exit {
 	log, _ := tool_read_file(context.temp_allocator, output)
 	problem := log_problem(string(log))
 	check(&l, problem == "", "inspecteur wrote no error, no panic ({}){}", output, problem != "" ? fmt.temp(": {:q}", problem) : "")
-	_ = os.write_standard_output(fmt.temp("live: {} checks, {} failed\n", l.checks, l.failures))
-	if !keep && l.failures == 0 { _ = os.remove_all(dir) }
-	return toolbox.ended(l.failures == 0)
+	exit := toolbox.checks_report(&l.checks, "live")
+	if !keep && l.checks.failures == 0 { _ = os.remove_all(dir) }
+	return exit
 }
 
 @(private = "file")

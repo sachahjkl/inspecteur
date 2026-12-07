@@ -487,7 +487,7 @@ mission_network :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	c := &app.connections
 	// (counted when the sockets were read: connections_count)
-	mission_note(fmt.temp(i18n.tr("{} now; {} listening, {} connected"), bits_text(m.net_rate), c.listening, c.connected), em)
+	mission_note(fmt.temp(i18n.tr("{} now; {} listening, {} connected"), timefmt.rate(m.net_rate, {bits = true}), c.listening, c.connected), em)
 	list := collections.to_slice(&c.holders)
 	most := len(list) > 0 ? f32(list[0].n) : 1
 	for h, k in list[:min(len(list), MISSION_TOP)] {
