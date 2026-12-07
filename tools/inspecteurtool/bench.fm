@@ -129,7 +129,8 @@ show :: proc(s: ^toolbox.Program_Session, key: string) -> bool {
 @(private = "file")
 rest :: proc(s: ^toolbox.Program_Session, seconds: int, what: string) {
 	sleep_dur(BENCH_SETTLE)
-	pid := int(s.program.pid)
+	pid := toolbox.sway_program_pid(&s.sway, s.program)
+	if pid == 0 { pid = int(s.program.pid) }
 	b0 := metrics_reset(s)
 	t0, _ := ticks_of(pid)
 	threads0 := thread_ticks(pid)
