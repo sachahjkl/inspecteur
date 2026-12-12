@@ -20,6 +20,7 @@ mem :: #import "std:memory"
 #import "std:strings"
 #import "std:sync"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 process :: #import "trame:process"
@@ -299,7 +300,7 @@ win_props :: proc() -> ^Win_Props_Procs {
 			win_proc(&win_props_procs.CloseThreadWaitChainSession, adv, "CloseThreadWaitChainSession")
 			win_proc(&win_props_procs.GetThreadWaitChain,          adv, "GetThreadWaitChain")
 		}
-		k32 := win.GetModuleHandleW(win.L("kernel32.dll"))
+		k32 := win.GetModuleHandleW(tk_base.utf8_to_wstring("kernel32.dll"))
 		ps  := win_system_library("psapi.dll")
 		if k32 != nil {
 			win_proc(&win_props_procs.EnumProcessModulesEx, k32, "K32EnumProcessModulesEx")

@@ -1,6 +1,20 @@
 #module inspecteur
 
+mem :: #import "std:memory"
 #import "std:testing"
+#import "trame:ui"
+
+@(test)
+mission_panels_register_at_startup :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	ui.views_init(&app.views, {})
+	defer ui.views_destroy(&app.views)
+	mission_register(app)
+	for panel in MISSION_ORDER {
+		testing.expect(t, ui.view_registered(&app.views, MISSION_VIEWS[panel]))
+	}
+}
 
 // The pulse's frames end: a sample awaited past its period (a paused refresh) leaves the head at the beat's end and
 // the flash out, so nothing asks for a frame (src/md/features/health-pulse.md).

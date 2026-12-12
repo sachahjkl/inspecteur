@@ -16,6 +16,7 @@ mem :: #import "std:memory"
 #import "std:strings"
 #import "std:sync"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 tasks :: #import "trame:tasks"
@@ -280,7 +281,7 @@ win_startup_read :: proc(out: ^collections.Array(Win_Startup_Item), a: Allocator
 @(private = "file")
 read_run_key :: proc(root: win.HKEY, wow_flag: win.DWORD, source: Win_Startup_Source, approved_subkey, loc_label: string, needs_admin: bool, out: ^collections.Array(Win_Startup_Item), a: Allocator) {
 	hk: win.HKEY
-	if win.RegOpenKeyExW(root, win.utf8_to_wstring(RUN_SUBKEY, context.temp_allocator), 0, win.KEY_READ | wow_flag, &hk) != 0 { return }
+	if win.RegOpenKeyExW(root, tk_base.utf8_to_wstring(RUN_SUBKEY, context.temp_allocator), 0, win.KEY_READ | wow_flag, &hk) != 0 { return }
 	defer _ = win.RegCloseKey(hk)
 
 	name_buf := (mem.make_slice(u16, 16384, context.temp_allocator) or_else nil)   // (the longest name of a value)
@@ -289,7 +290,7 @@ read_run_key :: proc(root: win.HKEY, wow_flag: win.DWORD, source: Win_Startup_So
 		nlen := win.DWORD(len(name_buf))
 		dlen := win.DWORD(len(data_buf))
 		typ: win.DWORD
-		rc := win.RegEnumValueW(hk, idx, &name_buf[0], &nlen, nil, &typ, (^win.BYTE)(raw_data(data_buf)), &dlen)
+		rc := win.RegEnumValueW(hk, idx, win.wstring(&name_buf[0]), &nlen, nil, &typ, (^win.BYTE)(raw_data(data_buf)), &dlen)
 		if rc == i32(WIN_ERROR_MORE_DATA) { continue }   // (a command longer than any Windows runs)
 		if rc != 0 { break }   // (no more items; or the key went, which every index would say again)
 		if typ != win.REG_SZ && typ != win.REG_EXPAND_SZ { continue }
@@ -421,7 +422,7 @@ win_startup_set_enabled :: proc(source: Win_Startup_Source, id: string, enable: 
 
 	hk: win.HKEY
 	disp: win.DWORD
-	rc := win.RegCreateKeyExW(root, win.utf8_to_wstring(subkey, context.temp_allocator), 0, nil, 0, win.KEY_SET_VALUE | KEY_WOW64_64KEY, nil, &hk, &disp)
+	rc := win.RegCreateKeyExW(root, tk_base.utf8_to_wstring(subkey, context.temp_allocator), 0, nil, 0, win.KEY_SET_VALUE | KEY_WOW64_64KEY, nil, &hk, &disp)
 	if rc != 0 {
 		if rc == i32(win.ERROR_ACCESS_DENIED) {
 			return i18n.tr("administrator privileges required for system-wide startup entries")
@@ -431,7 +432,7 @@ win_startup_set_enabled :: proc(source: Win_Startup_Source, id: string, enable: 
 	defer _ = win.RegCloseKey(hk)
 
 	blob := winapi.encode_startup_approved(enable, win_now_filetime())
-	wrc := win.RegSetValueExW(hk, win.utf8_to_wstring(id, context.temp_allocator), 0, win.REG_BINARY, (^win.BYTE)(&blob[0]), win.DWORD(len(blob)))
+	wrc := win.RegSetValueExW(hk, tk_base.utf8_to_wstring(id, context.temp_allocator), 0, win.REG_BINARY, (^win.BYTE)(&blob[0]), win.DWORD(len(blob)))
 	if wrc != 0 {
 		if wrc == i32(win.ERROR_ACCESS_DENIED) {
 			return i18n.tr("administrator privileges required for system-wide startup entries")
@@ -446,6 +447,6 @@ win_known_folder :: proc(folder_id: win.GUID) -> string {
 	id := folder_id
 	wpath: win.PWSTR
 	if win.FAILED(win.SHGetKnownFolderPath(&id, 0, nil, &wpath)) || wpath == nil { return "" }
-	defer win.CoTaskMemFree(wpath)
-	return win_wstr_to_utf8(wpath, 1024, context.temp_allocator)
+	defer win.CoTaskMemFree(rawptr(wpath))
+	return tk_base.wstring_to_utf8(wpath, 1024) or_else ""
 }

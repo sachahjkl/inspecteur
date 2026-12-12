@@ -12,7 +12,7 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so inspecteur reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     trame = {
-      url = "github:sachahjkl/trame/0f08893c2909a7f990199b8380d8d4c25491fd11";
+      url = "github:sachahjkl/trame/eabf98cdcf2fe934207477c1fc266f657babe780";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -77,13 +77,7 @@
           ])
           ./src/md;
       };
-      # (the toolkit from its input; TRAME_NATIVE_PREBUILT hands trame build_native the cached .#native library directly)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${trame} $sourceRoot/ext/trame
-        chmod -R u+w $sourceRoot/ext/trame
-      '';
-
+      TRAME = trame;
       TRAME_NATIVE_PREBUILT = trameNative;
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
@@ -94,9 +88,9 @@
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        formula build --emit-obj \
-          --collection trame=ext/trame/src \
-          --collection vendor=ext/trame/vendor \
+        formula build --emit obj \
+          --collection trame=$TRAME/src \
+          --collection vendor=$TRAME/vendor \
           tools/inspecteurtool -o build/inspecteurtool.o
         cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool
         rm -f build/inspecteurtool.o
@@ -150,7 +144,8 @@
     devShells.${system}.default = pkgs.mkShell {
       # (sway: inspecteurtool live and bench)
       # (dbus: sway starts its session bus with dbus-run-session; the one of the system would load the shell's libdbus)
-      packages = [formula] ++ (with pkgs; [clang lld libwebp sway dbus]) ++ preCommitCheck.enabledPackages;
+      # Cargo reads the dependency metadata for inspecteurtool notices.
+      packages = [formula] ++ (with pkgs; [clang lld cargo rustc libwebp sway dbus]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook

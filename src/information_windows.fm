@@ -13,6 +13,7 @@ mem :: #import "std:memory"
 #import "std:os"
 #import "std:strings"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 strconv :: #import "std:text/strconv"
 dxgi :: #import "vendor:directx/dxgi"
 i18n :: #import "trame:i18n"
@@ -291,7 +292,7 @@ win_info_gpus :: proc(s: ^Info_Static, a: Allocator) {
 win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 	defer_mode: SetThreadErrorMode_Proc
 	defer_old: win.DWORD
-	k32 := win.GetModuleHandleW(win.L("kernel32.dll"))
+	k32 := win.GetModuleHandleW(tk_base.utf8_to_wstring("kernel32.dll"))
 	if k32 == nil { return }
 	// (a drive with no medium answers with an error, not with a dialog of the system)
 	if SetThreadErrorMode := transmute(SetThreadErrorMode_Proc)(win.GetProcAddress(k32, "SetThreadErrorMode")); SetThreadErrorMode != nil {
@@ -315,7 +316,7 @@ win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 		drive := win_utf16_to_utf8(wbuf[start:i], context.temp_allocator)
 		i += 1
 		if drive == "" { continue }
-		wdrive := win.utf8_to_wstring(drive, context.temp_allocator)
+		wdrive := tk_base.utf8_to_wstring(drive, context.temp_allocator)
 		avail, total, free_b: win.ULARGE_INTEGER
 		if !GetDiskFreeSpaceExW(wdrive, &avail, &total, &free_b) || u64(total) == 0 { continue }
 		vname, fs := "", ""
@@ -382,13 +383,13 @@ win_edid_from_device_id :: proc(dev_id: string) -> string {
 	if len(parts) < 2 || parts[1] == "" { return "" }
 	base := fmt.temp("SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\{}", parts[1])
 	hk: win.HKEY
-	if win.RegOpenKeyExW(win.HKEY_LOCAL_MACHINE, win.utf8_to_wstring(base, context.temp_allocator), 0, win.KEY_READ, &hk) != 0 {
+	if win.RegOpenKeyExW(win.HKEY_LOCAL_MACHINE, tk_base.utf8_to_wstring(base, context.temp_allocator), 0, win.KEY_READ, &hk) != 0 {
 		return ""
 	}
 	defer _ = win.RegCloseKey(hk)
 	sub_buf: [256]u16
 	sub_len := win.DWORD(len(sub_buf))
-	if RegEnumKeyExW(hk, 0, &sub_buf[0], &sub_len, nil, nil, nil, nil) != 0 { return "" }
+	if RegEnumKeyExW(hk, 0, win.wstring(&sub_buf[0]), &sub_len, nil, nil, nil, nil) != 0 { return "" }
 	inst := win_utf16_to_utf8(sub_buf[:int(sub_len)], context.temp_allocator)
 	edid_key := fmt.temp("{}\\{}\\Device Parameters", base, inst)
 	if raw, ok := win_reg_read_binary(win.HKEY_LOCAL_MACHINE, edid_key, "EDID"); ok {

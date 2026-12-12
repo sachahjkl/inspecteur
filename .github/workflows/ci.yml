@@ -66,7 +66,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
+            formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
             cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool
             rm -f build/inspecteurtool.o
             ./build/inspecteurtool check
@@ -99,10 +99,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ext/trame/build/D3D12
-            ext/trame/build/d3d10warp.dll
-            ext/trame/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
+            build/D3D12
+            build/d3d10warp.dll
+            build/LICENSE-WARP.txt
+          key: d3d12-windows-v2-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
 
       - name: Build inspecteurtool, runtime assets, and check
         shell: pwsh
@@ -110,13 +110,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.obj
+          formula build --emit obj --target windows --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           lld-link build/inspecteurtool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/inspecteurtool.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Remove-Item -Force -ErrorAction SilentlyContinue build/inspecteurtool.obj
-          ./build/inspecteurtool.exe prepare
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./build/inspecteurtool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -126,10 +124,10 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ext/trame/build/D3D12
-            ext/trame/build/d3d10warp.dll
-            ext/trame/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
+            build/D3D12
+            build/d3d10warp.dll
+            build/LICENSE-WARP.txt
+          key: d3d12-windows-v2-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         if: always()

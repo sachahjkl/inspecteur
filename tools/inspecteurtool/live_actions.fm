@@ -286,7 +286,7 @@ live_mission :: proc(l: ^Live) {
 	check(l, cdp.click_name(c, "mission_reset") && cdp.wait_name(c, "mc_memory", SESSION_WAIT), "the layout as at first brings it back")
 	check(l, cdp.key(c, "ctrl+k") && cdp.wait_name(c, "palette_top", SESSION_WAIT) && cdp.type_text(c, "Open Health in a window") && cdp.key(c, "Enter"), "the palette: Open Health in a window")
 	check(l, wait_sway_title(l, "Health", true) && cdp.wait_name(c, "mc_health", SESSION_WAIT, gone = true), "Health in a window of its own, out of the section")
-	check(l, file_has(views, "mission/health\tv1 as=external"), "the window is kept")
+	check(l, file_has(views, "mission-health\tv1 as=external"), "the window is kept")
 	check(l, sway_command(l, `[title="Health"] kill`) && wait_sway_title(l, "Health", false) && cdp.wait_name(c, "mc_health", SESSION_WAIT), "its window closed, Health is back in Mission Control")
 	_, right_ok := cdp.call(c, "Toolkit.click", `{"name":"mc_cpu_0","index":0,"count":1,"button":"right"}`)
 	check(l, right_ok && cdp.wait_for(c, "Show in Processes", SESSION_WAIT) && cdp.wait_for(c, "Show its connections", SESSION_WAIT), "a line's right click: its menu")

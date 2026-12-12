@@ -1,6 +1,6 @@
 // inspecteurtool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
+//   formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
 //   cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 //   ./build/inspecteurtool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
@@ -39,9 +39,7 @@ main :: proc() {
 	b := toolbox.build_commands(build_options())
 	cmds := collections.array_make(toolbox.Command, 20, context.temp_allocator)
 	_ = collections.append_slice(&cmds, []toolbox.Command{
-		b[0],
-		{name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
-		b[1], b[2],
+		b[0], b[1], b[2],
 		{name = "live", usage = "[--keep]: the real program in a sway nobody sees, driven as a person would; it acts only on what it made", run = run_live},
 		toolbox.logo_command(logo()),
 		{name = "shots", usage = "[--out folder]: the pictures of the documentation, of the demo's made-up machine, in a sway nobody sees", run = run_shots},

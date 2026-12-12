@@ -10,6 +10,7 @@ mem :: #import "std:memory"
 #import "std:strings"
 #import "std:sync"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 i18n :: #import "trame:i18n"
 process :: #import "trame:process"
 timefmt :: #import "trame:timefmt"
@@ -117,7 +118,7 @@ WIN_THREAD_QUERY_INFORMATION :: win.DWORD(0x0040)
 // A library of the system, from its folder alone: the program's own folder is searched first otherwise, and most of these
 // (iphlpapi, powrprof, pdh, wevtapi, dbghelp, nvml) are not KnownDLLs, so a file of that name beside the program would run.
 win_system_library :: proc(name: string) -> win.HMODULE {
-	return win.LoadLibraryExW(win.L(name), nil, {.LOAD_LIBRARY_SEARCH_SYSTEM32})
+	return win.LoadLibraryExW(tk_base.utf8_to_wstring(name), nil, {.LOAD_LIBRARY_SEARCH_SYSTEM32})
 }
 
 // A buffer for a system call. Its start is aligned: the kernel refuses an unaligned one (STATUS_DATATYPE_MISALIGNMENT),
@@ -166,7 +167,7 @@ win_proc :: proc(dst: rawptr, lib: win.HMODULE, name: win.LPCSTR) {
 
 win_dyn :: proc() -> ^Win_Dyn_Procs {
 	sync.once_do(&win_dyn_once, proc() {
-		nt := win.GetModuleHandleW(win.L("ntdll.dll"))
+		nt := win.GetModuleHandleW(tk_base.utf8_to_wstring("ntdll.dll"))
 		if nt != nil {
 			win_proc(&win_dyn_table.NtQuerySystemInformation,   nt, "NtQuerySystemInformation")
 			win_proc(&win_dyn_table.NtQuerySystemInformationEx, nt, "NtQuerySystemInformationEx")
@@ -176,7 +177,7 @@ win_dyn :: proc() -> ^Win_Dyn_Procs {
 			win_proc(&win_dyn_table.NtSuspendProcess,           nt, "NtSuspendProcess")
 			win_proc(&win_dyn_table.NtResumeProcess,            nt, "NtResumeProcess")
 		}
-		k32 := win.GetModuleHandleW(win.L("kernel32.dll"))
+		k32 := win.GetModuleHandleW(tk_base.utf8_to_wstring("kernel32.dll"))
 		if k32 != nil {
 			win_proc(&win_dyn_table.IsProcessCritical,            k32, "IsProcessCritical")
 			win_proc(&win_dyn_table.GetProcessInformation,        k32, "GetProcessInformation")
@@ -197,7 +198,7 @@ win_dyn :: proc() -> ^Win_Dyn_Procs {
 			win_proc(&win_dyn_table.GetActiveProcessorGroupCount, k32, "GetActiveProcessorGroupCount")
 			win_proc(&win_dyn_table.GetActiveProcessorCount,      k32, "GetActiveProcessorCount")
 		}
-		u32_mod := win.GetModuleHandleW(win.L("user32.dll"))
+		u32_mod := win.GetModuleHandleW(tk_base.utf8_to_wstring("user32.dll"))
 		if u32_mod == nil { u32_mod = win_system_library("user32.dll") }
 		if u32_mod != nil {
 			win_proc(&win_dyn_table.GetGuiResources, u32_mod, "GetGuiResources")
@@ -456,7 +457,7 @@ win_utf16_to_utf8 :: proc(w: []u16, allocator: Allocator = context.temp_allocato
 	end := len(w)
 	for c, i in w { if c == 0 { end = i; break } }
 	if end == 0 { return "" }
-	res, err := win.utf16_to_utf8(w[:end], allocator)
+	res, err := tk_base.utf16_to_utf8(w[:end], allocator)
 	if err != nil { return "" }
 	return res
 }
@@ -466,7 +467,7 @@ win_wstr_to_utf8 :: proc(p: [^]u16, max_chars := 32768, allocator: Allocator = c
 	n := 0
 	for n < max_chars && p[n] != 0 { n += 1 }
 	if n == 0 { return "" }
-	res, err := win.utf16_to_utf8(p[:n], allocator)
+	res, err := tk_base.utf16_to_utf8(p[:n], allocator)
 	if err != nil { return "" }
 	return res
 }
@@ -479,14 +480,14 @@ WIN_ERROR_NO_MORE_ITEMS   :: win.DWORD(259)
 
 win_reg_read_string :: proc(root: win.HKEY, subkey, value_name: string, wow64_flags: win.DWORD = 0, allocator: Allocator = context.temp_allocator) -> (string, bool) {
 	hk: win.HKEY
-	sk := win.utf8_to_wstring(subkey, context.temp_allocator)
+	sk := tk_base.utf8_to_wstring(subkey, context.temp_allocator)
 	if win.RegOpenKeyExW(root, sk, 0, win.KEY_READ | wow64_flags, &hk) != 0 { return "", false }
 	defer _ = win.RegCloseKey(hk)
 	return win_reg_query_string_handle(hk, value_name, allocator)
 }
 
 win_reg_query_string_handle :: proc(hk: win.HKEY, value_name: string, allocator: Allocator = context.temp_allocator) -> (string, bool) {
-	vn := value_name != "" ? win.utf8_to_wstring(value_name, context.temp_allocator) : nil
+	vn := value_name != "" ? tk_base.utf8_to_wstring(value_name, context.temp_allocator) : nil
 	typ: win.DWORD
 	size: win.DWORD
 	if win.RegGetValueW(hk, nil, vn, RRF_RT_ANY, &typ, nil, &size) != 0 || size == 0 { return "", false }
@@ -498,10 +499,10 @@ win_reg_query_string_handle :: proc(hk: win.HKEY, value_name: string, allocator:
 
 win_reg_read_dword :: proc(root: win.HKEY, subkey, value_name: string, wow64_flags: win.DWORD = 0) -> (u32, bool) {
 	hk: win.HKEY
-	sk := win.utf8_to_wstring(subkey, context.temp_allocator)
+	sk := tk_base.utf8_to_wstring(subkey, context.temp_allocator)
 	if win.RegOpenKeyExW(root, sk, 0, win.KEY_READ | wow64_flags, &hk) != 0 { return 0, false }
 	defer _ = win.RegCloseKey(hk)
-	vn := win.utf8_to_wstring(value_name, context.temp_allocator)
+	vn := tk_base.utf8_to_wstring(value_name, context.temp_allocator)
 	typ: win.DWORD
 	val: u32
 	size := win.DWORD(size_of(val))
@@ -511,10 +512,10 @@ win_reg_read_dword :: proc(root: win.HKEY, subkey, value_name: string, wow64_fla
 
 win_reg_read_binary :: proc(root: win.HKEY, subkey, value_name: string, wow64_flags: win.DWORD = 0, allocator: Allocator = context.temp_allocator) -> ([]u8, bool) {
 	hk: win.HKEY
-	sk := win.utf8_to_wstring(subkey, context.temp_allocator)
+	sk := tk_base.utf8_to_wstring(subkey, context.temp_allocator)
 	if win.RegOpenKeyExW(root, sk, 0, win.KEY_READ | wow64_flags, &hk) != 0 { return nil, false }
 	defer _ = win.RegCloseKey(hk)
-	vn := win.utf8_to_wstring(value_name, context.temp_allocator)
+	vn := tk_base.utf8_to_wstring(value_name, context.temp_allocator)
 	typ: win.DWORD
 	size: win.DWORD
 	if win.RegGetValueW(hk, nil, vn, RRF_RT_ANY, &typ, nil, &size) != 0 || size == 0 { return nil, false }
@@ -526,11 +527,11 @@ win_reg_read_binary :: proc(root: win.HKEY, subkey, value_name: string, wow64_fl
 
 win_expand_env :: proc(path: string, allocator: Allocator = context.temp_allocator) -> string {
 	if strings.index_byte(path, '%') < 0 { return (strings.clone(path, allocator) or_else "") }
-	w := win.utf8_to_wstring(path, context.temp_allocator)
+	w := tk_base.utf8_to_wstring(path, context.temp_allocator)
 	n := win.ExpandEnvironmentStringsW(w, nil, 0)
 	if n == 0 { return (strings.clone(path, allocator) or_else "") }
 	buf := (mem.make_slice(u16, int(n), context.temp_allocator) or_else nil)
-	got := win.ExpandEnvironmentStringsW(w, raw_data(buf), n)
+	got := win.ExpandEnvironmentStringsW(w, win.wstring(raw_data(buf)), n)
 	if got == 0 || got > n { return (strings.clone(path, allocator) or_else "") }
 	return win_utf16_to_utf8(buf, allocator)
 }

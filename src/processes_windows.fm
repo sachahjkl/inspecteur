@@ -330,7 +330,7 @@ win_sid_lookup_cached :: proc(r: ^Proc_Reader, sid: win.PSID) -> string {
 	dom_len := win.DWORD(len(dom_buf))
 	use: Win_Sid_Name_Use
 	resolved := ""
-	if LookupAccountSidW(nil, sid, &name_buf[0], &name_len, &dom_buf[0], &dom_len, &use) {
+	if LookupAccountSidW(nil, sid, win.wstring(&name_buf[0]), &name_len, win.wstring(&dom_buf[0]), &dom_len, &use) {
 		n := win_utf16_to_utf8(name_buf[:int(name_len)], context.temp_allocator)
 		dom := win_utf16_to_utf8(dom_buf[:int(dom_len)], context.temp_allocator)
 		if dom != "" && n != "" {

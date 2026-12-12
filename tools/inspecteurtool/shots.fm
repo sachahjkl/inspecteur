@@ -40,6 +40,8 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	_ = os.make_directory_all(out)
 	failed := false
 	shot :: proc(c: ^cdp.Client, out, name: string, failed: ^bool) {
+		// Keep hover tips off the content while the frame settles.
+		_, _ = cdp.call(c, "Input.dispatchMouseEvent", `{"type":"mouseMoved","x":1,"y":1}`)
 		cdp.wait_idle(c, SESSION_WAIT)
 		path := fmt.temp("{}/{}.png", out, name)
 		if cdp.shot(c, path) {
@@ -89,20 +91,17 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	cdp.key(&c, "ctrl+t")
 	need(cdp.wait_for(&c, "Background processes", SESSION_WAIT), "no apps after the tree", &failed)
 
-	// three background processes marked (a click, a Shift click, a Ctrl click; the apps and the group open come first), and the kill's confirmation that lists them
+	// Extend the selection by keyboard so a refresh cannot move a row between clicks.
 	if rows := cdp.find_name(&c, "c1"); need(len(rows) > 20, "too few rows to mark", &failed) {
-		click_at :: proc(c: ^cdp.Client, index: int, mods: int) {
-			_, _ = cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{},"modifiers":{}}}`, index, mods))
-			cdp.wait_idle(c, SESSION_WAIT)
-		}
-		click_at(&c, 15, 0)
-		click_at(&c, 16, 8)
-		click_at(&c, 18, 2)
+		_, _ = cdp.call(&c, "Toolkit.click", `{"name":"c1","index":15}`)
+		cdp.key(&c, "shift+ArrowDown")
+		cdp.key(&c, "shift+ArrowDown")
+		need(cdp.wait_for(&c, "Selected: 3 rows", SESSION_WAIT), "no three-row selection", &failed)
 		cdp.key(&c, "shift+Delete")
 		if need(cdp.wait_for(&c, "Kill 3 processes?", SESSION_WAIT), "no confirmation of the kill of three", &failed) { shot(&c, out, "kill_confirm", &failed) }
 		cdp.key(&c, "Escape")
 		cdp.wait_name(&c, "confirm_act", SESSION_WAIT, gone = true)
-		click_at(&c, 15, 0)
+		_, _ = cdp.call(&c, "Toolkit.click", `{"name":"c1","index":15}`)
 	}
 
 	// the affinity of a process

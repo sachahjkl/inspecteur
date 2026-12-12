@@ -3,12 +3,10 @@
 // build, test, check: the toolkit's (toolbox.build_commands), on inspecteur's toolbox.Project.
 
 #import "base:target"
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 changelog :: #import "trame:changelog"
-cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
 #if target.OS == .Windows {
@@ -56,12 +54,6 @@ project :: proc() -> toolbox.Project {
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()
 	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:], notices = true}
-}
-
-// `prepare`: builds the native library (and Windows resource/launcher/Agility SDK) so CI can cache it right away.
-run_prepare :: proc(args: []string) -> cli.Exit {
-	if len(args) > 0 { _ = os.write_standard_error("inspecteurtool prepare\n"); return .Usage }
-	return toolbox.ended(toolbox.build_native(project(), release = true))
 }
 
 // Reads a file into `allocator`, returning (bytes, true) on success.

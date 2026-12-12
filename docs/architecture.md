@@ -105,7 +105,7 @@ applies them to the main window as they change, and the views' windows follow it
 
 `views.fm` declares inspecteur's views (trame's views, its `docs/views.md`): Properties (`props`), the
 affinity, "Why is it slow?", the service's details (`service`), a service's journal (`journal`, an instance per
-service) and Mission Control's eight panels (`mission/<panel>`). Each is a build procedure on the App; the toolkit
+service) and Mission Control's eight panels (`mission-<panel>`). Each is a build procedure on the App; the toolkit
 builds it where the user puts it: a dialog, floating in the window, in a window of its own (a `host.Host` the toolkit
 opens on the main window's `Shared`, framed after it), or docked in a dock space. The window's frame is one
 (`ui.views_frame` around the whole page); the Services section has one around its table (`services`), Mission Control

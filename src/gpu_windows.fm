@@ -11,6 +11,7 @@
 #import "std:collections"
 mem :: #import "std:memory"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 dxgi :: #import "vendor:directx/dxgi"
 winapi :: #import "winapi"
 
@@ -33,7 +34,7 @@ Pdh_Fmt_Countervalue_Item_W :: struct {
 Pdh_State :: struct {
 	lib:          win.HMODULE,
 	open_query:   proc "system" (data_source: [^]u16, user_data: uintptr, query: ^rawptr) -> u32,
-	add_counter:  proc "system" (query: rawptr, path: [^]u16, user_data: uintptr, counter: ^rawptr) -> u32,
+	add_counter:  proc "system" (query: rawptr, path: win.wstring, user_data: uintptr, counter: ^rawptr) -> u32,
 	collect:      proc "system" (query: rawptr) -> u32,
 	get_array:    proc "system" (counter: rawptr, format: u32, buf_size: ^u32, item_count: ^u32, items: rawptr) -> u32,
 	close_query:  proc "system" (query: rawptr) -> u32,
@@ -182,9 +183,9 @@ pdh_init :: proc(p: ^Pdh_State) {
 	if p.open_query == nil || p.add_counter == nil || p.collect == nil || p.get_array == nil { return }
 
 	if p.open_query(nil, 0, &p.query) != 0 || p.query == nil { return }
-	_ = p.add_counter(p.query, win.utf8_to_wstring("\\GPU Engine(*)\\Utilization Percentage", context.temp_allocator), 0, &p.eng_counter)
-	_ = p.add_counter(p.query, win.utf8_to_wstring("\\GPU Adapter Memory(*)\\Dedicated Usage", context.temp_allocator), 0, &p.mem_counter)
-	_ = p.add_counter(p.query, win.utf8_to_wstring("\\GPU Process Memory(*)\\Dedicated Usage", context.temp_allocator), 0, &p.proc_counter)
+	_ = p.add_counter(p.query, tk_base.utf8_to_wstring("\\GPU Engine(*)\\Utilization Percentage", context.temp_allocator), 0, &p.eng_counter)
+	_ = p.add_counter(p.query, tk_base.utf8_to_wstring("\\GPU Adapter Memory(*)\\Dedicated Usage", context.temp_allocator), 0, &p.mem_counter)
+	_ = p.add_counter(p.query, tk_base.utf8_to_wstring("\\GPU Process Memory(*)\\Dedicated Usage", context.temp_allocator), 0, &p.proc_counter)
 	p.buf = win_bytes(64 * 1024, context.allocator)
 	p.ok = p.eng_counter != nil || p.mem_counter != nil || p.proc_counter != nil
 }

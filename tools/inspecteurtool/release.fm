@@ -12,7 +12,6 @@
 //                           tag (inspecteurtool check), builds the archive and publishes it; the site follows.
 
 #import "base:target"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 release :: #import "trame:release"
 toolbox :: #import "trame:toolbox"
@@ -28,7 +27,7 @@ release_config :: proc(p: toolbox.Project) -> release.Release_Options {
 	#if target.OS == .Windows {
 		files := (mem.make_slice([2]string, len(DIST_FILES) + 1, context.allocator) or_else nil)
 		for i in 0 ..< len(DIST_FILES) { files[i] = DIST_FILES[i] }
-		files[len(DIST_FILES)] = {fmt.to_string("{}/build/D3D12/LICENSE-Agility-SDK.txt", toolbox.toolkit_dir(p), allocator = context.allocator), "LICENSE-Agility-SDK.txt"}
+		files[len(DIST_FILES)] = {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"}
 		return {project = p, dist = "build/dist", files = files, update = inspecteur_update.PRODUCT}
 	} else {
 		_ = 0

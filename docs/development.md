@@ -16,7 +16,7 @@ that run the window.
 Every step is a command of `tools/inspecteurtool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
+formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o
 cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 ./build/inspecteurtool help
 ```
@@ -104,7 +104,7 @@ box tree, clicks, types and takes pictures.
 
 ```sh
 TRAME_DEVTOOLS=9222 build/inspecteur
-ext/trame/build/trame cdp --port 9222 tree , shot window.png
+build/trame cdp --port 9222 tree , shot window.png
 ```
 
 ## A change

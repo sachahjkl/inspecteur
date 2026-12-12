@@ -15,6 +15,7 @@ mem :: #import "std:memory"
 #import "std:strings"
 #import "std:sync"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 time :: #import "std:temporal"
 #import "std:threads"
 i18n :: #import "trame:i18n"
@@ -697,7 +698,7 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 
 		// Query startup type, binary path, account, svchost group, and PPL launch protection.
 		if sc.OpenServiceW != nil {
-			wname := win.utf8_to_wstring(name, context.temp_allocator)
+			wname := tk_base.utf8_to_wstring(name, context.temp_allocator)
 			sh := sc.OpenServiceW(r.scm, wname, WIN_SERVICE_QUERY_CONFIG)
 			if sh != nil {
 				defer sc.CloseServiceHandle(sh)
@@ -740,7 +741,7 @@ win_service_active_dependents :: proc(name: string) -> []string {
 	scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
 	if scm == nil { return collections.to_slice(&out) }
 	defer sc.CloseServiceHandle(scm)
-	sh := sc.OpenServiceW(scm, win.utf8_to_wstring(name, context.temp_allocator), WIN_SERVICE_ENUMERATE_DEPENDENTS)
+	sh := sc.OpenServiceW(scm, tk_base.utf8_to_wstring(name, context.temp_allocator), WIN_SERVICE_ENUMERATE_DEPENDENTS)
 	if sh == nil { return collections.to_slice(&out) }
 	defer sc.CloseServiceHandle(sh)
 	needed, count: win.DWORD
@@ -833,7 +834,7 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 	}
 
 	// (the configuration too: its protection is read on this same handle)
-	sh := sc.OpenServiceW(scm, win.utf8_to_wstring(name, context.temp_allocator), access | WIN_SERVICE_QUERY_CONFIG)
+	sh := sc.OpenServiceW(scm, tk_base.utf8_to_wstring(name, context.temp_allocator), access | WIN_SERVICE_QUERY_CONFIG)
 	if sh == nil {
 		e := win.GetLastError()
 		if e == win.ERROR_ACCESS_DENIED {
@@ -908,7 +909,7 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 		scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
 		if scm != nil {
 			defer sc.CloseServiceHandle(scm)
-			sh := sc.OpenServiceW(scm, win.utf8_to_wstring(d.name, context.temp_allocator), WIN_SERVICE_QUERY_CONFIG | WIN_SERVICE_ENUMERATE_DEPENDENTS)
+			sh := sc.OpenServiceW(scm, tk_base.utf8_to_wstring(d.name, context.temp_allocator), WIN_SERVICE_QUERY_CONFIG | WIN_SERVICE_ENUMERATE_DEPENDENTS)
 			if sh != nil {
 				defer sc.CloseServiceHandle(sh)
 				cfg_buf := win_bytes(8192)
@@ -970,7 +971,7 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 	// (a name with a quote would end the query's text: the Service Control Manager's events alone then)
 	xpath := "*[System[Provider[@Name='Service Control Manager']]]"
 	if strings.index_any(service_name, "'\"<>&") < 0 { xpath = fmt.temp("*[System[Provider[@Name='{}'] or Provider[@Name='Service Control Manager']]]", service_name) }
-	q := ev.EvtQuery(nil, win.L("System"), win.utf8_to_wstring(xpath, context.temp_allocator), EvtQueryChannelPath | EvtQueryReverseDirection)
+	q := ev.EvtQuery(nil, tk_base.utf8_to_wstring("System"), tk_base.utf8_to_wstring(xpath, context.temp_allocator), EvtQueryChannelPath | EvtQueryReverseDirection)
 	if q == nil {
 		e := win.GetLastError()
 		if e == win.ERROR_ACCESS_DENIED {
@@ -1026,7 +1027,7 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 			if prov != "" && ev.EvtOpenPublisherMetadata != nil && ev.EvtFormatMessage != nil {
 				pm, opened := collections.get(&publishers, prov)
 				if !opened {
-					pm = ev.EvtOpenPublisherMetadata(nil, win.utf8_to_wstring(prov, context.temp_allocator), nil, 0, 0)
+					pm = ev.EvtOpenPublisherMetadata(nil, tk_base.utf8_to_wstring(prov, context.temp_allocator), nil, 0, 0)
 					_ = collections.set(&publishers, prov, pm)
 				}
 				if pm != nil {

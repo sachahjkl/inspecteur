@@ -13,6 +13,7 @@ mem :: #import "std:memory"
 #import "std:slice"
 #import "std:strings"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 time :: #import "std:temporal"
 #import "std:testing"
 #import "std:threads"
@@ -129,9 +130,9 @@ test_child_start :: proc(t: ^testing.T) -> (c: Test_Child, ok: bool) {
 
 	exe := win_expand_env("%SystemRoot%\\System32\\cmd.exe")
 	cmd_s, _ := strings.concatenate([]string{"\"", exe, "\" /d /q /c set /p x=ready"}, context.temp_allocator)
-	cmd_w := win.utf8_to_utf16(cmd_s, context.temp_allocator)
+	cmd_w := tk_base.utf8_to_wstring(cmd_s)
 	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW), dwFlags = win.STARTF_USESTDHANDLES, hStdInput = child_in, hStdOutput = child_out, hStdError = child_out}
-	if !win.CreateProcessW(nil, raw_data(cmd_w), nil, nil, win.TRUE, win.CREATE_NO_WINDOW, nil, nil, &si, &c.pi) {
+	if !win.CreateProcessW(nil, cmd_w, nil, nil, win.TRUE, win.CREATE_NO_WINDOW, nil, nil, &si, &c.pi) {
 		testing.expectf(t, false, "CreateProcessW: error {}", win.GetLastError())
 		_ = win.CloseHandle(c.input)
 		_ = win.CloseHandle(c.out)

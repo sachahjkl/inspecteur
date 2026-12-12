@@ -9,7 +9,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 
 Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `tools/inspecteurtool` once:
 
-    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o && cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
+    formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/inspecteurtool -o build/inspecteurtool.o && cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && rm -f build/inspecteurtool.o
 
 - `build [release]` builds `build/inspecteur` (`build.sh` / `build.bat` are shortcuts).
 - `check`: `formula check` for Linux and Windows and of `tools/inspecteurtool`, the unit tests, THIRD-PARTY-NOTICES up to date, a release build. `live`: the real program

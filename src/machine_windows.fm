@@ -17,6 +17,7 @@ address :: #import "std:net/address"
 #import "std:strings"
 #import "std:sync"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 winapi :: #import "winapi"
 
 @(private = "file") IOCTL_DISK_PERFORMANCE               :: win.DWORD(0x00070020)
@@ -177,7 +178,7 @@ Win_Mach_Procs :: struct {
 @(private = "file")
 win_mach :: proc() -> ^Win_Mach_Procs {
 	sync.once_do(&win_mach_once, proc() {
-		if k32 := win.GetModuleHandleW(win.L("kernel32.dll")); k32 != nil {
+		if k32 := win.GetModuleHandleW(tk_base.utf8_to_wstring("kernel32.dll")); k32 != nil {
 			win_proc(&win_mach_procs.GetSystemTimes,                   k32, "GetSystemTimes")
 			win_proc(&win_mach_procs.GetTickCount64,                   k32, "GetTickCount64")
 			win_proc(&win_mach_procs.GlobalMemoryStatusEx,             k32, "GlobalMemoryStatusEx")
@@ -376,7 +377,7 @@ win_read_group_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters, group: in
 
 @(private = "file")
 win_open_physical_drive :: proc(n: int) -> win.HANDLE {
-	path := win.utf8_to_wstring(fmt.temp("\\\\.\\PhysicalDrive{}", n), context.temp_allocator)
+	path := tk_base.utf8_to_wstring(fmt.temp("\\\\.\\PhysicalDrive{}", n), context.temp_allocator)
 	h := win.CreateFileW(path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
 	if h == win.INVALID_HANDLE_VALUE { return nil }
 	return h
@@ -508,7 +509,7 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 				i += 1
 				if len(drive) < 2 { continue }
 				// Open volume path "\\.\C:" without trailing backslash.
-				vol_path := win.utf8_to_wstring(fmt.temp("\\\\.\\{}", drive[:2]), context.temp_allocator)
+				vol_path := tk_base.utf8_to_wstring(fmt.temp("\\\\.\\{}", drive[:2]), context.temp_allocator)
 				vh := win.CreateFileW(vol_path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
 				if vh == win.INVALID_HANDLE_VALUE { continue }
 				ebuf: [256]u8

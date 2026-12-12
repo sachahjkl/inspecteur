@@ -39,6 +39,11 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## Subtleties
 
+- Each Mission Control panel has its own view ID. Trame reserves the slash for an instance, such as a service journal.
+
+- Nix reads Trame directly from the store. The application owns the build directory so two builds can share
+  the same read-only toolkit without sharing generated files.
+
 - A process is the pair (pid, start time), never a pid alone: the selection, the signals, the Properties'
   reads all check it.
 - Readers give counters, not rates: the neutral side computes the rates, so the arithmetic is the same on every system

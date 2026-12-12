@@ -10,6 +10,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sync"
 win :: #import "std:sys/windows"
+tk_base :: #import "trame:base"
 time :: #import "std:temporal"
 #import "std:threads"
 i18n :: #import "trame:i18n"
@@ -80,7 +81,7 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 	if safe == "" { safe = "process" }
 	path = fmt.temp("{}\\{}-{}-{:04d}{:02d}{:02d}-{:02d}{:02d}{:02d}.dmp", dir, safe, pid, y, int(mo), d, hr, mi, sec)
 
-	wpath := win.utf8_to_wstring(path, context.temp_allocator)
+	wpath := tk_base.utf8_to_wstring(path, context.temp_allocator)
 	fh := win.CreateFileW(wpath, win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.CREATE_ALWAYS, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if fh == win.INVALID_HANDLE_VALUE {
 		return "", fmt.temp(i18n.tr("cannot create dump file (error {})"), int(win.GetLastError()))
