@@ -206,17 +206,24 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		cdp.key(&c, "Escape")
 		cdp.wait_name(&c, "settings_button", SESSION_WAIT)
 	}
-	cdp.key(&c, "ctrl+2")
-	need(cdp.wait_for(&c, "Background processes", SESSION_WAIT), "no Processes section", &failed)
-	cdp.key(&c, "ctrl+shift+l")
-	cdp.wait_for(&c, "Light colours", SESSION_WAIT)
-	cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT)   // (the colours fade to the light version)
-	shot(&c, out, "processes_light", &failed)
+	// A keyboard command cannot replace the dark mode forced at startup.
+	light: toolbox.Program_Session
+	defer toolbox.program_session_stop(&light)
+	if why := session_start(&light, SHOTS_DIR + "-light", {"--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver"}); why != "" {
+		return toolbox.done(why)
+	}
+	lc, light_error := toolbox.program_session_connect(&light)
+	if light_error != "" { return toolbox.done(light_error) }
+	defer cdp.close(&lc)
+	need(cdp.wait_for(&lc, "Background processes", SESSION_WAIT), "no Processes section", &failed)
+	click_header(&lc, "CPU")
+	need(cdp.wait_name(&lc, "c6", SESSION_WAIT, text = "%"), "no CPU %", &failed)
+	shot(&lc, out, "processes_light", &failed)
 	// last: the footer says the text's size for a while after (it was in the next pictures)
 	// larger text, as a narrow window: the name column keeps its width, the last columns go past the edge
-	for _ in 0 ..< 4 { cdp.key(&c, "ctrl+=") }
-	cdp.wait_idle(&c, SESSION_WAIT)
-	shot(&c, out, "processes_large_text", &failed)
+	for _ in 0 ..< 4 { cdp.key(&lc, "ctrl+=") }
+	cdp.wait_idle(&lc, SESSION_WAIT)
+	shot(&lc, out, "processes_large_text", &failed)
 	if !failed && out == SHOTS_OUT && !site_pictures(out) { failed = true }
 	return toolbox.ended(!failed)
 }

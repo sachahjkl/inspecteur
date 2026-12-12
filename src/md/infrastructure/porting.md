@@ -33,6 +33,8 @@ Pure decoders take byte slices, guard against truncated or hostile buffers, and 
 
 The demo (`demo.fm`, `demo_other.fm`, `demo_windows.fm`, started with `inspecteur --demo`) is a third source behind the same procedures.
 Documentation screenshots use the demo so they contain no data from the host machine.
+Each appearance uses its own launch. A command-line preference takes priority over a mode change
+from the keyboard. A notification alone cannot prove the screen changed colour.
 
 ## Windows calls
 
