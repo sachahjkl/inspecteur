@@ -39,6 +39,11 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## Subtleties
 
+- Pause freezes the overall CPU graph for inspection. A cursor on a running history can point to a different
+  reading after each refresh. Keep the live area graph and use Trame's interactive chart only during pause.
+  Mirror each CPU point one ring length apart so the chart always gets a contiguous slice, even after wrap.
+  Each of the 60 positions has its own column. No frame copies or reduces the history.
+
 - Each Mission Control panel has its own view ID. Trame reserves the slash for an instance, such as a service journal.
 
 - Nix reads Trame directly from the store. The application owns the build directory so two builds can share

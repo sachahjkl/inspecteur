@@ -139,6 +139,12 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	cdp.key(&c, "ctrl+3")
 	cdp.wait_name(&c, "cpu_graph", SESSION_WAIT)
 	shot(&c, out, "performance_cpu", &failed)
+	if need(cdp.key(&c, "ctrl+space") && cdp.wait_name(&c, "cpu_history", SESSION_WAIT), "no paused CPU chart", &failed) {
+		need(cdp.click_name(&c, "cpu_history") && cdp.key(&c, "Home") && cdp.wait_for(&c, "1 / 60", SESSION_WAIT), "no oldest CPU sample", &failed)
+		need(cdp.key(&c, "ArrowRight") && cdp.wait_for(&c, "2 / 60", SESSION_WAIT), "no next CPU sample", &failed)
+		shot(&c, out, "performance_cpu_paused", &failed)
+		need(cdp.key(&c, "ctrl+space") && cdp.wait_name(&c, "cpu_graph", SESSION_WAIT), "CPU graph did not resume", &failed)
+	}
 	cdp.key(&c, "ctrl+g")
 	cdp.wait_name(&c, "core_0", SESSION_WAIT)
 	shot(&c, out, "performance_cpu_grid", &failed)

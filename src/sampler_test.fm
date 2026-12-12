@@ -5,6 +5,28 @@
 #import "trame:ui"
 
 @(test)
+cpu_chart_tracks_periodic_samples_across_wrap :: proc(t: ^testing.T) {
+	m: Machine
+	defer machine_destroy(&m)
+	machine_take(&m, {cpu_total_ns = 100}, 1, true)
+	testing.expect_value(t, len(cpu_chart(&m).samples), 0)
+	for i in 1 ..= HISTORY_POINTS + 3 {
+		machine_take(&m, {cpu_total_ns = u64(100 * (i + 1)), cpu_idle_ns = u64(i * (i + 1) / 2)}, 1, true)
+		data := cpu_chart(&m)
+		testing.expect_value(t, len(data.samples), min(i, HISTORY_POINTS))
+		testing.expect_value(t, m.cpu_cursor, len(data.samples) - 1)
+		for column, j in data.columns {
+			testing.expect_value(t, column.count, 1)
+			testing.expect_value(t, data.samples[column.indices[0]].value, f64(ui.value_history_at(&m.cpu_hist, j)))
+		}
+	}
+	m.cpu_cursor = 1
+	machine_take(&m, {cpu_total_ns = 9000}, 1, false)
+	testing.expect_value(t, m.cpu_cursor, 1)
+	testing.expect_value(t, cpu_chart(&m).samples[0].value, f64(96))
+}
+
+@(test)
 rates_are_differences_over_the_time :: proc(t: ^testing.T) {
 	testing.expect_value(t, rate_of(1000, 3000, 2), f64(1000.0))
 	testing.expect_value(t, rate_of(3000, 1000, 2), f64(0.0))   // (a counter that went back was reset)

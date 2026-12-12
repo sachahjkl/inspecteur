@@ -403,7 +403,16 @@ cpu_page :: proc(app: ^App, em: f32) {
 			}
 		}
 	} else {
-		captioned_graph(app, "cpu_graph", i18n.tr("% Utilization"), []Series{{&m.cpu_hist, c, ""}}, 100, percent_top, em, ui.fill())
+		if app.paused && m.cpu_hist.count > 0 {
+			describe :: proc(r: ui.Chart_Reading) -> string { return percent_text(r.sample.value) }
+			title := i18n.tr("% Utilization")
+			caption(title, percent_top(100), em)
+			ui.next({width = ui.fill(), height = ui.fill()})
+			point := ui.chart(fmt.temp("{}###cpu_history", title), cpu_chart(m), &m.cpu_cursor, describe)
+			caption(span_text(m.cpu_hist.count, app.settings.refresh_ms), fmt.temp("{} / {}   {}", point.index + 1, m.cpu_hist.count, describe(point)), em)
+		} else {
+			captioned_graph(app, "cpu_graph", i18n.tr("% Utilization"), []Series{{&m.cpu_hist, c, ""}}, 100, percent_top, em, ui.fill())
+		}
 		if m.temp_count > 0 {
 			ui.space(ui.SPACE_2)
 			captioned_graph(app, "cpu_temp", fmt.temp(i18n.tr("Temperature ({})"), temp_label(&m.temps[0])), []Series{{&m.temp_hist, hue(app, HUE_HEAT), ""}}, TEMP_TOP, celsius_top, em, ui.px(em * SMALL_GRAPH_EM))

@@ -138,6 +138,9 @@ Machine :: struct {
 	cpu:        f32,
 	core_cpu:   collections.Array(f32),
 	cpu_hist:   History,
+	cpu_samples: [2 * HISTORY_POINTS]ui.Chart_Sample,
+	cpu_columns: [HISTORY_POINTS]ui.Chart_Column,
+	cpu_cursor: int,
 	cpu_at:     time.Monotonic_Instant,                   // when cpu_hist got its last point (the Health panel's pulse writes it after)
 	core_hist:  collections.Array(History),
 	boot_time:  i64,
@@ -234,6 +237,12 @@ machine_apply :: proc(m: ^Machine, r: ^Reading) {
 	}
 }
 
+cpu_chart :: proc(m: ^Machine) -> ui.Chart {
+	n := m.cpu_hist.count
+	end := HISTORY_POINTS + m.cpu_hist.head
+	return {samples = m.cpu_samples[end-n:end], columns = m.cpu_columns[:n], low = 0, high = 100}
+}
+
 // The rates and the points of the graphs from a reading `dt` seconds after the last.
 machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 	first := m.total_ns == 0
@@ -253,7 +262,17 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 		if !first && history { ui.value_history_push(&m.core_hist.data[i], m.core_cpu.data[i]) }
 	}
 	if !first && history {
+		// Mirror the ring so a paused chart can borrow it across the wrap.
+		at := m.cpu_hist.head
+		m.cpu_samples[at] = {value = f64(m.cpu)}
+		m.cpu_samples[at + HISTORY_POINTS] = m.cpu_samples[at]
+		// One point per column. Its index in the slice never changes.
+		if m.cpu_hist.count < HISTORY_POINTS {
+			m.cpu_columns[at].indices[0] = at
+			m.cpu_columns[at].count = 1
+		}
 		ui.value_history_push(&m.cpu_hist, m.cpu)
+		m.cpu_cursor = m.cpu_hist.count - 1
 		m.cpu_at = time.monotonic_now()
 	}
 	m.boot_time, m.load, m.has_load, m.uptime, m.handles, m.mem = c.boot_time, c.load, c.has_load, c.uptime, c.handles, c.mem
