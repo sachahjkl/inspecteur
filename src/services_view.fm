@@ -57,11 +57,9 @@ build_services :: proc(app: ^App, em: f32) {
 }
 
 service_register :: proc(app: ^App) {
-	ui.view_register(&app.views, SERVICE_VIEW, service_view, ui.View_Options{
-		title = i18n.later("Details and journal"), icon = lucide.SCROLL_TEXT,
-		home = .Panel, home_place = {space = SERVICES_SPACE, edge = .Bottom},
-		extent_em = DETAILS_EM, width_em = 64, height_em = 40,
-	})
+	ui.view_register(&app.views, SERVICE_VIEW, service_view, ui.View_Options{title = i18n.later("Details and journal"), icon = lucide.SCROLL_TEXT, home = .Panel,
+		panel = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = DETAILS_EM},
+		dialog = {width_em = 64, height_em = 40}})
 }
 
 // Whether the details are open, wherever they are.

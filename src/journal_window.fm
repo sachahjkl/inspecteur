@@ -44,11 +44,9 @@ journal_instance_parse :: proc(instance: string) -> (manager: Manager, name: str
 @(private = "file") JOURNAL_H_EM :: 40
 
 journal_register :: proc(app: ^App) {
-	ui.view_register(&app.views, JOURNAL_VIEW, journal_window_view, ui.View_Options{
-		title = i18n.later("Journal"), icon = lucide.SCROLL_TEXT,
-		home = .Panel, home_place = {space = SERVICES_SPACE, edge = .Bottom}, first = .External,
-		width_em = JOURNAL_W_EM, height_em = JOURNAL_H_EM, extent_em = DETAILS_EM,
-	})
+	ui.view_register(&app.views, JOURNAL_VIEW, journal_window_view, ui.View_Options{title = i18n.later("Journal"), icon = lucide.SCROLL_TEXT, home = .Panel, first = .External,
+		panel = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = DETAILS_EM},
+		dialog = {width_em = JOURNAL_W_EM, height_em = JOURNAL_H_EM}})
 }
 
 // Opens the journal of the service `name` of `manager` on its own (one already open comes forward).

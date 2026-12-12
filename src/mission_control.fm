@@ -129,10 +129,9 @@ MISSION_OUT_FRAMES :: 2
 // Once, at start-up, on the program's Views: each panel, its home in the section's dock space.
 mission_register :: proc(app: ^App) {
 	for p in Mission_Panel {
-		ui.view_register(&app.views, MISSION_VIEWS[p], mission_view, ui.View_Options{
-			title = MISSION_TITLES[p], icon = MISSION_ICONS[p], home = .Panel, home_place = MISSION_PLACES[p],
-			width_em = MISSION_W_EM, height_em = MISSION_H_EM,
-		})
+		ui.view_register(&app.views, MISSION_VIEWS[p], mission_view, ui.View_Options{title = MISSION_TITLES[p], icon = MISSION_ICONS[p], home = .Panel,
+			panel = {place = MISSION_PLACES[p], size_em = {MISSION_W_EM, MISSION_H_EM}},
+			dialog = {width_em = MISSION_W_EM, height_em = MISSION_H_EM}})
 	}
 }
 

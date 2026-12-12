@@ -25,10 +25,9 @@ PROPS_ROW_EM                   :: 1.8
 PROPS_KEY_EM                   :: 11   // the General tab's labels
 
 props_register :: proc(app: ^App) {
-	ui.view_register(&app.views, PROPS_VIEW, props_view, ui.View_Options{
-		title = i18n.later("Properties"), icon = lucide.INFO, resizable = true,
-		width_em = PROPS_W_EM, height_em = PROPS_H_EM, min_width_em = PROPS_MIN_W_EM, min_height_em = PROPS_MIN_H_EM,
-	})
+	ui.view_register(&app.views, PROPS_VIEW, props_view, ui.View_Options{title = i18n.later("Properties"), icon = lucide.INFO,
+		panel = {fold_below_em = PROPS_MIN_W_EM, size_em = {PROPS_W_EM, PROPS_H_EM}},
+		dialog = {resizable = true, width_em = PROPS_W_EM, height_em = PROPS_H_EM, min_width_em = PROPS_MIN_W_EM, min_height_em = PROPS_MIN_H_EM}})
 }
 
 @(private = "file")

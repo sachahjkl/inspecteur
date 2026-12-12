@@ -25,7 +25,9 @@ Affinity :: struct {
 }
 
 affinity_register :: proc(app: ^App) {
-	ui.view_register(&app.views, AFFINITY_VIEW, affinity_view, ui.View_Options{title = i18n.later("Affinity"), icon = lucide.MICROCHIP, width_em = AFFINITY_W_EM})
+	ui.view_register(&app.views, AFFINITY_VIEW, affinity_view, ui.View_Options{title = i18n.later("Affinity"), icon = lucide.MICROCHIP,
+		panel = {size_em = {AFFINITY_W_EM, 0}},
+		dialog = {width_em = AFFINITY_W_EM}})
 }
 
 // Reads the process's affinity, then opens the dialog (affinity_show); says why when it cannot be read.

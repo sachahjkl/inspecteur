@@ -183,7 +183,9 @@ join_comma :: proc(parts: []string) -> string {
 }
 
 diagnosis_register :: proc(app: ^App) {
-	ui.view_register(&app.views, DIAGNOSIS_VIEW, diagnosis_view, ui.View_Options{title = i18n.later("Why is it slow?"), icon = lucide.LIGHTBULB, width_em = DIAG_W_EM})
+	ui.view_register(&app.views, DIAGNOSIS_VIEW, diagnosis_view, ui.View_Options{title = i18n.later("Why is it slow?"), icon = lucide.LIGHTBULB,
+		panel = {size_em = {DIAG_W_EM, 0}},
+		dialog = {width_em = DIAG_W_EM}})
 }
 
 // "Why is it slow?" (F2, the Health panel's (i)): one already open comes forward.
