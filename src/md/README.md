@@ -66,6 +66,9 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - A test sends a signal only to a process it started itself, and acts on a service, an autostart entry or an app's
   group only when it made it itself.
 
+On a tag push, publication requires the master CI run for the same commit.
+Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+
 ## File Index
 
 - [infrastructure/porting.md](infrastructure/porting.md): the readers behind neutral structs, counters not rates, the
