@@ -232,7 +232,7 @@ live_startup :: proc(l: ^Live) {
 
 	if !select_row_named(l, name) { return }
 	if !check(l, cdp.key(c, "ctrl+d"), "Ctrl+D: Disable") { return }
-	check(l, file_has_text(path, "Hidden=true"), "its file says Hidden=true")
+	check(l, file_has(path, "Hidden=true"), "its file says Hidden=true")
 	check(l, wait_row_cell(c, name, "c3", "Disabled"), "its row says Disabled")
 	check(l, cdp.wait_for(c, fmt.temp("Disabled {}", name), SESSION_WAIT), "the footer says so ({:q})", footer(c))
 
@@ -258,17 +258,6 @@ select_row_named :: proc(l: ^Live, first: string) -> bool {
 	cdp.wait_idle(c, SESSION_WAIT)
 	got := selected_row_name(c)
 	return check(l, ok && strings.has_prefix(got, fmt.temp("{}, ", first)), "the row selected is {} ({:q})", first, got)
-}
-
-@(private = "file")
-file_has_text :: proc(path, text: string) -> bool {
-	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
-	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		data, ok := tool_read_file(context.temp_allocator, path)
-		if ok && strings.contains(string(data), text) { return true }
-		sleep_dur(SESSION_POLL)
-	}
-	return false
 }
 
 @(private = "file")
