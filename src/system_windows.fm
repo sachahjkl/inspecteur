@@ -18,13 +18,13 @@ winapi :: #import "winapi"
 
 // Priority classes offered on Windows, mapped onto Inspecteur's nice scale (-10..19).
 // Realtime (-20) is intentionally omitted from the picker because a busy Realtime process starves input and DWM.
-PRIORITIES := [?]Priority{
+PRIORITIES := Priority.[
 	{i18n.later("High"), -10},
 	{i18n.later("Above normal"), -5},
 	{i18n.later("Normal"), 0},
 	{i18n.later("Below normal"), 5},
 	{i18n.later("Idle"), 19},
-}
+]
 
 PRIORITY_COLUMN: string    = i18n.later("Priority")
 ADMIN                      :: "an administrator"

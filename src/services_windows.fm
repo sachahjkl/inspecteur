@@ -219,7 +219,7 @@ WIN_STARTUP_TYPE_KEYS := [Win_Startup_Type]string{
 }
 
 // Editable startup types shown in the picker / command palette.
-WIN_EDITABLE_STARTUPS := [?]Win_Startup_Type{.Automatic, .Automatic_Delayed, .Manual, .Disabled}
+WIN_EDITABLE_STARTUPS := Win_Startup_Type.[.Automatic, .Automatic_Delayed, .Manual, .Disabled]
 
 Win_Service_State :: enum u8 { Unknown, Stopped, Start_Pending, Stop_Pending, Running, Continue_Pending, Pause_Pending, Paused }
 
@@ -366,7 +366,7 @@ Services :: struct {
 	windows:          collections.Map(string, ^Event_Window),
 }
 
-WIN_SERVICE_COLUMNS := [?]ui.Table_Column{
+WIN_SERVICE_COLUMNS := ui.Table_Column.[
 	{title = i18n.later("Name"), width = 16},
 	{title = i18n.later("Display name"), width = 0},
 	{title = i18n.later("Status"), width = 9},
@@ -375,7 +375,7 @@ WIN_SERVICE_COLUMNS := [?]ui.Table_Column{
 	{title = i18n.later("Group"), width = 13, weak = true},
 	{title = i18n.later("Account"), width = 14, weak = true},
 	{title = i18n.later("Protection"), width = 13, weak = true},
-}
+]
 
 SERVICE_AFTER_ACTION :: 500 * time.Millisecond
 EVENTLOG_FOLLOW_MS   :: 3000

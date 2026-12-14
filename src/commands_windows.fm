@@ -142,9 +142,9 @@ COMMANDS := [Cmd]ui.Command{
 	.Props_Close          = {id = "props_close", icon = lucide.X, label = i18n.later("Close"), group = i18n.later("Properties"), keys = {{.Escape, {}}}},
 }
 
-PRIORITY_ARGUMENTS     := [?]config.Def{{name = "priority", title = i18n.later("Priority"), kind = .String, default = {s = "0"}}}
-REFRESH_ARGUMENTS      := [?]config.Def{{name = "period", title = i18n.later("Refresh every"), kind = .String, default = {s = "1000"}}}
-STARTUP_TYPE_ARGUMENTS := [?]config.Def{{name = "startup_type", title = i18n.later("Startup type"), kind = .String, default = {s = "manual"}}}
+PRIORITY_ARGUMENTS     := config.Def.[{name = "priority", title = i18n.later("Priority"), kind = .String, default = {s = "0"}}]
+REFRESH_ARGUMENTS      := config.Def.[{name = "period", title = i18n.later("Refresh every"), kind = .String, default = {s = "1000"}}]
+STARTUP_TYPE_ARGUMENTS := config.Def.[{name = "startup_type", title = i18n.later("Startup type"), kind = .String, default = {s = "manual"}}]
 
 command_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string) {
 	switch argument {

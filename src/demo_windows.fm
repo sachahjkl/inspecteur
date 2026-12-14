@@ -9,7 +9,7 @@ fmt :: #import "std:format"
 i18n :: #import "trame:i18n"
 
 @(private = "file")
-DEMO_WIN_SERVICES := [?]Win_Service{
+DEMO_WIN_SERVICES := Win_Service.[
 	{name = "AudioSrv", display_name = "Windows Audio", state = .Running, startup_type = .Automatic, pid = 1820, account = "NT AUTHORITY\\LocalService", svchost_group = "LocalServiceNetworkRestricted", binary_path = "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p", can_stop = true},
 	{name = "Dhcp", display_name = "DHCP Client", state = .Running, startup_type = .Automatic, pid = 1420, account = "NT AUTHORITY\\LocalService", svchost_group = "LocalServiceNetworkRestricted", binary_path = "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p", can_stop = true},
 	{name = "Dnscache", display_name = "DNS Client", state = .Running, startup_type = .Automatic, pid = 1360, account = "NT AUTHORITY\\NetworkService", svchost_group = "NetworkService", binary_path = "C:\\Windows\\System32\\svchost.exe -k NetworkService -p", can_stop = false},
@@ -17,13 +17,13 @@ DEMO_WIN_SERVICES := [?]Win_Service{
 	{name = "Spooler", display_name = "Print Spooler", state = .Stopped, startup_type = .Automatic, pid = 0, account = "LocalSystem", binary_path = "C:\\Windows\\System32\\spoolsv.exe", can_stop = true},
 	{name = "WinDefend", display_name = "Microsoft Defender Antivirus Service", state = .Running, startup_type = .Automatic, pid = 2410, account = "LocalSystem", binary_path = "\"C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\MsMpEng.exe\"", protection = 3, can_stop = false},
 	{name = "wuauserv", display_name = "Windows Update", state = .Stopped, startup_type = .Manual, pid = 0, account = "LocalSystem", svchost_group = "netsvcs", binary_path = "C:\\Windows\\System32\\svchost.exe -k netsvcs -p", can_stop = true},
-}
+]
 
 @(private = "file")
-DEMO_WIN_DRIVERS := [?]Win_Service{
+DEMO_WIN_DRIVERS := Win_Service.[
 	{name = "Ntfs", display_name = "NTFS File System Driver", state = .Running, startup_type = .Boot, binary_path = "System32\\drivers\\ntfs.sys", is_driver = true},
 	{name = "nvlddmkm", display_name = "NVIDIA Display Driver", state = .Running, startup_type = .Manual, binary_path = "System32\\DriverStore\\FileRepository\\nvlddmkm.sys", is_driver = true},
-}
+]
 
 demo_services_read :: proc(d: ^Demo, filter: Win_Service_Filter, out: ^collections.Array(Win_Service), a: Allocator) -> string {
 	_ = d

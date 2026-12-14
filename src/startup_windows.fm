@@ -101,13 +101,13 @@ Startup :: struct {
 	asked:   bool,
 }
 
-WIN_STARTUP_COLUMNS := [?]ui.Table_Column{
+WIN_STARTUP_COLUMNS := ui.Table_Column.[
 	{title = i18n.later("Name"), width = 18},
 	{title = i18n.later("Status"), width = 10},
 	{title = i18n.later("Source"), width = 18, weak = true},
 	{title = i18n.later("Command"), width = 0, weak = true},
 	{title = i18n.later("Location"), width = 20, weak = true},
-}
+]
 
 startup_init :: proc(s: ^Startup, app: ^App) {
 	section_table_init(&s.rows, app, WIN_STARTUP_COLUMNS[:])
