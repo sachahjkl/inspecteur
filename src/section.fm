@@ -13,15 +13,15 @@ i18n :: #import "trame:i18n"
 // others: a service's own name, its family's), else a glyph of Lucide. The names are tried when the row is drawn: a
 // table of a hundred rows looks up the dozen in view.
 Row_Icon :: struct {
-	app:   string,      // in the data's arena (ui.table_data_clone)
-	alts:  [2]string,   // the theme's names after it, in order (in the arena)
+	app:   string, // in the data's arena (ui.table_data_clone)
+	alts:  [2]string, // the theme's names after it, in order (in the arena)
 	glyph: string,
 }
 
 // A section's table, its rows and their icons (one per data row, in the order of the rows).
 Section_Table :: struct {
 	table:   ui.Table,
-	columns: []ui.Table_Column,   // as declared: their English titles name them in the preferences (the toolkit shows them translated)
+	columns: []ui.Table_Column, // as declared: their English titles name them in the preferences (the toolkit shows them translated)
 	data:    ui.Table_Data,
 	icons:   collections.Array(Row_Icon),
 	app:     ^App,
@@ -32,7 +32,7 @@ section_table_init :: proc(st: ^Section_Table, app: ^App, columns: []ui.Table_Co
 	ui.table_init(&st.table, st.columns)
 	// (Ctrl and Shift clicks and keys, Ctrl+A: the acts that change something act on every row selected)
 	st.table.vl.multi = true
-	st.app = app
+	st.app        = app
 	st.table.lead = row_icon_lead
 	st.table.lead_user = st
 }
@@ -62,25 +62,27 @@ section_rows_reset :: proc(st: ^Section_Table, cols: int) {
 	collections.clear(&st.icons)
 }
 
-section_row :: proc(st: ^Section_Table, id: u64, search: string, icon := Row_Icon{}, tone := ui.Table_Tone.Normal) {
+section_row :: proc(st: ^Section_Table, id: u64, search: string, icon := Row_Icon {}, tone := ui.Table_Tone.Normal) {
 	ui.table_data_row(&st.data, id, search, tone)
-	collections.append(&st.icons, Row_Icon{
-		app = ui.table_data_clone(&st.data, icon.app),
-		alts = {ui.table_data_clone(&st.data, icon.alts[0]), ui.table_data_clone(&st.data, icon.alts[1])},
-		glyph = icon.glyph,
-	})
+	collections.append(&st.icons, Row_Icon {
+			app   = ui.table_data_clone(&st.data, icon.app),
+			alts  = {ui.table_data_clone(&st.data, icon.alts[0]), ui.table_data_clone(&st.data, icon.alts[1])},
+			glyph = icon.glyph,
+		})
 }
 
 // A name's identity (FNV-1a): a row stays selected across readings.
 name_id :: proc(name: string) -> u64 {
 	h: u64 = 14695981039346656037
-	for i in 0 ..< len(name) { h = (h ~ u64(name[i])) * 1099511628211 }
+
+	for i in 0..<len(name) { h = (h ~ u64(name[i])) * 1099511628211 }
+
 	return h
 }
 
 // The table, its header and its rows. `empty`: what it says with no row and no filter.
 section_table_build :: proc(st: ^Section_Table, empty: string) -> ui.Table_Events {
-	shown := st.table.query != "" ? fmt.temp(i18n.tr("Nothing matches “{}”."), st.table.query) : empty
+	shown := st.table.query != "" ?fmt.temp(i18n.tr("Nothing matches “{}”."), st.table.query): empty
 	st.table.header_bg = surface("bar")
 	rows_look(st.app, &st.table.vl)
 	ui.next({width = ui.fill(), height = ui.fill()})
@@ -90,7 +92,7 @@ section_table_build :: proc(st: ^Section_Table, empty: string) -> ui.Table_Event
 // What the table's header asked: its menu (a right click), a column reset, unsorted, the columns shown, the defaults; the
 // layout kept in `<section>.*`, the rows sorted again.
 section_header_menu :: proc(st: ^Section_Table, ev: ui.Table_Events, section: string, em: f32) {
-	app := st.app
+	app  := st.app
 	menu := fmt.temp("inspecteur_{}_columns", section)
 	if ev.columns { ui.menu_open(menu, ui.mouse_pos()) }
 	if ui.menu(menu, em * 16) {
@@ -103,14 +105,16 @@ section_header_menu :: proc(st: ^Section_Table, ev: ui.Table_Events, section: st
 // The icon of data row `row`: its app's, else its glyph.
 @(private = "file")
 row_icon_lead :: proc(t: ^ui.Table, row: int, size: f32) {
-	st := (^Section_Table)(t.lead_user)
-	app := st.app
+	st   := (^Section_Table)(t.lead_user)
+	app  := st.app
 	icon := st.icons.data[row]
 	ic: Icon
-	for name in ([3]string{icon.app, icon.alts[0], icon.alts[1]}) {
+
+	for name in ([3]string { icon.app, icon.alts[0], icon.alts[1] }) {
 		if name == "" { continue }
 		if ic = icon_of(app, name); ic.ok { break }
 	}
+
 	if ic.ok {
 		icon_box(ic, size, app.icons)
 	} else if icon.glyph != "" {
@@ -127,7 +131,7 @@ row_icon_lead :: proc(t: ^ui.Table, row: int, size: f32) {
 // `right` builds at the right end (a choice of what is listed).
 section_bar :: proc(app: ^App, title, note: string, em: f32, actions: proc(app: ^App, em: f32) = nil, right: proc(app: ^App, em: f32) = nil) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * BAR_EM))})
-	if ui.row(.Center, {.Draw_Side_Bottom}, "###bar") {
+	if ui.row(.Center, { .Draw_Side_Bottom }, "###bar") {
 		ui.space(ui.SPACE_2)
 		if actions != nil {
 			actions(app, em)

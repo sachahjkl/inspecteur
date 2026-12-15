@@ -45,6 +45,7 @@ USAGE :: `inspecteur: what runs on this computer
 // A section by its name in lower case ("services").
 tab_of :: proc(name: string) -> (Tab, bool) {
 	for t in Tab { if ascii.equal_fold(TAB_LABELS[t], name) { return t, true } }
+
 	return .Processes, false
 }
 
@@ -53,9 +54,9 @@ main :: proc() {
 	defer mem.destroy(&temp_arena)
 	_ctx := context
 	_ctx.temp_allocator = mem.allocator(&temp_arena)
-	context = _ctx
+	context  = _ctx
 	args, _ := os.command_line_arguments(context.temp_allocator)
-	cli.exit(run(len(args) > 1 ? args[1:] : nil))
+	cli.exit(run(len(args) > 1 ?args[1:]: nil))
 }
 
 run :: proc(given_args: []string) -> cli.Exit {
@@ -70,30 +71,33 @@ run :: proc(given_args: []string) -> cli.Exit {
 	}
 	files := prefs_page.program_files(APP_FOLDER)
 	defer prefs_page.program_files_destroy(&files)
-	defs := [3][]config.Def{PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
+	defs := [3][]config.Def {PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
 	prefs: config.Prefs
 	given_arr, problems_arr := prefs_page.prefs_open(&prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], all_args)
 	defer config.prefs_destroy(&prefs)
+
 	for p in collections.to_slice(&problems_arr) {
 		_ = os.write_standard_error(fmt.temp("inspecteur: {}\n", p))
 	}
+
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
 	cmd, rest := setup.command_of(collections.to_slice(&given_arr))
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 	args := collections.to_slice(&rest)
-	verb := len(args) > 0 ? args[0] : ""
+	verb := len(args) > 0 ?args[0]: ""
 	switch verb {
 	case "", "--first-frame", "--section", "--demo":
 		// (the section shown last; --section another)
-		opts := Run_Options{tab = .Processes, setup = cmd == .Setup, from_task_manager = from_task_manager, files = files}
+		opts := Run_Options {tab = .Processes, setup = cmd == .Setup, from_task_manager = from_task_manager, files = files}
 		if tab, ok := tab_of(config.string_of(&prefs, "view.section")); ok { opts.tab = tab }
+
 		for i := 0; i < len(args); i += 1 {
 			switch args[i] {
 			case "--first-frame": opts.first_frame = true
-			case "--demo":        opts.demo = true
+			case "--demo": opts.demo = true
 			case "--section":
 				if i + 1 >= len(args) { _ = os.write_standard_error(USAGE); return .Usage }
-				i += 1
+				i       += 1
 				tab, ok := tab_of(args[i])
 				if !ok {
 					_ = os.write_standard_error(fmt.temp("inspecteur: no section {}\n", args[i]))
@@ -105,21 +109,25 @@ run :: proc(given_args: []string) -> cli.Exit {
 				return .Usage
 			}
 		}
+
 		// (one Inspecteur at a time: a second start hands its section to the first, and ends)
 		asked := false
+
 		for a in args { if a == "--section" { asked = true } }
+
 		if !opts.demo && !opts.first_frame {
 			forwarded: bool
 			forwarded, opts.owner, opts.owns = one_copy_acquire(opts.tab, asked)
 			if forwarded { return .Done }
 		}
-		return app_run_kept(&prefs, opts) ? .Done : .Failed
+		return app_run_kept(&prefs, opts) ? .Done: .Failed
 	case "prefs":
 		for name in config.sorted_names(&prefs) {
 			r := config.ref_of(&prefs, name)
 			e := config.entry(&prefs, r)
-			_ = os.write_standard_output(fmt.temp("{} = {}{}\n    {}\n", name, config.value_string(&prefs, r), config.is_default(&prefs, r) ? "" : "   (changed)", e.def.description))
+			_  = os.write_standard_output(fmt.temp("{} = {}{}\n    {}\n", name, config.value_string(&prefs, r), config.is_default(&prefs, r) ?"": "   (changed)", e.def.description))
 		}
+
 		return .Done
 	case "version", "--version":
 		_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
@@ -139,8 +147,8 @@ app_run_kept :: proc(prefs: ^config.Prefs, opts: Run_Options) -> (ok: bool) {
 	// (the files keep the technical name; their folders are the vendor's)
 	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	defer host.program_end(&p)
-	push_context(logger = p.logger) {
-		o := opts
+	push_context (logger = p.logger) {
+		o      := opts
 		o.start = &p
 		return app_run(prefs, o)
 	}

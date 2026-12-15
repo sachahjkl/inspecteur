@@ -20,7 +20,7 @@ session :: #import "trame:testkit/session"
 @(test)
 stat_line_is_read :: proc(t: ^testing.T) {
 	// a name with a space and parentheses: it ends at the last ')'
-	line := "4242 (Web (Content) x) S 4100 4242 4100 0 -1 4194560 1 0 0 0 120 30 0 0 20 0 27 0 987654 1234567 5000 18446744073709551615 0 0 0 0 0 0 0 4096 0 0 0 0 17 3 0 0 0 0 0\n"
+	line  := "4242 (Web (Content) x) S 4100 4242 4100 0 -1 4194560 1 0 0 0 120 30 0 0 20 0 27 0 987654 1234567 5000 18446744073709551615 0 0 0 0 0 0 0 4096 0 0 0 0 17 3 0 0 0 0 0\n"
 	f, ok := parse_stat(line)
 	testing.expect(t, ok)
 	testing.expect_value(t, f.comm, "Web (Content) x")
@@ -37,7 +37,7 @@ stat_line_is_read :: proc(t: ^testing.T) {
 @(test)
 machine_times_are_read :: proc(t: ^testing.T) {
 	text := "cpu  100 5 50 800 20 3 2 1 9 0\ncpu0 50 2 25 400 10 1 1 0 0 0\ncpu1 50 3 25 400 10 2 1 1 0 0\nintr 1 2 3\n"
-	c := parse_cpu_times(text)
+	c    := parse_cpu_times(text)
 	testing.expect_value(t, c.total, u64(100 + 5 + 50 + 800 + 20 + 3 + 2 + 1))
 	testing.expect_value(t, c.idle, u64(820))
 	testing.expect_value(t, c.core_total.count, 2)
@@ -86,10 +86,10 @@ statm_passwd_and_maps_are_read :: proc(t: ^testing.T) {
 	testing.expect(t, !short, "a statm cut short is refused")
 	users := parse_passwd("root:x:0:0::/root:/bin/sh\nalex:x:1000:100::/home/alex:/bin/bash\nbroken\nalex2:x:1000:100::/:/bin/sh\n")
 	testing.expect_value(t, (collections.get(&users, u32(0)) or_else {}), "root")
-	testing.expect_value(t, (collections.get(&users, u32(1000)) or_else {}), "alex")   // (the first line of a uid)
+	testing.expect_value(t, (collections.get(&users, u32(1000)) or_else {}), "alex") // (the first line of a uid)
 	mods := parse_maps("00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/a b\n00651000-00652000 rw-p 00051000 08:02 173521 /usr/bin/a b\n7f00-8f00 r--p 0 0 0 [heap]\n1000-2000 r-xp 0 08:02 9 /lib/libc.so\n")
 	testing.expect_value(t, len(mods), 2)
-	testing.expect_value(t, mods[0].path, "/usr/bin/a b")   // (a path may hold spaces)
+	testing.expect_value(t, mods[0].path, "/usr/bin/a b") // (a path may hold spaces)
 	testing.expect_value(t, mods[0].size, u64(0x52000 + 0x1000))
 	testing.expect_value(t, proc_state_of('T'), Proc_State.Stopped)
 	testing.expect_value(t, proc_state_of('?'), Proc_State.Unknown)
@@ -105,7 +105,7 @@ a_mount_point_is_unescaped :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.device, "/dev/sdb1")
 	testing.expect_value(t, m.options, "rw,errors=continue")
 	testing.expect_value(t, mount_unescape("/plain"), "/plain")
-	testing.expect_value(t, mount_unescape("/end\\04"), "/end\\04")   // (a cut escape stays as it is)
+	testing.expect_value(t, mount_unescape("/end\\04"), "/end\\04") // (a cut escape stays as it is)
 	testing.expect(t, storage_kind("btrfs") && !storage_kind("tmpfs") && !storage_kind("proc"))
 }
 
@@ -113,54 +113,60 @@ a_mount_point_is_unescaped :: proc(t: ^testing.T) {
 // strconv) against an arbitrary root folder, used to verify exact equivalence of the optimized reader.
 @(private)
 plain_procs_read :: proc(root: string, page_bytes: u64, out: ^collections.Array(Proc_Counters)) -> (syscalls: int) {
-	croot, _ := strings.clone_to_cstring(root, context.temp_allocator)
+	croot, _    := strings.clone_to_cstring(root, context.temp_allocator)
 	dir_fd, err := linux.open(croot, {.DIRECTORY, .CLOEXEC})
-	syscalls += 1
+	syscalls    += 1
 	if err != .NONE { return }
 	defer { _ = linux.close(dir_fd); syscalls += 1 }
 
 	pids := collections.array_make(i32, 512, context.temp_allocator)
 	dbuf: [16 * 1024]u8
+
 	for {
-		n, e := linux.getdents(dir_fd, dbuf[:])
+		n, e     := linux.getdents(dir_fd, dbuf[:])
 		syscalls += 1
 		if e != .NONE || n <= 0 { break }
 		offs := 0
+
 		for d in linux.dirent_iterate_buf(dbuf[:n], &offs) {
 			name := linux.dirent_name(d)
 			if len(name) == 0 || name[0] < '0' || name[0] > '9' { continue }
 			if pid, ok := strconv.parse_int(name, 10); ok { _ = collections.append(&pids, i32(pid)) }
 		}
 	}
+
 	pids_slice := collections.to_slice(&pids)
 	slice.sort(pids_slice)
 
 	read_plain :: proc(buf: []u8, dir: i32, path: string, syscalls: ^int) -> (data: []u8, ok: bool) {
-		cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
-		fd, e := linux.openat(dir, cpath, {.CLOEXEC})
+		cpath, _  := strings.clone_to_cstring(path, context.temp_allocator)
+		fd, e     := linux.openat(dir, cpath, {.CLOEXEC})
 		syscalls^ += 1
 		if e != .NONE { return nil, false }
 		defer { _ = linux.close(fd); syscalls^ += 1 }
 		n := 0
+
 		for n < len(buf) {
-			k, re := linux.read(fd, buf[n:])
+			k, re     := linux.read(fd, buf[n:])
 			syscalls^ += 1
 			if re != .NONE { return nil, false }
 			if k <= 0 { break }
 			n += k
 		}
+
 		return buf[:n], true
 	}
 
 	buf := (mem.make_slice(u8, PROC_READ_MAX, context.temp_allocator) or_else nil)
+
 	for pid in pids_slice {
 		text, ok := read_plain(buf, dir_fd, fmt.temp("{}/stat", pid), &syscalls)
 		if !ok { continue }
-		open := strings.index_byte(string(text), '(')
+		open  := strings.index_byte(string(text), '(')
 		close := strings.last_index_byte(string(text), ')')
 		if open < 0 || close < open { continue }
-		comm := string(text)[open + 1:close]
-		rest := string(text)[close + 1:]
+		comm  := string(text)[open + 1:close]
+		rest  := string(text)[close + 1:]
 		field := 3
 		st_state: u8
 		st_ppid, st_threads: i32
@@ -168,11 +174,12 @@ plain_procs_read :: proc(root: string, page_bytes: u64, out: ^collections.Array(
 		st_ticks, st_start, st_rss: u64
 		st_nice: i8
 		parsed := false
+
 		for word in strings.fields_iterator(&rest) {
 			switch field {
-			case 3:  st_state = word[0]
-			case 4:  st_ppid = i32(strconv.parse_int(word, 10) or_else 0)
-			case 9:  st_flags = u32(strconv.parse_uint(word, 10) or_else 0)
+			case 3: st_state = word[0]
+			case 4: st_ppid = i32(strconv.parse_int(word, 10) or_else 0)
+			case 9: st_flags = u32(strconv.parse_uint(word, 10) or_else 0)
 			case 14, 15: st_ticks += u64(strconv.parse_uint(word, 10) or_else 0)
 			case 19: st_nice = i8(strconv.parse_int(word, 10) or_else 0)
 			case 20: st_threads = i32(strconv.parse_int(word, 10) or_else 0)
@@ -182,8 +189,9 @@ plain_procs_read :: proc(root: string, page_bytes: u64, out: ^collections.Array(
 			if parsed { break }
 			field += 1
 		}
+
 		if !parsed || st_flags & PF_KTHREAD != 0 { continue }
-		c := Proc_Counters{
+		c := Proc_Counters {
 			pid = pid, ppid = st_ppid, start = st_start, comm = (strings.clone(comm, context.temp_allocator) or_else ""),
 			cpu_ns = st_ticks * TICK_NS, threads = st_threads, state = proc_state_of(st_state), nice = st_nice,
 			resident = st_rss * page_bytes,
@@ -191,30 +199,35 @@ plain_procs_read :: proc(root: string, page_bytes: u64, out: ^collections.Array(
 		if mtext, mok := read_plain(buf, dir_fd, fmt.temp("{}/statm", pid), &syscalls); mok {
 			mrest := string(mtext)
 			vals: [3]u64
-			mi := 0
+			mi     := 0
 			mvalid := true
+
 			for word in strings.fields_iterator(&mrest) {
 				if mi >= 3 { break }
 				v, vok := strconv.parse_u64(word, 10)
 				if !vok { mvalid = false; break }
 				vals[mi] = v
-				mi += 1
+				mi      += 1
 			}
+
 			if mvalid && mi == 3 {
 				c.resident = vals[1] * page_bytes
-				c.private = (vals[1] - min(vals[2], vals[1])) * page_bytes
+				c.private  = (vals[1] - min(vals[2], vals[1])) * page_bytes
 			}
 		}
 		if iodata, iok := read_plain(buf, dir_fd, fmt.temp("{}/io", pid), &syscalls); iok {
 			irest := string(iodata)
+
 			for line in strings.lines_iterator(&irest) {
 				if strings.has_prefix(line, "read_bytes:") { c.io_read = u64(strconv.parse_uint(strings.trim_space(line[11:]), 10) or_else 0) }
 				if strings.has_prefix(line, "write_bytes:") { c.io_write = u64(strconv.parse_uint(strings.trim_space(line[12:]), 10) or_else 0) }
 			}
+
 			c.io_known = true
 		}
 		_ = collections.append(out, c)
 	}
+
 	return
 }
 
@@ -222,39 +235,41 @@ plain_procs_read :: proc(root: string, page_bytes: u64, out: ^collections.Array(
 @(private)
 synth_dir :: proc() -> string {
 	dir := os.get_env("TMPDIR", context.temp_allocator)
-	return dir != "" ? dir : "/tmp"
+	return dir != "" ?dir: "/tmp"
 }
 
 @(private)
 synth_write_proc :: proc(root: string, pid, ppid: i32, comm: string, state: u8, flags: u32, utime, stime: u64, nice: i8, threads: i32, start, rss, shared, rbytes, wbytes: u64, write_statm := true, write_io := true, chmod_io_0 := false, cmdline := "", cgroup := "") {
 	dir := fmt.temp("{}/{}", root, pid)
-	_ = os.make_directory_all(dir)
+	_    = os.make_directory_all(dir)
 	stat_line := fmt.temp("{} ({}) {:c} {} {} {} 0 -1 {} 0 0 0 0 {} {} 0 0 20 {} {} 0 {} 100000 {} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n", pid, comm, state, ppid, pid, ppid, flags, utime, stime, nice, threads, start, rss)
-	_ = os.write_entire_file(fmt.temp("{}/stat", dir), transmute([]u8)stat_line)
+	_ = os.write_entire_file(fmt.temp("{}/stat", dir), transmute([]u8) stat_line)
 	if write_statm {
 		statm_line := fmt.temp("{} {} {} 0 0 0 0\n", rss + 100, rss, shared)
-		_ = os.write_entire_file(fmt.temp("{}/statm", dir), transmute([]u8)statm_line)
+		_ = os.write_entire_file(fmt.temp("{}/statm", dir), transmute([]u8) statm_line)
 	}
 	if write_io {
 		io_path := fmt.temp("{}/io", dir)
-		_ = os.chmod(io_path, {.Read_User, .Write_User})
+		_        = os.chmod(io_path, {.Read_User, .Write_User})
 		io_line := fmt.temp("rchar: 10\nwchar: 20\nsyscr: 1\nsyscw: 2\nread_bytes: {}\nwrite_bytes: {}\ncancelled_write_bytes: 0\n", rbytes, wbytes)
-		_ = os.write_entire_file(io_path, transmute([]u8)io_line)
+		_        = os.write_entire_file(io_path, transmute([]u8) io_line)
 		if chmod_io_0 { _ = os.chmod(io_path, {}) }
 	}
-	if cmdline != "" { _ = os.write_entire_file(fmt.temp("{}/cmdline", dir), transmute([]u8)cmdline) }
-	if cgroup != "" { _ = os.write_entire_file(fmt.temp("{}/cgroup", dir), transmute([]u8)cgroup) }
+	if cmdline != "" { _ = os.write_entire_file(fmt.temp("{}/cmdline", dir), transmute([]u8) cmdline) }
+	if cgroup != "" { _ = os.write_entire_file(fmt.temp("{}/cgroup", dir), transmute([]u8) cgroup) }
 }
 
 // The descriptors the reader holds, counted from its maps (kept_fds must say the same).
 @(private)
 kept_held :: proc(r: ^Proc_Reader) -> int {
 	held := r.kthreads.count
+
 	for e in r.kept.entries {
 		if e.state != .Occupied { continue }
-		k := e.value
-		held += (k.stat_fd >= 0 ? 1 : 0) + (k.statm_fd >= 0 ? 1 : 0) + (k.io_fd >= 0 ? 1 : 0)
+		k    := e.value
+		held += (k.stat_fd >= 0 ?1: 0) + (k.statm_fd >= 0 ?1: 0) + (k.io_fd >= 0 ?1: 0)
 	}
+
 	return held
 }
 
@@ -262,6 +277,7 @@ kept_held :: proc(r: ^Proc_Reader) -> int {
 expect_counters_equal :: proc(t: ^testing.T, got, want: []Proc_Counters, label: string) {
 	testing.expectf(t, len(got) == len(want), "{}: len got={} want={}", label, len(got), len(want))
 	if len(got) != len(want) { return }
+
 	for g, i in got {
 		w := want[i]
 		testing.expectf(t, g == w, "{} [{}]: got pid={} comm={} want pid={} comm={}", label, i, g.pid, g.comm, w.pid, w.comm)
@@ -278,8 +294,8 @@ a_reading_is_whole_and_tells_the_themes_file :: proc(t: ^testing.T) {
 	s: Sampling
 	defer sampling_destroy(&s)
 	s.opened, s.catalog_read, s.session_read = true, true, true
-	s.readings = 1   // (no list of the devices)
-	s.ok = proc_reader_init(&s.procs)
+	s.readings = 1 // (no list of the devices)
+	s.ok       = proc_reader_init(&s.procs)
 	machine_reader_init(&s.machine)
 	s.themes = path
 	first, second: Reading
@@ -288,21 +304,23 @@ a_reading_is_whole_and_tells_the_themes_file :: proc(t: ^testing.T) {
 	// (on a thread of its own, as the chores': it touches the disk)
 	Read_Job :: struct { s: ^Sampling, r: ^Reading, now_ns: i64 }
 	read :: proc(s: ^Sampling, r: ^Reading, now_ns: i64) {
-		job := Read_Job{s, r, now_ns}
-		th := thread.create_and_start_with_poly_data(&job, proc(j: ^Read_Job) { reading_make(j.s, j.r, {}, j.now_ns) }, context)
+		job := Read_Job {s, r, now_ns}
+		th  := thread.create_and_start_with_poly_data(&job, proc(j: ^Read_Job) { reading_make(j.s, j.r, {}, j.now_ns) }, context)
 		thread.join(th)
 		thread.destroy(th)
 	}
 	read(&s, &first, 1)
 	testing.expect_value(t, first.themes_stamp, i64(0))
-	_ = os.write_entire_file(path, transmute([]u8)string("[Mine]\n"))
+	_ = os.write_entire_file(path, transmute([]u8) string("[Mine]\n"))
 	defer _ = os.remove(path)
 	read(&s, &second, 2)
 	testing.expect(t, second.themes_stamp != 0, "the themes file is seen")
-	readings := [2]^Reading{&first, &second}
+	readings := [2]^Reading {&first, &second}
+
 	for r in readings {
 		testing.expect(t, r.machine.uptime > 0 && r.machine.handles > 0 && r.machine.mem.total > 0)
 	}
+
 	testing.expect_value(t, second.machine.temp_count, first.machine.temp_count)
 	testing.expect(t, second.procs.count > 0)
 }
@@ -316,11 +334,11 @@ the_properties_ask_for_the_processes_of_the_gpus :: proc(t: ^testing.T) {
 	table_columns_init(&app.table)
 	gpus_want(app)
 	testing.expect(t, !app.machine.gpu.want_procs)
-	s := session.start(t, {size = {400, 300}, user = app, no_renderer = true, build = proc(s: ^session.Session) {}})
+	s := session.start(t, { size = { 400, 300 }, user = app, no_renderer = true, build = proc(s: ^session.Session) {} })
 	defer ui.views_destroy(&app.views)
 	ui.views_init(&app.views, {})
 	ui.set_views(s.state, &app.views)
-	ui.view_register(&app.views, PROPS_VIEW, proc(v: ^ui.View, app: ^App) {}, ui.View_Options{title = "Properties"})
+	ui.view_register(&app.views, PROPS_VIEW, proc(v: ^ui.View, app: ^App) {}, ui.View_Options { title = "Properties" })
 	ui.view_open(&app.views, PROPS_VIEW, app, owner = s.state)
 	gpus_want(app)
 	testing.expect(t, app.machine.gpu.want_procs)
@@ -338,11 +356,13 @@ the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
 	find :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters), pid: int) -> (c: Proc_Counters, ok: bool) {
 		collections.clear(out)
 		procs_read(r, out)
+
 		for x in collections.to_slice(out) { if int(x.pid) == pid { return x, true } }
+
 		return
 	}
 
-	child, err := process.start({command = []string{"sleep", "60"}})
+	child, err := process.start({command = []string {"sleep", "60"}})
 	if !testing.expect(t, err == .None, "sleep starts") { return }
 	killed := false
 	defer if !killed { _ = os.process_kill(&child); _, _ = os.process_wait(&child) }
@@ -350,10 +370,10 @@ the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
 	testing.expect(t, seen && first.start > 0 && int(first.ppid) == os.pid(), "the child is read")
 
 	before, _ := read_file_bytes("/proc/self/comm", context.temp_allocator)
-	defer _ = os.write_entire_file("/proc/self/comm", transmute([]u8)strings.trim_right(string(before), "\n"))
+	defer _ = os.write_entire_file("/proc/self/comm", transmute([]u8) strings.trim_right(string(before), "\n"))
 	own, _ := find(&r, &out, os.pid())
 	NAME :: "a) R 1 (b\n c"
-	_ = os.write_entire_file("/proc/self/comm", transmute([]u8)string(NAME))
+	_         = os.write_entire_file("/proc/self/comm", transmute([]u8) string(NAME))
 	again, _ := find(&r, &out, os.pid())
 	testing.expect_value(t, again.comm, NAME)
 	testing.expect(t, again.start == own.start && again.ppid == own.ppid && again.threads > 0, "the fields after the name")
@@ -364,19 +384,22 @@ the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
 		kp, kept := collections.get(&r.kept, child.pid)
 		testing.expect(t, kept && kp.stat_fd >= 0)
 		fds := collections.array_make(i32, 0, context.temp_allocator)
-		_ = collections.append(&fds, r.proc_dir)
+		_    = collections.append(&fds, r.proc_dir)
 		if r.kthread_ep >= 0 { _ = collections.append(&fds, r.kthread_ep) }
+
 		for e in r.kept.entries {
 			if e.state != .Occupied { continue }
 			k := e.value
-			_ = collections.append(&fds, k.stat_fd)
-			_ = collections.append(&fds, k.statm_fd)
-			_ = collections.append(&fds, k.io_fd)
+			_  = collections.append(&fds, k.stat_fd)
+			_  = collections.append(&fds, k.statm_fd)
+			_  = collections.append(&fds, k.io_fd)
 		}
+
 		for e in r.kthreads.entries {
 			if e.state != .Occupied { continue }
 			_ = collections.append(&fds, e.value.pidfd)
 		}
+
 		for fd in collections.to_slice(&fds) {
 			if fd < 0 { continue }
 			flags := linux.descriptor_fcntl(fd, linux.F_GETFD, 0)
@@ -385,7 +408,7 @@ the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, os.process_kill(&child) == .None)
-	_, _ = os.process_wait(&child)   // (reaped: its pid is free)
+	_, _   = os.process_wait(&child) // (reaped: its pid is free)
 	killed = true
 	if c, there := find(&r, &out, int(child.pid)); there { testing.expect(t, c.start != first.start, "the child is gone") }
 	if kp, kept := collections.get(&r.kept, child.pid); kept { testing.expect(t, kp.start != first.start, "its descriptors too") }
@@ -399,15 +422,15 @@ a_kept_descriptor_of_a_process_gone_is_opened_again :: proc(t: ^testing.T) {
 	r: Proc_Reader
 	if !testing.expect(t, proc_reader_init(&r)) || r.fd_budget == 0 { return }
 	defer proc_reader_destroy(&r)
-	child, err := process.start({command = []string{"sleep", "60"}})
+	child, err := process.start({command = []string {"sleep", "60"}})
 	if !testing.expect(t, err == .None) { return }
 	out := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 	procs_read(&r, &out)
 	gone, kept := collections.get(&r.kept, child.pid)
-	_ = os.process_kill(&child)
+	_    = os.process_kill(&child)
 	_, _ = os.process_wait(&child)
 	if !testing.expect(t, kept) { return }
-	own := i32(os.pid())
+	own  := i32(os.pid())
 	mine := (collections.get(&r.kept, own) or_else {})
 	// (the descriptors of the one gone under a pid that lives)
 	_ = collections.set(&r.kept, own, gone)
@@ -415,12 +438,14 @@ a_kept_descriptor_of_a_process_gone_is_opened_again :: proc(t: ^testing.T) {
 	collections.clear(&out)
 	procs_read(&r, &out)
 	found := false
+
 	for c in collections.to_slice(&out) {
 		if c.pid != own { continue }
 		found = true
 		// (not its CPU time: a process that started a moment ago may have none yet, in clock ticks)
 		testing.expect(t, c.start == mine.start && c.threads > 0 && c.resident > 0)
 	}
+
 	testing.expect(t, found, "read again by its path")
 	cur_own := (collections.get(&r.kept, own) or_else {})
 	testing.expect(t, cur_own.start == mine.start && cur_own.stat_fd >= 0)
@@ -432,14 +457,14 @@ a_kept_descriptor_of_a_process_gone_is_opened_again :: proc(t: ^testing.T) {
 @(test)
 synthetic_proc_matches_plain_reader :: proc(t: ^testing.T) {
 	root := fmt.temp("{}/inspecteur-synth-test-{}", synth_dir(), os.pid())
-	_ = os.remove_all(root)
-	_ = os.make_directory_all(root)
+	_     = os.remove_all(root)
+	_     = os.make_directory_all(root)
 	defer {
 		// Restore permissions on chmod-000 test files so remove_tree cleans up cleanly.
 		_ = os.chmod(fmt.temp("{}/104/io", root), {.Read_User, .Write_User})
 		_ = os.remove_all(root)
 	}
-	_ = os.write_entire_file(fmt.temp("{}/stat", root), transmute([]u8)string("cpu  100 0 50 850 0 0 0 0 0 0\nbtime 1700000000\n"))
+	_ = os.write_entire_file(fmt.temp("{}/stat", root), transmute([]u8) string("cpu  100 0 50 850 0 0 0 0 0 0\nbtime 1700000000\n"))
 
 	// Kernel threads (must be omitted), and a program whose parent is pid 2 (a pid namespace's: shown)
 	synth_write_proc(root, 2, 0, "kthreadd", 'S', PF_KTHREAD, 1, 2, 0, 1, 10, 0, 0, 0, 0)
@@ -460,12 +485,12 @@ synthetic_proc_matches_plain_reader :: proc(t: ^testing.T) {
 	_ = os.make_directory(fmt.temp("{}/106/stat", root))
 
 	// Test across three fd budgets: 0 (fallback only), 4 (tight cap), and 1024 (full kept pool).
-	for budget in ([3]int{0, 4, 1024}) {
+	for budget in ([3]int { 0, 4, 1024 }) {
 		pr: Proc_Reader
 		testing.expect(t, proc_reader_init_root(&pr, root, fd_budget = budget))
 		defer proc_reader_destroy(&pr)
 
-		got := collections.array_make(Proc_Counters, 0, context.temp_allocator)
+		got  := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 		want := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 		procs_read(&pr, &got)
 		_ = plain_procs_read(root, pr.page_bytes, &want)
@@ -527,36 +552,43 @@ ranking_and_churn_memory_stay_exact_and_bounded :: proc(t: ^testing.T) {
 	defer sampler_destroy(&app.sampler)
 	defer ranking_destroy(&app.ranking)
 
-	for i in 0 ..< 250 {
-		_ = collections.append(&app.sampler.procs, Proc{
-			pid = i32(i + 1), start = u64(i + 1),
-			cpu = f32((i * 37) % 100) / 10,
-			private = u64(((i * 53) % 40) * 1024),
-			read_rate = f64((i * 19) % 25),
-			write_rate = f64((i * 7) % 15),
-			threads = i32(1 + i % 5),
-			ended = i % 11 == 0,
-		})
+	for i in 0..<250 {
+		_ = collections.append(&app.sampler.procs, Proc {
+				pid = i32(i + 1), start = u64(i + 1),
+				cpu        = f32((i * 37) % 100) / 10,
+				private    = u64(((i * 53) % 40) * 1024),
+				read_rate  = f64((i * 19) % 25),
+				write_rate = f64((i * 7) % 15),
+				threads    = i32(1 + i % 5),
+				ended      = i % 11 == 0,
+			})
 	}
+
 	ranking_make(app)
 	ref_threads: i32
+
 	for p in collections.to_slice(&app.sampler.procs) { ref_threads += p.threads }
+
 	testing.expect_value(t, app.ranking.threads, ref_threads)
+
 	for by in Busy_By {
 		ref := collections.array_make(int, app.sampler.procs.count, context.temp_allocator)
+
 		for &p, i in collections.to_slice(&app.sampler.procs) { if !p.ended { _ = collections.append(&ref, i) } }
+
 		ref_slice := collections.to_slice(&ref)
-		push_context(user_index = int(by), user_ptr = app) {
+		push_context (user_index = int(by), user_ptr = app) {
 			slice.sort_by(ref_slice, proc(a, b: int) -> bool {
-				m := Busy_By(context.user_index)
-				procs := collections.to_slice(&(^App)(context.user_ptr).sampler.procs)
-				va, vb := busy_value(&procs[a], m), busy_value(&procs[b], m)
-				if va != vb { return va > vb }
-				return a < b
-			})
+					m      := Busy_By(context.user_index)
+					procs  := collections.to_slice(&(^App)(context.user_ptr).sampler.procs)
+					va, vb := busy_value(&procs[a], m), busy_value(&procs[b], m)
+					if va != vb { return va > vb }
+					return a < b
+				})
 		}
 		want := ref_slice[:min(len(ref_slice), BUSIEST_KEEP)]
 		testing.expect_value(t, app.ranking.busiest[by].count, len(want))
+
 		for idx, k in collections.to_slice(&app.ranking.busiest[by]) {
 			testing.expect_value(t, idx, want[k])
 		}
@@ -566,7 +598,7 @@ ranking_and_churn_memory_stay_exact_and_bounded :: proc(t: ^testing.T) {
 	track: testkit.Tracking_Allocator
 	testkit.tracking_allocator_init(&track, context.allocator)
 	defer testkit.tracking_allocator_destroy(&track)
-	push_context(allocator = testkit.tracking_allocator(&track)) {
+	push_context (allocator = testkit.tracking_allocator(&track)) {
 		cs: Sampler
 		defer sampler_destroy(&cs)
 		ct: Table
@@ -582,33 +614,40 @@ ranking_and_churn_memory_stay_exact_and_bounded :: proc(t: ^testing.T) {
 		defer collections.destroy(&bfacts)
 
 		mem_at_10 := 0
-		for step in 0 ..< 40 {
+
+		for step in 0..<40 {
 			mem.free_all(context.temp_allocator)
 			collections.clear(&batch); collections.clear(&bfacts)
-			for p in 0 ..< 50 {
-				_ = collections.append(&batch, Proc_Counters{pid = i32(p + 1), ppid = 1, start = 1, comm = "steady", cpu_ns = u64(step) * 1000, threads = 1, private = 1024 * 1024})
-				_ = collections.append(&bfacts, Proc_Facts{name = "steady", cmdline = "steady", user = "alex", read = step == 0})
+
+			for p in 0..<50 {
+				_ = collections.append(&batch, Proc_Counters {pid = i32(p + 1), ppid = 1, start = 1, comm = "steady", cpu_ns = u64(step) * 1000, threads = 1, private = 1024 * 1024})
+				_ = collections.append(&bfacts, Proc_Facts {name = "steady", cmdline = "steady", user = "alex", read = step == 0})
 			}
+
 			base_pid := i32(1000 + (step % 5) * 200)
-			for p in 0 ..< 200 {
-				pid := base_pid + i32(p)
+
+			for p in 0..<200 {
+				pid   := base_pid + i32(p)
 				start := u64(100 + step * 1000 + p)
-				_ = collections.append(&batch, Proc_Counters{pid = pid, ppid = 1, start = start, comm = "short", cpu_ns = 100, threads = 1, private = 4096})
-				_ = collections.append(&bfacts, Proc_Facts{name = "short", cmdline = "short", user = "alex", read = true})
+				_      = collections.append(&batch, Proc_Counters {pid = pid, ppid = 1, start = start, comm = "short", cpu_ns = 100, threads = 1, private = 4096})
+				_      = collections.append(&bfacts, Proc_Facts {name = "short", cmdline = "short", user = "alex", read = true})
 				// Mark short-lived processes collapsed to prove dead keys are pruned automatically.
 				_ = collections.set(&ct.collapsed, u64(u32(pid)) << 32 | (start & 0xffff_ffff), true)
 			}
+
 			procs_merge(&cs, collections.to_slice(&batch), collections.to_slice(&bfacts), 1.0, 16_000_000_000, &cat, true, i64(step + 1) * 1_000_000_000)
 			table_group(&ct, collections.to_slice(&cs.procs))
 			table_rows(&ct, &cs, &cat)
 			if step == 10 {
 				mem_at_10 = int(track.current_memory_allocated)
+
 				// Short-lived processes seen only once must never allocate Proc_History.
 				for p in collections.to_slice(&cs.procs) {
 					if p.pid >= 1000 { testing.expect(t, p.hist == nil, "short-lived process must not allocate Proc_History") }
 				}
 			}
 		}
+
 		mem_at_end := int(track.current_memory_allocated)
 		testing.expectf(t, mem_at_end <= mem_at_10 + 16 * 1024, "live memory grew under churn: step10={} end={}", mem_at_10, mem_at_end)
 		testing.expectf(t, ct.collapsed.count <= cs.procs.count, "dead collapsed keys leaked: collapsed={} procs={}", ct.collapsed.count, cs.procs.count)
@@ -624,17 +663,17 @@ synthetic_proc_churn_bounds_fds_and_memory :: proc(t: ^testing.T) {
 	_ = os.remove_all(root)
 	_ = os.make_directory_all(root)
 	defer _ = os.remove_all(root)
-	_ = os.write_entire_file(fmt.temp("{}/stat", root), transmute([]u8)string("cpu  100 0 50 850 0 0 0 0 0 0\nbtime 1700000000\n"))
+	_ = os.write_entire_file(fmt.temp("{}/stat", root), transmute([]u8) string("cpu  100 0 50 850 0 0 0 0 0 0\nbtime 1700000000\n"))
 
 	// 10 steady processes kept across all rounds
-	for p in 0 ..< 10 {
+	for p in 0..<10 {
 		synth_write_proc(root, i32(100 + p), 1, "steady", 'S', 0, 10, 5, 0, 1, u64(50 + p), 200, 50, 1024, 512)
 	}
 
 	track: testkit.Tracking_Allocator
 	testkit.tracking_allocator_init(&track, context.allocator)
 	defer testkit.tracking_allocator_destroy(&track)
-	push_context(allocator = testkit.tracking_allocator(&track)) {
+	push_context (allocator = testkit.tracking_allocator(&track)) {
 		pr: Proc_Reader
 		testing.expect(t, proc_reader_init_root(&pr, root, fd_budget = 256))
 		defer proc_reader_destroy(&pr)
@@ -650,33 +689,38 @@ synthetic_proc_churn_bounds_fds_and_memory :: proc(t: ^testing.T) {
 		defer collections.destroy(&facts)
 
 		// (root reads what a mode refuses: its io is never denied here)
-		denied := linux.geteuid() != 0
+		denied   := linux.geteuid() != 0
 		mem_at_3 := 0
-		for round in 0 ..< 12 {
+
+		for round in 0..<12 {
 			mem.free_all(context.temp_allocator)
 			// Remove previous round's 40 short-lived processes
 			if round > 0 {
 				prev_base := 1000 + (round - 1) * 100
-				for k in 0 ..< 40 {
+
+				for k in 0..<40 {
 					dir := fmt.temp("{}/{}", root, prev_base + k)
-					if k % 5 == 0 { _ = os.chmod(fmt.temp("{}/io", dir), {.Read_User, .Write_User}) }
+					if k % 5 == 0 { _ = os.chmod(fmt.temp("{}/io", dir), { .Read_User, .Write_User }) }
 					_ = os.remove_all(dir)
 				}
 			}
 			// Spawn 40 new short-lived processes (some with unreadable io)
 			base := 1000 + round * 100
-			for k in 0 ..< 40 {
+
+			for k in 0..<40 {
 				synth_write_proc(root, i32(base + k), 1, "short", 'S', 0, 1, 1, 0, 1, u64(1000 + round * 100 + k), 40, 10, 0, 0, chmod_io_0 = (k % 5 == 0))
 			}
 
 			collections.clear(&out); collections.clear(&facts)
 			procs_read(&pr, &out)
 			testing.expect_value(t, out.count, 50)
+
 			for c in collections.to_slice(&out) {
-				f := proc_facts(&pr, c)
+				f     := proc_facts(&pr, c)
 				f.read = true
-				_ = collections.append(&facts, f)
+				_      = collections.append(&facts, f)
 			}
+
 			procs_merge(&cs, collections.to_slice(&out), collections.to_slice(&facts), 1.0, 16_000_000_000, nil, true, i64(round + 1) * 1_000_000_000)
 			table_group(&ct, collections.to_slice(&cs.procs))
 			table_rows(&ct, &cs, nil)
@@ -685,17 +729,20 @@ synthetic_proc_churn_bounds_fds_and_memory :: proc(t: ^testing.T) {
 			// are let go before the new ones are read: 3 each fit the budget).
 			testing.expect_value(t, pr.kept.count, 50)
 			testing.expect_value(t, pr.kept_fds, kept_held(&pr))
-			testing.expect_value(t, pr.kept_fds, 50 * 3 - (denied ? 8 : 0))
+			testing.expect_value(t, pr.kept_fds, 50 * 3 - (denied ?8: 0))
 			if denied { testing.expect_value(t, pr.io_denied.count, 8) }
 			if round == 3 { mem_at_3 = int(track.current_memory_allocated) }
 		}
+
 		// Clean up the final round's short-lived processes and read once more: only the 10 steady processes remain.
 		last_base := 1000 + 11 * 100
-		for k in 0 ..< 40 {
+
+		for k in 0..<40 {
 			dir := fmt.temp("{}/{}", root, last_base + k)
-			if k % 5 == 0 { _ = os.chmod(fmt.temp("{}/io", dir), {.Read_User, .Write_User}) }
+			if k % 5 == 0 { _ = os.chmod(fmt.temp("{}/io", dir), { .Read_User, .Write_User }) }
 			_ = os.remove_all(dir)
 		}
+
 		mem.free_all(context.temp_allocator)
 		collections.clear(&out)
 		procs_read(&pr, &out)

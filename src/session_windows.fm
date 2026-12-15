@@ -20,7 +20,8 @@ display_server_pid :: proc() -> i32 {
 	}
 	buf := win_bytes(256 * 1024, context.allocator)
 	defer mem.free(buf, context.allocator)
-	for attempt in 0 ..< 8 {
+
+	for attempt in 0..<8 {
 		ret: u32
 		st := d.NtQuerySystemInformation(WIN_NT_SYSTEM_PROCESS_INFO, raw_data(buf), u32(len(buf)), &ret)
 		if st == winapi.STATUS_SUCCESS {
@@ -40,7 +41,8 @@ display_server_pid :: proc() -> i32 {
 		if !ok { return 0 }
 		mem.free(buf, context.allocator)
 		buf = win_bytes(next, context.allocator)
-		_ = attempt
+		_   = attempt
 	}
+
 	return 0
 }

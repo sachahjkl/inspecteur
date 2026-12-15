@@ -25,9 +25,9 @@ Journal_Window :: struct {
 	app:      ^App,
 	view:     Journal_View,
 	manager:  Manager,
-	name:     string,   // owned: the service
-	instance: string,   // owned: the view's instance, "<manager>/<service>" (journal_instance)
-	drained:  bool,     // closed, no reading under way, and a build of the main window since took what was posted
+	name:     string, // owned: the service
+	instance: string, // owned: the view's instance, "<manager>/<service>" (journal_instance)
+	drained:  bool, // closed, no reading under way, and a build of the main window since took what was posted
 }
 
 // The view's instance of the journal of `name` of `manager`: the service's id, as the palette's Go to names it
@@ -44,20 +44,22 @@ journal_instance_parse :: proc(instance: string) -> (manager: Manager, name: str
 @(private = "file") JOURNAL_H_EM :: 40
 
 journal_register :: proc(app: ^App) {
-	ui.view_register(&app.views, JOURNAL_VIEW, journal_window_view, ui.View_Options{title = i18n.later("Journal"), icon = lucide.SCROLL_TEXT, home = .Panel, first = .External,
-		panel = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = DETAILS_EM},
-		dialog = {width_em = JOURNAL_W_EM, height_em = JOURNAL_H_EM}})
+	ui.view_register(&app.views, JOURNAL_VIEW, journal_window_view, ui.View_Options {title = i18n.later("Journal"), icon = lucide.SCROLL_TEXT, home = .Panel, first = .External,
+			panel = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = DETAILS_EM},
+			dialog = {width_em = JOURNAL_W_EM, height_em = JOURNAL_H_EM}})
 }
 
 // Opens the journal of the service `name` of `manager` on its own (one already open comes forward).
 journal_window_open :: proc(app: ^App, manager: Manager, name: string) {
 	instance := journal_instance(manager, name)
+
 	for w in collections.to_slice(&app.services.windows) {
 		if w.instance == instance {
 			ui.view_open(&app.views, JOURNAL_VIEW, w, instance = w.instance, owner = &app.main.state)
 			return
 		}
 	}
+
 	journal_window_new(app, manager, name)
 	say(app, i18n.tr("The journal of {} on its own"), name)
 }
@@ -87,7 +89,7 @@ journal_window_new :: proc(app: ^App, manager: Manager, name: string) {
 @(private = "file")
 journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 	app := w.app
-	em := ui.font_size()
+	em  := ui.font_size()
 	ui.view_title(v, fmt.temp(i18n.tr("{}: journal"), w.name))
 	if v.shown { journal_keys(app, &w.view) }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = surface("well")})
@@ -117,7 +119,7 @@ journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 @(private = "file")
 journal_window_info :: proc(app: ^App, w: ^Journal_Window) -> string {
 	parts := collections.array_make(string, 0, context.temp_allocator)
-	collections.append(&parts, w.manager == .System ? i18n.tr("a system service") : i18n.tr("a user service"))
+	collections.append(&parts, w.manager == .System ?i18n.tr("a system service"): i18n.tr("a user service"))
 	if d := w.view.details; d != nil && d.name == w.name {
 		if d.since > 0 { collections.append(&parts, fmt.temp(i18n.tr("in its state since {}"), started_text(app, d.since))) }
 		if d.file != "" { collections.append(&parts, d.file) }
@@ -132,7 +134,7 @@ journals_tick :: proc(app: ^App) {
 	for i := app.services.windows.count - 1; i >= 0; i -= 1 {
 		w := app.services.windows.data[i]
 		if !ui.view_is_open(&app.views, JOURNAL_VIEW, w.instance) {
-			_, _ = ui.view_ended(&app.views, JOURNAL_VIEW, w.instance)   // (how it ended says nothing to do)
+			_, _ = ui.view_ended(&app.views, JOURNAL_VIEW, w.instance) // (how it ended says nothing to do)
 			collections.ordered_remove(&app.services.windows, i)
 			collections.append(&app.services.windows_closed, w)
 			continue
@@ -142,6 +144,7 @@ journals_tick :: proc(app: ^App) {
 			journal_view_ask(&w.view, w.manager, w.name, app.settings.extra.journal_boot)
 		}
 	}
+
 	for i := app.services.windows_closed.count - 1; i >= 0; i -= 1 {
 		w := app.services.windows_closed.data[i]
 		if journal_view_busy(&w.view) { w.drained = false; continue }
@@ -156,15 +159,19 @@ journals_tick :: proc(app: ^App) {
 journals_due_ms :: proc(app: ^App) -> int {
 	if !app.settings.extra.journal_follow || app.paused { return max(int) }
 	due := max(int)
+
 	for w in collections.to_slice(&app.services.windows) { due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), w.view.next))) + 1, 1)) }
-	if app.services.windows_closed.count > 0 { due = min(due, 50) }   // (a closed one is freed at a next turn)
+
+	if app.services.windows_closed.count > 0 { due = min(due, 50) } // (a closed one is freed at a next turn)
 	return due
 }
 
 // At the end, once the chores stopped and the views were destroyed: every journal freed.
 journals_destroy :: proc(app: ^App) {
 	for w in collections.to_slice(&app.services.windows) { journal_window_free(w) }
+
 	for w in collections.to_slice(&app.services.windows_closed) { journal_window_free(w) }
+
 	collections.destroy(&app.services.windows)
 	collections.destroy(&app.services.windows_closed)
 }

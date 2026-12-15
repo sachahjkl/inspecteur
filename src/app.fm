@@ -27,97 +27,97 @@ setup :: #import "trame:setup"
 identity :: #import "identity"
 
 // The window's size at its first start, in logical pixels (then the toolkit's window.placement).
-WINDOW_SIZE :: [2]int{1100, 720}
+WINDOW_SIZE :: [2]int {1100, 720}
 
 Tab :: enum u8 { Mission_Control, Processes, Performance, Services, Startup, Connections, Information }
 
 // (English: a section's name in the preferences and on the command line too; i18n.tr where it is shown)
-TAB_LABELS := [Tab]string{.Mission_Control = i18n.later("Mission Control"), .Processes = i18n.later("Processes"), .Performance = i18n.later("Performance"), .Services = i18n.later("Services"), .Startup = i18n.later("Startup"), .Connections = i18n.later("Connections"), .Information = i18n.later("Information")}
-TAB_ICONS := [Tab]string{.Mission_Control = lucide.LAYOUT_GRID, .Processes = lucide.LAYOUT_LIST, .Performance = lucide.GAUGE, .Services = lucide.SETTINGS, .Startup = lucide.POWER, .Connections = lucide.GLOBE, .Information = lucide.INFO}
+TAB_LABELS := [Tab]string {.Mission_Control = i18n.later("Mission Control"), .Processes = i18n.later("Processes"), .Performance = i18n.later("Performance"), .Services = i18n.later("Services"), .Startup = i18n.later("Startup"), .Connections = i18n.later("Connections"), .Information = i18n.later("Information")}
+TAB_ICONS  := [Tab]string {.Mission_Control = lucide.LAYOUT_GRID, .Processes = lucide.LAYOUT_LIST, .Performance = lucide.GAUGE, .Services = lucide.SETTINGS, .Startup = lucide.POWER, .Connections = lucide.GLOBE, .Information = lucide.INFO}
 
 App :: struct {
-	shared:      host.Shared,
-	main:        host.Host,
-	icons:       font.Font_Id,               // Lucide
-	files:       prefs_page.Program_Files,   // standard config and state file paths (borrowed from main)
-	prefs:       config.Prefs,
-	prefs_writer: config.User_Writer,        // writes the user's file off the loop: each round saves what changed
-	placement:    prefs_page.Placement_Keeper,   // the window's place, the toolkit's window.placement
-	settings:    Settings,
-	devtools:    ^devtools.Server,           // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
-	theme_shown: ui.Theme_Shown,
-	themes_file: prefs_page.Themes_File,     // the toolkit's themes, then the user's own (themes.txt beside the preferences)
-	standard:    prefs_page.Standard_Watch,  // the toolkit's standard settings, applied as they change
-	licence:     prefs_page.Licence,         // who supports inspecteur: the settings' Licence page
+	shared:       host.Shared,
+	main:         host.Host,
+	icons:        font.Font_Id, // Lucide
+	files:        prefs_page.Program_Files, // standard config and state file paths (borrowed from main)
+	prefs:        config.Prefs,
+	prefs_writer: config.User_Writer, // writes the user's file off the loop: each round saves what changed
+	placement:    prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
+	settings:     Settings,
+	devtools:     ^devtools.Server, // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
+	theme_shown:  ui.Theme_Shown,
+	themes_file:  prefs_page.Themes_File, // the toolkit's themes, then the user's own (themes.txt beside the preferences)
+	standard:     prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
+	licence:      prefs_page.Licence, // who supports inspecteur: the settings' Licence page
 
-	demo:        ^Demo,                      // not nil: every reading is the demo's (--demo: the pictures of the documentation)
-	own_pid:     i32,                        // Inspecteur's (the first reading's, as the two below)
-	display_server: i32,                     // the pid of the compositor that shows the window, 0: unknown
-	own_units:   []string,                   // the units Inspecteur runs in, the outermost first (owned)
-	sampling:    Sampling,                   // the readings of the machine and the processes, off the window's thread
-	sampler:     Sampler,
-	ranking:     Ranking,                    // the busiest processes, made at each sample
-	machine:     Machine,                    // the CPU, the memory, the disks, the network, the GPUs
-	catalog:     Catalog,
-	app_icons:   collections.Map(string, Icon),   // the apps' icons by name
-	logo:        Icon,                       // Inspecteur's own row in Apps (assets/logo_64.png)
-	table:       Table,
-	next_sample: time.Monotonic_Instant,
-	paused:      bool,                       // the refresh is paused (Ctrl+Space): nothing is read but on F5
-	held:        bool,                       // Ctrl is held: the refresh waits for its release, as in Windows' Task Manager (view_build)
-	refresh_rect: ui.Rect,                   // its button in the title bar, as last laid out (the menu opens under it)
+	demo:    ^Demo, // not nil: every reading is the demo's (--demo: the pictures of the documentation)
+	own_pid: i32, // Inspecteur's (the first reading's, as the two below)
+	display_server: i32, // the pid of the compositor that shows the window, 0: unknown
+	own_units:      []string, // the units Inspecteur runs in, the outermost first (owned)
+	sampling:       Sampling, // the readings of the machine and the processes, off the window's thread
+	sampler:        Sampler,
+	ranking:        Ranking, // the busiest processes, made at each sample
+	machine:        Machine, // the CPU, the memory, the disks, the network, the GPUs
+	catalog:        Catalog,
+	app_icons:      collections.Map(string, Icon), // the apps' icons by name
+	logo:         Icon, // Inspecteur's own row in Apps (assets/logo_64.png)
+	table:        Table,
+	next_sample:  time.Monotonic_Instant,
+	paused:       bool, // the refresh is paused (Ctrl+Space): nothing is read but on F5
+	held:         bool, // Ctrl is held: the refresh waits for its release, as in Windows' Task Manager (view_build)
+	refresh_rect: ui.Rect, // its button in the title bar, as last laid out (the menu opens under it)
 
 	tab:         Tab,
-	query:       string,                     // the filter, in lower case (owned): each section with a table applies it
-	connections: Connections,                // the sockets, read only while their section is shown
-	services:    Services,                   // systemd's services, read every few seconds while shown
-	startup:     Startup,                    // what starts with the session, read when shown, on F5, after a change
-	information: Information,                // what the system is, read when first shown and on F5
-	device:      Device,                     // the Performance section's device shown
-	cpu_grid:    bool,                       // the CPU's page shows a graph per logical processor
-	bar_rect:    ui.Rect,                    // the Processes section's bar, as last laid out (the columns' menu opens under it)
-	palette:     ui.Command_Palette,         // the command palette, and what the user chose in it
-	palette_list: Palette_List,              // its commands source's table, made again only when it changes
-	palette_settings: prefs_page.Palette_Settings,   // its settings source (`:`)
-	go_to:       Go_To,                      // its Go to sources (`@`): the processes and the services
-	rows_made:   int,                        // counts rows_again: what the commands can act on may have changed
-	rows_changes: u64,                       // sampler.changes at the last rows_again: a sort on what does not change keeps its rows
-	had_gpu_procs: bool,                     // the last sample gave some process GPU numbers
-	themes_changed: bool,                    // the last sample saw another themes file than the one read
-	sheet:       ui.Shortcuts_Sheet,         // the sheet of the keys
-	sheet_commands: collections.Array(ui.Command),   // its list, made at its first opening
-	keymap:      ui.Keymap,                  // the person's keys and aliases of the commands (keys.custom, keys.aliases), set from the palette
-	views:       ui.Views,                   // the dialogs, the panels, the windows of their own, and how each was last shown
-	mission:     Mission_Control,            // the Mission Control section: its panels
-	install:     prefs_page.Install,         // the install: its offer, its dialog, the settings' page
-	changelog:   prefs_page.Changelog,       // What's new: CHANGELOG.md on a page of the settings, said once after an update
-	setup_due:   bool,                       // --setup: the install's view opens in the first build
-	crash_bar:   crash_bar.Bar,              // the last run's crash report, said at the top of the window
-	settings_open: bool,                     // the settings' page shows in place of the sections
-	about_open:  bool,                       // the About modal (Shift+F1)
+	query:       string, // the filter, in lower case (owned): each section with a table applies it
+	connections: Connections, // the sockets, read only while their section is shown
+	services:    Services, // systemd's services, read every few seconds while shown
+	startup:     Startup, // what starts with the session, read when shown, on F5, after a change
+	information: Information, // what the system is, read when first shown and on F5
+	device:      Device, // the Performance section's device shown
+	cpu_grid:    bool, // the CPU's page shows a graph per logical processor
+	bar_rect:    ui.Rect, // the Processes section's bar, as last laid out (the columns' menu opens under it)
+	palette:     ui.Command_Palette, // the command palette, and what the user chose in it
+	palette_list:     Palette_List, // its commands source's table, made again only when it changes
+	palette_settings: prefs_page.Palette_Settings, // its settings source (`:`)
+	go_to:         Go_To, // its Go to sources (`@`): the processes and the services
+	rows_made:     int, // counts rows_again: what the commands can act on may have changed
+	rows_changes:  u64, // sampler.changes at the last rows_again: a sort on what does not change keeps its rows
+	had_gpu_procs: bool, // the last sample gave some process GPU numbers
+	themes_changed: bool, // the last sample saw another themes file than the one read
+	sheet: ui.Shortcuts_Sheet, // the sheet of the keys
+	sheet_commands: collections.Array(ui.Command), // its list, made at its first opening
+	keymap:         ui.Keymap, // the person's keys and aliases of the commands (keys.custom, keys.aliases), set from the palette
+	views:         ui.Views, // the dialogs, the panels, the windows of their own, and how each was last shown
+	mission:       Mission_Control, // the Mission Control section: its panels
+	install:       prefs_page.Install, // the install: its offer, its dialog, the settings' page
+	changelog:     prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
+	setup_due:     bool, // --setup: the install's view opens in the first build
+	crash_bar:     crash_bar.Bar, // the last run's crash report, said at the top of the window
+	settings_open: bool, // the settings' page shows in place of the sections
+	about_open:    bool, // the About modal (Shift+F1)
 	settings_page: prefs_page.Page,
-	updates:     prefs_page.Updates,         // the updates; its updater nil in the demo
-	start:       ^host.Program_Start,        // its executable and restart_after_exit
-	closing:     bool,                       // the window closed: what the chores posted is freed, not shown
-	windows:     collections.Array(App_Window),   // the apps' windows, read at each sample
-	one_copy:    host.Instance_Service,      // the name of the one Inspecteur that runs, served
-	tz_offset_min: int,                      // local time offset from UTC in minutes, for processes' start and journal
-	tz_set:      bool,
-	search:      ui.Line_Edit,
-	search_key:  ui.Key,
-	vl:          ui.Virtual_List,            // the rows (vl.sel: the selected row)
-	sel_rect:    ui.Rect,                    // the selected row, as last built (where the Menu key opens the menu)
-	menu:        Row_Menu,                   // the row's menu, the confirmation of a kill
-	sample_extra: bool,                      // the next sample comes sooner than the period (after an action): no point of the graphs
-	props:       Props,                      // the Properties dialog
-	affinity:    Affinity,                   // the affinity dialog
-	dump:        Dump,                       // a dump file written by a task of the chores
-	props_lists: [Props_Tab]ui.Virtual_List,
-	announcer:   ui.Announcer,               // what a finished act says (copied)
-	status:      ui.Status_Line,             // a message for the status bar (ui.status_say)
+	updates:       prefs_page.Updates, // the updates; its updater nil in the demo
+	start:         ^host.Program_Start, // its executable and restart_after_exit
+	closing:       bool, // the window closed: what the chores posted is freed, not shown
+	windows:       collections.Array(App_Window), // the apps' windows, read at each sample
+	one_copy:      host.Instance_Service, // the name of the one Inspecteur that runs, served
+	tz_offset_min: int, // local time offset from UTC in minutes, for processes' start and journal
+	tz_set:        bool,
+	search:        ui.Line_Edit,
+	search_key:    ui.Key,
+	vl:       ui.Virtual_List, // the rows (vl.sel: the selected row)
+	sel_rect: ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
+	menu:     Row_Menu, // the row's menu, the confirmation of a kill
+	sample_extra: bool, // the next sample comes sooner than the period (after an action): no point of the graphs
+	props:        Props, // the Properties dialog
+	affinity:     Affinity, // the affinity dialog
+	dump:         Dump, // a dump file written by a task of the chores
+	props_lists:  [Props_Tab]ui.Virtual_List,
+	announcer:    ui.Announcer, // what a finished act says (copied)
+	status:       ui.Status_Line, // a message for the status bar (ui.status_say)
 	// what the samples and the frames cost (--first-frame prints it at the end: the tools measure the program)
 	refresh_time, frame_time: time.Duration,
-	refreshes, frames: int,
+	refreshes, frames:        int,
 }
 
 // How the window starts: its first section, the first frame's times printed, the demo's readings.
@@ -125,12 +125,12 @@ Run_Options :: struct {
 	first_frame: bool,
 	tab:         Tab,
 	demo:        bool,
-	setup:       bool,             // --setup: the install's dialog open
-	from_task_manager: bool,       // started in place of Task Manager (Windows): the install is never offered
-	owner:       instance.Owner,   // the one Inspecteur's name, this start's (one_copy_acquire)
-	owns:        bool,
-	files:       prefs_page.Program_Files,   // standard config and state file paths
-	start:       ^host.Program_Start,        // log, crash report, executable and restart_after_exit
+	setup:       bool, // --setup: the install's dialog open
+	from_task_manager: bool, // started in place of Task Manager (Windows): the install is never offered
+	owner: instance.Owner, // the one Inspecteur's name, this start's (one_copy_acquire)
+	owns:  bool,
+	files: prefs_page.Program_Files, // standard config and state file paths
+	start: ^host.Program_Start, // log, crash report, executable and restart_after_exit
 }
 
 // The App of the process (a call posted from another thread finds it).
@@ -142,10 +142,10 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	defer mem.free(app, context.allocator)
 	the_app = app
 	defer the_app = nil
-	app.files = opts.files
-	app.start = opts.start
-	app.prefs = prefs^
-	prefs^ = {}
+	app.files    = opts.files
+	app.start    = opts.start
+	app.prefs    = prefs^
+	prefs^       = {}
 	app.settings = prefs_read(&app.prefs)
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	// (the language before anything is formatted for display: the first build, the window's toasts, the demo's texts)
@@ -164,53 +164,53 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	machine_init(&app.machine, app.demo)
 	sampling_init(&app.sampling, app.demo)
 	if app.demo != nil { demo_preroll(app.demo, app, i64(time.monotonic_now())) }
-	app.sampling.themes = app.themes_file.path   // (not the preroll's, which runs on this thread)
+	app.sampling.themes = app.themes_file.path // (not the preroll's, which runs on this thread)
 	table_layout_load(&app.table, app.settings)
 	app.table.tree = app.settings.tree
 	pins_load(&app.table, app.settings.pinned)
-	app.vl.multi = true   // (Ctrl and Shift clicks, Shift and the moves, Ctrl+A: End task and Kill act on every row selected)
-	app.tab = opts.tab
+	app.vl.multi = true // (Ctrl and Shift clicks, Shift and the moves, Ctrl+A: End task and Kill act on every row selected)
+	app.tab      = opts.tab
 	app.cpu_grid = config.string_of(&app.prefs, "performance.cpu_view") == "logical"
 	sample_ask(app)
 
 	t_read := time.monotonic_now()
 	platform.set_app_id(APP_NAME)
-	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title}, view_build, app) {
+	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title }, view_build, app) {
 		if opts.owns { instance.owner_stop(&opts.owner) }
 		log.error("no window")
 		return false
 	}
 	// (from here the program ends through the loop's end, which stops the writer)
 	config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs)
-	h := &app.main
+	h   := &app.main
 	win := h.win
 	app.announcer.window = win
-	app.announcer.state = &app.main.state   // (a command runs between builds too: its toast goes to this window)
+	app.announcer.state  = &app.main.state // (a command runs between builds too: its toast goes to this window)
 	// (program_start wrote its warning in the log)
 	if opts.start != nil && opts.start.last_crash != "" { crash_bar.init(&app.crash_bar, opts.start.last_crash) }
 	sampling_attach(app, &h.state)
 	app.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
 	if logo, ok := setup.logo_make(&app.shared.r, identity.ICONS[4].png); ok {
-		app.logo = {tex = logo.texture, ok = true}
+		app.logo         = {tex = logo.texture, ok = true}
 		app.install.logo = logo
 	}
 	// (the vendor signs the install's dialog and page: "By <mark> Froment Software")
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
 	h.state.icon_font = app.icons
 	// (the title bar's logo, at the size the screen asks: 1.7 em, up to 200 %)
-	ui.set_logo(&h.state, [][]u8{identity.ICONS[1].png, identity.ICONS[2].png, identity.ICONS[3].png, identity.ICONS[4].png})
+	ui.set_logo(&h.state, [][]u8 {identity.ICONS[1].png, identity.ICONS[2].png, identity.ICONS[3].png, identity.ICONS[4].png})
 	// (the ids known before the first command_pressed: else a person's key on one acts only from a later frame, and the
 	// command's own key acts once in between)
 	ui.keymap_known(&app.keymap, (COMMANDS)[:])
 	ui.keymap_use(&h.state, &app.keymap)
 	// (the file is read by a task: the window's state is made, its chores run it; none in the demo)
-	ui.palette_memory_open(&app.palette, &h.state, app.demo == nil ? app.files.palette_choices : "")
+	ui.palette_memory_open(&app.palette, &h.state, app.demo == nil ?app.files.palette_choices: "")
 	// (the zoom, the rounding, the scrolling, the delays, partial redraw, the person's keys...: applied now, then each as
 	// it changes)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
 	licence_init(app)
-	h.params = app_params
-	app.devtools = devtools.start_from_env(win, "inspecteur")
+	h.params       = app_params
+	app.devtools   = devtools.start_from_env(win, "inspecteur")
 	h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 	connections_init(&app.connections, app)
 	information_init(&app.information, app)
@@ -231,10 +231,10 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	app.changelog.english = CHANGELOG
 	if app.demo == nil {
 		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
-			app := (^App)(user)
-			app.settings_open = true
-			prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
-		}, app)
+				app := (^App)(user)
+				app.settings_open = true
+				prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
+			}, app)
 	}
 	app.setup_due = opts.setup
 	if opts.owns { one_copy_serve(app, opts.owner) }
@@ -251,7 +251,8 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	}
 	// (the views' windows are the main window's: host_frame builds them right after each of its frames, so they show
 	// what that frame took; hosts_wait counts them)
-	hosts := [1]^host.Host{h}
+	hosts := [1]^host.Host {h}
+
 	for !platform.is_closed(win) {
 		timer := readings_wait(app, hosts[:])
 		if !app.paused && !app.held && time.monotonic_diff(app.next_sample, time.monotonic_now()) >= 0 { sample_ask(app) }
@@ -271,7 +272,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 		host.host_frame(h)
 		zoom_follow(app)
 		app.frame_time += time.monotonic_since(t_frame)
-		app.frames += 1
+		app.frames     += 1
 		// (the window's place kept as it moves: a crash or an update's restart finds it; never the demo's)
 		if app.demo == nil { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
 		// (what this round changed in the preferences: the writer's thread writes the file)
@@ -283,7 +284,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	}
 
 	if opts.first_frame {
-		mean :: proc(d: time.Duration, n: int) -> f64 { return n > 0 ? time.duration_milliseconds(d) / f64(n) : 0 }
+		mean :: proc(d: time.Duration, n: int) -> f64 { return n > 0 ?time.duration_milliseconds(d) / f64(n): 0 }
 		_ = os.write_standard_output(fmt.temp("costs: {} samples, {:.2f} ms each; {} frames, {:.2f} ms each\n", app.refreshes, mean(app.refresh_time, app.refreshes), app.frames, mean(app.frame_time, app.frames)))
 	}
 	if app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, win) }
@@ -311,7 +312,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	mem.free(app.query, context.allocator)
 	icons_destroy(&app.app_icons, &app.shared.r)
 	if app.logo.ok { render.destroy_texture(&app.shared.r, app.logo.tex) }
-	prefs_page.install_end(&app.install)   // (and the vendor's mark)
+	prefs_page.install_end(&app.install) // (and the vendor's mark)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
 	// (after the last build, while the window's State is there: which views were open is written, their windows close;
@@ -331,10 +332,14 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	machine_destroy(&app.machine)
 	ui.status_destroy(&app.status)
 	row_menu_destroy(&app.menu)
+
 	for u in app.own_units { mem.free(u, context.allocator) }
+
 	mem.free(app.own_units, context.allocator)
 	props_destroy(&app.props)
+
 	for &vl in app.props_lists { ui.vlist_destroy(&vl) }
+
 	palette_list_destroy(&app.palette_list)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	collections.destroy(&app.sheet_commands)
@@ -343,7 +348,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// (after the watch, whose writer of keys.custom it calls, and after the window and the palette that read it)
 	ui.keymap_destroy(&app.keymap)
 	config.prefs_destroy(&app.prefs)
-	prefs_page.install_launch(&app.install)   // (the installed copy the install's dialog opened, once the instance is free)
+	prefs_page.install_launch(&app.install) // (the installed copy the install's dialog opened, once the instance is free)
 	return true
 }
 
@@ -351,7 +356,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 // (the rows selected are ids: they stay; the list drops those no longer shown at its build).
 rows_again :: proc(app: ^App) {
 	keep := selected_id(app)
-	app.rows_made += 1
+	app.rows_made   += 1
 	app.rows_changes = app.sampler.changes
 	// (no vlist_invalidate: the list keeps each row's height by its id, and drops them itself when the width, the scale or
 	// the text size changes)
@@ -382,9 +387,9 @@ section_first_show :: proc(app: ^App) {
 	#partial switch app.tab {
 	case .Connections: connections_ask(app)
 	case .Information: if !app.information.asked { information_ask(&app.information) }
-	case .Services:    services_ask(app)
-	case .Startup:     startup_ask(app)
-	case .Mission_Control: mission_read(app)   // (it sums up every section: each one is read)
+	case .Services: services_ask(app)
+	case .Startup: startup_ask(app)
+	case .Mission_Control: mission_read(app) // (it sums up every section: each one is read)
 	}
 }
 
@@ -393,8 +398,8 @@ refresh_now :: proc(app: ^App) {
 	sample_ask(app)
 	#partial switch app.tab {
 	case .Information: information_ask(&app.information)
-	case .Services:    services_ask(app)
-	case .Startup:     startup_ask(app)
+	case .Services: services_ask(app)
+	case .Startup: startup_ask(app)
 	}
 	say(app, i18n.tr("Read again"))
 }
@@ -414,7 +419,7 @@ selected_row :: proc(app: ^App) -> (r: Row, ok: bool) {
 row_process :: proc(app: ^App, r: Row) -> (p: ^Proc, ok: bool) {
 	switch r.kind {
 	case .Process: return &app.sampler.procs.data[r.index], true
-	case .App:     return &app.sampler.procs.data[app.table.groups.data[r.index].root], true
+	case .App: return &app.sampler.procs.data[app.table.groups.data[r.index].root], true
 	case .Section:
 	}
 	return
@@ -423,7 +428,7 @@ row_process :: proc(app: ^App, r: Row) -> (p: ^Proc, ok: bool) {
 // The milliseconds until the next sample (at least 1; max(int) while the refresh is paused or Ctrl is held, or while a
 // reading is under way: it wakes the window when it is in).
 until_sample :: proc(app: ^App) -> int {
-	if app.paused || app.held || app.sampling.asked { return max(int) }   // (Ctrl's release wakes the window)
+	if app.paused || app.held || app.sampling.asked { return max(int) } // (Ctrl's release wakes the window)
 	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.next_sample))) + 1, 1)
 }
 
@@ -439,12 +444,14 @@ poll_due_ms :: proc(app: ^App) -> int {
 readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 	now, wake := host.hosts_due(hosts)
 	if now || ui.posts_pending(&app.main.state) { return false }
-	due := poll_due_ms(app)
-	timer = due < max(int) && (wake == 0 || due < wake)
-	ms := timer ? due : wake
+	due   := poll_due_ms(app)
+	timer  = due < max(int) && (wake == 0 || due < wake)
+	ms    := timer ?due: wake
 	began := time.monotonic_now()
 	platform.wait_event(app.main.win, ms)
+
 	for h in hosts { h.slept = !h.word_due }
+
 	return timer && time.monotonic_since(began) >= time.Duration(ms) * time.Millisecond
 }
 
@@ -453,7 +460,9 @@ readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 @(private = "file")
 frame_due :: proc(app: ^App, hosts: []^host.Host) -> bool {
 	if platform.is_closed(app.main.win) || ui.view_window_due(&app.main.state) { return true }
+
 	for v in collections.to_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) { return true } }
+
 	now, _ := host.hosts_due(hosts)
 	return now
 }
@@ -469,7 +478,7 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	// (in a window the user is not in, the search's caret neither shows nor blinks: at rest, one frame per sample)
 	bp.inactive = !h.win.active
 	// (the toolkit's zoom: Ctrl+wheel, Ctrl+=, Ctrl+-, Ctrl+0; zoom_follow keeps it)
-	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(26)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
+	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(26)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
 }
 
 // Says that an act is done (copied, a licence registered): the toolkit's announcement, where general.messages says (the

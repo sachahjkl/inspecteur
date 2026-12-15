@@ -14,17 +14,17 @@ timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
 // When a part counts as busy: past WARN it is said, past BAD it is the cause.
-DIAG_CPU_WARN      :: f32(60)    // percent of the machine
-DIAG_CPU_BAD       :: f32(90)
-DIAG_PRESSURE_WARN :: f32(10)    // percent of the last 10 s some task waited
-DIAG_PRESSURE_BAD  :: f32(30)
-DIAG_MEM_WARN      :: f64(0.80)  // share of the memory in use
-DIAG_MEM_BAD       :: f64(0.92)
-DIAG_SWAP_WARN     :: f64(0.25)  // share of the swap in use
-DIAG_DISK_WARN     :: f32(60)    // percent of the time a disk was busy
-DIAG_DISK_BAD      :: f32(90)
-DIAG_GPU_WARN                         :: f32(90)
-DIAG_HOT_C                            :: f32(85)
+DIAG_CPU_WARN :: f32(60) // percent of the machine
+DIAG_CPU_BAD :: f32(90)
+DIAG_PRESSURE_WARN :: f32(10) // percent of the last 10 s some task waited
+DIAG_PRESSURE_BAD :: f32(30)
+DIAG_MEM_WARN :: f64(0.80) // share of the memory in use
+DIAG_MEM_BAD :: f64(0.92)
+DIAG_SWAP_WARN :: f64(0.25) // share of the swap in use
+DIAG_DISK_WARN :: f32(60) // percent of the time a disk was busy
+DIAG_DISK_BAD :: f32(90)
+DIAG_GPU_WARN :: f32(90)
+DIAG_HOT_C :: f32(85)
 // How many of the busiest processes a finding names.
 DIAG_TOP :: 3
 DIAG_W_EM :: 34
@@ -33,38 +33,39 @@ Finding_Level :: enum u8 { Fine, Warn, Bad }
 
 Finding :: struct {
 	level: Finding_Level,
-	text:  string,   // temporary allocator
+	text:  string, // temporary allocator
 }
 
 // What the machine says now, the worst first; one Fine finding when nothing stands out.
 diagnose :: proc(app: ^App) -> []Finding {
-	m := &app.machine
+	m   := &app.machine
 	out := collections.array_make(Finding, 0, context.temp_allocator)
 	add :: proc(out: ^collections.Array(Finding), level: Finding_Level, format: string, args: ..any) {
-		collections.append(out, Finding{level, fmt.temp(format, ..args)})
+		collections.append(out, Finding {level, fmt.temp(format, ..args)})
 	}
 
 	if m.cpu >= DIAG_CPU_WARN {
-		add(&out, m.cpu >= DIAG_CPU_BAD ? .Bad : .Warn, i18n.tr("The processors are {:.0f}% busy. The busiest: {}."), m.cpu, busiest(app, .Cpu))
+		add(&out, m.cpu >= DIAG_CPU_BAD ? .Bad: .Warn, i18n.tr("The processors are {:.0f}% busy. The busiest: {}."), m.cpu, busiest(app, .Cpu))
 	}
 	if m.has_pressure {
 		// (a sentence per resource: a language words each its own way)
-		sentences := [Pressure_Kind]string{
+		sentences := [Pressure_Kind]string {
 			.Cpu = i18n.tr("Tasks waited for a processor {:.0f}% of the last 10 seconds."),
 			.Memory = i18n.tr("Tasks waited for memory {:.0f}% of the last 10 seconds."),
 			.Io = i18n.tr("Tasks waited for the disks {:.0f}% of the last 10 seconds."),
 		}
+
 		for k in Pressure_Kind {
 			p := m.pressure[k].some10
 			if p >= DIAG_PRESSURE_WARN {
-				add(&out, p >= DIAG_PRESSURE_BAD ? .Bad : .Warn, sentences[k], p)
+				add(&out, p >= DIAG_PRESSURE_BAD ? .Bad: .Warn, sentences[k], p)
 			}
 		}
 	}
 	if m.mem.total > 0 {
 		used := f64(m.mem.total - min(m.mem.available, m.mem.total)) / f64(m.mem.total)
 		if used >= DIAG_MEM_WARN {
-			add(&out, used >= DIAG_MEM_BAD ? .Bad : .Warn, i18n.tr("The memory is {:.0f}% in use ({} of {}). The largest: {}."), used * 100, timefmt.size(i64(m.mem.total - m.mem.available)), timefmt.size(i64(m.mem.total)), busiest(app, .Memory))
+			add(&out, used >= DIAG_MEM_BAD ? .Bad: .Warn, i18n.tr("The memory is {:.0f}% in use ({} of {}). The largest: {}."), used * 100, timefmt.size(i64(m.mem.total - m.mem.available)), timefmt.size(i64(m.mem.total)), busiest(app, .Memory))
 		}
 	}
 	if m.mem.swap_total > 0 {
@@ -73,16 +74,19 @@ diagnose :: proc(app: ^App) -> []Finding {
 			add(&out, .Warn, i18n.tr("{} of the swap is in use: pages wait on the disk."), timefmt.size(i64(m.mem.swap_total - m.mem.swap_free)))
 		}
 	}
+
 	for &d in collections.to_slice(&m.disks) {
 		if d.active >= DIAG_DISK_WARN {
-			add(&out, d.active >= DIAG_DISK_BAD ? .Bad : .Warn, i18n.tr("The disk {} is busy {:.0f}% of the time. Reading and writing the most: {}."), d.name, d.active, busiest(app, .Disk))
+			add(&out, d.active >= DIAG_DISK_BAD ? .Bad: .Warn, i18n.tr("The disk {} is busy {:.0f}% of the time. Reading and writing the most: {}."), d.name, d.active, busiest(app, .Disk))
 		}
 	}
+
 	for &g in collections.to_slice(&m.gpus) {
 		if g.read.has_util && g.read.util >= DIAG_GPU_WARN {
 			add(&out, .Warn, i18n.tr("The GPU {} is {:.0f}% busy."), gpu_name(&g.read), g.read.util)
 		}
 	}
+
 	if m.temp_count > 0 && m.temps[0].celsius >= DIAG_HOT_C {
 		add(&out, .Warn, i18n.tr("The processor is hot: {:.0f} °C."), m.temps[0].celsius)
 	}
@@ -113,39 +117,44 @@ BUSIEST_KEEP :: 8
 
 busy_value :: proc(p: ^Proc, by: Busy_By) -> f64 {
 	switch by {
-	case .Cpu:    return f64(p.cpu)
+	case .Cpu: return f64(p.cpu)
 	case .Memory: return f64(p.private)
-	case .Disk:   return p.read_rate + p.write_rate
+	case .Disk: return p.read_rate + p.write_rate
 	}
 	return 0
 }
 
 ranking_make :: proc(app: ^App) {
-	r := &app.ranking
+	r        := &app.ranking
 	r.threads = 0
 	top_idx: [Busy_By][BUSIEST_KEEP]int
 	top_val: [Busy_By][BUSIEST_KEEP]f64
 	top_len: [Busy_By]int
+
 	// One O(N) pass finds the BUSIEST_KEEP largest processes for each measure instead of three full sorts.
 	for &p, i in collections.to_slice(&app.sampler.procs) {
 		r.threads += p.threads
 		if p.ended { continue }
-		vals := [Busy_By]f64{.Cpu = f64(p.cpu), .Memory = f64(p.private), .Disk = p.read_rate + p.write_rate}
+		vals := [Busy_By]f64 {.Cpu = f64(p.cpu), .Memory = f64(p.private), .Disk = p.read_rate + p.write_rate}
+
 		for by in Busy_By {
 			v := vals[by]
 			k := top_len[by]
 			if k == BUSIEST_KEEP && v <= top_val[by][BUSIEST_KEEP - 1] { continue }
 			pos := k
 			if pos == BUSIEST_KEEP { pos = BUSIEST_KEEP - 1 } else { top_len[by] = k + 1 }
+
 			for pos > 0 && v > top_val[by][pos - 1] {
 				top_val[by][pos] = top_val[by][pos - 1]
 				top_idx[by][pos] = top_idx[by][pos - 1]
 				pos -= 1
 			}
+
 			top_val[by][pos] = v
 			top_idx[by][pos] = i
 		}
 	}
+
 	for by in Busy_By {
 		collections.clear(&r.busiest[by])
 		collections.append_slice(&r.busiest[by], top_idx[by][:top_len[by]])
@@ -160,17 +169,19 @@ ranking_destroy :: proc(r: ^Ranking) {
 @(private = "file")
 busiest :: proc(app: ^App, by: Busy_By) -> string {
 	parts := collections.array_make(string, 0, context.temp_allocator)
+
 	for i in collections.to_slice(&app.ranking.busiest[by]) {
 		p := &app.sampler.procs.data[i]
 		if parts.count == DIAG_TOP || busy_value(p, by) <= 0 { break }
 		shown: string
 		switch by {
-		case .Cpu:    shown = percent_text(f64(p.cpu))
+		case .Cpu: shown = percent_text(f64(p.cpu))
 		case .Memory: shown = timefmt.size(i64(p.private))
-		case .Disk:   shown = timefmt.rate(f64(p.read_rate + p.write_rate))
+		case .Disk: shown = timefmt.rate(f64(p.read_rate + p.write_rate))
 		}
 		collections.append(&parts, fmt.temp("{} ({})", p.name, shown))
 	}
+
 	if parts.count == 0 { return i18n.tr("none") }
 	return join_comma(collections.to_slice(&parts))
 }
@@ -178,14 +189,16 @@ busiest :: proc(app: ^App, by: Busy_By) -> string {
 @(private = "file")
 join_comma :: proc(parts: []string) -> string {
 	out := ""
-	for p, i in parts { out = i == 0 ? p : fmt.temp("{}, {}", out, p) }
+
+	for p, i in parts { out = i == 0 ?p: fmt.temp("{}, {}", out, p) }
+
 	return out
 }
 
 diagnosis_register :: proc(app: ^App) {
-	ui.view_register(&app.views, DIAGNOSIS_VIEW, diagnosis_view, ui.View_Options{title = i18n.later("Why is it slow?"), icon = lucide.LIGHTBULB,
-		panel = {size_em = {DIAG_W_EM, 0}},
-		dialog = {width_em = DIAG_W_EM}})
+	ui.view_register(&app.views, DIAGNOSIS_VIEW, diagnosis_view, ui.View_Options {title = i18n.later("Why is it slow?"), icon = lucide.LIGHTBULB,
+			panel = {size_em = {DIAG_W_EM, 0}},
+			dialog = {width_em = DIAG_W_EM}})
 }
 
 // "Why is it slow?" (F2, the Health panel's (i)): one already open comes forward.
@@ -199,11 +212,12 @@ diagnosis_view :: proc(v: ^ui.View, app: ^App) {
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 	if ui.column(id = "###diagnosis") {
 		ui.space(ui.SPACE_3)
+
 		for f, i in diagnose(app) {
 			ui.next({width = ui.fill(), height = ui.children_sum(), cross = .Start})
 			if ui.row(id = fmt.temp("###diag_row{}", i)) {
 				ui.space(ui.SPACE_6)
-				heat := f.level == .Bad ? f32(1) : f.level == .Warn ? f32(0.55) : f32(0)
+				heat := f.level == .Bad ?f32(1): f.level == .Warn ?f32(0.55): f32(0)
 				ui.next({width = ui.px(em * 0.7), height = ui.px(em * 0.7), radius = em * 0.35, bg = heat_hue(heat)})
 				ui.build_box({.Draw_Background}, fmt.temp("###diag_dot{}", i))
 				ui.space(ui.ICON_GAP)

@@ -13,17 +13,17 @@ mem :: #import "std:memory"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 
-Info_Gpu :: struct { name, vendor, ids, driver, slot: string, named: bool }   // named: the device's own name is known
+Info_Gpu :: struct { name, vendor, ids, driver, slot: string, named: bool } // named: the device's own name is known
 Info_Fs :: struct { mount, device, kind: string, size, free: u64 }
 Info_Screen :: struct { connector, name, mode: string }
-Info_Battery :: struct { name, status, model, technology: string, capacity, health: int }   // health -1: not told
+Info_Battery :: struct { name, status, model, technology: string, capacity, health: int } // health -1: not told
 
 // What is read on the thread: all of its texts in its arena.
 Info_Static :: struct {
-	arena:     mem.Growing_Arena,
+	arena: mem.Growing_Arena,
 	os_name, kernel, arch, hostname: string,
-	computer, board, firmware: string,
-	desktop, session, display: string,
+	computer, board, firmware:       string,
+	desktop, session, display:       string,
 	cpu:       Cpu_Info,
 	gpus:      collections.Array(Info_Gpu),
 	fss:       collections.Array(Info_Fs),
@@ -32,17 +32,17 @@ Info_Static :: struct {
 }
 
 Information :: struct {
-	job:    tasks.Job,
-	demo:   ^Demo,          // not nil: the system is the demo's
-	state:  ^ui.State,      // the window a reading is posted to
-	data:   ^Info_Static,   // the window's
-	asked:  bool,
+	job:   tasks.Job,
+	demo:  ^Demo, // not nil: the system is the demo's
+	state: ^ui.State, // the window a reading is posted to
+	data:  ^Info_Static, // the window's
+	asked: bool,
 }
 
 information_init :: proc(inf: ^Information, app: ^App) {
-	inf.demo = app.demo
+	inf.demo  = app.demo
 	inf.state = &app.main.state
-	inf.job = {work = information_work, data = inf}
+	inf.job   = {work = information_work, data = inf}
 }
 
 // After the chores stopped (no reading runs).
@@ -69,12 +69,12 @@ information_busy :: proc(inf: ^Information) -> bool { return tasks.job_busy(ui.c
 @(private = "file")
 information_work :: proc(data: rawptr) {
 	inf := (^Information)(data)
-	s := (mem.new(Info_Static, context.allocator) or_else nil)
+	s   := (mem.new(Info_Static, context.allocator) or_else nil)
 	{
 		saved := context
-		_ctx := context
+		_ctx  := context
 		_ctx.allocator = arena_allocator(&s.arena)
-		context = _ctx
+		context        = _ctx
 		if inf.demo != nil { demo_info_read(s) } else { info_read(s) }
 		context = saved
 	}

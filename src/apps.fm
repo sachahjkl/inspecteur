@@ -18,16 +18,16 @@ desktop :: #import "trame:desktop"
 identity :: #import "identity"
 
 App_Entry :: struct {
-	id:         string,   // the desktop file's name without .desktop (org.chromium.Chromium)
-	name:       string,   // Name=
-	name_lower: string,   // lower-case name cached once for filtering
-	icon:       string,   // Icon=
+	id:         string, // the desktop file's name without .desktop (org.chromium.Chromium)
+	name:       string, // Name=
+	name_lower: string, // lower-case name cached once for filtering
+	icon:       string, // Icon=
 }
 
 Catalog :: struct {
-	entries: collections.Array(App_Entry),   // all strings owned
-	keys:    collections.Map(string, int),   // a lower-case name -> entry; keys owned
-	dirs:    collections.Array(string),      // the data folders, the user's first (owned)
+	entries: collections.Array(App_Entry), // all strings owned
+	keys:    collections.Map(string, int), // a lower-case name -> entry; keys owned
+	dirs:    collections.Array(string), // the data folders, the user's first (owned)
 }
 
 // Adds an entry and the names that lead to it: its id, the last part of a reverse-domain id, its program, its window class.
@@ -35,12 +35,12 @@ catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: st
 	// a desktop file id names one entry: the first folder's (the user's) wins
 	if collections.has(&c.keys, key_of(id)) { return }
 	at := c.entries.count
-	collections.append(&c.entries, App_Entry{
-		id = (strings.clone(id, context.allocator) or_else ""),
-		name = (strings.clone(name, context.allocator) or_else ""),
-		name_lower = (strings.to_lower(name, context.allocator) or_else ""),
-		icon = (strings.clone(icon, context.allocator) or_else ""),
-	})
+	collections.append(&c.entries, App_Entry {
+			id         = (strings.clone(id, context.allocator) or_else ""),
+			name       = (strings.clone(name, context.allocator) or_else ""),
+			name_lower = (strings.to_lower(name, context.allocator) or_else ""),
+			icon       = (strings.clone(icon, context.allocator) or_else ""),
+		})
 	add :: proc(c: ^Catalog, key: string, at: int) {
 		k := unwrapped(key_of(key))
 		if k == "" || collections.has(&c.keys, k) { return }
@@ -56,29 +56,32 @@ catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: st
 
 // The programs that start another one (env, sudo, flatpak, systemd-run...): an entry's Exec that begins with one of them
 // names its program further on.
-LAUNCHERS := [25]string{
+LAUNCHERS := [25]string {
 	"env", "sudo", "doas", "pkexec", "xdg-open", "gio", "gtk-launch", "systemd-run", "uwsm", "app2unit", "dbus-launch",
 	"dbus-run-session", "nix", "nix-shell", "steam-run", "bwrap", "flatpak", "flatpak-spawn", "nice", "ionice", "setsid",
 	"firejail", "gamemoderun", "prime-run", "exec",
 }
 // The words of a launcher that come before the program (`flatpak run`, `gio launch`, `uwsm app`, `nix run`).
-LAUNCHER_WORDS := [7]string{"run", "launch", "app", "open", "shell", "exec", "--"}
+LAUNCHER_WORDS := [7]string {"run", "launch", "app", "open", "shell", "exec", "--"}
 // A launcher's options that take the next word as their value (`sudo -u alex`, `nice -n 5`, `systemd-run --unit x`; not
 // `--user`: systemd-run's takes none).
-LAUNCHER_VALUED := [8]string{"-u", "-g", "-n", "-p", "-c", "--unit", "--slice", "--command"}
+LAUNCHER_VALUED := [8]string {"-u", "-g", "-n", "-p", "-c", "--unit", "--slice", "--command"}
 // The programs that run a script or a program of their own (an interpreter, a runtime, a shell): the program is the
 // first argument that is not an option. By name, or by the start of it (python3.12, electron32, wine64, nodejs).
-INTERPRETERS := [16]string{"sh", "bash", "dash", "zsh", "fish", "ksh", "mono", "dotnet", "java", "deno", "bun", "lua", "php", "tclsh", "wish", "osascript"}
-INTERPRETER_PREFIXES := [8]string{"python", "perl", "ruby", "node", "electron", "wine", "pypy", "luajit"}
+INTERPRETERS         := [16]string {"sh", "bash", "dash", "zsh", "fish", "ksh", "mono", "dotnet", "java", "deno", "bun", "lua", "php", "tclsh", "wish", "osascript"}
+INTERPRETER_PREFIXES := [8]string {"python", "perl", "ruby", "node", "electron", "wine", "pypy", "luajit"}
 
 is_launcher :: proc(name: string) -> bool {
 	for l in LAUNCHERS { if name == l { return true } }
+
 	return false
 }
 
 is_interpreter :: proc(name: string) -> bool {
 	for i in INTERPRETERS { if name == i { return true } }
+
 	for p in INTERPRETER_PREFIXES { if strings.has_prefix(name, p) { return true } }
+
 	return false
 }
 
@@ -87,11 +90,13 @@ is_interpreter :: proc(name: string) -> bool {
 // app` is app). "" when there is none: an interpreter alone, a launcher of nothing.
 program_of :: proc(args: []string) -> string {
 	i := 0
+
 	for i < len(args) {
 		base := base_name(args[i])
 		switch {
 		case is_launcher(base):
 			i += 1
+
 			for i < len(args) {
 				w := args[i]
 				if slice.contains(LAUNCHER_VALUED[:], w) { i += 2; continue }
@@ -100,6 +105,7 @@ program_of :: proc(args: []string) -> string {
 			}
 		case is_interpreter(base):
 			i += 1
+
 			for i < len(args) && strings.has_prefix(args[i], "-") {
 				if (args[i] == "-c" || args[i] == "-m") && i + 1 < len(args) {
 					if args[i] == "-m" { return args[i + 1] }
@@ -107,18 +113,22 @@ program_of :: proc(args: []string) -> string {
 				}
 				i += 1
 			}
-			return i < len(args) ? base_name(args[i]) : ""
+
+			return i < len(args) ?base_name(args[i]): ""
 		case:
 			return base
 		}
 	}
+
 	return ""
 }
 
 @(private = "file")
 is_number :: proc(w: string) -> bool {
 	if w == "" { return false }
-	for c in transmute([]u8)w { if c < '0' || c > '9' { return false } }
+
+	for c in transmute([]u8) w { if c < '0' || c > '9' { return false } }
+
 	return true
 }
 
@@ -139,13 +149,18 @@ catalog_destroy :: proc(c: ^Catalog) {
 		mem.free(e.name_lower, context.allocator)
 		mem.free(e.icon, context.allocator)
 	}
+
 	collections.destroy(&c.entries)
+
 	for e in c.keys.entries {
 		if e.state != .Occupied { continue }
 		mem.free(e.key, context.allocator)
 	}
+
 	collections.destroy(&c.keys)
+
 	for d in collections.to_slice(&c.dirs) { mem.free(d, context.allocator) }
+
 	collections.destroy(&c.dirs)
 }
 
@@ -175,11 +190,13 @@ scope_match :: proc(c: ^Catalog, scope: string) -> int {
 	if i := strings.index_byte(s, '@'); i >= 0 { s = s[:i] }
 	unescape :: proc(s: string) -> string { out, _ := strings.replace_all(s, "\\x2d", "-", context.temp_allocator); return out }
 	if at, ok := collections.get(&c.keys, key_of(unescape(s))); ok { return at }
+
 	// (the parts: launcher, id, random, apart by '-'; a '-' of the id itself is escaped, \x2d: split first, then
 	// unescape each part)
 	for part in (strings.split(s, "-", context.temp_allocator) or_else nil) {
 		if at, ok := collections.get(&c.keys, key_of(unescape(part))); ok { return at }
 	}
+
 	return -1
 }
 
@@ -190,8 +207,8 @@ scope_match :: proc(c: ^Catalog, scope: string) -> int {
 Icon :: struct {
 	tex:   render.Texture,
 	ok:    bool,
-	glyph: string,     // not "": the tile's glyph (no texture)
-	tint:  [4]f32,     // the tile's colour
+	glyph: string, // not "": the tile's glyph (no texture)
+	tint:  [4]f32, // the tile's colour
 }
 
 // The pixels an app's icon is asked at: a row's icon is about 16 to 24 pixels; mipmaps take the larger one down.
@@ -207,8 +224,8 @@ icon_of :: proc(app: ^App, name: string) -> Icon {
 	// (the demo's apps: icons of its own, the same on every machine; no theme is read)
 	if app.demo != nil { return demo_icon(name) }
 	if ic, asked := collections.get(&app.app_icons, name); asked { return ic }
-	collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon{})
-	r := (mem.new(Icon_Reading, context.allocator) or_else nil)
+	collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon {})
+	r     := (mem.new(Icon_Reading, context.allocator) or_else nil)
 	r.name = (strings.clone(name, context.allocator) or_else "")
 	ui.task(&app.main.state, icon_work, icon_done, r, icon_lost)
 	return {}
@@ -217,8 +234,8 @@ icon_of :: proc(app: ^App, name: string) -> Icon {
 // A theme's icon, read for a name.
 @(private = "file")
 Icon_Reading :: struct {
-	name: string,              // owned
-	pic:  desktop.File_Icon,   // its pixels (heap)
+	name: string, // owned
+	pic:  desktop.File_Icon, // its pixels (heap)
 	ok:   bool,
 }
 
@@ -234,7 +251,7 @@ icon_done :: proc(data: rawptr, _: u64) {
 	defer icon_lost(r)
 	app := the_app
 	if app == nil || !r.ok { return }
-	ic := Icon{tex = render.create_texture_rgba(&app.shared.r, r.pic.size.x, r.pic.size.y), ok = true}
+	ic := Icon {tex = render.create_texture_rgba(&app.shared.r, r.pic.size.x, r.pic.size.y), ok = true}
 	render.update_texture_rgba(&app.shared.r, ic.tex, 0, 0, r.pic.size.x, r.pic.size.y, r.pic.rgba)
 	if collections.has(&app.app_icons, r.name) {
 		collections.set(&app.app_icons, r.name, ic)
@@ -258,5 +275,6 @@ icons_destroy :: proc(icons: ^collections.Map(string, Icon), r: ^render.Renderer
 		if e.value.ok { render.destroy_texture(r, e.value.tex) }
 		mem.free(e.key, context.allocator)
 	}
+
 	collections.destroy(icons)
 }

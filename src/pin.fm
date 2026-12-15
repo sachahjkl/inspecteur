@@ -18,7 +18,7 @@ pin_name :: proc(app: ^App) -> string {
 	if !ok { return "" }
 	t := &app.table
 	switch r.kind {
-	case .App:     return app.catalog.entries.data[t.groups.data[r.index].entry].name
+	case .App: return app.catalog.entries.data[t.groups.data[r.index].entry].name
 	case .Process:
 		if int(r.index) < t.owner.count {
 			if o := t.owner.data[r.index]; o >= 0 { return app.catalog.entries.data[app.sampler.procs.data[o].entry].name }
@@ -33,6 +33,7 @@ pin_name :: proc(app: ^App) -> string {
 pins_load :: proc(t: ^Table, list: string) {
 	pins_clear(t)
 	rest := list
+
 	for name in strings.split_iterator(&rest, ",") {
 		n := strings.trim_space(name)
 		if n != "" && !collections.has(&t.pinned, n) {
@@ -46,6 +47,7 @@ pins_clear :: proc(t: ^Table) {
 		if e.state != .Occupied { continue }
 		mem.free(e.key, context.allocator)
 	}
+
 	collections.clear(&t.pinned)
 }
 
@@ -53,7 +55,7 @@ pins_clear :: proc(t: ^Table) {
 pin_switch :: proc(app: ^App) {
 	name := pin_name(app)
 	if name == "" { return }
-	t := &app.table
+	t      := &app.table
 	pinned := !(collections.get(&t.pinned, name) or_else {})
 	if pinned {
 		collections.set(&t.pinned, (strings.clone(name, context.allocator) or_else ""), true)
@@ -62,12 +64,14 @@ pin_switch :: proc(app: ^App) {
 		mem.free(key, context.allocator)
 	}
 	names := collections.array_make(string, 0, context.temp_allocator)
+
 	for e in t.pinned.entries {
 		if e.state != .Occupied { continue }
 		collections.append(&names, e.key)
 	}
+
 	joined, _ := strings.join(collections.to_slice(&names), ",", context.temp_allocator)
 	pref_set(&app.prefs, "processes.pinned", joined)
 	rows_again(app)
-	say(app, pinned ? i18n.tr("{} is pinned over the others") : i18n.tr("{} is unpinned"), name)
+	say(app, pinned ?i18n.tr("{} is pinned over the others"): i18n.tr("{} is unpinned"), name)
 }

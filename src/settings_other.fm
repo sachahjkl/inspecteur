@@ -6,7 +6,7 @@
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 
-OS_PREF_DEFS := [7]config.Def{
+OS_PREF_DEFS := [7]config.Def {
 	{name = "services.manager", title = i18n.later("Manager"), description = i18n.later("The services the Services section lists: the system's (system) or the user's (user). Its System and User buttons change it."), kind = .String, default = {s = "system"}, choices = {"system", "user"}, choice_labels = {i18n.later("System"), i18n.later("User")}, tags = {"system", "user", "systemd"}},
 	{name = "services.widths", description = "The widths of the Services table's columns that were resized, in ems (description=30). Dragging the line before a column's title changes them.", kind = .String, default = {s = ""}, hidden = true},
 	{name = "services.order", description = "The order of the Services table's columns, apart by commas (name,state,description). Dragging a column's title sideways changes it.", kind = .String, default = {s = ""}, hidden = true},
@@ -20,14 +20,16 @@ Settings_Extra :: struct {
 	manager:        Manager,
 	journal_boot:   bool,
 	journal_level:  Journal_Level,
-	journal_follow: bool,   // services.journal_follow
+	journal_follow: bool, // services.journal_follow
 }
 
 settings_read_os :: proc(p: ^config.Prefs, s: ^Settings) {
 	s.extra.journal_boot = config.bool_of(p, "services.journal_boot")
+
 	for l in Journal_Level { if JOURNAL_LEVEL_KEYS[l] == config.string_of(p, "services.journal_level") { s.extra.journal_level = l } }
+
 	s.extra.journal_follow = config.bool_of(p, "services.journal_follow")
-	s.extra.manager = config.string_of(p, "services.manager") == "user" ? .User : .System
+	s.extra.manager        = config.string_of(p, "services.manager") == "user" ? .User: .System
 }
 
 settings_changed_os :: proc(app: ^App, name: string) {

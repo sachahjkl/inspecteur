@@ -15,28 +15,28 @@ process :: #import "trame:process"
 #import "trame:ui"
 
 Act_Kind :: enum u8 {
-	Signal,          // `sig` to every target
-	Suspend,         // the target stopped when it runs, resumed when it is stopped (its state read now)
-	Priority,        // the target's nice value set to `nice`
-	Affinity_Read,   // the target's affinity read, then the dialog opens
-	Affinity_Set,    // the target's affinity set to `set`
+	Signal, // `sig` to every target
+	Suspend, // the target stopped when it runs, resumed when it is stopped (its state read now)
+	Priority, // the target's nice value set to `nice`
+	Affinity_Read, // the target's affinity read, then the dialog opens
+	Affinity_Set, // the target's affinity set to `set`
 }
 
 Act :: struct {
 	kind:    Act_Kind,
-	name:    string,                        // owned: what the footer calls it ("sleep (PID 12)")
+	name:    string, // owned: what the footer calls it ("sleep (PID 12)")
 	targets: collections.Array(Target),
-	owners:  collections.Array(string),     // Signal: each target's owner (the reader's names, which outlive the act)
+	owners:  collections.Array(string), // Signal: each target's owner (the reader's names, which outlive the act)
 	sig:     process.Signal,
-	guard:   Guard,                         // Suspend: what the process is to Inspecteur (it is not stopped unless None)
+	guard:   Guard, // Suspend: what the process is to Inspecteur (it is not stopped unless None)
 	nice:    i8,
 	set:     process.Cpu_Set,
 	// what came of it
 	result:  process.Act_Result,
 	errno:   int,
 	sent:    int,
-	owner:   string,                        // Signal: the owner of a process that refused
-	guarded: bool,                          // Suspend: not stopped, for its guard
+	owner:   string, // Signal: the owner of a process that refused
+	guarded: bool, // Suspend: not stopped, for its guard
 }
 
 // Hands `a` (heap; act_new) to the chores.
@@ -69,7 +69,7 @@ act_work :: proc(data: rawptr) {
 		for t, i in collections.to_slice(&a.targets) {
 			#partial switch r, e := process.signal_process(t.pid, t.start, a.sig); r {
 			case .Done: a.sent += 1
-			case .Gone:   // (it ended in between)
+			case .Gone: // (it ended in between)
 			case:
 				a.result, a.errno = r, e
 				a.owner = a.owners.data[i]
@@ -121,17 +121,17 @@ act_done :: proc(data: rawptr, _: u64) {
 		}
 	case .Affinity_Read:
 		#partial switch a.result {
-		case .Done:   affinity_show(app, a.targets.data[0], a.name, a.set)
-		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Done: affinity_show(app, a.targets.data[0], a.name, a.set)
+		case .Gone: say(app, i18n.tr("{} has ended already"), a.name)
 		case .Denied: say(app, i18n.tr("Access denied: {} is another user's process"), a.name)
-		case:         say(app, i18n.tr("The affinity of {} cannot be read"), a.name)
+		case: say(app, i18n.tr("The affinity of {} cannot be read"), a.name)
 		}
 	case .Affinity_Set:
 		#partial switch a.result {
-		case .Done:   say(app, i18n.tr("{} runs on {} now"), a.name, cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX)))
-		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Done: say(app, i18n.tr("{} runs on {} now"), a.name, cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX)))
+		case .Gone: say(app, i18n.tr("{} has ended already"), a.name)
 		case .Denied: say(app, i18n.tr("Access denied: only its owner, or {}, may change the affinity of {}"), ADMIN, a.name)
-		case:         say(app, i18n.tr("The affinity of {} cannot be changed"), a.name)
+		case: say(app, i18n.tr("The affinity of {} cannot be changed"), a.name)
 		}
 	}
 }
@@ -142,8 +142,8 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	if a.guarded {
 		switch a.guard {
 		case .None:
-		case .Self:           say(app, i18n.tr("Inspecteur does not suspend itself: nothing could resume it"))
-		case .Ancestor:       say(app, i18n.tr("{} runs Inspecteur: suspended, it would stop Inspecteur too"), a.name)
+		case .Self: say(app, i18n.tr("Inspecteur does not suspend itself: nothing could resume it"))
+		case .Ancestor: say(app, i18n.tr("{} runs Inspecteur: suspended, it would stop Inspecteur too"), a.name)
 		case .Display_Server: say(app, i18n.tr("{} draws the desktop: suspended, it would freeze every window, this one too"), a.name)
 		}
 		return
@@ -163,10 +163,10 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		say(app, failed, a.name, a.errno)
 	case a.sent > 0:
 		#partial switch a.sig {
-		case .Kill:     say(app, i18n.tr("Killed {}"), a.name)
-		case .Stop:     say(app, i18n.tr("Suspended {}"), a.name)
+		case .Kill: say(app, i18n.tr("Killed {}"), a.name)
+		case .Stop: say(app, i18n.tr("Suspended {}"), a.name)
 		case .Continue: say(app, i18n.tr("Resumed {}"), a.name)
-		case:           say(app, i18n.tr("Asked {} to end"), a.name)
+		case: say(app, i18n.tr("Asked {} to end"), a.name)
 		}
 	case:
 		say(app, i18n.tr("{} has ended already"), a.name)
@@ -175,7 +175,7 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	#partial switch a.sig {
 	case .Stop, .Continue:
 		for t in collections.to_slice(&a.targets) {
-			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped : .Sleeping }
+			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped: .Sleeping }
 		}
 	}
 	sample_soon(app)

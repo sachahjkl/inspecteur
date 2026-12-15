@@ -25,8 +25,8 @@ dbus :: #import "trame:dbus"
 i18n :: #import "trame:i18n"
 process :: #import "trame:process"
 
-SYSTEMD_DEST  :: "org.freedesktop.systemd1"
-SYSTEMD_PATH  :: "/org/freedesktop/systemd1"
+SYSTEMD_DEST :: "org.freedesktop.systemd1"
+SYSTEMD_PATH :: "/org/freedesktop/systemd1"
 SYSTEMD_IFACE :: "org.freedesktop.systemd1.Manager"
 // How long the properties of all the services may take to come.
 PROPERTIES_WAIT :: 3 * time.Second
@@ -44,12 +44,15 @@ service_bus_close :: proc(b: ^Service_Bus) {
 		if c != nil { dbus.conn_close(c) }
 		c = nil
 	}
+
 	heap := os.heap_allocator()
+
 	for e in b.descriptions.entries {
 		if e.state != .Occupied { continue }
 		mem.free(e.key, heap)
 		mem.free(e.value, heap)
 	}
+
 	collections.destroy(&b.descriptions)
 }
 
@@ -62,7 +65,7 @@ service_conn :: proc(b: ^Service_Bus, m: Manager) -> ^dbus.Conn {
 		c = nil
 	}
 	if c == nil {
-		c = dbus.connect_bus(m == .System ? .System : .Session, os.heap_allocator())
+		c = dbus.connect_bus(m == .System ? .System: .Session, os.heap_allocator())
 		b.conns[m] = c
 	}
 	return c
@@ -71,48 +74,53 @@ service_conn :: proc(b: ^Service_Bus, m: Manager) -> ^dbus.Conn {
 // The services of manager `m` into `out`, their texts in `a`. Returns why they cannot be read (temporary).
 services_read :: proc(b: ^Service_Bus, m: Manager, out: ^collections.Array(Service), a: Allocator) -> (problem: string) {
 	c := service_conn(b, m)
-	if c == nil { return m == .System ? i18n.tr("The system's service manager cannot be reached.") : i18n.tr("The user's service manager cannot be reached (no session bus).") }
+	if c == nil { return m == .System ?i18n.tr("The system's service manager cannot be reached."): i18n.tr("The user's service manager cannot be reached (no session bus).") }
 	msg, ok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "ListUnits", "", nil)
 	if !ok { return call_failure(&msg, i18n.tr("systemd does not list its units")) }
-	paths := collections.array_make(string, 0, context.temp_allocator)   // each service's object path
+	paths  := collections.array_make(string, 0, context.temp_allocator) // each service's object path
 	listed := collections.map_make(string, bool, 256, context.temp_allocator)
-	r := dbus.msg_reader(&msg)
-	end := dbus.r_array_begin(&r, "(ssssssouso)")
+	r      := dbus.msg_reader(&msg)
+	end    := dbus.r_array_begin(&r, "(ssssssouso)")
+
 	for r.pos < end && !r.err {
 		dbus.r_align_entry(&r)
 		name, description, load, active, sub := dbus.r_string(&r), dbus.r_string(&r), dbus.r_string(&r), dbus.r_string(&r), dbus.r_string(&r)
-		_ = dbus.r_string(&r)   // following
+		_     = dbus.r_string(&r) // following
 		path := dbus.r_string(&r)
-		_ = dbus.r_u32(&r)      // job id
-		_ = dbus.r_string(&r)   // job type
-		_ = dbus.r_string(&r)   // job path
+		_     = dbus.r_u32(&r) // job id
+		_     = dbus.r_string(&r) // job type
+		_     = dbus.r_string(&r) // job path
 		if !strings.has_suffix(name, ".service") { continue }
-		_ = collections.append(out, Service{
-			name = (strings.clone(name, a) or_else ""), description = (strings.clone(description, a) or_else ""), load = (strings.clone(load, a) or_else ""),
-			active = (strings.clone(active, a) or_else ""), sub = (strings.clone(sub, a) or_else ""), memory = MEMORY_UNKNOWN,
-		})
+		_ = collections.append(out, Service {
+				name = (strings.clone(name, a) or_else ""), description = (strings.clone(description, a) or_else ""), load = (strings.clone(load, a) or_else ""),
+				active = (strings.clone(active, a) or_else ""), sub = (strings.clone(sub, a) or_else ""), memory = MEMORY_UNKNOWN,
+			})
 		_ = collections.append(&paths, (strings.clone(path, context.temp_allocator) or_else ""))
 		_ = collections.set(&listed, (strings.clone(name, context.temp_allocator) or_else ""), true)
 	}
+
 	// the unit files: whether each service starts by itself; a service's file that is not loaded is a row of its own
-	files := collections.map_make(string, string, 512, context.temp_allocator)   // name -> state
+	files      := collections.map_make(string, string, 512, context.temp_allocator) // name -> state
 	file_paths := collections.map_make(string, string, 512, context.temp_allocator)
 	if fmsg, fok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "ListUnitFiles", "", nil); fok {
-		fr := dbus.msg_reader(&fmsg)
+		fr   := dbus.msg_reader(&fmsg)
 		fend := dbus.r_array_begin(&fr, "(ss)")
+
 		for fr.pos < fend && !fr.err {
 			dbus.r_align_entry(&fr)
 			path, state := dbus.r_string(&fr), dbus.r_string(&fr)
-			name := path[strings.last_index_byte(path, '/') + 1:]
+			name        := path[strings.last_index_byte(path, '/') + 1:]
 			if !strings.has_suffix(name, ".service") { continue }
 			key := (strings.clone(name, context.temp_allocator) or_else "")
-			_ = collections.set(&files, key, (strings.clone(state, context.temp_allocator) or_else ""))
-			_ = collections.set(&file_paths, key, (strings.clone(path, context.temp_allocator) or_else ""))
+			_    = collections.set(&files, key, (strings.clone(state, context.temp_allocator) or_else ""))
+			_    = collections.set(&file_paths, key, (strings.clone(path, context.temp_allocator) or_else ""))
 		}
 	}
+
 	for &u in collections.to_slice(out) {
 		if st, has := collections.get(&files, u.name); has { u.file = (strings.clone(st, a) or_else "") }
 	}
+
 	for e in files.entries {
 		if e.state != .Occupied { continue }
 		name, state := e.key, e.value
@@ -120,11 +128,12 @@ services_read :: proc(b: ^Service_Bus, m: Manager, out: ^collections.Array(Servi
 		// service listed under its own)
 		if collections.has(&listed, name) || strings.has_suffix(name, "@.service") || state == "alias" { continue }
 		fp := (collections.get(&file_paths, name) or_else {})
-		_ = collections.append(out, Service{
-			name = (strings.clone(name, a) or_else ""), description = (strings.clone(unit_description(b, fp), a) or_else ""),
-			load = "not loaded", active = "inactive", sub = "dead", file = (strings.clone(state, a) or_else ""), memory = MEMORY_UNKNOWN,
-		})
+		_ = collections.append(out, Service {
+				name = (strings.clone(name, a) or_else ""), description = (strings.clone(unit_description(b, fp), a) or_else ""),
+				load = "not loaded", active = "inactive", sub = "dead", file = (strings.clone(state, a) or_else ""), memory = MEMORY_UNKNOWN,
+			})
 	}
+
 	service_properties(c, collections.to_slice(out)[:paths.count], collections.to_slice(&paths))
 	return ""
 }
@@ -133,35 +142,38 @@ services_read :: proc(b: ^Service_Bus, m: Manager, out: ^collections.Array(Servi
 @(private = "file")
 service_properties :: proc(c: ^dbus.Conn, units: []Service, paths: []string) {
 	Slot :: struct { unit: ^Service, memory: bool, done: ^int }
-	done := 0
-	sent := 0
+	done  := 0
+	sent  := 0
 	slots := collections.array_make(Slot, 2 * len(units), context.temp_allocator)
 	on_reply :: proc(user: rawptr, status: dbus.Call_Status, msg: ^dbus.Message) {
-		s := (^Slot)(user)
+		s       := (^Slot)(user)
 		s.done^ += 1
 		if status != .Ok || msg == nil { return }
-		r := dbus.msg_reader(msg)
+		r   := dbus.msg_reader(msg)
 		sig := dbus.r_variant_sig(&r)
 		switch {
 		case s.memory && sig == "t": s.unit.memory = dbus.r_u64(&r)
 		case !s.memory && sig == "u": s.unit.pid = i32(dbus.r_u32(&r))
 		}
 	}
+
 	for &u, i in units {
 		if u.active != "active" && u.active != "reloading" && u.active != "deactivating" { continue }
-		for is_mem in ([2]bool{false, true}) {
-			_ = collections.append(&slots, Slot{&u, is_mem, &done})
+
+		for is_mem in ([2]bool { false, true }) {
+			_  = collections.append(&slots, Slot {&u, is_mem, &done})
 			w := dbus.body_writer()
 			dbus.w_string(&w, "org.freedesktop.systemd1.Service")
-			dbus.w_string(&w, is_mem ? "MemoryCurrent" : "MainPID")
+			dbus.w_string(&w, is_mem ?"MemoryCurrent": "MainPID")
 			if dbus.call_async(c, SYSTEMD_DEST, paths[i], "org.freedesktop.DBus.Properties", "Get", "ss", collections.to_slice(&w.buf), on_reply, &slots.data[slots.count - 1], int(PROPERTIES_WAIT / time.Millisecond)) { sent += 1 }
 		}
 	}
+
 	// Every handler runs before the slots go: with its reply, at its deadline (PROPERTIES_WAIT, fired by dispatch), or
 	// when the bus is lost (dispatch runs them all).
 	for done < sent {
 		if !dbus.conn_alive(c) { dbus.dispatch(c); break }
-		fds := [1]linux.Poll_Fd{{fd = dbus.conn_fd(c), events = {.IN}}}
+		fds := [1]linux.Poll_Fd {{fd = dbus.conn_fd(c), events = {.IN}}}
 		_, _ = linux.poll(fds[:], 100)
 		dbus.dispatch(c)
 	}
@@ -186,14 +198,15 @@ unit_description :: proc(b: ^Service_Bus, path: string) -> string {
 // The value of `key` in the group `[group]` of a unit file or a desktop entry ("" when it has none); the last one wins,
 // as systemd reads them.
 unit_file_value :: proc(text, group, key: string) -> string {
-	value := ""
+	value    := ""
 	in_group := false
-	rest := text
+	rest     := text
+
 	for line in strings.lines_iterator(&rest) {
 		l := strings.trim_space(line)
 		if len(l) == 0 || l[0] == '#' || l[0] == ';' { continue }
 		if l[0] == '[' {
-			hdr, _ := strings.concatenate([]string{"[", group, "]"}, context.temp_allocator)
+			hdr, _  := strings.concatenate([]string {"[", group, "]"}, context.temp_allocator)
 			in_group = l == hdr
 			continue
 		}
@@ -202,6 +215,7 @@ unit_file_value :: proc(text, group, key: string) -> string {
 		if eq < 0 { continue }
 		if strings.trim_space(l[:eq]) == key { value = strings.trim_space(l[eq + 1:]) }
 	}
+
 	return value
 }
 
@@ -220,18 +234,18 @@ unit_act :: proc(c: ^dbus.Conn, action: Service_Action, name: string) -> (failur
 	switch action {
 	case .None: return ""
 	case .Start, .Stop, .Restart:
-		member = action == .Start ? "StartUnit" : action == .Stop ? "StopUnit" : "RestartUnit"
-		sig = "ss"
+		member = action == .Start ?"StartUnit": action == .Stop ?"StopUnit": "RestartUnit"
+		sig    = "ss"
 		dbus.w_string(&w, name)
 		dbus.w_string(&w, "replace")
 	case .Enable, .Disable:
-		member = action == .Enable ? "EnableUnitFiles" : "DisableUnitFiles"
-		sig = action == .Enable ? "asbb" : "asb"
+		member = action == .Enable ?"EnableUnitFiles": "DisableUnitFiles"
+		sig    = action == .Enable ?"asbb": "asb"
 		len_at, content_at := dbus.w_array_begin(&w, 4)
 		dbus.w_string(&w, name)
 		dbus.w_array_end(&w, len_at, content_at)
-		dbus.w_bool(&w, false)   // runtime: no, for good
-		if action == .Enable { dbus.w_bool(&w, false) }   // force: no
+		dbus.w_bool(&w, false) // runtime: no, for good
+		if action == .Enable { dbus.w_bool(&w, false) } // force: no
 	}
 	// (interactive: polkit may ask the user for a password before the system's manager acts)
 	msg, ok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, member, sig, collections.to_slice(&w.buf), ACTION_TIMEOUT_MS, interactive = true)
@@ -250,10 +264,10 @@ call_failure :: proc(msg: ^dbus.Message, silent: string) -> string {
 	if msg.type != .Error { return silent }
 	r := dbus.msg_reader(msg)
 	// (the message lives until the next call: its text is copied)
-	text := strings.has_prefix(msg.signature, "s") ? (strings.clone(dbus.r_string(&r), context.temp_allocator) or_else "") : ""
+	text := strings.has_prefix(msg.signature, "s") ? (strings.clone(dbus.r_string(&r), context.temp_allocator) or_else ""): ""
 	switch msg.error_name {
 	case "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired", "org.freedesktop.DBus.Error.AccessDenied":
-		return fmt.temp(i18n.tr("not allowed: {} (a system service needs an administrator's permission)"), text != "" ? text : i18n.tr("access denied"))
+		return fmt.temp(i18n.tr("not allowed: {} (a system service needs an administrator's permission)"), text != "" ?text: i18n.tr("access denied"))
 	}
 	if text != "" { return text }
 	return (strings.clone(msg.error_name, context.temp_allocator) or_else "")
@@ -267,7 +281,7 @@ unit_details_read :: proc(b: ^Service_Bus, d: ^Unit_Details, a: Allocator) {
 		w := dbus.body_writer()
 		dbus.w_string(&w, d.name)
 		if msg, ok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "LoadUnit", "s", collections.to_slice(&w.buf)); ok {
-			r := dbus.msg_reader(&msg)
+			r    := dbus.msg_reader(&msg)
 			path := (strings.clone(dbus.r_string(&r), context.temp_allocator) or_else "")
 			UNIT :: "org.freedesktop.systemd1.Unit"
 			SERVICE :: "org.freedesktop.systemd1.Service"
@@ -279,13 +293,13 @@ unit_details_read :: proc(b: ^Service_Bus, d: ^Unit_Details, a: Allocator) {
 		}
 	}
 	args := collections.array_make(string, 16, context.temp_allocator)
-	_ = collections.append(&args, "journalctl")
+	_     = collections.append(&args, "journalctl")
 	if d.manager == .User { _ = collections.append(&args, "--user") }
-	_ = collections.append_slice(&args, []string{
-		"-u", d.name, "-n", fmt.temp("{}", JOURNAL_LINES),
-		"--no-pager", "-q", "-o", "json",
-		"--output-fields=PRIORITY,MESSAGE,_PID,SYSLOG_IDENTIFIER,_COMM",
-	})
+	_ = collections.append_slice(&args, []string {
+			"-u", d.name, "-n", fmt.temp("{}", JOURNAL_LINES),
+			"--no-pager", "-q", "-o", "json",
+			"--output-fields=PRIORITY,MESSAGE,_PID,SYSLOG_IDENTIFIER,_COMM",
+		})
 	if d.boot { _ = collections.append(&args, "-b") }
 	ran := process.run(collections.to_slice(&args), {}, context.temp_allocator)
 	switch {
@@ -293,14 +307,16 @@ unit_details_read :: proc(b: ^Service_Bus, d: ^Unit_Details, a: Allocator) {
 		d.journal_problem = i18n.tr("journalctl cannot be run: the journal is not read")
 	case !ran.ok:
 		text := strings.trim_space(ran.stderr)
-		d.journal_problem = (strings.clone(text != "" ? text : i18n.tr("journalctl failed"), a) or_else "")
+		d.journal_problem = (strings.clone(text != "" ?text: i18n.tr("journalctl failed"), a) or_else "")
 	case:
 		rest := ran.stdout
+
 		for line in strings.lines_iterator(&rest) {
 			if e, ok := journal_entry_parse(line, a); ok { _ = collections.append(&d.journal, e) }
 		}
+
 		// (a user that is not in the systemd-journal group or adm reads its own units' lines alone)
-		if d.journal.count == 0 { d.journal_problem = d.boot ? i18n.tr("No entry of this boot that this user may read.") : i18n.tr("No entry in the journal that this user may read.") }
+		if d.journal.count == 0 { d.journal_problem = d.boot ?i18n.tr("No entry of this boot that this user may read."): i18n.tr("No entry in the journal that this user may read.") }
 	}
 }
 
@@ -317,10 +333,10 @@ unit_property :: proc(c: ^dbus.Conn, path, iface, name: string) -> (v: Property,
 	if !called { return }
 	r := dbus.msg_reader(&msg)
 	switch dbus.r_variant_sig(&r) {
-	case "t":      v.number = dbus.r_u64(&r)
-	case "u":      v.number = u64(dbus.r_u32(&r))
+	case "t": v.number = dbus.r_u64(&r)
+	case "u": v.number = u64(dbus.r_u32(&r))
 	case "s", "o": v.text = (strings.clone(dbus.r_string(&r), context.temp_allocator) or_else "")
-	case:          return
+	case: return
 	}
 	return v, !r.err
 }
@@ -338,23 +354,25 @@ journal_entry_parse :: proc(line: string, a: Allocator) -> (e: Journal_Entry, ok
 		#partial switch x in val {
 		case string: return x
 		case json.Array:
-			arr := x
+			arr   := x
 			items := json.array_slice(&arr)
-			b := collections.array_make(u8, len(items), context.temp_allocator)
+			b     := collections.array_make(u8, len(items), context.temp_allocator)
+
 			for n in items {
 				if f, is_f := n.(f64); is_f { _ = collections.append(&b, u8(f)) } else if i, is_i := n.(i64); is_i { _ = collections.append(&b, u8(i)) }
 			}
+
 			return string(collections.to_slice(&b))
 		}
 		return ""
 	}
-	e.usec = strconv.parse_i64(text(&obj, "__REALTIME_TIMESTAMP")) or_else 0
+	e.usec     = strconv.parse_i64(text(&obj, "__REALTIME_TIMESTAMP")) or_else 0
 	e.priority = 6
 	if p, has := strconv.parse_uint(text(&obj, "PRIORITY")); has && p <= 7 { e.priority = u8(p) }
 	if pid, has := strconv.parse_int(text(&obj, "_PID")); has { e.pid = i32(pid) }
 	ident := text(&obj, "SYSLOG_IDENTIFIER")
 	if ident == "" { ident = text(&obj, "_COMM") }
-	e.ident = (strings.clone(ident, a) or_else "")
+	e.ident   = (strings.clone(ident, a) or_else "")
 	e.message = (strings.clone(strings.trim_right_space(text(&obj, "MESSAGE")), a) or_else "")
 	return e, true
 }

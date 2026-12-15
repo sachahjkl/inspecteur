@@ -20,7 +20,7 @@ read_file_bytes :: proc(path: string, allocator: Allocator = context.temp_alloca
 
 // A rate in bytes per second in a table's cell: "" when nothing moves (an empty cell reads faster than a column of
 // zeros).
-rate_text :: proc(bytes_per_s: f64) -> string { return bytes_per_s < 1 ? "" : timefmt.rate(bytes_per_s) }
+rate_text :: proc(bytes_per_s: f64) -> string { return bytes_per_s < 1 ?"": timefmt.rate(bytes_per_s) }
 
 uint_text :: proc(n: u64, allocator: Allocator = context.temp_allocator) -> string {
 	buf: [24]u8
@@ -36,7 +36,7 @@ cpu_time_text :: proc(ns: u64) -> string {
 	s := f64(ns) / 1e9
 	// (every number a person reads with the language's decimal mark: i18n.decimal, i18n.percent)
 	switch {
-	case s < 60:   return fmt.temp("{} s", i18n.decimal(s, 2))
+	case s < 60: return fmt.temp("{} s", i18n.decimal(s, 2))
 	case s < 3600: return i18n.decimal_marks(fmt.temp("{}:{:05.2f}", int(s) / 60, s - f64(int(s) / 60 * 60)))
 	}
 	return fmt.temp("{}:{:02d}:{:02d}", int(s) / 3600, (int(s) / 60) % 60, int(s) % 60)
@@ -55,7 +55,7 @@ percent_text :: proc(v: f64, decimals := 0) -> string { return i18n.percent(v / 
 span_text :: proc(points, period_ms: int) -> string {
 	s := points * period_ms / 1000
 	switch {
-	case s < 120:    return fmt.temp(i18n.tr(s, "{} second", "{} seconds"), s)
+	case s < 120: return fmt.temp(i18n.tr(s, "{} second", "{} seconds"), s)
 	case s % 60 == 0: return fmt.temp(i18n.tr(s / 60, "{} minute", "{} minutes"), s / 60)
 	}
 	return fmt.temp("{} min {} s", s / 60, s % 60)
@@ -64,14 +64,18 @@ span_text :: proc(points, period_ms: int) -> string {
 // The processors a set holds, as runs: "0-3, 8, 10-15" ("none" for none).
 cpu_list_text :: proc(cpus: []bool) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for i := 0; i < len(cpus); {
 		if !cpus[i] { i += 1; continue }
 		j := i
+
 		for j + 1 < len(cpus) && cpus[j + 1] { j += 1 }
+
 		if b.length > 0 { strings.builder_write_string(&b, ", ") }
 		if j > i { fmt.write(&b, "{}-{}", i, j) } else { fmt.write(&b, "{}", i) }
 		i = j + 1
 	}
+
 	if b.length == 0 { return i18n.tr("none") }
 	return strings.to_string(&b)
 }

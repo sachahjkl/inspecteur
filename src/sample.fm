@@ -28,8 +28,8 @@ FIRST_READING_WAIT :: 2 * time.Second
 
 // What the window wants of the next reading.
 Sample_Ask :: struct {
-	history:   bool,   // a reading of the period: the graphs get a point of it (not one asked sooner, after a signal)
-	cpu_shown: bool,   // the CPU's page is shown: its frequencies are read, and its details once
+	history:   bool, // a reading of the period: the graphs get a point of it (not one asked sooner, after a signal)
+	cpu_shown: bool, // the CPU's page is shown: its frequencies are read, and its details once
 }
 
 // Allocator view over a zero-initialised Growing_Arena, lazily backed by OS pages.
@@ -41,61 +41,61 @@ arena_allocator :: proc(a: ^mem.Growing_Arena) -> Allocator {
 // One reading of the system. Its texts and lists are in its arena, but the CPU's model and the catalog, which the window
 // keeps (heap).
 Reading :: struct {
-	arena:        mem.Growing_Arena,
-	ask:          Sample_Ask,
-	failed:       bool,                        // the processes cannot be read (/proc)
-	problem:      string,                      // this reading's processes could not be read: why (the last list is kept)
-	now_ns:       i64,                         // when it was read (monotonic)
-	themes_stamp: i64,                         // when the user's themes file changed (ns; 0: there is none)
-	took:         time.Duration,               // what reading it cost
+	arena:   mem.Growing_Arena,
+	ask:     Sample_Ask,
+	failed:  bool, // the processes cannot be read (/proc)
+	problem: string, // this reading's processes could not be read: why (the last list is kept)
+	now_ns:  i64, // when it was read (monotonic)
+	themes_stamp: i64, // when the user's themes file changed (ns; 0: there is none)
+	took:         time.Duration, // what reading it cost
 	machine:      Machine_Counters,
-	listed:       bool,                        // the disks and the interfaces were listed again (disks, nets)
+	listed:       bool, // the disks and the interfaces were listed again (disks, nets)
 	disks:        collections.Array(Disk_Info),
 	nets:         collections.Array(Net_Info),
-	info:         Cpu_Info,                    // the CPU's details (info_read: read once, while its page shows)
+	info:         Cpu_Info, // the CPU's details (info_read: read once, while its page shows)
 	info_read:    bool,
-	mhz:          f32,                         // the processors' frequencies (mhz_read: while the CPU's page shows)
-	core_mhz:     collections.Array(f32),
-	mhz_read:     bool,
-	procs:        collections.Array(Proc_Counters),
-	facts:        collections.Array(Proc_Facts),   // beside procs: what does not change of a process new to the reader (`read`)
-	catalog:      ^Catalog,                    // the first reading's: the desktop entries
+	mhz:      f32, // the processors' frequencies (mhz_read: while the CPU's page shows)
+	core_mhz: collections.Array(f32),
+	mhz_read: bool,
+	procs:    collections.Array(Proc_Counters),
+	facts:    collections.Array(Proc_Facts), // beside procs: what does not change of a process new to the reader (`read`)
+	catalog:  ^Catalog, // the first reading's: the desktop entries
 	// the first reading's (session): what Inspecteur is in the session, which its guards read (guard_of)
-	session:      bool,
-	own_pid:      i32,
-	display_server: i32,                       // the compositor's pid (0: unknown)
-	own_units:    []string,                    // heap: the units Inspecteur runs in (the window keeps them)
-	tz_offset_min: int,                        // local time offset from UTC in minutes
-	tz_set:       bool,
-	windows:      Reading_Windows,             // OS top-level windows snapshot read off the UI thread
+	session:        bool,
+	own_pid:        i32,
+	display_server: i32, // the compositor's pid (0: unknown)
+	own_units:      []string, // heap: the units Inspecteur runs in (the window keeps them)
+	tz_offset_min:  int, // local time offset from UTC in minutes
+	tz_set:         bool,
+	windows:        Reading_Windows, // OS top-level windows snapshot read off the UI thread
 }
 
 // The readers, which the job alone touches, and the reading handed to the window.
 Sampling :: struct {
-	job:      tasks.Job,
-	demo:     ^Demo,                           // not nil: every reading is the demo's
-	themes:   string,                          // the user's themes file, whose time of change each reading takes (the window's path)
+	job:    tasks.Job,
+	demo:   ^Demo, // not nil: every reading is the demo's
+	themes: string, // the user's themes file, whose time of change each reading takes (the window's path)
 	// the job's
 	opened:   bool,
-	ok:       bool,                            // /proc could be opened
+	ok:       bool, // /proc could be opened
 	procs:    Proc_Reader,
 	machine:  Machine_Reader,
-	seen:     collections.Map(i32, u64),       // pid -> start of the last reading: their facts were read
+	seen:     collections.Map(i32, u64), // pid -> start of the last reading: their facts were read
 	readings: int,
 	info_read, catalog_read, session_read: bool,
 	// shared, under the mutex
-	mutex:    sync.Mutex,
-	cond:     sync.Cond,                       // `ready` was set (the first frame waits for the first reading)
-	ask:      Sample_Ask,
-	ready:    ^Reading,                        // the last reading, not taken yet
-	state:    ^ui.State,                       // where a reading is posted (nil before the window)
+	mutex: sync.Mutex,
+	cond:  sync.Cond, // `ready` was set (the first frame waits for the first reading)
+	ask:   Sample_Ask,
+	ready: ^Reading, // the last reading, not taken yet
+	state: ^ui.State, // where a reading is posted (nil before the window)
 	// the window's
-	asked:    bool,                            // a reading was asked and not taken
+	asked: bool, // a reading was asked and not taken
 }
 
 sampling_init :: proc(s: ^Sampling, demo: ^Demo) {
 	s.demo = demo
-	s.job = {work = sampling_work, data = s}
+	s.job  = {work = sampling_work, data = s}
 }
 
 // After the chores stopped (no reading runs).
@@ -125,15 +125,17 @@ sample_ask :: proc(app: ^App) {
 // Once the window is there: the readings are posted to it. Waits for the first reading (at most FIRST_READING_WAIT) and
 // takes it, so that the first frame shows the processes.
 sampling_attach :: proc(app: ^App, state: ^ui.State) {
-	s := &app.sampling
+	s     := &app.sampling
 	began := time.monotonic_now()
 	sync.mutex_lock(&s.mutex)
 	s.state = state
+
 	for s.ready == nil && s.asked {
 		left := FIRST_READING_WAIT - time.monotonic_since(began)
 		if left <= 0 { break }
 		_ = sync.cond_wait_with_timeout(&s.cond, &s.mutex, left)
 	}
+
 	sync.mutex_unlock(&s.mutex)
 	sample_take(app)
 }
@@ -149,13 +151,13 @@ sample_posted :: proc(data: rawptr, word: u64) {
 sample_take :: proc(app: ^App) {
 	s := &app.sampling
 	sync.mutex_lock(&s.mutex)
-	r := s.ready
+	r      := s.ready
 	s.ready = nil
 	sync.mutex_unlock(&s.mutex)
 	if r == nil { return }
 	defer reading_free(r)
 	s.asked = false
-	t0 := time.monotonic_now()
+	t0     := time.monotonic_now()
 	if r.failed && app.sampler.samples == 0 { say(app, i18n.tr(PROCS_READ_FAILED)) }
 	reading_keep(app, r)
 	machine_apply(&app.machine, r)
@@ -167,12 +169,14 @@ sample_take :: proc(app: ^App) {
 	}
 	if gpu, has_gpu := gpu_procs(&app.machine); has_gpu {
 		app.had_gpu_procs = true
+
 		for &p in collections.to_slice(&app.sampler.procs) {
 			use := (collections.get(&gpu, p.pid) or_else {})
 			p.gpu_mem, p.gpu = use.bytes, use.util
 		}
 	} else if app.had_gpu_procs {
 		app.had_gpu_procs = false
+
 		for &p in collections.to_slice(&app.sampler.procs) { p.gpu_mem, p.gpu = 0, 0 }
 	}
 	// (the GPUs' numbers are read while they are shown: a GPU that may sleep is let go otherwise. The summary's tile does
@@ -187,16 +191,16 @@ sample_take :: proc(app: ^App) {
 	}
 	ranking_make(app)
 	if props_shown(app) { props_tick(app, find_proc(&app.sampler, app.props.pid, app.props.start) != nil) }
-	app.refresh_time += r.took + time.monotonic_since(t0)
-	app.refreshes += 1
+	app.refresh_time  += r.took + time.monotonic_since(t0)
+	app.refreshes     += 1
 	app.themes_changed = r.themes_stamp != app.themes_file.stamp
-	app.main.settle = max(app.main.settle, 1)
+	app.main.settle    = max(app.main.settle, 1)
 }
 
 // Asks the GPUs' thread for what the window shows: the numbers of the GPUs, and those of each process (a column, the
 // Properties).
 gpus_want :: proc(app: ^App) {
-	shown := app.table.layout.shown
+	shown   := app.table.layout.shown
 	columns := shown[int(Column.GPU_Memory)] || shown[int(Column.GPU)]
 	gpu_want(&app.machine.gpu, app.tab == .Performance || columns, columns || props_shown(app))
 }
@@ -211,15 +215,15 @@ reading_keep :: proc(app: ^App, r: ^Reading) {
 	}
 	if r.session {
 		app.own_pid, app.display_server = r.own_pid, r.display_server
-		app.own_units, r.own_units = r.own_units, nil
+		app.own_units, r.own_units      = r.own_units, nil
 		if r.tz_set {
 			app.tz_offset_min = r.tz_offset_min
-			app.tz_set = true
+			app.tz_set        = true
 		}
 	}
 	if timefmt.local_offset_read_once() {
 		app.tz_offset_min = timefmt.local_offset_minutes()
-		app.tz_set = true
+		app.tz_set        = true
 	}
 }
 
@@ -231,19 +235,19 @@ sampling_work :: proc(data: rawptr) {
 	ask := s.ask
 	sync.mutex_unlock(&s.mutex)
 	t0 := time.monotonic_now()
-	r := (mem.new(Reading, context.allocator) or_else nil)
+	r  := (mem.new(Reading, context.allocator) or_else nil)
 	if !s.opened {
 		s.opened = true
-		s.ok = s.demo != nil || proc_reader_init(&s.procs)
+		s.ok     = s.demo != nil || proc_reader_init(&s.procs)
 		if s.demo == nil { machine_reader_init(&s.machine) }
 	}
 	r.failed = !s.ok
 	if s.ok { reading_make(s, r, ask, i64(time.monotonic_now())) }
 	r.took = time.monotonic_since(t0)
 	sync.mutex_lock(&s.mutex)
-	old := s.ready
+	old    := s.ready
 	s.ready = r
-	state := s.state
+	state  := s.state
 	sync.cond_broadcast(&s.cond)
 	sync.mutex_unlock(&s.mutex)
 	// (none waits: the window asks the next reading once it took the last)
@@ -255,7 +259,7 @@ sampling_work :: proc(data: rawptr) {
 reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 	// (the readers' temporary texts are the reading's: they outlive this thread's turn)
 	saved := context
-	_ctx := context
+	_ctx  := context
 	_ctx.temp_allocator = arena_allocator(&r.arena)
 	context = _ctx
 	defer context = saved
@@ -263,7 +267,7 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 	r.ask, r.now_ns = ask, now_ns
 	if !s.catalog_read {
 		s.catalog_read = true
-		r.catalog = (mem.new(Catalog, context.allocator) or_else nil)
+		r.catalog      = (mem.new(Catalog, context.allocator) or_else nil)
 		if s.demo != nil { demo_catalog(r.catalog) } else { catalog_load(r.catalog) }
 	}
 	if !s.session_read {
@@ -271,17 +275,17 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 		r.own_pid = i32(os.pid())
 		timefmt.local_offset_watch()
 		r.tz_offset_min = timefmt.local_offset_minutes()
-		r.tz_set = timefmt.local_offset_read_once()
+		r.tz_set        = timefmt.local_offset_read_once()
 		if s.demo == nil {
 			r.display_server = display_server_pid()
-			r.own_units = own_units()
+			r.own_units      = own_units()
 		}
 	}
 	// (the disks and the interfaces at the first reading, then every DEVICES_EVERY)
 	if s.readings % DEVICES_EVERY == 0 {
 		r.listed = true
-		r.disks = collections.array_make(Disk_Info, 0, a)
-		r.nets = collections.array_make(Net_Info, 0, a)
+		r.disks  = collections.array_make(Disk_Info, 0, a)
+		r.nets   = collections.array_make(Net_Info, 0, a)
 		if s.demo != nil { demo_devices(s.demo, &r.disks, &r.nets) } else { disks_list(&r.disks); nets_list(&r.nets) }
 	}
 	s.readings += 1
@@ -290,27 +294,30 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 	if ask.cpu_shown {
 		if !s.info_read {
 			s.info_read, r.info_read = true, true
-			r.info = s.demo != nil ? demo_cpu_info() : cpu_info_read()
+			r.info = s.demo != nil ?demo_cpu_info(): cpu_info_read()
 		}
 		r.core_mhz = collections.array_make(f32, r.machine.core_total_ns.count, a)
-		_ = collections.resize(&r.core_mhz, r.machine.core_total_ns.count)
-		r.mhz = s.demo != nil ? demo_cpu_mhz(s.demo, collections.to_slice(&r.core_mhz)) : cpu_mhz_now(collections.to_slice(&r.core_mhz))
+		_     = collections.resize(&r.core_mhz, r.machine.core_total_ns.count)
+		r.mhz = s.demo != nil ?demo_cpu_mhz(s.demo, collections.to_slice(&r.core_mhz)): cpu_mhz_now(collections.to_slice(&r.core_mhz))
 		r.mhz_read = true
 	}
 	r.procs = collections.array_make(Proc_Counters, s.seen.count + 64, a)
 	if s.demo != nil { demo_procs_read(s.demo, now_ns, &r.procs) } else { procs_read(&s.procs, &r.procs) }
 	// (what does not change in a process's life is read once, for a process this reader has not seen)
 	r.facts = collections.array_make(Proc_Facts, r.procs.count, a)
-	_ = collections.resize(&r.facts, r.procs.count)
+	_       = collections.resize(&r.facts, r.procs.count)
+
 	for c, i in collections.to_slice(&r.procs) {
 		if start, ok := collections.get(&s.seen, c.pid); ok && start == c.start { continue }
-		r.facts.data[i] = s.demo != nil ? demo_proc_facts(s.demo, c) : proc_facts(&s.procs, c)
+		r.facts.data[i]      = s.demo != nil ?demo_proc_facts(s.demo, c): proc_facts(&s.procs, c)
 		r.facts.data[i].read = true
 	}
+
 	r.problem = procs_read_problem(&s.procs)
 	// (a reading that failed has no processes: the next one must not read them all as new)
 	if r.problem == "" {
 		collections.clear(&s.seen)
+
 		for c in collections.to_slice(&r.procs) { collections.set(&s.seen, c.pid, c.start) }
 	}
 	reading_windows_read(&r.windows, s.demo != nil)
@@ -318,7 +325,9 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 
 reading_free :: proc(r: ^Reading) {
 	if r.catalog != nil { catalog_destroy(r.catalog); mem.free(r.catalog, context.allocator) }
+
 	for u in r.own_units { mem.free(u, context.allocator) }
+
 	mem.free(r.own_units, context.allocator)
 	mem.free(r.info.model, context.allocator)
 	reading_windows_free(&r.windows)

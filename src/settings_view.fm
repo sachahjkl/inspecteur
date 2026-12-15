@@ -22,7 +22,7 @@ settings_toggle :: proc(app: ^App) {
 // The keys of the settings: Ctrl+F gives the search the keyboard; Escape goes back, unless an editor of a preference has
 // the keyboard (Escape gives it back to the page first). Ctrl+, and the window's other commands are window_keys'.
 settings_keys :: proc(app: ^App) {
-	if ui.key_press(.F, {.Ctrl}) { prefs_page.focus_search(&app.settings_page) }   // (as the window's filter)
+	if ui.key_press(.F, { .Ctrl }) { prefs_page.focus_search(&app.settings_page) } // (as the window's filter)
 	if prefs_page.escape_leaves(&app.settings_page) { app.settings_open = false }
 }
 
@@ -30,24 +30,24 @@ settings_keys :: proc(app: ^App) {
 // general.menu and general.autostart are the installation's (the install puts the menu entry in place, and inspecteur has
 // no reason to start with the session), so no page shows them: the Installation page says where it is.
 @(private = "file")
-GENERAL_NAMES := [2]string{prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF}
+GENERAL_NAMES := [2]string {prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF}
 
 // The pages, their order and their icons: each a group of the registry (the first segment of a name). The view.*
 // preferences are hidden: no page (the tables' rows are the toolkit's appearance.rows, on Appearance).
 @(private = "file")
-SETTINGS_PAGES := [12]prefs_page.Page_Info{
-	{category = "general",     title = i18n.later("General"),          icon = lucide.SLIDERS_HORIZONTAL},
-	{category = "appearance",  title = i18n.later("Appearance"),       icon = lucide.PALETTE},
-	{category = "window",      title = i18n.later("Window"),           icon = lucide.APP_WINDOW},
-	{category = "processes",   title = i18n.later("Processes"),        icon = lucide.LAYOUT_LIST},
-	{category = "services",    title = i18n.later("Services"),         icon = lucide.SETTINGS},
-	{category = "connections", title = i18n.later("Connections"),      icon = lucide.GLOBE},
-	{category = "scrolling",   title = i18n.later("Scrolling"),        icon = lucide.MOUSE},
-	{category = "input",       title = i18n.later("Input"),            icon = lucide.KEYBOARD},
-	{category = "timing",      title = i18n.later("Delays and menus"), icon = lucide.TIMER},
-	{category = "update",      title = i18n.later("Updates"),          icon = lucide.DOWNLOAD},
-	{category = "rendering",   title = i18n.later("Rendering"),        icon = lucide.MONITOR},
-	{category = "keys",        title = i18n.later("Keys"),             icon = lucide.COMMAND},
+SETTINGS_PAGES := [12]prefs_page.Page_Info {
+	{category = "general", title = i18n.later("General"), icon = lucide.SLIDERS_HORIZONTAL},
+	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
+	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
+	{category = "processes", title = i18n.later("Processes"), icon = lucide.LAYOUT_LIST},
+	{category = "services", title = i18n.later("Services"), icon = lucide.SETTINGS},
+	{category = "connections", title = i18n.later("Connections"), icon = lucide.GLOBE},
+	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
+	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
+	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
+	{category = "update", title = i18n.later("Updates"), icon = lucide.DOWNLOAD},
+	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.MONITOR},
+	{category = "keys", title = i18n.later("Keys"), icon = lucide.COMMAND},
 }
 
 // The page, as large as the body.
@@ -65,7 +65,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		updater = app.updates.updater, restart = proc(user: rawptr) { updates_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		version = APP_TITLE + " " + APP_VERSION,
-		file = app.files.prefs,
+		file    = app.files.prefs,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
 		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
 	}
@@ -89,7 +89,7 @@ settings_preview :: proc(user: rawptr, name: string, value: f64) {
 	switch name {
 	case "processes.refresh_ms":
 		app.settings.refresh_ms = int(value)
-		app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
+		app.next_sample         = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	case "services.refresh_ms":
 		app.settings.services_ms = int(value)
 	}
@@ -99,8 +99,8 @@ settings_preview :: proc(user: rawptr, name: string, value: f64) {
 // window by standard_watch already, and the views' windows follow its style (the loop writes the file).
 @(private = "file")
 settings_changed :: proc(user: rawptr, name: string) {
-	app := (^App)(user)
-	old := app.settings
+	app         := (^App)(user)
+	old         := app.settings
 	app.settings = prefs_read(&app.prefs)
 	switch name {
 	case "processes.view":

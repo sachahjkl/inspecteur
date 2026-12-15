@@ -11,7 +11,7 @@ os_release_gives_the_pretty_name :: proc(t: ^testing.T) {
 
 @(test)
 pci_ids_name_a_device_under_its_vendor :: proc(t: ^testing.T) {
-	ids := "# comment\n10de  NVIDIA Corporation\n\t2684  AD102 [GeForce RTX 4090]\n\t\t1043 88e2  subsystem\n\t2783  AD104 [GeForce RTX 4070 SUPER]\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t2783  not this one\n"
+	ids  := "# comment\n10de  NVIDIA Corporation\n\t2684  AD102 [GeForce RTX 4090]\n\t\t1043 88e2  subsystem\n\t2783  AD104 [GeForce RTX 4070 SUPER]\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t2783  not this one\n"
 	v, d := pci_names(ids, "10de", "2783")
 	testing.expect_value(t, v, "NVIDIA Corporation")
 	testing.expect_value(t, d, "AD104 [GeForce RTX 4070 SUPER]")
@@ -27,8 +27,8 @@ an_edid_names_its_monitor :: proc(t: ^testing.T) {
 	maker := u16(7) << 10 | u16(19) << 5 | u16(13)
 	edid[8], edid[9] = u8(maker >> 8), u8(maker)
 	testing.expect_value(t, edid_name(edid[:]), "GSM")
-	d := edid[72:][:18]
+	d   := edid[72:][:18]
 	d[3] = 0xFC
-	copy(d[5:], transmute([]u8)string("LG HDR 4K\n   "))
+	copy(d[5:], transmute([]u8) string("LG HDR 4K\n   "))
 	testing.expect_value(t, edid_name(edid[:]), "LG HDR 4K")
 }

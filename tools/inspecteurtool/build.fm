@@ -15,23 +15,23 @@ toolbox :: #import "trame:toolbox"
 	PROGRAM :: "build/inspecteur"
 }
 REPOSITORY :: "https://github.com/sachahjkl/inspecteur"
-CHANGELOG  :: "CHANGELOG.md"
+CHANGELOG :: "CHANGELOG.md"
 
 // What a build on Linux needs: POSIX threads for std:threads.
 @(private = "file")
-LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
+LINUX_DEFINES := [1]string {"THREADS_PTHREAD=true"}
 
 // (one thread: the tests that build a window's interface each take the toolkit's one test session)
-TESTS := [2]toolbox.Test_Package{
+TESTS := [2]toolbox.Test_Package {
 	{path = "src", one_thread = true},
 	{path = "src/winapi"},
 }
 
-CHECKS := [2]toolbox.Build_Check{check_no_target_os, check_winapi_targets}
+CHECKS := [2]toolbox.Build_Check {check_no_target_os, check_winapi_targets}
 
 // The texts' catalogues: i18n/<language>.txt, against the texts of src.
-I18N_DIRS := [1]string{"src"}
-I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
+I18N_DIRS := [1]string {"src"}
+I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 // What inspecteur's project is to this tool and to the toolkit's commands, and what Windows shows of it.
 project :: proc() -> toolbox.Project {
@@ -39,7 +39,7 @@ project :: proc() -> toolbox.Project {
 		name = "inspecteur", repository = REPOSITORY, changelog = CHANGELOG,
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems = {.Windows, .Linux},
+		systems       = {.Windows, .Linux},
 		// (live, shots and bench drive the release build over CDP: Devtools; only the icons inspecteur names: Lucide_Subset)
 		features = {.Devtools, .Lucide_Subset},
 		// (what opens the window gives the prompt back; the rest waits, an unknown command too: its usage and its exit code 2.
@@ -69,31 +69,36 @@ check_no_target_os :: proc(_: toolbox.Project) -> bool {
 	entries, err := os.read_directory("src", context.temp_allocator)
 	if err != .None { _ = os.write_standard_error("check: cannot read src/\n"); return false }
 	ok := true
+
 	for e in entries {
 		if e.type == .Directory || !strings.has_suffix(e.name, ".fm") { continue }
-		path := fmt.temp("src/{}", e.name)
+		path       := fmt.temp("src/{}", e.name)
 		data, r_ok := tool_read_file(context.temp_allocator, path)
 		if !r_ok { continue }
-		text := string(data)
+		text    := string(data)
 		line_no := 0
+
 		for line in strings.lines_iterator(&text) {
 			line_no += 1
 			if strings.contains(line, "target.OS") || strings.contains(line, "ODIN_OS") {
-				_ = os.write_standard_error(fmt.temp("{}:{}: use a per-OS file suffix instead of target.OS\n", path, line_no))
+				_  = os.write_standard_error(fmt.temp("{}:{}: use a per-OS file suffix instead of target.OS\n", path, line_no))
 				ok = false
 			}
 		}
 	}
+
 	return ok
 }
 
 // Verifies src/winapi pure ABI layout #asserts across Linux and Windows targets.
 check_winapi_targets :: proc(_: toolbox.Project) -> bool {
-	targets := [2]string{"windows", "linux"}
+	targets := [2]string {"windows", "linux"}
+
 	for t in targets {
-		if !toolbox.formula_check({pkg = "src/winapi", target = t}, {echo = true}) {
+		if !toolbox.formula_check({ pkg = "src/winapi", target = t }, { echo = true }) {
 			return false
 		}
 	}
+
 	return true
 }

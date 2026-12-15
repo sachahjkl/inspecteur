@@ -16,7 +16,7 @@ instance :: #import "trame:instance"
 // for and closes settings. Runs on an offscreen window so nothing appears on the desktop.
 @(test)
 one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
-	push_context(allocator = os.heap_allocator()) {
+	push_context (allocator = os.heap_allocator()) {
 		win := platform.open_window_offscreen("inspecteur test", {64, 64})
 		if !testing.expect(t, win != nil, "an offscreen window") { return }
 		defer platform.destroy_window(win)
@@ -27,14 +27,14 @@ one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
 		config.register(&app.prefs, PREF_DEFS_AFTER[:])
 		app.tab = .Startup
 		app.settings_open = true
-		app.main.win = win
-		app.main.user = app
+		app.main.win      = win
+		app.main.user     = app
 		ui.init(&app.main.state, nil, nil)
 		defer ui.destroy(&app.main.state)
 
 		name := fmt.to_string("inspecteur.test.one_copy.{}.{}", os.pid(), i64(time.instant_now()))
 		defer mem.free(name, context.allocator)
-		o := instance.Instance_Options{name = name, wait_ms = 2000}
+		o := instance.Instance_Options {name = name, wait_ms = 2000}
 		outcome, owner := instance.acquire(o, nil)
 		if !testing.expect_value(t, outcome, instance.Outcome.First) { return }
 		one_copy_serve(app, owner)

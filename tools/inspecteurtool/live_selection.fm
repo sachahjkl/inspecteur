@@ -26,9 +26,9 @@ live_marks :: proc(l: ^Live) {
 		if !reaped_a { _ = os.process_kill(&a); _, _ = os.process_wait(&a, SESSION_WAIT) }
 		if !reaped_b { _ = os.process_kill(&b); _, _ = os.process_wait(&b, SESSION_WAIT) }
 	}
-	pa := fmt.temp("{}", a.pid)
-	pb := fmt.temp("{}", b.pid)
-	common := mark_a[:len(mark_a) - 1]   // (both marks begin with it)
+	pa     := fmt.temp("{}", a.pid)
+	pb     := fmt.temp("{}", b.pid)
+	common := mark_a[:len(mark_a) - 1] // (both marks begin with it)
 	check(l, cdp.key(c, "Escape") && cdp.type_text(c, common), "filter by their marks' start")
 	check(l, cdp.wait_for(c, fmt.temp("sleep, PID {}", pa), SESSION_WAIT) || pid_cell(c, pa) >= 0, "the first is listed")
 	if !select_child(l, pa) { return }
@@ -38,9 +38,9 @@ live_marks :: proc(l: ^Live) {
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{},"modifiers":2}}`, at))
 	check(l, ok && cdp.wait_for(c, "Selected: 2 rows", SESSION_WAIT), "a Ctrl click selects it too: 2 rows ({:q})", footer(c))
 	if !check(l, cdp.key(c, "shift+Delete") && cdp.wait_for(c, "Kill 2 processes?", SESSION_WAIT), "Shift+Delete asks to kill 2 processes") { return }
-	lines := [2]string{line_text(c, 0), line_text(c, 1)}
-	want := [2]string{fmt.temp("sleep, PID {}", pa), fmt.temp("sleep, PID {}", pb)}
-	mine := ((lines[0] == want[0] && lines[1] == want[1]) || (lines[0] == want[1] && lines[1] == want[0])) && len(cdp.find_name(c, "confirm_line_2")) == 0
+	lines := [2]string {line_text(c, 0), line_text(c, 1)}
+	want  := [2]string {fmt.temp("sleep, PID {}", pa), fmt.temp("sleep, PID {}", pb)}
+	mine  := ((lines[0] == want[0] && lines[1] == want[1]) || (lines[0] == want[1] && lines[1] == want[0])) && len(cdp.find_name(c, "confirm_line_2")) == 0
 	if !check(l, mine, "it lists the two of them and nothing else ([{}, {}])", lines[0], lines[1]) { cdp.key(c, "Escape"); return }
 	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") { return }
 	sa, ea := os.process_wait(&a, SESSION_WAIT)
@@ -52,18 +52,19 @@ live_marks :: proc(l: ^Live) {
 
 // A shell of this test with two sleeps under it: End process tree on the shell lists the three, and ends them.
 live_end_tree :: proc(l: ^Live) {
-	c := &l.c
-	mark := fmt.temp("300.{}6", os.pid())
-	mark_a := fmt.temp("{}1", mark)
-	mark_b := fmt.temp("{}2", mark)
+	c       := &l.c
+	mark    := fmt.temp("300.{}6", os.pid())
+	mark_a  := fmt.temp("{}1", mark)
+	mark_b  := fmt.temp("{}2", mark)
 	sh, err := tk_process.start({command = {"sh", "-c", fmt.temp("sleep {} & sleep {} & wait", mark_a, mark_b)}})
 	if !check(l, err == .None, "a shell of this test and two sleeps under it") { return }
-	reaped := false
+	reaped       := false
 	pid_a, pid_b := 0, 0
 	defer {
 		if !reaped { _ = os.process_kill(&sh); _, _ = os.process_wait(&sh, SESSION_WAIT) }
-		for p in ([2][2]int{{pid_a, 0}, {pid_b, 1}}) {
-			m := p[1] == 0 ? mark_a : mark_b
+
+		for p in ([2][2]int { { pid_a, 0 }, { pid_b, 1 } }) {
+			m := p[1] == 0 ?mark_a: mark_b
 			if p[0] > 0 && has_mark(p[0], m) { _ = linux.kill(linux.Pid(p[0]), .SIGKILL) }
 		}
 	}
@@ -73,14 +74,16 @@ live_end_tree :: proc(l: ^Live) {
 	check(l, cdp.key(c, "Escape") && cdp.type_text(c, ps), "filter by the shell's PID, {}", ps)
 	if !select_named(l, ps, fmt.temp("sh, PID {}", ps)) { return }
 	if !check(l, cdp.key(c, "ctrl+Delete") && cdp.wait_for(c, fmt.temp("End sh (PID {}) and 2 processes under it?", ps), SESSION_WAIT), "Ctrl+Delete asks to end the shell and the 2 under it") { return }
-	got := [3]string{line_text(c, 0), line_text(c, 1), line_text(c, 2)}
-	want := [3]string{fmt.temp("sleep, PID {}", pid_a), fmt.temp("sleep, PID {}", pid_b), fmt.temp("sh, PID {}", ps)}
+	got  := [3]string {line_text(c, 0), line_text(c, 1), line_text(c, 2)}
+	want := [3]string {fmt.temp("sleep, PID {}", pid_a), fmt.temp("sleep, PID {}", pid_b), fmt.temp("sh, PID {}", ps)}
 	mine := len(cdp.find_name(c, "confirm_line_3")) == 0
+
 	for w in want { if !(got[0] == w || got[1] == w || got[2] == w) { mine = false } }
+
 	if !check(l, mine, "it lists those three and nothing else ([{}, {}, {}])", got[0], got[1], got[2]) { cdp.key(c, "Escape"); return }
 	if !check(l, cdp.click_name(c, "confirm_act"), "click End tree") { return }
 	state, werr := os.process_wait(&sh, SESSION_WAIT)
-	reaped = werr == .None && state.exited
+	reaped       = werr == .None && state.exited
 	check(l, reaped, "the shell ends (code {})", state.exit_code)
 	check(l, wait_gone(pid_a, mark_a) && wait_gone(pid_b, mark_b), "and both sleeps")
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")
@@ -88,7 +91,7 @@ live_end_tree :: proc(l: ^Live) {
 
 // The keys that change no process: the refresh paused and resumed, the text size, the tree; each kept or said.
 live_view_keys :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	check(l, cdp.key(c, "Escape") && cdp.key(c, "ctrl+2"), "the Processes section")
 	check(l, cdp.key(c, "ctrl+space") && cdp.wait_for(c, "Refresh paused", SESSION_WAIT), "Ctrl+Space pauses the refresh")
@@ -124,12 +127,14 @@ live_affinity_dump :: proc(l: ^Live) {
 	if !check(l, cdp.key(c, "ctrl+shift+d") && cdp.wait_for(c, fmt.temp("Create a dump file of sleep (PID {})?", pid), SESSION_WAIT), "Ctrl+Shift+D asks first") { return }
 	if !check(l, cdp.click_name(c, "confirm_act"), "Create") { return }
 	deadline := time.monotonic_advance(time.monotonic_now(), 4 * SESSION_WAIT)
-	said := ""
+	said     := ""
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 && said == "" {
 		f := footer(c)
 		if strings.has_prefix(f, "Wrote the dump") || strings.has_prefix(f, "No dump:") { said = f }
 		sleep_dur(SESSION_POLL)
 	}
+
 	dumps := fmt.temp("{}/cache/FromentSoftware/Inspecteur/dumps", l.dir)
 	if strings.has_prefix(said, "Wrote the dump") {
 		check(l, strings.contains(said, dumps), "the dump is in the session's cache ({:q})", said)
@@ -143,42 +148,48 @@ live_affinity_dump :: proc(l: ^Live) {
 @(private = "file")
 line_text :: proc(c: ^cdp.Client, i: int) -> string {
 	boxes := cdp.find_name(c, fmt.temp("confirm_line_{}", i))
-	return len(boxes) > 0 ? boxes[0].text : ""
+	return len(boxes) > 0 ?boxes[0].text: ""
 }
 
 // /proc/<pid>/status's Cpus_allowed_list becomes `want`.
 @(private = "file")
 wait_allowed :: proc(pid: int, want: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, _ := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/status", pid))
-		rest := string(data)
+		rest    := string(data)
+
 		for line in strings.lines_iterator(&rest) {
 			if strings.has_prefix(line, "Cpus_allowed_list:") && strings.trim_space(line[len("Cpus_allowed_list:"):]) == want { return true }
 		}
+
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
 // Alt+P pins the test's own child.
 live_pin :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	child, mark, started := start_child("8")
 	if !check(l, started, "a child to pin ({})", mark) { return }
 	defer {
-		_ = os.process_kill(&child)
+		_    = os.process_kill(&child)
 		_, _ = os.process_wait(&child, SESSION_WAIT)
 	}
 	pid := fmt.temp("{}", child.pid)
 	check(l, cdp.key(c, "Escape") && cdp.type_text(c, mark), "filter by its mark")
-	listed := false
+	listed   := false
 	deadline := time.monotonic_advance(time.monotonic_now(), READER_WAIT)
+
 	for !listed && time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		listed = pid_cell(c, pid) >= 0
 		if !listed { sleep_dur(SESSION_POLL) }
 	}
+
 	if !check(l, listed, "it is listed") { _ = cdp.key(c, "Escape"); return }
 	if !select_child(l, pid) { _ = cdp.key(c, "Escape"); return }
 	check(l, cdp.key(c, "alt+p") && cdp.wait_for(c, "Pinned (1)", SESSION_WAIT), "Alt+P pins it: a Pinned section")

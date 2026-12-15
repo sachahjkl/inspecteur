@@ -32,26 +32,26 @@ timefmt :: #import "trame:timefmt"
 Mission_Panel :: enum u32 { Machine = 1, Health, Cpu, Memory, Services, Network, Startup, System }
 
 @(rodata)
-MISSION_NAMES := [Mission_Panel]string{
+MISSION_NAMES := [Mission_Panel]string {
 	.Machine = "machine", .Health = "health", .Cpu = "cpu", .Memory = "memory",
 	.Services = "services", .Network = "network", .Startup = "startup", .System = "system",
 }
 
 // Each panel's view.
 @(rodata)
-MISSION_VIEWS := [Mission_Panel]string{
+MISSION_VIEWS := [Mission_Panel]string {
 	.Machine = "mission-machine", .Health = "mission-health", .Cpu = "mission-cpu", .Memory = "mission-memory",
 	.Services = "mission-services", .Network = "mission-network", .Startup = "mission-startup", .System = "mission-system",
 }
 
 // (not rodata: i18n.later runs when the program starts)
-MISSION_TITLES := [Mission_Panel]string{
+MISSION_TITLES := [Mission_Panel]string {
 	.Machine = i18n.later("Machine"), .Health = i18n.later("Health"), .Cpu = i18n.later("Busiest: CPU"), .Memory = i18n.later("Busiest: memory"),
 	.Services = i18n.later("Services"), .Network = i18n.later("Network"), .Startup = i18n.later("Startup"), .System = i18n.later("System"),
 }
 
 @(rodata)
-MISSION_ICONS := [Mission_Panel]string{
+MISSION_ICONS := [Mission_Panel]string {
 	.Machine = lucide.GAUGE, .Health = lucide.LIGHTBULB, .Cpu = lucide.CPU, .Memory = lucide.LAYERS_2,
 	.Services = lucide.SETTINGS, .Network = lucide.GLOBE, .Startup = lucide.POWER, .System = lucide.INFO,
 }
@@ -59,15 +59,15 @@ MISSION_ICONS := [Mission_Panel]string{
 // The layout at first, each panel's home: the machine across the top; under it the health, the busiest processes by
 // CPU and by memory side by side; under them the services, the network, and the startup with the system in tabs.
 @(rodata)
-MISSION_PLACES := [Mission_Panel]ui.View_Place{
-	.Machine  = {space = MISSION_SPACE, edge = .Top},
-	.Health   = {space = MISSION_SPACE, edge = .Left},
-	.Cpu      = {space = MISSION_SPACE, edge = .Center},
-	.Memory   = {space = MISSION_SPACE, edge = .Right},
+MISSION_PLACES := [Mission_Panel]ui.View_Place {
+	.Machine = {space = MISSION_SPACE, edge = .Top},
+	.Health = {space = MISSION_SPACE, edge = .Left},
+	.Cpu = {space = MISSION_SPACE, edge = .Center},
+	.Memory = {space = MISSION_SPACE, edge = .Right},
 	.Services = {space = MISSION_SPACE, edge = .Bottom, stack = 0},
-	.Network  = {space = MISSION_SPACE, edge = .Bottom, stack = 1},
-	.Startup  = {space = MISSION_SPACE, edge = .Bottom, stack = 2},
-	.System   = {space = MISSION_SPACE, edge = .Bottom, stack = 2},
+	.Network = {space = MISSION_SPACE, edge = .Bottom, stack = 1},
+	.Startup = {space = MISSION_SPACE, edge = .Bottom, stack = 2},
+	.System = {space = MISSION_SPACE, edge = .Bottom, stack = 2},
 }
 
 // The zones at first, as shares of the section (they follow the window): the machine a third of its height at the top,
@@ -75,12 +75,12 @@ MISSION_PLACES := [Mission_Panel]ui.View_Place{
 // memory a third at the right, the busiest by CPU the rest in the centre. The bottom zone's three stacks share its
 // width equally.
 @(rodata)
-MISSION_ZONES := ui.View_Dock_Options{extent_frac = #partial [ui.View_Edge]f32{.Top = 0.32, .Bottom = 0.34, .Left = 0.34, .Right = 0.33}}
+MISSION_ZONES := ui.View_Dock_Options { extent_frac = #partial[ui.View_Edge]f32 { .Top = 0.32, .Bottom = 0.34, .Left = 0.34, .Right = 0.33 } }
 
 // The order the panels open in at the start and come back in: a stack's tab shown is the last opened (Startup over
 // System).
 @(rodata)
-MISSION_ORDER := [8]Mission_Panel{.Machine, .Health, .Cpu, .Memory, .Services, .Network, .System, .Startup}
+MISSION_ORDER := [8]Mission_Panel {.Machine, .Health, .Cpu, .Memory, .Services, .Network, .System, .Startup}
 
 // A panel's size floating or in a window of its own, at first (ems).
 @(private = "file") MISSION_W_EM :: 46
@@ -94,11 +94,11 @@ MISSION_ORDER := [8]Mission_Panel{.Machine, .Health, .Cpu, .Memory, .Services, .
 MISSION_TOP :: 8
 
 // The panels' menu, and a line's menu (a right click).
-MISSION_MENU      :: "inspecteur_mission_panels"
+MISSION_MENU :: "inspecteur_mission_panels"
 MISSION_LINE_MENU :: "inspecteur_mission_line"
 
 Mission_Control :: struct {
-	line:      Mission_Line,
+	line: Mission_Line,
 	// the last frame (App.frames) a panel was built out of the section (floating, in a window, docked elsewhere): what
 	// Mission Control sums up is read while it is (connections_shown)
 	out_frame: int,
@@ -109,13 +109,13 @@ Mission_Line_Kind :: enum u8 { None, Process, Service, Startup }
 
 Mission_Line :: struct {
 	kind:  Mission_Line_Kind,
-	pid:   i32,      // Process
-	start: u64,      // Process: its identity with the pid
-	name:  string,   // owned: Service, Startup
+	pid:   i32, // Process
+	start: u64, // Process: its identity with the pid
+	name:  string, // owned: Service, Startup
 }
 
 mission_init :: proc(app: ^App) {
-	app.mission.out_frame = -MISSION_OUT_FRAMES - 1   // (no panel was out yet)
+	app.mission.out_frame = -MISSION_OUT_FRAMES - 1 // (no panel was out yet)
 }
 
 mission_destroy :: proc(app: ^App) {
@@ -129,9 +129,9 @@ MISSION_OUT_FRAMES :: 2
 // Once, at start-up, on the program's Views: each panel, its home in the section's dock space.
 mission_register :: proc(app: ^App) {
 	for p in Mission_Panel {
-		ui.view_register(&app.views, MISSION_VIEWS[p], mission_view, ui.View_Options{title = MISSION_TITLES[p], icon = MISSION_ICONS[p], home = .Panel,
-			panel = {place = MISSION_PLACES[p], size_em = {MISSION_W_EM, MISSION_H_EM}},
-			dialog = {width_em = MISSION_W_EM, height_em = MISSION_H_EM}})
+		ui.view_register(&app.views, MISSION_VIEWS[p], mission_view, ui.View_Options {title = MISSION_TITLES[p], icon = MISSION_ICONS[p], home = .Panel,
+				panel = {place = MISSION_PLACES[p], size_em = {MISSION_W_EM, MISSION_H_EM}},
+				dialog = {width_em = MISSION_W_EM, height_em = MISSION_H_EM}})
 	}
 }
 
@@ -144,6 +144,7 @@ mission_restore :: proc(app: ^App) {
 @(private = "file")
 mission_panel_of :: proc(id: string) -> Mission_Panel {
 	for v, p in MISSION_VIEWS { if v == id { return p } }
+
 	return .Machine
 }
 
@@ -154,6 +155,7 @@ mission_reset :: proc(app: ^App) {
 		id := MISSION_VIEWS[p]
 		if !ui.view_is_open(&app.views, id) { ui.view_open(&app.views, id, app, owner = &app.main.state) }
 	}
+
 	ui.views_space_reset(&app.views, MISSION_SPACE)
 	tab_show(app, .Mission_Control)
 	say(app, i18n.tr("Mission Control: the layout as at first"))
@@ -161,12 +163,14 @@ mission_reset :: proc(app: ^App) {
 
 mission_panels_open :: proc(app: ^App) {
 	tab_show(app, .Mission_Control)
-	ui.menu_open(MISSION_MENU, ui.Vec2{app.bar_rect.max.x - ui.font_size() * 16, app.bar_rect.max.y}, from_keyboard = true)
+	ui.menu_open(MISSION_MENU, ui.Vec2 {app.bar_rect.max.x - ui.font_size() * 16, app.bar_rect.max.y}, from_keyboard = true)
 }
 
 build_mission :: proc(app: ^App, em: f32) {
 	shown := 0
+
 	for id in MISSION_VIEWS { if ui.view_is_open(&app.views, id) { shown += 1 } }
+
 	section_bar(app, i18n.tr("Mission Control"), fmt.temp(i18n.tr("{} of {} panels: a right click at the top of one moves it"), shown, len(Mission_Panel)), em, nil, mission_bar_right)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(&app.views, MISSION_SPACE, MISSION_ZONES) {}
@@ -219,6 +223,7 @@ mission_bar_right :: proc(app: ^App, em: f32) {
 mission_menu :: proc(app: ^App, em: f32) {
 	if ui.menu(MISSION_MENU, em * MISSION_MENU_EM) {
 		ui.menu_heading(i18n.tr("Panels"))
+
 		for p in Mission_Panel {
 			id := MISSION_VIEWS[p]
 			on := ui.view_is_open(&app.views, id)
@@ -227,6 +232,7 @@ mission_menu :: proc(app: ^App, em: f32) {
 				if on { ui.view_close(&app.views, id) } else { ui.view_open(&app.views, id, app, owner = &app.main.state) }
 			}
 		}
+
 		ui.menu_separator()
 		if ui.menu_item(cmd_label(.Mission_Reset)).clicked { mission_reset(app) }
 	}
@@ -247,14 +253,14 @@ mission_panel :: proc(app: ^App, p: Mission_Panel, em: f32) {
 	if ui.parent(body) {
 		ui.space(ui.SPACE_2)
 		switch p {
-		case .Machine:  mission_machine(app, em)
-		case .Health:   mission_health(app, em)
-		case .Cpu:      mission_busiest(app, em, false)
-		case .Memory:   mission_busiest(app, em, true)
+		case .Machine: mission_machine(app, em)
+		case .Health: mission_health(app, em)
+		case .Cpu: mission_busiest(app, em, false)
+		case .Memory: mission_busiest(app, em, true)
 		case .Services: mission_services(app, em)
-		case .Network:  mission_network(app, em)
-		case .Startup:  mission_startup(app, em)
-		case .System:   mission_system(app, em)
+		case .Network: mission_network(app, em)
+		case .Startup: mission_startup(app, em)
+		case .System: mission_system(app, em)
 		}
 	}
 }
@@ -269,10 +275,10 @@ mission_machine :: proc(app: ^App, em: f32) {
 	if ui.row(id = "###mc_graphs") {
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
-		if ui.column(id = "###mc_cpu") { captioned_graph(app, "mc_cpu_graph", i18n.tr("CPU"), []Series{{&m.cpu_hist, hue(app, HUE_CPU), ""}}, 100, percent_top, em, ui.fill()) }
+		if ui.column(id = "###mc_cpu") { captioned_graph(app, "mc_cpu_graph", i18n.tr("CPU"), []Series { { &m.cpu_hist, hue(app, HUE_CPU), "" } }, 100, percent_top, em, ui.fill()) }
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
-		if ui.column(id = "###mc_mem") { captioned_graph(app, "mc_mem_graph", i18n.tr("Memory"), []Series{{&m.mem_hist, hue(app, HUE_MEMORY), ""}}, 100, percent_top, em, ui.fill()) }
+		if ui.column(id = "###mc_mem") { captioned_graph(app, "mc_mem_graph", i18n.tr("Memory"), []Series { { &m.mem_hist, hue(app, HUE_MEMORY), "" } }, 100, percent_top, em, ui.fill()) }
 		ui.space(ui.SPACE_3)
 	}
 	ui.space(ui.SPACE_2)
@@ -284,10 +290,12 @@ mission_machine :: proc(app: ^App, em: f32) {
 @(private = "file")
 mission_health :: proc(app: ^App, em: f32) {
 	findings := diagnose(app)
-	worst := Finding_Level.Fine
+	worst    := Finding_Level.Fine
+
 	for f in findings { worst = max(worst, f.level) }
-	tag := worst == .Bad ? "bad" : worst == .Warn ? "warn" : "good"
-	word := worst == .Bad ? i18n.tr("Struggling") : worst == .Warn ? i18n.tr("Under strain") : i18n.tr("Healthy")
+
+	tag  := worst == .Bad ?"bad": worst == .Warn ?"warn": "good"
+	word := worst == .Bad ?i18n.tr("Struggling"): worst == .Warn ?i18n.tr("Under strain"): i18n.tr("Healthy")
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), axis = .X, cross = .Center})
 	if ui.row(.Center, {}, "###mc_health_head") {
 		ui.space(ui.SPACE_3)
@@ -305,7 +313,7 @@ mission_health :: proc(app: ^App, em: f32) {
 		// (i): every finding, in its words
 		ui.next({width = ui.px(em * 1.8), height = ui.px(em * 1.8), font = app.icons, font_size = em, text_align = .Center, text_pad = 0, cursor = .Help})
 		info: ui.Signal
-		if ui.tags("weak") { info = ui.signal(ui.build_box({.Clickable, .Draw_Text, .No_Text_Trunc, .Draw_Hot_Effects}, fmt.temp("{}###mc_health_info", lucide.INFO))) }
+		if ui.tags("weak") { info = ui.signal(ui.build_box({ .Clickable, .Draw_Text, .No_Text_Trunc, .Draw_Hot_Effects }, fmt.temp("{}###mc_health_info", lucide.INFO))) }
 		if info.clicked { diagnosis_open(app) }
 		if ui.hovered_for(info) {
 			if ui.tooltip() {
@@ -314,22 +322,23 @@ mission_health :: proc(app: ^App, em: f32) {
 					for f, k in findings {
 						ui.next({width = ui.fill()})
 						// (a tooltip's: it goes when the pointer moves, so nothing selects in it; the diagnosis has the words)
-						if ui.style({text_pad = em * ui.SPACE_1}) { ui.paragraph(fmt.temp("{} {}###f{}", f.level == .Bad ? "●" : f.level == .Warn ? "▲" : "✓", ui.text_shown(f.text), k), selectable = false) }
+						if ui.style({ text_pad = em * ui.SPACE_1 }) { ui.paragraph(fmt.temp("{} {}###f{}", f.level == .Bad ?"●": f.level == .Warn ?"▲": "✓", ui.text_shown(f.text), k), selectable = false) }
 					}
+
 					if ui.tags("weak") {
 						ui.next({width = ui.fill()})
 						more_txt := fmt.temp(i18n.tr("A click, or {}: why it is slow, in full."), ui.command_shortcut(COMMANDS[.Diagnose]))
-						if ui.style({text_pad = em * ui.SPACE_1}) { ui.paragraph(fmt.temp("{}###more", more_txt), selectable = false) }
+						if ui.style({ text_pad = em * ui.SPACE_1 }) { ui.paragraph(fmt.temp("{}###more", more_txt), selectable = false) }
 					}
 				}
 			}
 		}
 		ui.space(ui.SPACE_2)
 	}
-	d := ui.frame_new(Pulse_Draw)
+	d       := ui.frame_new(Pulse_Draw)
 	d.values = ui.value_history_values(&app.machine.cpu_hist, ui.frame_allocator())
 	if ui.tags(tag) { d.color = ui.color("text") }
-	d.grid = ui.color("border")
+	d.grid        = ui.color("border")
 	d.scale, d.em = ui.scale(), em
 	d.phase, d.flash = 1, 0
 	if ui.animations_on() {
@@ -363,7 +372,7 @@ Pulse_Glow :: struct { sigma, width, alpha, flash: f32 }
 // Writing: phase < 1. Flashing: the head passed the spike less than a few PULSE_FLASH_MS ago. Still: neither.
 pulse_motion :: proc(since, period: f64, cpu: f32) -> (phase, flash: f32, moving: bool) {
 	if period <= 0 { return 1, 0, false }
-	t := max(since, 0)
+	t    := max(since, 0)
 	phase = f32(min(t / period, 1))
 	past := t - PULSE_SPIKE * period
 	if past >= 0 {
@@ -376,83 +385,92 @@ pulse_motion :: proc(since, period: f64, cpu: f32) -> (phase, flash: f32, moving
 
 // One beat, as a heart monitor draws it: x along the beat (0..1), y as a share of the spike's height (up is positive).
 @(private = "file", rodata)
-PULSE_BEAT := [11][2]f32{{0, 0}, {0.28, 0}, {0.33, 0.09}, {0.38, 0}, {0.42, -0.10}, {0.46, 1}, {0.50, -0.30}, {0.55, 0}, {0.66, 0.16}, {0.75, 0}, {1, 0}}
+PULSE_BEAT := [11][2]f32 {{0, 0}, {0.28, 0}, {0.33, 0.09}, {0.38, 0}, {0.42, -0.10}, {0.46, 1}, {0.50, -0.30}, {0.55, 0}, {0.66, 0.16}, {0.75, 0}, {1, 0}}
 
 // A beat's width, in ems: the trace shows as many as fit.
 @(private = "file") PULSE_BEAT_EM :: 3.6
 
 @(private = "file")
 pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Pulse_Draw)(user)
-	r := b.rect
+	d    := (^Pulse_Draw)(user)
+	r    := b.rect
 	w, h := r.max.x - r.min.x, r.max.y - r.min.y
 	if w < 4 || h < 4 { return }
 	p := max(1, d.scale)
 	// (a faint grid, as on the monitor's glass)
-	g := d.grid
+	g   := d.grid
 	g.a *= 0.35
-	for k in 1 ..< 4 { draw.rect(dc, {{r.min.x, r.min.y + h * f32(k) / 4}, {r.max.x, r.min.y + h * f32(k) / 4 + p}}, g) }
+
+	for k in 1..<4 { draw.rect(dc, { { r.min.x, r.min.y + h * f32(k) / 4 }, { r.max.x, r.min.y + h * f32(k) / 4 + p } }, g) }
+
 	beat := d.em * PULSE_BEAT_EM
-	n := min(len(d.values), int(w / beat) + 2)
+	n    := min(len(d.values), int(w / beat) + 2)
 	if n == 0 { return }
 	values := d.values[len(d.values) - n:]
-	base := r.min.y + h * 0.68
-	room := h * 0.6
+	base   := r.min.y + h * 0.68
+	room   := h * 0.6
 	// (the head at the right edge: the newest beat starts there at phase 0 and is whole one beat in at phase 1)
 	pts := collections.array_make(draw.Vec2, n * len(PULSE_BEAT) + 1, context.temp_allocator)
+
 	for v, i in values {
-		x0 := r.max.x - (f32(n - 1 - i) + d.phase) * beat
-		amp := room * (0.18 + 0.82 * clamp(v / 100, 0, 1))
+		x0     := r.max.x - (f32(n - 1 - i) + d.phase) * beat
+		amp    := room * (0.18 + 0.82 * clamp(v / 100, 0, 1))
 		newest := i == n - 1
-		prev := PULSE_BEAT[0]
+		prev   := PULSE_BEAT[0]
+
 		for q in PULSE_BEAT {
 			if newest && q[0] > d.phase {
 				// (the head: the beat's line cut where it is written so far)
 				t := (d.phase - prev[0]) / max(q[0] - prev[0], 1e-6)
 				y := prev[1] + (q[1] - prev[1]) * t
-				collections.append(&pts, draw.Vec2{x0 + d.phase * beat, base - y * amp})
+				collections.append(&pts, draw.Vec2 {x0 + d.phase * beat, base - y * amp})
 				break
 			}
-			collections.append(&pts, draw.Vec2{x0 + q[0] * beat, base - q[1] * amp})
+			collections.append(&pts, draw.Vec2 {x0 + q[0] * beat, base - q[1] * amp})
 			prev = q
 		}
 	}
+
 	if pts.count < 2 { return }
 	pts_slice := collections.to_slice(&pts)
-	head := pts_slice[len(pts_slice) - 1]
+	head      := pts_slice[len(pts_slice) - 1]
 	draw.push_clip(dc, r)
 	defer draw.pop_clip(dc)
 	// the glow: the trace again, blurred and added as light, twice: a tight bloom and a wide halo that swells with the
 	// flash (src/md/features/health-pulse.md)
-	glow := d.color
-	glow.a = 1
-	PULSE_GLOWS := [2]Pulse_Glow{{2.5, 3, 0.8, 0.2}, {10, 7, 0.35, 0.65}}
+	glow        := d.color
+	glow.a       = 1
+	PULSE_GLOWS := [2]Pulse_Glow {{2.5, 3, 0.8, 0.2}, {10, 7, 0.35, 0.65}}
+
 	for gl in PULSE_GLOWS {
-		filters := [1]draw.Filter{draw.filter_blur(gl.sigma * p)}
+		filters := [1]draw.Filter {draw.filter_blur(gl.sigma * p)}
 		draw.push_effects(dc, r, {alpha = min(gl.alpha + gl.flash * d.flash, 1), filters = filters[:], blend = .Plus_Lighter})
 		draw.polyline(dc, pts_slice, gl.width * p * (1 + 0.8 * d.flash), glow)
 		spot := (gl.width + 3) * p * (1 + 1.5 * d.flash)
-		draw.rect(dc, {head - draw.Vec2{spot, spot}, head + draw.Vec2{spot, spot}}, glow, spot)
+		draw.rect(dc, {head - draw.Vec2 {spot, spot}, head + draw.Vec2 {spot, spot}}, glow, spot)
 		draw.pop_layer(dc)
 	}
+
 	// (the older beats fade: the trace is drawn in pieces, the newest brightest; the whole line pulses with the flash)
 	line := pulse_whiter(d.color, 0.45 * d.flash)
 	pieces :: 4
 	per := max(len(pts_slice) / pieces, 2)
-	for k in 0 ..< pieces {
+
+	for k in 0..<pieces {
 		lo := k * per
-		hi := k == pieces - 1 ? len(pts_slice) : min((k + 1) * per + 1, len(pts_slice))
+		hi := k == pieces - 1 ?len(pts_slice): min((k + 1) * per + 1, len(pts_slice))
 		if hi - lo < 2 { continue }
-		c := line
+		c   := line
 		c.a *= 0.35 + 0.65 * f32(k + 1) / pieces
 		draw.polyline(dc, pts_slice[lo:hi], 1.8 * p * (1 + 0.7 * d.flash), c)
 	}
+
 	// (the phosphor is hottest where it was just written: the last stretch whiter)
 	hot := max(len(pts_slice) - len(PULSE_BEAT) / 2, 0)
 	draw.polyline(dc, pts_slice[hot:], 1.2 * p, pulse_whiter(d.color, 0.55))
 	// the head: a bright dot, larger while it flashes
 	dot := 3 * p * (1 + 0.8 * d.flash)
-	draw.rect(dc, {head - draw.Vec2{dot, dot}, head + draw.Vec2{dot, dot}}, pulse_whiter(d.color, 0.4 + 0.6 * d.flash), dot)
+	draw.rect(dc, {head - draw.Vec2 {dot, dot}, head + draw.Vec2 {dot, dot}}, pulse_whiter(d.color, 0.4 + 0.6 * d.flash), dot)
 }
 
 // `c` moved `k` (0..1) of the way to white, its alpha kept.
@@ -465,16 +483,17 @@ pulse_whiter :: proc(c: ui.Color, k: f32) -> ui.Color {
 @(private = "file")
 mission_busiest :: proc(app: ^App, em: f32, memory: bool) {
 	// (ranked at the sample: ranking_make)
-	order := collections.to_slice(&app.ranking.busiest[memory ? .Memory : .Cpu])
+	order := collections.to_slice(&app.ranking.busiest[memory ? .Memory: .Cpu])
 	procs := collections.to_slice(&app.sampler.procs)
-	top := order[:min(len(order), MISSION_TOP)]
-	most := f32(1)
-	if len(top) > 0 { most = memory ? max(f32(procs[top[0]].private), 1) : max(procs[top[0]].cpu, 1) }
+	top   := order[:min(len(order), MISSION_TOP)]
+	most  := f32(1)
+	if len(top) > 0 { most = memory ?max(f32(procs[top[0]].private), 1): max(procs[top[0]].cpu, 1) }
+
 	for i, k in top {
-		p := procs[i]
-		value := memory ? timefmt.size(i64(p.private)) : percent_text(f64(p.cpu), 1)
-		share := memory ? f32(p.private) / most : p.cpu / most
-		if mission_line(app, fmt.temp("mc_{}_{}", memory ? "mem" : "cpu", k), p.name, fmt.temp(i18n.tr("PID {}"), p.pid), value, share, "", em, {kind = .Process, pid = p.pid, start = p.start}) {
+		p     := procs[i]
+		value := memory ?timefmt.size(i64(p.private)): percent_text(f64(p.cpu), 1)
+		share := memory ?f32(p.private) / most: p.cpu / most
+		if mission_line(app, fmt.temp("mc_{}_{}", memory ?"mem": "cpu", k), p.name, fmt.temp(i18n.tr("PID {}"), p.pid), value, share, "", em, { kind = .Process, pid = p.pid, start = p.start }) {
 			processes_reveal(app, p.pid, p.start)
 		}
 	}
@@ -488,13 +507,14 @@ mission_network :: proc(app: ^App, em: f32) {
 	// (counted when the sockets were read: connections_count)
 	mission_note(fmt.temp(i18n.tr("{} now; {} listening, {} connected"), timefmt.rate(m.net_rate, {bits = true}), c.listening, c.connected), em)
 	list := collections.to_slice(&c.holders)
-	most := len(list) > 0 ? f32(list[0].n) : 1
+	most := len(list) > 0 ?f32(list[0].n): 1
+
 	for h, k in list[:min(len(list), MISSION_TOP)] {
 		name := fmt.temp(i18n.tr("PID {}"), h.pid)
 		// (by its pid alone: a socket's process often comes with no start time)
 		start := h.start
 		if q := find_pid(&app.sampler, h.pid); q != nil && !q.ended { name, start = q.name, q.start }
-		if mission_line(app, fmt.temp("mc_net_{}", k), name, fmt.temp(i18n.tr("PID {}"), h.pid), fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, {kind = .Process, pid = h.pid, start = start}) {
+		if mission_line(app, fmt.temp("mc_net_{}", k), name, fmt.temp(i18n.tr("PID {}"), h.pid), fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, { kind = .Process, pid = h.pid, start = start }) {
 			mission_show_connections(app, h.pid)
 		}
 	}
@@ -514,10 +534,10 @@ mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag
 	b := ui.build_box({.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###{}", id))
 	ui.pop_tags()
 	b.cursor = .Hand
-	sig := ui.signal(b)
+	sig     := ui.signal(b)
 	// (the row's width at the last layout: 0 at its first build, shown whole then)
 	wide := b.size.x <= 0 || b.size.x >= em * MISSION_FULL_EM
-	bar := b.size.x <= 0 || b.size.x >= em * MISSION_BAR_EM
+	bar  := b.size.x <= 0 || b.size.x >= em * MISSION_BAR_EM
 	if sig.right_clicked { mission_line_menu_open(app, line, ui.mouse_pos()) }
 	if ui.parent(b) {
 		ui.space(ui.SPACE_3)
@@ -535,7 +555,7 @@ mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag
 		}
 		// the row's tooltip: what its line cuts, whole
 		if text_cut(n.box, name) || d.box != nil && text_cut(d.box, detail) || !wide && detail != "" {
-			tip_after(sig, detail == "" ? name : fmt.temp("{}, {}", name, detail))
+			tip_after(sig, detail == "" ?name: fmt.temp("{}, {}", name, detail))
 		}
 		if share >= 0 && bar {
 			ui.space(ui.SPACE_2)
@@ -556,7 +576,7 @@ mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag
 mission_line_menu_open :: proc(app: ^App, line: Mission_Line, pos: ui.Vec2) {
 	mc := &app.mission
 	mem.free(mc.line.name, context.allocator)
-	mc.line = line
+	mc.line      = line
 	mc.line.name = (strings.clone(line.name, context.allocator) or_else "")
 	ui.menu_open(MISSION_LINE_MENU, pos)
 }
@@ -600,7 +620,7 @@ mission_show_connections :: proc(app: ^App, pid: i32) {
 mission_note :: proc(text: string, em: f32) {
 	if ui.tags("weak") {
 		// (its height: its lines'; a paragraph has no children to sum)
-		ui.next({width = ui.fill(), text_pad = em * ui.SPACE_3})   // (the rows' lead: the note's words line up with theirs)
+		ui.next({width = ui.fill(), text_pad = em * ui.SPACE_3}) // (the rows' lead: the note's words line up with theirs)
 		ui.paragraph(fmt.temp("{}###mc_note_{}", ui.text_shown(text), ui.text_shown(text)))
 	}
 }

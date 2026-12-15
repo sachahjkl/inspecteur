@@ -22,14 +22,16 @@ build_startup :: proc(app: ^App, em: f32) {
 		note = i18n.tr("Changing…")
 	} else if s.list != nil {
 		on := 0
+
 		for it in collections.to_slice(&s.list.items) { if it.enabled { on += 1 } }
+
 		note = fmt.temp(i18n.tr(s.list.items.count, "{} item, {} on", "{} items, {} on"), s.list.items.count, on)
 	}
 	section_bar(app, i18n.tr("Startup"), note, em, startup_actions)
 	// (what could not be read, on lines of its own under the bar: in the bar's one line, a long sentence was cut)
 	if !s.pending && s.list != nil && s.list.problem != "" {
 		ui.next({width = ui.fill(), height = ui.children_sum()})
-		if ui.row(.Start, {.Draw_Side_Bottom}, "###startup_problem") {
+		if ui.row(.Start, { .Draw_Side_Bottom }, "###startup_problem") {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.fill()})
@@ -38,7 +40,7 @@ build_startup :: proc(app: ^App, em: f32) {
 			ui.space(ui.SPACE_3)
 		}
 	}
-	ev := section_table_build(&s.rows, s.list != nil ? i18n.tr("Nothing starts with the session.") : "")
+	ev := section_table_build(&s.rows, s.list != nil ?i18n.tr("Nothing starts with the session."): "")
 	if ev.sorted { ui.table_apply(&s.rows.table, &s.rows.data, app.query) }
 	if ev.sorted || ev.resized || ev.moved { section_layout_save(&s.rows, &app.prefs, "startup") }
 	section_header_menu(&s.rows, ev, "startup", em)
@@ -53,11 +55,11 @@ startup_can :: proc(app: ^App, c: Cmd) -> bool {
 	it, ok := selected_startup(app)
 	if !ok || app.startup.pending { return false }
 	#partial switch c {
-	case .Startup_Enable:  return len(startup_targets(app, true)) > 0
+	case .Startup_Enable: return len(startup_targets(app, true)) > 0
 	case .Startup_Disable: return len(startup_targets(app, false)) > 0
-	case .Startup_Toggle:  return it.can_toggle
-	case .Startup_Open:    return it.path != ""
-	case .Startup_Copy:    return it.command != ""
+	case .Startup_Toggle: return it.can_toggle
+	case .Startup_Open: return it.path != ""
+	case .Startup_Copy: return it.command != ""
 	}
 	return false
 }
@@ -92,14 +94,16 @@ startup_menu :: proc(app: ^App, em: f32) {
 
 // The items selected that can be turned `on` (or off) and are not already, in the order shown.
 startup_targets :: proc(app: ^App, on: bool) -> []Startup_Item {
-	s := &app.startup
+	s   := &app.startup
 	out := collections.array_make(Startup_Item, 0, context.temp_allocator)
 	if s.list == nil { return collections.to_slice(&out) }
+
 	for r in selected_rows(&s.rows.table) {
 		if r >= s.list.items.count { continue }
 		it := s.list.items.data[r]
 		if it.can_toggle && it.enabled != on { collections.append(&out, it) }
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -108,8 +112,8 @@ startup_toggle :: proc(app: ^App, on: bool) {
 	items := startup_targets(app, on)
 	if len(items) == 0 { return }
 	app.startup.pending = true
-	what := len(items) == 1 ? items[0].name : fmt.temp(i18n.tr(len(items), "{} item", "{} items"), len(items))
-	say(app, on ? i18n.tr("Enabling {}…") : i18n.tr("Disabling {}…"), what)
+	what := len(items) == 1 ?items[0].name: fmt.temp(i18n.tr(len(items), "{} item", "{} items"), len(items))
+	say(app, on ?i18n.tr("Enabling {}…"): i18n.tr("Disabling {}…"), what)
 	startup_ask(app, true, items, on)
 }
 
@@ -125,12 +129,14 @@ startup_copy :: proc(app: ^App) {
 	s := &app.startup
 	if s.list == nil { return }
 	lines := collections.array_make(string, 0, context.temp_allocator)
-	name := ""
+	name  := ""
+
 	for r in selected_rows(&s.rows.table) {
 		if r >= s.list.items.count || s.list.items.data[r].command == "" { continue }
 		collections.append(&lines, s.list.items.data[r].command)
 		name = s.list.items.data[r].name
 	}
+
 	if lines.count == 0 { return }
 	joined, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, joined)
@@ -149,10 +155,11 @@ mission_startup :: proc(app: ^App, em: f32) {
 	on := s.list.on_count
 	mission_note(fmt.temp(i18n.tr(s.list.items.count, "{} item, {} on", "{} items, {} on"), s.list.items.count, on), em)
 	k := 0
+
 	for it in collections.to_slice(&s.list.items) {
 		if k >= on { break }
 		if !it.enabled { continue }
-		if mission_line(app, fmt.temp("mc_start_{}", k), it.name, it.command, it.status, -1, "", em, {kind = .Startup, name = it.name}) { tab_show(app, .Startup) }
+		if mission_line(app, fmt.temp("mc_start_{}", k), it.name, it.command, it.status, -1, "", em, { kind = .Startup, name = it.name }) { tab_show(app, .Startup) }
 		k += 1
 		if k >= MISSION_TOP { break }
 	}

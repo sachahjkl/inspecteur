@@ -20,9 +20,9 @@ inspecteur_update :: #import "update"
 updates_start :: proc(app: ^App) {
 	if app.demo != nil { return }
 	prefs_page.updates_start(&app.updates, {
-		product = inspecteur_update.PRODUCT, repository = "sachahjkl/inspecteur", version = APP_VERSION,
-		prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
-	})
+			product = inspecteur_update.PRODUCT, repository = "sachahjkl/inspecteur", version = APP_VERSION,
+			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
+		})
 }
 
 // At each turn of the loop: the footer's badge shows the phase (a version on offer, its download, a restart); the
@@ -30,7 +30,7 @@ updates_start :: proc(app: ^App) {
 updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if !changed { return }
-	host.host_settle(&app.main)   // (the badge and the settings show the state)
+	host.host_settle(&app.main) // (the badge and the settings show the state)
 	if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 }
 

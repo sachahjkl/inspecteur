@@ -10,7 +10,7 @@ timefmt :: #import "trame:timefmt"
 
 // The priorities offered, as nice values: -20 is served first, 19 last. A user may only lower a process's priority
 // (raise its nice) without CAP_SYS_NICE: the others are refused ("Access denied").
-PRIORITIES := [6]Priority{
+PRIORITIES := [6]Priority {
 	{i18n.later("High (-10)"), -10}, {i18n.later("Above normal (-5)"), -5}, {i18n.later("Normal (0)"), 0}, {i18n.later("Below normal (5)"), 5}, {i18n.later("Low (10)"), 10}, {i18n.later("Idle (19)"), 19},
 }
 
@@ -36,20 +36,20 @@ priority_text :: proc(nice: i8) -> string { return fmt.temp(i18n.tr("nice {}"), 
 // The numbers of the Memory page: those of the composition, and what the kernel keeps besides: the files it caches, the
 // buffers of the disks, what processes share, what is still to be written.
 memory_page_stats :: proc(m: ^Machine, in_use: u64) -> (big, details: []Stat) {
-	mf := m.mem
+	mf        := m.mem
 	swap_used := mf.swap_total - min(mf.swap_total, mf.swap_free)
-	b := (mem.make_slice(Stat, 5, context.temp_allocator) or_else nil)
-	b[0] = {i18n.tr("In use"), timefmt.size(i64(in_use))}
-	b[1] = {i18n.tr("Available"), timefmt.size(i64(mf.available))}
-	b[2] = {i18n.tr("Free"), timefmt.size(i64(mf.free))}
-	b[3] = {i18n.tr("Committed"), fmt.temp("{} / {}", timefmt.size(i64(mf.committed)), timefmt.size(i64(mf.commit_limit)))}
-	b[4] = {i18n.tr("Swap"), fmt.temp("{} / {}", timefmt.size(i64(swap_used)), timefmt.size(i64(mf.swap_total)))}
-	d := (mem.make_slice(Stat, 6, context.temp_allocator) or_else nil)
-	d[0] = {i18n.tr("Total"), timefmt.size(i64(mf.total))}
-	d[1] = {i18n.tr("Files cached"), timefmt.size(i64(mf.cached))}
-	d[2] = {i18n.tr("Disk buffers"), timefmt.size(i64(mf.buffers))}
-	d[3] = {i18n.tr("Kernel, reclaimable"), timefmt.size(i64(mf.reclaimable))}
-	d[4] = {i18n.tr("Shared memory"), timefmt.size(i64(mf.shared))}
-	d[5] = {i18n.tr("To be written"), timefmt.size(i64(mf.dirty))}
+	b         := (mem.make_slice(Stat, 5, context.temp_allocator) or_else nil)
+	b[0]       = {i18n.tr("In use"), timefmt.size(i64(in_use))}
+	b[1]       = {i18n.tr("Available"), timefmt.size(i64(mf.available))}
+	b[2]       = {i18n.tr("Free"), timefmt.size(i64(mf.free))}
+	b[3]       = {i18n.tr("Committed"), fmt.temp("{} / {}", timefmt.size(i64(mf.committed)), timefmt.size(i64(mf.commit_limit)))}
+	b[4]       = {i18n.tr("Swap"), fmt.temp("{} / {}", timefmt.size(i64(swap_used)), timefmt.size(i64(mf.swap_total)))}
+	d         := (mem.make_slice(Stat, 6, context.temp_allocator) or_else nil)
+	d[0]       = {i18n.tr("Total"), timefmt.size(i64(mf.total))}
+	d[1]       = {i18n.tr("Files cached"), timefmt.size(i64(mf.cached))}
+	d[2]       = {i18n.tr("Disk buffers"), timefmt.size(i64(mf.buffers))}
+	d[3]       = {i18n.tr("Kernel, reclaimable"), timefmt.size(i64(mf.reclaimable))}
+	d[4]       = {i18n.tr("Shared memory"), timefmt.size(i64(mf.shared))}
+	d[5]       = {i18n.tr("To be written"), timefmt.size(i64(mf.dirty))}
 	return b, d
 }

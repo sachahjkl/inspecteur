@@ -16,7 +16,7 @@ i18n :: #import "trame:i18n"
 Win_Top_Window :: struct {
 	hwnd:   u64,
 	pid:    i32,
-	title:  string,   // in the reading's arena
+	title:  string, // in the reading's arena
 	active: bool,
 }
 
@@ -29,7 +29,7 @@ win_list_user32 :: #foreign "system:User32.lib"
 @(private = "file", default_calling_convention = "system")
 #foreign win_list_user32 {
 	InternalGetWindowText :: proc(hwnd: win.HWND, buf: [^]u16, max: i32) -> i32 ---
-	ShowWindowAsync       :: proc(hwnd: win.HWND, show: i32) -> win.BOOL ---
+	ShowWindowAsync :: proc(hwnd: win.HWND, show: i32) -> win.BOOL ---
 }
 
 @(private = "file")
@@ -55,19 +55,19 @@ win_enum_proc :: proc "system" (hwnd: win.HWND, lparam: win.LPARAM) -> win.BOOL 
 	buf: [256]u16
 	got := InternalGetWindowText(hwnd, &buf[0], len(buf))
 	if got <= 0 { return win.TRUE }
-	context = Context{allocator = ctx.out.allocator, temp_allocator = ctx.out.allocator}
+	context = Context {allocator = ctx.out.allocator, temp_allocator = ctx.out.allocator}
 	pid: win.DWORD
 	_ = win.GetWindowThreadProcessId(hwnd, &pid)
 	if pid == 0 { return win.TRUE }
 	// Allocate title in the caller's dynamic array allocator (reading arena).
 	title := win_utf16_to_utf8(buf[:int(got)], ctx.out.allocator)
 	if title == "" { return win.TRUE }
-	_ = collections.append(ctx.out, Win_Top_Window{
-		hwnd   = u64(uintptr(hwnd)),
-		pid    = i32(pid),
-		title  = title,
-		active = hwnd == ctx.fg,
-	})
+	_ = collections.append(ctx.out, Win_Top_Window {
+			hwnd   = u64(uintptr(hwnd)),
+			pid    = i32(pid),
+			title  = title,
+			active = hwnd == ctx.fg,
+		})
 	return win.TRUE
 }
 
@@ -75,8 +75,8 @@ win_enum_proc :: proc "system" (hwnd: win.HWND, lparam: win.LPARAM) -> win.BOOL 
 reading_windows_read :: proc(w: ^Reading_Windows, demo: bool) {
 	if demo { return }
 	w.list = collections.array_make(Win_Top_Window, 32, context.temp_allocator)
-	ctx := Win_Enum_Ctx{out = &w.list, fg = win.GetForegroundWindow()}
-	_ = win.EnumWindows(win_enum_proc, win.LPARAM(uintptr(&ctx)))
+	ctx   := Win_Enum_Ctx {out = &w.list, fg = win.GetForegroundWindow()}
+	_      = win.EnumWindows(win_enum_proc, win.LPARAM(uintptr(&ctx)))
 }
 
 reading_windows_free :: proc(w: ^Reading_Windows) {}
@@ -86,13 +86,16 @@ app_windows_apply :: proc(app: ^App, rw: ^Reading_Windows) {
 	app_windows_clear(app)
 	if app.demo != nil {
 		entries := collections.to_slice(&app.catalog.entries)
+
 		for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
-			_ = collections.append(&app.windows, App_Window{entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
+			_ = collections.append(&app.windows, App_Window {entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
 		}
+
 		return
 	}
-	procs := collections.to_slice(&app.sampler.procs)
+	procs  := collections.to_slice(&app.sampler.procs)
 	owners := collections.to_slice(&app.table.owner)
+
 	for tw in collections.to_slice(&rw.list) {
 		p := find_pid(&app.sampler, tw.pid)
 		if p == nil || p.ended { continue }
@@ -107,7 +110,7 @@ app_windows_apply :: proc(app: ^App, rw: ^Reading_Windows) {
 			}
 		}
 		if e < 0 { continue }
-		_ = collections.append(&app.windows, App_Window{entry = e, id = tw.hwnd, title = (strings.clone(tw.title, context.allocator) or_else ""), active = tw.active})
+		_ = collections.append(&app.windows, App_Window {entry = e, id = tw.hwnd, title = (strings.clone(tw.title, context.allocator) or_else ""), active = tw.active})
 	}
 }
 
@@ -124,7 +127,7 @@ win_activate_work :: proc(data: rawptr) {
 	if !win.IsWindow(h) { return }
 	// (Async: ShowWindow waits for the thread of the window, which may be stuck)
 	if win.IsIconic(h) { _ = ShowWindowAsync(h, win.SW_RESTORE) }
-	_ = win.SetForegroundWindow(h)
+	_    = win.SetForegroundWindow(h)
 	t.ok = true
 }
 
@@ -142,14 +145,16 @@ window_show :: proc(app: ^App, entry: int) -> bool {
 	list := windows_of(app, entry)
 	if len(list) == 0 { return false }
 	pick := list[0]
+
 	for w, i in list {
 		if w.active { pick = list[(i + 1) % len(list)]; break }
 	}
+
 	if app.demo != nil {
 		say(app, i18n.tr("The window of {} comes to the front"), pick.title)
 		return true
 	}
-	t := (mem.new(Win_Activate_Task, context.allocator) or_else nil)
+	t     := (mem.new(Win_Activate_Task, context.allocator) or_else nil)
 	t.hwnd = pick.id
 	ui.task(&app.main.state, win_activate_work, win_activate_done, t, win_activate_lost)
 	return true

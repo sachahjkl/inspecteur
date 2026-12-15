@@ -16,9 +16,9 @@ lucide :: #import "trame:lucide"
 // purpose.
 @(test)
 the_keys_that_type_text :: proc(t: ^testing.T) {
-	got := ui.command_typing_keys(slice.enumerated_array(&COMMANDS))
+	got       := ui.command_typing_keys(slice.enumerated_array(&COMMANDS))
 	joined, _ := strings.join(got, ", ", context.temp_allocator)
-	testing.expectf(t, slice.equal(got, []string{"Enable or disable: Space"}), "keys that type text: {}", joined)
+	testing.expectf(t, slice.equal(got, []string {"Enable or disable: Space"}), "keys that type text: {}", joined)
 }
 
 // The keys and the settings are the window's: their keys work in the settings, in a view with the keyboard, over a
@@ -27,11 +27,14 @@ the_keys_that_type_text :: proc(t: ^testing.T) {
 @(test)
 the_window_commands :: proc(t: ^testing.T) {
 	palette := ui.palette_command()
+
 	for c in Cmd {
 		want := c == .Shortcuts || c == .About || c == .Settings
 		testing.expectf(t, (COMMANDS[c].scope == .Window) == want, "{}: the window's is {}", COMMANDS[c].id, want)
+
 		for k in COMMANDS[c].keys { testing.expectf(t, !slice.contains(palette.keys, k), "{} takes a palette key", COMMANDS[c].id) }
 	}
+
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&COMMANDS))), 0)
 }
 
@@ -44,9 +47,9 @@ the_palettes_prefixes :: proc(t: ^testing.T) {
 	ui.palette_commands(&app.palette, slice.enumerated_array(&COMMANDS), nil)
 	go_to_add(app)
 	palette_settings_add(app)
-	got := ui.palette_prefixes(&app.palette)
+	got       := ui.palette_prefixes(&app.palette)
 	joined, _ := strings.join(got, ", ", context.temp_allocator)
-	testing.expectf(t, slice.equal(got, []string{"> Commands", "@ Go to", ": Settings"}), "prefixes: {}", joined)
+	testing.expectf(t, slice.equal(got, []string {"> Commands", "@ Go to", ": Settings"}), "prefixes: {}", joined)
 	ui.palette_destroy(&app.palette)
 }
 
@@ -62,7 +65,7 @@ go_to_ids_read_back :: proc(t: ^testing.T) {
 // Every command has a well-formed id of its own: the person's keys, aliases and the palette's memory are stored under it.
 @(test)
 the_command_ids :: proc(t: ^testing.T) {
-	problems := ui.command_ids_check(slice.enumerated_array(&COMMANDS))
+	problems  := ui.command_ids_check(slice.enumerated_array(&COMMANDS))
 	joined, _ := strings.join(problems, ", ", context.temp_allocator)
 	testing.expectf(t, len(problems) == 0, "command ids: {}", joined)
 }
@@ -79,7 +82,7 @@ every_command_has_an_icon :: proc(t: ^testing.T) {
 // What the build of a command's button stated: its act name, and a button's that runs no command.
 @(private = "file")
 Act_Probe :: struct {
-	app:          ^App,
+	app: ^App,
 	named, plain: bool,
 }
 
@@ -89,19 +92,19 @@ Act_Probe :: struct {
 a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	app := (mem.new(App, context.allocator) or_else nil)
 	defer mem.free(app, context.allocator)
-	probe := Act_Probe{app = app}
-	s := session.start(t, {size = {800, 200}, user = &probe, no_renderer = true, build = proc(s: ^session.Session) {
-		pr := (^Act_Probe)(s.user)
-		// (what the last frame stated: a frame's act names are the window's at its end)
-		pr.named = ui.act_shown("command:properties")
-		pr.plain = ui.act_shown("command:kill")
-		em := ui.font_size()
-		ui.next({width = ui.fill(), height = ui.px(em * BAR_EM)})
-		if ui.row(.Center, id = "###bar") {
-			cmd_button(pr.app, "properties", lucide.INFO, .Properties, em)
-			_ = tool_button("kill", lucide.ZAP, "", true, em)
-		}
-	}})
+	probe := Act_Probe {app = app}
+	s := session.start(t, { size = { 800, 200 }, user = &probe, no_renderer = true, build = proc(s: ^session.Session) {
+				pr := (^Act_Probe)(s.user)
+				// (what the last frame stated: a frame's act names are the window's at its end)
+				pr.named = ui.act_shown("command:properties")
+				pr.plain = ui.act_shown("command:kill")
+				em      := ui.font_size()
+				ui.next({width = ui.fill(), height = ui.px(em * BAR_EM)})
+				if ui.row(.Center, id = "###bar") {
+					cmd_button(pr.app, "properties", lucide.INFO, .Properties, em)
+					_ = tool_button("kill", lucide.ZAP, "", true, em)
+				}
+			}})
 	session.frames(s, 2)
 	testing.expect_value(t, COMMANDS[.Properties].id, "properties")
 	testing.expect(t, probe.named, "the Properties button states command:properties")
@@ -111,16 +114,18 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 // Processes of the demo's kind for the commands with arguments: no process of the system (app.demo set: nothing is
 // sent, set or written to a process; the footer says what would have been), the first background process selected.
 demo_rows :: proc() -> ^App {
-	app := (mem.new(App, context.allocator) or_else nil)
+	app     := (mem.new(App, context.allocator) or_else nil)
 	app.demo = (mem.new(Demo, context.allocator) or_else nil)
-	collections.append(&app.sampler.procs, Proc{pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
-	collections.append(&app.sampler.procs, Proc{pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
+	collections.append(&app.sampler.procs, Proc {pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
+	collections.append(&app.sampler.procs, Proc {pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
 	table_columns_init(&app.table)
 	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	table_rows(&app.table, &app.sampler, &app.catalog)
+
 	for r, i in collections.to_slice(&app.table.rows) {
 		if r.kind == .Process && app.sampler.procs.data[r.index].pid == 20 { select_row(app, i); break }
 	}
+
 	return app
 }
 
@@ -155,12 +160,12 @@ set_the_priority_takes_its_form_s_priority :: proc(t: ^testing.T) {
 	if !testing.expect(t, len(values) == len(PRIORITIES), "every priority is offered") { return }
 	last := PRIORITIES[len(PRIORITIES) - 1]
 	testing.expect(t, cmd_can(app, .Set_Priority), "a process is selected")
-	cmd_run_with(app, .Set_Priority, []string{values[len(values) - 1]})
+	cmd_run_with(app, .Set_Priority, []string {values[len(values) - 1]})
 	testing.expectf(t, strings.contains(app.status.text, priority_text(last.nice)) && strings.contains(app.status.text, "a (PID 20)"), "the footer: {:q}", app.status.text)
 	// (nothing selected: the command cannot act, and nothing is said)
 	ui.status_clear(&app.status)
 	app.vl.sel = -1
-	cmd_run_with(app, .Set_Priority, []string{values[0]})
+	cmd_run_with(app, .Set_Priority, []string {values[0]})
 	testing.expect_value(t, app.status.text, "")
 }
 
@@ -178,10 +183,10 @@ refresh_speed_takes_its_form_s_period :: proc(t: ^testing.T) {
 	app.paused = true
 	_, values := command_choices(app, 0, "period")
 	testing.expect(t, slice.contains(values, "2000"), "2 s is offered")
-	cmd_run_with(app, .Refresh_Speed, []string{"2000"})
+	cmd_run_with(app, .Refresh_Speed, []string {"2000"})
 	testing.expect_value(t, app.settings.refresh_ms, 2000)
 	testing.expect_value(t, config.int_of(&app.prefs, "processes.refresh_ms"), 2000)
 	testing.expect(t, !app.paused, "the refresh resumes")
-	cmd_run_with(app, .Refresh_Speed, []string{"1234"})
+	cmd_run_with(app, .Refresh_Speed, []string {"1234"})
 	testing.expect_value(t, app.settings.refresh_ms, 2000)
 }

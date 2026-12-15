@@ -19,7 +19,7 @@ process :: #import "trame:process"
 
 Props_Tab :: enum u8 { General, History, Threads, Files, Modules, Environment }
 
-PROPS_TAB_LABELS := [Props_Tab]string{.General = i18n.later("General"), .History = i18n.later("History"), .Threads = i18n.later("Threads"), .Files = i18n.later("Open files"), .Modules = i18n.later("Modules"), .Environment = i18n.later("Environment")}
+PROPS_TAB_LABELS := [Props_Tab]string {.General = i18n.later("General"), .History = i18n.later("History"), .Threads = i18n.later("Threads"), .Files = i18n.later("Open files"), .Modules = i18n.later("Modules"), .Environment = i18n.later("Environment")}
 
 // The tabs with a list (and its filter): the others read no list.
 props_tab_listed :: proc(tab: Props_Tab) -> bool { return tab != .General && tab != .History }
@@ -31,7 +31,7 @@ Thread_Row :: struct {
 	tid:    i32,
 	name:   string,
 	state:  Proc_State,
-	cpu_ns: u64,   // CPU time since it started
+	cpu_ns: u64, // CPU time since it started
 	nice:   i8,
 }
 
@@ -39,7 +39,7 @@ File_Row :: struct { fd: int, target: string }
 
 Module_Row :: struct {
 	path: string,
-	size: u64,   // bytes mapped of it, all its mappings
+	size: u64, // bytes mapped of it, all its mappings
 }
 
 // What came of reading a list: read, refused (another user's process), or the process is gone.
@@ -48,35 +48,35 @@ Read_State :: enum u8 { Read, Denied, Gone }
 // A reading of one tab: its texts and its lists in its arena.
 Props_Data :: struct {
 	arena:     mem.Growing_Arena,
-	read_tab:  Props_Tab,      // the tab it is of
+	read_tab:  Props_Tab, // the tab it is of
 	cwd:       string,
 	cwd_read:  Read_State,
 	threads:   collections.Array(Thread_Row),
 	files:     collections.Array(File_Row),
 	modules:   collections.Array(Module_Row),
 	env:       collections.Array(string),
-	list_read: Read_State,     // what came of reading the list of the tab (Threads to Environment)
-	cpus:      string,         // the General tab's: the processors it may run on ("0-3, 8"), "" unknown
+	list_read: Read_State, // what came of reading the list of the tab (Threads to Environment)
+	cpus:      string, // the General tab's: the processors it may run on ("0-3, 8"), "" unknown
 }
 
 Props :: struct {
-	pid:         i32,
-	start:       u64,
-	tab:         Props_Tab,
-	data:        ^Props_Data,  // the last reading (nil: none yet)
-	serial:      int,          // counts the readings taken (the filter's rows follow it)
-	read_at:     time.Monotonic_Instant,
-	reading:     bool,         // a reading is under way (its result comes at a next build: props_done)
-	gone:        bool,         // the process ended: nothing more is read
-	nice_sel:    int,          // the priority menu's choice (PRIORITIES)
-	filter:      ui.Line_Edit, // the filter of the lists (Ctrl+F)
-	filter_key:  ui.Key,
+	pid:        i32,
+	start:      u64,
+	tab:        Props_Tab,
+	data:       ^Props_Data, // the last reading (nil: none yet)
+	serial:     int, // counts the readings taken (the filter's rows follow it)
+	read_at:    time.Monotonic_Instant,
+	reading:    bool, // a reading is under way (its result comes at a next build: props_done)
+	gone:       bool, // the process ended: nothing more is read
+	nice_sel:   int, // the priority menu's choice (PRIORITIES)
+	filter:     ui.Line_Edit, // the filter of the lists (Ctrl+F)
+	filter_key: ui.Key,
 	// the rows the filter keeps, made again when the reading, the tab or the filter changes
 	shown:       collections.Array(int),
-	shown_ids:   collections.Array(u64),   // their ids in the list
-	shown_of:    int,          // the reading they are of (serial)
+	shown_ids:   collections.Array(u64), // their ids in the list
+	shown_of:    int, // the reading they are of (serial)
 	shown_tab:   Props_Tab,
-	shown_query: string,       // owned
+	shown_query: string, // owned
 }
 
 // A priority offered (PRIORITIES, the system's: system linux module): its name and its value as a nice value (-20 the
@@ -103,7 +103,7 @@ props_open :: proc(app: ^App, pid: i32, start: u64) {
 	p := &app.props
 	p.pid, p.start, p.tab, p.gone = pid, start, .General, false
 	props_data_free(p.data)
-	p.data = nil
+	p.data    = nil
 	p.serial += 1
 	ui.line_edit_clear(&p.filter)
 	ui.view_open(&app.views, PROPS_VIEW, app)
@@ -139,34 +139,36 @@ props_read :: proc(app: ^App) {
 	if p.reading { return }
 	p.reading = true
 	p.read_at = time.monotonic_now()
-	r := (mem.new(Props_Reading, context.allocator) or_else nil)
-	r^ = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = (mem.new(Props_Data, context.allocator) or_else nil)}
+	r        := (mem.new(Props_Reading, context.allocator) or_else nil)
+	r^        = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = (mem.new(Props_Data, context.allocator) or_else nil)}
 	ui.task(&app.main.state, props_work, props_done, r, props_lost)
 }
 
 @(private = "file")
 props_work :: proc(data: rawptr) {
-	r := (^Props_Reading)(data)
-	d := r.data
+	r         := (^Props_Reading)(data)
+	d         := r.data
 	d.read_tab = r.tab
-	a := arena_allocator(&d.arena)
-	d.threads = collections.array_make(Thread_Row, 0, a)
-	d.files = collections.array_make(File_Row, 0, a)
-	d.modules = collections.array_make(Module_Row, 0, a)
-	d.env = collections.array_make(string, 0, a)
+	a         := arena_allocator(&d.arena)
+	d.threads  = collections.array_make(Thread_Row, 0, a)
+	d.files    = collections.array_make(File_Row, 0, a)
+	d.modules  = collections.array_make(Module_Row, 0, a)
+	d.env      = collections.array_make(string, 0, a)
 	if r.demo != nil { demo_props_read(r.demo, r.pid, d, a); return }
 	switch r.tab {
 	case .General:
 		d.cwd, d.cwd_read = proc_cwd(r.pid, r.start, a)
 		if set, res, _ := process.affinity(r.pid, r.start); res == .Done {
 			cpus := collections.array_make(bool, process.CPU_SET_MAX, context.temp_allocator)
-			for i in 0 ..< process.CPU_SET_MAX { collections.append(&cpus, process.cpu_set_has(set, i)) }
+
+			for i in 0..<process.CPU_SET_MAX { collections.append(&cpus, process.cpu_set_has(set, i)) }
+
 			d.cpus = (strings.clone(cpu_list_text(collections.to_slice(&cpus)), a) or_else "")
 		}
-	case .History:     // (the sampler's: Proc.hist)
-	case .Threads:     d.list_read = proc_threads(r.pid, r.start, &d.threads, a)
-	case .Files:       d.list_read = proc_files(r.pid, r.start, &d.files, a)
-	case .Modules:     d.list_read = proc_modules(r.pid, r.start, &d.modules, a)
+	case .History: // (the sampler's: Proc.hist)
+	case .Threads: d.list_read = proc_threads(r.pid, r.start, &d.threads, a)
+	case .Files: d.list_read = proc_files(r.pid, r.start, &d.files, a)
+	case .Modules: d.list_read = proc_modules(r.pid, r.start, &d.modules, a)
 	case .Environment: d.list_read = proc_environment(r.pid, r.start, &d.env, a)
 	}
 }
@@ -178,11 +180,11 @@ props_done :: proc(data: rawptr, _: u64) {
 	defer mem.free(r, context.allocator)
 	app := the_app
 	if app == nil { props_data_free(r.data); return }
-	p := &app.props
+	p        := &app.props
 	p.reading = false
 	if !props_shown(app) || p.pid != r.pid || p.start != r.start { props_data_free(r.data); return }
 	props_data_free(p.data)
-	p.data = r.data
+	p.data    = r.data
 	p.serial += 1
 	// (the tab changed while it was read: the one shown now)
 	if p.tab != p.data.read_tab && !p.gone { props_read(app) }
@@ -198,6 +200,8 @@ props_lost :: proc(data: rawptr) {
 // The priority menu's line of a nice value: the one at or below it.
 priority_index :: proc(nice: i8) -> int {
 	at := 0
+
 	for p, i in PRIORITIES { if p.nice <= nice { at = i } }
+
 	return at
 }

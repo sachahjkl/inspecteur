@@ -32,17 +32,19 @@ SHEET_WHEELS :: 30
 SHEET_WHEEL_DELTA :: 400
 
 live_performance :: proc(l: ^Live) {
-	c := &l.c
+	c    := &l.c
 	busy := collections.array_make(os.Process, 0, context.temp_allocator)
-	for _ in 0 ..< logical_processors() {
-		if child, err := tk_process.start({command = {"timeout", BUSY_SECONDS, "sh", "-c", "while :; do :; done"}}); err == .None {
+
+	for _ in 0..<logical_processors() {
+		if child, err := tk_process.start({ command = { "timeout", BUSY_SECONDS, "sh", "-c", "while :; do :; done" } }); err == .None {
 			_ = collections.append(&busy, child)
 		}
 	}
+
 	defer for child in collections.to_slice(&busy) {
 		_ = linux.kill(linux.Pid(child.pid), .SIGTERM)
 		if _, err := os.process_wait(&child, SESSION_WAIT); err != .None {
-			_ = os.process_kill(&child)
+			_    = os.process_kill(&child)
 			_, _ = os.process_wait(&child, SESSION_WAIT)
 		}
 	}
@@ -73,9 +75,10 @@ live_performance :: proc(l: ^Live) {
 
 	// the other devices' pages, when the machine has them (Down goes from a device to the next)
 	Device_Page :: struct { device, graph, what: string }
-	pages := [3]Device_Page{
+	pages := [3]Device_Page {
 		{"dev_2_0", "disk_active", "a disk's active time"}, {"dev_3_0", "net_rate", "an interface's throughput"}, {"dev_4_0", "", "a GPU's page"},
 	}
+
 	for p in pages {
 		if len(cdp.find_name(c, p.device)) == 0 { check(l, true, "no {} here: skipped", p.what); continue }
 		check(l, cdp.click_name(c, p.device), "click {}", p.device)
@@ -85,6 +88,7 @@ live_performance :: proc(l: ^Live) {
 			check(l, cdp.wait_for(c, "GPU 0", SESSION_WAIT), "{}: its title", p.what)
 		}
 	}
+
 	check(l, cdp.click_name(c, "dev_0_0") && cdp.wait_name(c, "cpu_graph", SESSION_WAIT), "back to the CPU")
 	check(l, cdp.key(c, "ArrowDown") && cdp.wait_name(c, "memory_graph", SESSION_WAIT), "Down: the next device, the memory")
 	check(l, cdp.key(c, "ArrowUp") && cdp.wait_name(c, "cpu_graph", SESSION_WAIT), "Up: back to the CPU")
@@ -96,12 +100,14 @@ live_performance :: proc(l: ^Live) {
 @(private = "file")
 wait_drawn :: proc(c: ^cdp.Client, name: string) -> f64 {
 	deadline := time.monotonic_advance(time.monotonic_now(), PERF_POINTS_WAIT)
-	share := 0.0
+	share    := 0.0
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		share = drawn_share(c, name)
 		if share > GRAPH_DRAWN_SHARE { break }
 		sleep_dur(GRAPH_POLL)
 	}
+
 	return share
 }
 
@@ -110,37 +116,41 @@ wait_drawn :: proc(c: ^cdp.Client, name: string) -> f64 {
 drawn_share :: proc(c: ^cdp.Client, name: string) -> f64 {
 	boxes := cdp.find_name(c, name)
 	if len(boxes) == 0 { return 0 }
-	b := boxes[0]
-	png, ok := cdp.screenshot(c, cdp.Clip{b.x, b.y, b.w, b.h}, context.temp_allocator)
+	b       := boxes[0]
+	png, ok := cdp.screenshot(c, cdp.Clip {b.x, b.y, b.w, b.h}, context.temp_allocator)
 	if !ok { return 0 }
 	pic, dok := cdp.png_decode(png, context.temp_allocator)
 	if !dok { return 0 }
-	n := pic.width * pic.height
+	n      := pic.width * pic.height
 	tinted := 0
-	for i in 0 ..< n {
-		p := pic.pixels[i * 4:][:3]
+
+	for i in 0..<n {
+		p  := pic.pixels[i * 4:][:3]
 		hi := max(p[0], max(p[1], p[2]))
 		lo := min(p[0], min(p[1], p[2]))
 		if int(hi) - int(lo) > GRAPH_TINT_MIN { tinted += 1 }
 	}
-	return n > 0 ? f64(tinted) / f64(n) : 0
+
+	return n > 0 ?f64(tinted) / f64(n): 0
 }
 
 // The logical processors (the cpuN lines of /proc/stat).
 @(private = "file")
 logical_processors :: proc() -> int {
 	data, _ := tool_read_file(context.temp_allocator, "/proc/stat")
-	n := 0
-	rest := string(data)
+	n       := 0
+	rest    := string(data)
+
 	for line in strings.lines_iterator(&rest) {
 		if strings.has_prefix(line, "cpu") && !strings.has_prefix(line, "cpu ") { n += 1 }
 	}
+
 	return n
 }
 
 // The columns: one shown and hidden again from the header's menu, one resized; both are in the preferences.
 live_columns :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	_, ok := cdp.call(c, "Toolkit.click", `{"name":"hd_0","button":"right"}`)
 	check(l, ok && cdp.wait_for(c, "Default columns", SESSION_WAIT), "a right click on the header opens the columns' menu")
@@ -153,26 +163,28 @@ live_columns :: proc(l: ^Live) {
 
 	// the PID column's rule, dragged 40 px to the left: the column is wider
 	before := cdp.find_name(c, "hd_1")
-	rules := cdp.find_name(c, "rule")
+	rules  := cdp.find_name(c, "rule")
 	if !check(l, len(before) == 1 && len(rules) > 1, "the PID column has its rule") { return }
-	r := rules[1]
+	r    := rules[1]
 	x, y := r.x + r.w / 2, r.y + r.h / 2
 	mouse :: proc(c: ^cdp.Client, kind: string, x, y: f64) -> bool {
 		_, ok := cdp.call(c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":{:q},"x":{:f},"y":{:f},"button":"left","buttons":1,"clickCount":1}}`, kind, x, y))
 		return ok
 	}
 	moved := mouse(c, "mouseMoved", x, y) && mouse(c, "mousePressed", x, y)
-	for k in 1 ..= 4 { moved = moved && mouse(c, "mouseMoved", x + f64(k) * 10, y) }
+
+	for k in 1..=4 { moved = moved && mouse(c, "mouseMoved", x + f64(k) * 10, y) }
+
 	moved = moved && mouse(c, "mouseReleased", x + 40, y)
 	cdp.wait_idle(c, SESSION_WAIT)
 	after := cdp.find_name(c, "hd_1")
-	check(l, moved && len(after) == 1 && after[0].w > before[0].w + 30, "dragging its rule widens the PID column ({:.0f} px to {:.0f})", before[0].w, len(after) == 1 ? after[0].w : 0.0)
+	check(l, moved && len(after) == 1 && after[0].w > before[0].w + 30, "dragging its rule widens the PID column ({:.0f} px to {:.0f})", before[0].w, len(after) == 1 ?after[0].w: 0.0)
 	check(l, file_has(prefs, "processes.widths\tpid="), "its width is in the preferences")
 }
 
 // The theme's menu: light chosen, written; back to the system's.
 live_theme :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	check(l, cdp.click_name(c, "theme") && cdp.wait_for(c, "As the system", SESSION_WAIT), "the theme's menu opens")
 	check(l, cdp.click_text(c, "Light"), "choose Light")
@@ -189,10 +201,10 @@ live_theme :: proc(l: ^Live) {
 live_properties :: proc(l: ^Live) {
 	c := &l.c
 	check(l, cdp.key(c, "Escape"), "Escape clears the search")
-	out_path := fmt.temp("{}/child-output.txt", l.dir)
+	out_path  := fmt.temp("{}/child-output.txt", l.dir)
 	out, oerr := os.open(out_path, {.Write, .Create, .Trunc})
 	if !check(l, oerr == .None, "a file for the child's output") { return }
-	mark := fmt.temp("300.{}3", os.pid())
+	mark       := fmt.temp("300.{}3", os.pid())
 	child, err := tk_process.start({command = {"sleep", mark}, stdout = out})
 	_ = os.close(out)
 	if !check(l, err == .None, "start sleep {}, its output in {}", mark, out_path) { return }
@@ -233,7 +245,7 @@ live_properties :: proc(l: ^Live) {
 	if !check(l, props_is(c, pid), "the dialog is still the child's") { return }
 	if !check(l, cdp.click_name(c, "props_end"), "End task") { return }
 	state, werr := os.process_wait(&child, SESSION_WAIT)
-	reaped = werr == .None && state.exited
+	reaped       = werr == .None && state.exited
 	check(l, werr == .None && state.exited && state.exit_code == 128 + 15, "it ends by SIGTERM (code {})", state.exit_code)
 	check(l, cdp.wait_for(c, "The process has ended", SESSION_WAIT), "the dialog says it ended")
 	check(l, cdp.key(c, "Escape") && cdp.wait_name(c, "props_name", SESSION_WAIT, gone = true), "Escape closes it")
@@ -243,13 +255,15 @@ live_properties :: proc(l: ^Live) {
 // The nice value of /proc/<pid>/stat (its 19th field) becomes `want`.
 wait_nice :: proc(pid: int, want: int) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, ok := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/stat", pid))
 		if ok {
 			text := string(data)
 			if rp := strings.last_index_byte(text, ')'); rp >= 0 && rp + 1 < len(text) {
-				rest := text[rp + 1:]
+				rest  := text[rp + 1:]
 				field := 3
+
 				for word in strings.fields_iterator(&rest) {
 					if field == 19 {
 						v := strconv.parse_int(word, 10) or_else -99
@@ -262,15 +276,16 @@ wait_nice :: proc(pid: int, want: int) -> bool {
 		}
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
 // Whether the Properties dialog's title names sleep, PID `pid` (its boxes props_name and props_pid).
 props_is :: proc(c: ^cdp.Client, pid: string) -> bool {
 	names := cdp.find_name(c, "props_name")
-	pids := cdp.find_name(c, "props_pid")
+	pids  := cdp.find_name(c, "props_pid")
 	if len(names) != 1 || len(pids) != 1 || names[0].text != "sleep" { return false }
-	t := pids[0].text
+	t    := pids[0].text
 	want := fmt.temp("PID {}", pid)
 	return t == want || strings.has_prefix(t, fmt.temp("{} ", want))
 }
@@ -287,26 +302,31 @@ click_last :: proc(c: ^cdp.Client, text: string) -> bool {
 // The value of a preference in the file, once it is there (until SESSION_WAIT); "" otherwise.
 pref_line :: proc(path, name: string) -> string {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, ok := tool_read_file(context.temp_allocator, path)
 		if ok {
 			rest := string(data)
+
 			for line in strings.lines_iterator(&rest) {
 				if len(line) > len(name) && strings.has_prefix(line, name) && line[len(name)] == '\t' { return line[len(name) + 1:] }
 			}
 		}
 		sleep_dur(SESSION_POLL)
 	}
+
 	return ""
 }
 
 file_has :: proc(path, text: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, ok := tool_read_file(context.temp_allocator, path)
 		if ok && strings.contains(string(data), text) { return true }
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
@@ -314,16 +334,20 @@ file_has :: proc(path, text: string) -> bool {
 @(private = "file")
 wait_cell :: proc(c: ^cdp.Client, text: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		for b in cdp.find_name(c, "c0") { if b.text == text { return true } }
+
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
 // The state letter of /proc/<pid>/stat becomes `want` within the time.
 wait_state :: proc(pid: int, want: u8, within: time.Duration = SESSION_WAIT) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), within)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, ok := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/stat", pid))
 		if ok {
@@ -332,13 +356,14 @@ wait_state :: proc(pid: int, want: u8, within: time.Duration = SESSION_WAIT) -> 
 		}
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
 // What the window kept, after a restart: the Processes table's widths, its columns' order and its sort (none, after a
 // third click), the section shown last and the CPU's view.
 live_restart :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	check(l, cdp.key(c, "Escape") && cdp.key(c, "ctrl+2") && cdp.wait_for(c, "Background processes", SESSION_WAIT), "Processes, before a restart")
 	cdp.wait_idle(c, SESSION_WAIT)
@@ -346,20 +371,24 @@ live_restart :: proc(l: ^Live) {
 	cpu, pid := cdp.find_name(c, "hd_6"), cdp.find_name(c, "hd_1")
 	if !check(l, len(cpu) == 1 && len(pid) == 1, "the CPU and PID titles are there") { return }
 	x0, y := cpu[0].x + cpu[0].w / 2, cpu[0].y + cpu[0].h / 2
-	x1 := pid[0].x + 4
+	x1    := pid[0].x + 4
 	moved := live_mouse(c, "mouseMoved", x0, y) && live_mouse(c, "mousePressed", x0, y)
-	for k in 1 ..= 6 { moved = moved && live_mouse(c, "mouseMoved", x0 + (x1 - x0) * f64(k) / 6, y) }
+
+	for k in 1..=6 { moved = moved && live_mouse(c, "mouseMoved", x0 + (x1 - x0) * f64(k) / 6, y) }
+
 	moved = moved && live_mouse(c, "mouseReleased", x1, y)
 	cdp.wait_idle(c, SESSION_WAIT)
 	cpu, pid = cdp.find_name(c, "hd_6"), cdp.find_name(c, "hd_1")
 	check(l, moved && len(cpu) == 1 && len(pid) == 1 && cpu[0].x < pid[0].x, "dragging CPU's title puts its column before PID's")
 	check(l, file_has(prefs, "processes.order\tname,cpu,"), "the order is in the preferences")
+
 	// three clicks on PID's title: lowest first, highest first, none
-	for _ in 0 ..< 3 { cdp.click_name(c, "hd_1"); cdp.wait_idle(c, SESSION_WAIT) }
+	for _ in 0..<3 { cdp.click_name(c, "hd_1"); cdp.wait_idle(c, SESSION_WAIT) }
+
 	check(l, file_has(prefs, "processes.sort\tnone"), "a third click: unsorted, kept")
 	up := column_numbers(c, "c1")
 	check(l, turns(up, ascending = true) <= 2, "unsorted, the rows go by PID ({} turns)", turns(up, true))
-	pid_before := cdp.find_name(c, "hd_1")
+	pid_before  := cdp.find_name(c, "hd_1")
 	name_before := cdp.find_name(c, "hd_0")
 	check(l, cdp.key(c, "ctrl+3") && cdp.key(c, "ctrl+g") && cdp.wait_name(c, "core_box0", SESSION_WAIT), "Performance, a graph per logical processor")
 	check(l, file_has(prefs, "view.section\tperformance") && file_has(prefs, "performance.cpu_view\tlogical"), "the section and the CPU's view are kept")
@@ -368,13 +397,13 @@ live_restart :: proc(l: ^Live) {
 	code, why := toolbox.program_session_restart(&l.session)
 	if why == "" && code != 0 { why = fmt.temp("it ended with {}", code) }
 	if why == "" { c^, why = toolbox.program_session_connect(&l.session) }
-	if !check(l, why == "", "inspecteur closed and started again{}", why != "" ? fmt.temp(" ({})", why) : "") { return }
+	if !check(l, why == "", "inspecteur closed and started again{}", why != "" ?fmt.temp(" ({})", why): "") { return }
 	check(l, cdp.wait_name(c, "core_box0", SESSION_WAIT), "it comes back on Performance, a graph per logical processor")
 	check(l, cdp.key(c, "ctrl+2") && cdp.wait_for(c, "Background processes", SESSION_WAIT), "Processes")
 	cdp.wait_idle(c, SESSION_WAIT)
 	pid_after, name_after, cpu_after := cdp.find_name(c, "hd_1"), cdp.find_name(c, "hd_0"), cdp.find_name(c, "hd_6")
-	check(l, len(pid_after) == 1 && abs(pid_after[0].w - pid_before[0].w) < 2, "the PID column keeps its width ({:.0f} px, then {:.0f})", pid_before[0].w, len(pid_after) == 1 ? pid_after[0].w : 0.0)
-	check(l, len(name_after) == 1 && abs(name_after[0].w - name_before[0].w) < 2, "the Name column keeps its width ({:.0f} px, then {:.0f})", name_before[0].w, len(name_after) == 1 ? name_after[0].w : 0.0)
+	check(l, len(pid_after) == 1 && abs(pid_after[0].w - pid_before[0].w) < 2, "the PID column keeps its width ({:.0f} px, then {:.0f})", pid_before[0].w, len(pid_after) == 1 ?pid_after[0].w: 0.0)
+	check(l, len(name_after) == 1 && abs(name_after[0].w - name_before[0].w) < 2, "the Name column keeps its width ({:.0f} px, then {:.0f})", name_before[0].w, len(name_after) == 1 ?name_after[0].w: 0.0)
 	check(l, len(cpu_after) == 1 && len(pid_after) == 1 && cpu_after[0].x < pid_after[0].x, "CPU's column is still before PID's")
 	again := column_numbers(c, "c1")
 	check(l, turns(again, ascending = true) <= 2, "still unsorted, by PID ({} turns)", turns(again, true))
@@ -388,7 +417,7 @@ live_restart :: proc(l: ^Live) {
 // A mouse event of the left button at x, y (the window's pixels).
 @(private = "file")
 live_mouse :: proc(c: ^cdp.Client, kind: string, x, y: f64) -> bool {
-	_, ok := cdp.call(c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":{:q},"x":{:f},"y":{:f},"button":"left","buttons":{},"clickCount":1}}`, kind, x, y, kind == "mouseReleased" ? 0 : 1))
+	_, ok := cdp.call(c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":{:q},"x":{:f},"y":{:f},"button":"left","buttons":{},"clickCount":1}}`, kind, x, y, kind == "mouseReleased" ?0: 1))
 	return ok
 }
 
@@ -402,21 +431,23 @@ live_send_signal :: proc(l: ^Live) {
 	defer if !reaped { _ = os.process_kill(&child); _, _ = os.process_wait(&child, SESSION_WAIT) }
 	pid := fmt.temp("{}", child.pid)
 	check(l, cdp.key(c, "Escape") && cdp.type_text(c, mark), "filter by its mark")
-	listed := false
+	listed   := false
 	deadline := time.monotonic_advance(time.monotonic_now(), READER_WAIT)
+
 	for !listed && time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		listed = pid_cell(c, pid) >= 0
 		if !listed { sleep_dur(SESSION_POLL) }
 	}
+
 	if !check(l, listed, "it is listed") { _ = cdp.key(c, "Escape"); return }
 	if !select_child(l, pid) { _ = cdp.key(c, "Escape"); return }
-	at := pid_cell(c, pid)
+	at      := pid_cell(c, pid)
 	_, menu := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{},"button":"right"}}`, max(at, 0)))
 	check(l, at >= 0 && menu && cdp.wait_for(c, "Send a signal", SESSION_WAIT), "its menu has Send a signal")
 	check(l, cdp.click_text(c, "Send a signal") && cdp.wait_for(c, "User 1 (SIGUSR1)", SESSION_WAIT), "the signals, by their names")
 	if !check(l, cdp.click_text(c, "User 1 (SIGUSR1)"), "User 1 (SIGUSR1)") { return }
 	state, err := os.process_wait(&child, SESSION_WAIT)
-	reaped = err == .None && state.exited
+	reaped      = err == .None && state.exited
 	check(l, reaped && state.exit_code == 128 + 10, "it ends by SIGUSR1 ({})", state.exit_code)
 	cdp.key(c, "Escape")
 }

@@ -8,7 +8,7 @@ desktop :: #import "trame:desktop"
 SLUG :: "inspecteur"
 
 // A launcher's right click opens these sections at once (`inspecteur --section <name>`).
-ACTIONS := [5]desktop.Desktop_Action{
+ACTIONS := [5]desktop.Desktop_Action {
 	{id = "performance", name = "Performance", arguments = "--section performance"},
 	{id = "services", name = "Services", arguments = "--section services"},
 	{id = "startup", name = "Startup", arguments = "--section startup"},
@@ -17,7 +17,7 @@ ACTIONS := [5]desktop.Desktop_Action{
 }
 
 // The logo in the sizes of the hicolor theme (assets/logo_<n>.png, drawn by `inspecteurtool logo`).
-ICONS := [8]desktop.Icon{
+ICONS := [8]desktop.Icon {
 	{16, #load("../../assets/logo_16.png")},
 	{24, #load("../../assets/logo_24.png")},
 	{32, #load("../../assets/logo_32.png")},
@@ -34,10 +34,10 @@ ICONS := [8]desktop.Icon{
 // writes an uninstall entry; the Nix package's has none.
 identity :: proc(allocator: Allocator = context.allocator) -> desktop.Identity {
 	id := desktop.identity_of("Froment Software", "Inspecteur", SLUG, allocator)
-	id.description = "System monitor"
+	id.description  = "System monitor"
 	id.generic_name = "Task Manager"
-	id.categories = "System;Monitor;"
-	id.keywords = "task;manager;process;monitor;cpu;memory;kill;services;startup;network;"
-	id.actions = ACTIONS[:]
+	id.categories   = "System;Monitor;"
+	id.keywords     = "task;manager;process;monitor;cpu;memory;kill;services;startup;network;"
+	id.actions      = ACTIONS[:]
 	return id
 }

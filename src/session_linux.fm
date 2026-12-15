@@ -21,16 +21,19 @@ Ucred :: struct { pid: i32, uid, gid: u32 }
 own_units :: proc() -> []string {
 	data, ok := read_file_bytes("/proc/self/cgroup", context.temp_allocator)
 	if !ok { return nil }
-	out := collections.array_make(string, 0, context.allocator)
+	out  := collections.array_make(string, 0, context.allocator)
 	rest := string(data)
+
 	for line in strings.lines_iterator(&rest) {
 		if !strings.has_prefix(line, "0::") { continue }
+
 		for part in (strings.split(line[3:], "/", context.temp_allocator) or_else nil) {
 			if strings.has_suffix(part, ".service") || strings.has_suffix(part, ".scope") {
 				_ = collections.append(&out, (strings.clone(part, context.allocator) or_else ""))
 			}
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -44,12 +47,12 @@ display_server_pid :: proc() -> i32 {
 		// platform.user_dir(.Runtime), which falls back to $TMPDIR and /tmp, is not it)
 		runtime := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
 		if runtime == "" { return 0 }
-		path, _ = strings.concatenate([]string{runtime, "/", display}, context.temp_allocator)
+		path, _ = strings.concatenate([]string {runtime, "/", display}, context.temp_allocator)
 	}
 	sa: linux.Sock_Addr_Un
 	if len(path) >= len(sa.sun_path) { return 0 }
 	sa.sun_family = .UNIX
-	copy(sa.sun_path[:], transmute([]u8)path)
+	copy(sa.sun_path[:], transmute([]u8) path)
 	fd, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, .HOPOPT)
 	if err != .NONE { return 0 }
 	defer _ = linux.close(fd)

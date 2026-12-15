@@ -23,10 +23,14 @@ Settings_Extra :: struct {
 settings_read_os :: proc(p: ^config.Prefs, s: ^Settings) {
 	fval := config.string_of(p, "services.filter")
 	s.extra.service_filter = .Services
+
 	for f in Win_Service_Filter { if WIN_SERVICE_FILTER_KEYS[f] == fval { s.extra.service_filter = f } }
+
 	lval := config.string_of(p, "services.eventlog_level")
 	s.extra.eventlog_level = .All
+
 	for l in EventLog_Level { if EVENTLOG_LEVEL_KEYS[l] == lval { s.extra.eventlog_level = l } }
+
 	s.extra.eventlog_follow = config.bool_of(p, "services.eventlog_follow")
 }
 

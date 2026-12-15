@@ -11,15 +11,15 @@ i18n :: #import "trame:i18n"
 #import "trame:ui"
 
 Dump :: struct {
-	running: bool,   // a dump asked and not done
+	running: bool, // a dump asked and not done
 }
 
 // What a dump is asked for, and what came of it (owned).
 @(private = "file")
 Dump_Task :: struct {
 	target:    Target,
-	name:      string,   // the process's
-	shown:     string,   // what the footer calls it
+	name:      string, // the process's
+	shown:     string, // what the footer calls it
 	path, why: string,
 }
 
@@ -30,8 +30,8 @@ dump_start :: proc(app: ^App, t: Target, name: string) {
 	if d.running { say(app, i18n.tr("A dump is being written already")); return }
 	p := find_proc(&app.sampler, t.pid, t.start)
 	if p == nil { say(app, i18n.tr("{} has ended already"), name); return }
-	job := (mem.new(Dump_Task, context.allocator) or_else nil)
-	job^ = {target = t, name = (strings.clone(p.name, context.allocator) or_else ""), shown = (strings.clone(name, context.allocator) or_else "")}
+	job      := (mem.new(Dump_Task, context.allocator) or_else nil)
+	job^      = {target = t, name = (strings.clone(p.name, context.allocator) or_else ""), shown = (strings.clone(name, context.allocator) or_else "")}
 	d.running = true
 	ui.task(&app.main.state, dump_work, dump_done, job, dump_lost)
 	say(app, i18n.tr("Writing a dump of {}…"), name)
@@ -39,7 +39,7 @@ dump_start :: proc(app: ^App, t: Target, name: string) {
 
 @(private = "file")
 dump_work :: proc(data: rawptr) {
-	j := (^Dump_Task)(data)
+	j         := (^Dump_Task)(data)
 	path, why := process_dump(j.target.pid, j.target.start, j.name)
 	j.path, j.why = (strings.clone(path, context.allocator) or_else ""), (strings.clone(why, context.allocator) or_else "")
 }

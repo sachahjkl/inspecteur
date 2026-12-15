@@ -14,14 +14,14 @@ strconv :: #import "std:text/strconv"
 i18n :: #import "trame:i18n"
 
 // The lists of PCI devices' names, where the systems keep them.
-PCI_IDS_PATHS :: [4]string{"/run/current-system/sw/share/hwdata/pci.ids", "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"}
+PCI_IDS_PATHS :: [4]string {"/run/current-system/sw/share/hwdata/pci.ids", "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"}
 // The PCI class of a display controller (VGA, 3D, other): the first byte of the class.
 PCI_CLASS_DISPLAY :: 0x03
 // The bytes of an EDID's block that are read (the base block holds the monitor's name).
 EDID_BASE_BYTES :: 128
 
 // Linux x86-64 uname(2) and statfs(2) syscalls and layouts (absent from std:sys/linux).
-@(private = "file") SYS_UNAME  :: uintptr(63)
+@(private = "file") SYS_UNAME :: uintptr(63)
 @(private = "file") SYS_STATFS :: uintptr(137)
 
 @(private = "file")
@@ -71,23 +71,23 @@ info_read :: proc(s: ^Info_Static) {
 	}
 	uts: Linux_UTS_Name
 	if linux_uname(&uts) == .NONE {
-		s.kernel = (strings.clone(fmt.temp("Linux {} ({})", cstr(uts.release[:]), cstr(uts.version[:])), a) or_else "")
-		s.arch = (strings.clone(cstr(uts.machine[:]), a) or_else "")
+		s.kernel   = (strings.clone(fmt.temp("Linux {} ({})", cstr(uts.release[:]), cstr(uts.version[:])), a) or_else "")
+		s.arch     = (strings.clone(cstr(uts.machine[:]), a) or_else "")
 		s.hostname = (strings.clone(cstr(uts.nodename[:]), a) or_else "")
 	}
 	dmi :: proc(name: string) -> string { return read_text(fmt.temp("/sys/class/dmi/id/{}", name)) }
 	s.computer = (strings.clone(joined(dmi("sys_vendor"), dmi("product_name")), a) or_else "")
-	s.board = (strings.clone(joined(dmi("board_vendor"), dmi("board_name")), a) or_else "")
+	s.board    = (strings.clone(joined(dmi("board_vendor"), dmi("board_name")), a) or_else "")
 	s.firmware = (strings.clone(joined(dmi("bios_vendor"), dmi("bios_version"), dmi("bios_date")), a) or_else "")
-	s.desktop = (strings.clone(os.get_env("XDG_CURRENT_DESKTOP", context.temp_allocator), a) or_else "")
-	s.session = (strings.clone(os.get_env("XDG_SESSION_TYPE", context.temp_allocator), a) or_else "")
+	s.desktop  = (strings.clone(os.get_env("XDG_CURRENT_DESKTOP", context.temp_allocator), a) or_else "")
+	s.session  = (strings.clone(os.get_env("XDG_SESSION_TYPE", context.temp_allocator), a) or_else "")
 	if wl := os.get_env("WAYLAND_DISPLAY", context.temp_allocator); wl != "" {
 		s.display = (strings.clone(fmt.temp("Wayland ({})", wl), a) or_else "")
 	} else if x := os.get_env("DISPLAY", context.temp_allocator); x != "" {
 		s.display = (strings.clone(fmt.temp("X11 ({})", x), a) or_else "")
 	}
 	if data, ok := read_file_bytes("/proc/cpuinfo", context.temp_allocator); ok {
-		s.cpu = parse_cpuinfo(string(data))   // (its model in context.allocator: the arena)
+		s.cpu = parse_cpuinfo(string(data)) // (its model in context.allocator: the arena)
 	}
 	gpus_find(s)
 	filesystems_find(s)
@@ -99,7 +99,9 @@ info_read :: proc(s: ^Info_Static) {
 @(private = "file")
 cstr :: proc(b: []u8) -> string {
 	n := 0
+
 	for n < len(b) && b[n] != 0 { n += 1 }
+
 	return string(b[:n])
 }
 
@@ -107,10 +109,12 @@ cstr :: proc(b: []u8) -> string {
 @(private = "file")
 joined :: proc(parts: ..string) -> string {
 	known := collections.array_make(string, 0, context.temp_allocator)
+
 	for p in parts {
 		if p == "" || strings.contains(p, "O.E.M.") || p == "Default string" || p == "System Product Name" || p == "System manufacturer" { continue }
 		_ = collections.append(&known, p)
 	}
+
 	res, _ := strings.join(collections.to_slice(&known), " ", context.temp_allocator)
 	return res
 }
@@ -119,6 +123,7 @@ joined :: proc(parts: ..string) -> string {
 os_release_name :: proc(text: string) -> string {
 	pretty, name, version: string
 	rest := text
+
 	for line in strings.lines_iterator(&rest) {
 		eq := strings.index_byte(line, '=')
 		if eq < 0 { continue }
@@ -126,12 +131,13 @@ os_release_name :: proc(text: string) -> string {
 		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v) - 1] == v[0] { v = v[1:len(v) - 1] }
 		switch line[:eq] {
 		case "PRETTY_NAME": pretty = v
-		case "NAME":        name = v
-		case "VERSION":     version = v
+		case "NAME": name = v
+		case "VERSION": version = v
 		}
 	}
+
 	if pretty != "" { return pretty }
-	res, _ := strings.join([]string{name, version}, " ", context.temp_allocator)
+	res, _ := strings.join([]string {name, version}, " ", context.temp_allocator)
 	return strings.trim_space(res)
 }
 
@@ -140,14 +146,16 @@ os_release_name :: proc(text: string) -> string {
 
 @(private = "file")
 gpus_find :: proc(s: ^Info_Static) {
-	a := context.allocator
-	dir := "/sys/bus/pci/devices"
+	a        := context.allocator
+	dir      := "/sys/bus/pci/devices"
 	fis, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	ids_text := ""
+
 	for p in PCI_IDS_PATHS {
 		if data, ok := read_file_bytes(p, context.temp_allocator); ok { ids_text = string(data); break }
 	}
+
 	for fi in fis {
 		class := strconv.parse_u64(strings.trim_prefix(read_text(fmt.temp("{}/{}/class", dir, fi.name)), "0x"), 16) or_else 0
 		if class >> 16 != PCI_CLASS_DISPLAY { continue }
@@ -159,28 +167,29 @@ gpus_find :: proc(s: ^Info_Static) {
 		}
 		vendor_name, device_name := pci_names(ids_text, vendor, device)
 		if vendor_name == "" { vendor_name = pci_vendor_known(vendor) }
-		joined_name, _ := strings.join([]string{vendor_name, device_name}, " ", context.temp_allocator)
+		joined_name, _ := strings.join([]string {vendor_name, device_name}, " ", context.temp_allocator)
 		name := strings.trim_space(joined_name)
 		if name == "" { name = i18n.tr("Display controller") }
-		_ = collections.append(&s.gpus, Info_Gpu{
-			name = (strings.clone(name, a) or_else ""), vendor = (strings.clone(vendor_name, a) or_else ""), named = device_name != "",
-			ids = (strings.clone(fmt.temp("{}:{}", vendor, device), a) or_else ""),
-			driver = (strings.clone(driver, a) or_else ""), slot = (strings.clone(fi.name, a) or_else ""),
-		})
+		_ = collections.append(&s.gpus, Info_Gpu {
+				name = (strings.clone(name, a) or_else ""), vendor = (strings.clone(vendor_name, a) or_else ""), named = device_name != "",
+				ids = (strings.clone(fmt.temp("{}:{}", vendor, device), a) or_else ""),
+				driver = (strings.clone(driver, a) or_else ""), slot = (strings.clone(fi.name, a) or_else ""),
+			})
 	}
 }
 
 // The vendor's and the device's names in pci.ids: a vendor at the start of a line ("10de  NVIDIA Corporation"), its
 // devices under it after a tab ("\t2684  AD102 [GeForce RTX 4090]").
 pci_names :: proc(ids, vendor, device: string) -> (vendor_name, device_name: string) {
-	rest := ids
+	rest      := ids
 	in_vendor := false
+
 	for line in strings.lines_iterator(&rest) {
 		if len(line) == 0 || line[0] == '#' { continue }
 		if line[0] != '\t' {
 			if in_vendor { return }
 			if len(line) > 6 && strings.equal_fold(line[:4], vendor) && line[4] == ' ' {
-				in_vendor = true
+				in_vendor   = true
 				vendor_name = strings.trim_space(line[4:])
 			}
 			continue
@@ -190,6 +199,7 @@ pci_names :: proc(ids, vendor, device: string) -> (vendor_name, device_name: str
 			return
 		}
 	}
+
 	return
 }
 
@@ -214,11 +224,12 @@ pci_vendor_known :: proc(vendor: string) -> string {
 // The file systems of storage (not the kernel's, not a bind mount of a part of another), with their size and free room.
 @(private = "file")
 filesystems_find :: proc(s: ^Info_Static) {
-	a := context.allocator
+	a        := context.allocator
 	data, ok := read_file_bytes("/proc/self/mountinfo", context.temp_allocator)
 	if !ok { return }
 	seen := collections.map_make(string, bool, 16, context.temp_allocator)
 	rest := string(data)
+
 	for line in strings.lines_iterator(&rest) {
 		m, mok := parse_mountinfo_line(line)
 		if !mok || !storage_kind(m.kind) || collections.has(&seen, m.device) { continue }
@@ -226,11 +237,11 @@ filesystems_find :: proc(s: ^Info_Static) {
 		st: Linux_Stat_FS
 		path, _ := strings.clone_to_cstring(m.mount, context.temp_allocator)
 		if linux_statfs(path, &st) != .NONE { continue }
-		unit := u64(st.frsize > 0 ? st.frsize : st.bsize)
-		_ = collections.append(&s.fss, Info_Fs{
-			mount = (strings.clone(m.mount, a) or_else ""), device = (strings.clone(m.device, a) or_else ""), kind = (strings.clone(m.kind, a) or_else ""),
-			size = st.blocks * unit, free = st.bavail * unit,
-		})
+		unit := u64(st.frsize > 0 ?st.frsize: st.bsize)
+		_ = collections.append(&s.fss, Info_Fs {
+				mount = (strings.clone(m.mount, a) or_else ""), device = (strings.clone(m.device, a) or_else ""), kind = (strings.clone(m.kind, a) or_else ""),
+				size = st.blocks * unit, free = st.bavail * unit,
+			})
 	}
 }
 
@@ -239,10 +250,11 @@ filesystems_find :: proc(s: ^Info_Static) {
 
 @(private = "file")
 screens_find :: proc(s: ^Info_Static) {
-	a := context.allocator
-	dir := "/sys/class/drm"
+	a        := context.allocator
+	dir      := "/sys/class/drm"
 	fis, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
+
 	for fi in fis {
 		// (a connector: card1-DP-2; the card itself and renderD128 have no status)
 		dash := strings.index_byte(fi.name, '-')
@@ -258,11 +270,11 @@ screens_find :: proc(s: ^Info_Static) {
 		if edid, eok := read_file_bytes(fmt.temp("{}/{}/edid", dir, fi.name), context.temp_allocator); eok {
 			name = edid_name(edid)
 		}
-		_ = collections.append(&s.screens, Info_Screen{
-			connector = (strings.clone(fi.name[dash + 1:], a) or_else ""),
-			name = (strings.clone(name, a) or_else ""),
-			mode = (strings.clone(strings.trim_space(mode), a) or_else ""),
-		})
+		_ = collections.append(&s.screens, Info_Screen {
+				connector = (strings.clone(fi.name[dash + 1:], a) or_else ""),
+				name      = (strings.clone(name, a) or_else ""),
+				mode      = (strings.clone(strings.trim_space(mode), a) or_else ""),
+			})
 	}
 }
 
@@ -270,16 +282,18 @@ screens_find :: proc(s: ^Info_Static) {
 // (one of the four 18-byte descriptors from byte 54 whose tag, its fourth byte, is 0xFC).
 edid_name :: proc(edid: []u8) -> string {
 	if len(edid) < EDID_BASE_BYTES { return "" }
-	maker := u16(edid[8]) << 8 | u16(edid[9])
-	letters := [3]u8{u8('@' + (maker >> 10) & 31), u8('@' + (maker >> 5) & 31), u8('@' + maker & 31)}
-	for k in 0 ..< 4 {
+	maker   := u16(edid[8]) << 8 | u16(edid[9])
+	letters := [3]u8 {u8('@' + (maker >> 10) & 31), u8('@' + (maker >> 5) & 31), u8('@' + maker & 31)}
+
+	for k in 0..<4 {
 		d := edid[54 + 18 * k:][:18]
 		if d[0] != 0 || d[1] != 0 || d[3] != 0xFC { continue }
 		text := string(d[5:18])
 		if nl := strings.index_byte(text, '\n'); nl >= 0 { text = text[:nl] }
 		return strings.trim_space(text)
 	}
-	return string(letters[:]) == "@@@" ? "" : (strings.clone(string(letters[:]), context.temp_allocator) or_else "")
+
+	return string(letters[:]) == "@@@" ?"": (strings.clone(string(letters[:]), context.temp_allocator) or_else "")
 }
 
 ////////////////////////////////
@@ -287,23 +301,24 @@ edid_name :: proc(edid: []u8) -> string {
 
 @(private = "file")
 batteries_find :: proc(s: ^Info_Static) {
-	a := context.allocator
-	dir := "/sys/class/power_supply"
+	a        := context.allocator
+	dir      := "/sys/class/power_supply"
 	fis, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
+
 	for fi in fis {
 		file :: proc(dir, name, f: string) -> string { return read_text(fmt.temp("{}/{}/{}", dir, name, f)) }
 		if file(dir, fi.name, "type") != "Battery" { continue }
 		number :: proc(text: string) -> f64 { return strconv.parse_f64(text) or_else 0 }
-		full := number(file(dir, fi.name, "energy_full"))
+		full   := number(file(dir, fi.name, "energy_full"))
 		design := number(file(dir, fi.name, "energy_full_design"))
 		if full == 0 {
-			full = number(file(dir, fi.name, "charge_full"))
+			full   = number(file(dir, fi.name, "charge_full"))
 			design = number(file(dir, fi.name, "charge_full_design"))
 		}
-		b := Info_Battery{
+		b := Info_Battery {
 			name = (strings.clone(fi.name, a) or_else ""), status = (strings.clone(file(dir, fi.name, "status"), a) or_else ""),
-			model = (strings.clone(joined(file(dir, fi.name, "manufacturer"), file(dir, fi.name, "model_name")), a) or_else ""),
+			model      = (strings.clone(joined(file(dir, fi.name, "manufacturer"), file(dir, fi.name, "model_name")), a) or_else ""),
 			technology = (strings.clone(file(dir, fi.name, "technology"), a) or_else ""),
 			capacity = int(number(file(dir, fi.name, "capacity"))), health = -1,
 		}

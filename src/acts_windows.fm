@@ -22,12 +22,12 @@ process :: #import "trame:process"
 winapi :: #import "winapi"
 
 Act_Kind :: enum u8 {
-	Signal,          // Terminate (WM_CLOSE / TerminateProcess) or Kill (TerminateProcess)
-	Suspend,         // NtSuspendProcess / NtResumeProcess
-	Priority,        // SetPriorityClass
-	Efficiency,      // EcoQoS (ProcessPowerThrottling)
-	Affinity_Read,   // GetProcessAffinityMask / GetProcessDefaultCpuSets
-	Affinity_Set,    // SetProcessAffinityMask / SetProcessDefaultCpuSets
+	Signal, // Terminate (WM_CLOSE / TerminateProcess) or Kill (TerminateProcess)
+	Suspend, // NtSuspendProcess / NtResumeProcess
+	Priority, // SetPriorityClass
+	Efficiency, // EcoQoS (ProcessPowerThrottling)
+	Affinity_Read, // GetProcessAffinityMask / GetProcessDefaultCpuSets
+	Affinity_Set, // SetProcessAffinityMask / SetProcessDefaultCpuSets
 }
 
 Refusal_Kind :: enum u8 {
@@ -37,25 +37,25 @@ Refusal_Kind :: enum u8 {
 }
 
 Act :: struct {
-	kind:           Act_Kind,
-	name:           string,                     // owned
-	targets:        collections.Array(Target),
-	owners:         collections.Array(string),
-	sig:            process.Signal,
-	guard:          Guard,
-	nice:           i8,
-	efficiency_on:  bool,
-	set:            process.Cpu_Set,
+	kind:    Act_Kind,
+	name:    string, // owned
+	targets: collections.Array(Target),
+	owners:  collections.Array(string),
+	sig:     process.Signal,
+	guard:   Guard,
+	nice:    i8,
+	efficiency_on: bool,
+	set: process.Cpu_Set,
 	// outcomes
-	result:         process.Act_Result,
-	errno:          int,
-	sent:           int,
-	closed_window:  bool,
-	owner:          string,
-	guarded:        bool,
-	suspension:     winapi.Suspension,          // Suspend: what it was
-	refusal:        Refusal_Kind,
-	refusal_detail: string,                     // owned: e.g. "PPL (Antimalware)"
+	result: process.Act_Result,
+	errno:  int,
+	sent:   int,
+	closed_window: bool,
+	owner:         string,
+	guarded:       bool,
+	suspension:    winapi.Suspension, // Suspend: what it was
+	refusal:       Refusal_Kind,
+	refusal_detail: string, // owned: e.g. "PPL (Antimalware)"
 }
 
 act_start :: proc(app: ^App, a: ^Act) {
@@ -63,11 +63,11 @@ act_start :: proc(app: ^App, a: ^Act) {
 }
 
 act_new :: proc(kind: Act_Kind, name: string) -> ^Act {
-	a := (mem.new(Act, context.allocator) or_else nil)
-	a.kind = kind
-	a.name = (strings.clone(name, context.allocator) or_else "")
+	a        := (mem.new(Act, context.allocator) or_else nil)
+	a.kind    = kind
+	a.name    = (strings.clone(name, context.allocator) or_else "")
 	a.targets = collections.array_make(Target, 0, context.allocator)
-	a.owners = collections.array_make(string, 0, context.allocator)
+	a.owners  = collections.array_make(string, 0, context.allocator)
 	return a
 }
 
@@ -86,8 +86,8 @@ act_lost :: proc(data: rawptr) { act_free((^Act)(data)) }
 @(private = "file")
 Close_Enum_State :: struct {
 	pid:  win.DWORD,
-	seen: int,   // its visible windows
-	sent: int,   // those that took WM_CLOSE
+	seen: int, // its visible windows
+	sent: int, // those that took WM_CLOSE
 }
 
 @(private = "file")
@@ -107,13 +107,13 @@ close_enum_cb :: proc "system" (hwnd: win.HWND, lparam: win.LPARAM) -> win.BOOL 
 win_act_terminate :: proc(pid: i32, start: u64, force_kill: bool) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string, closed_window: bool) {
 	// (the rights are asked first: a process that can be asked to close but not terminated still gets its WM_CLOSE)
 	h: win.HANDLE
-	h, res, err, refusal, detail = win_open_for_act(pid, start, force_kill ? WIN_PROCESS_TERMINATE : WIN_PROCESS_QUERY_LIMITED_INFORMATION)
+	h, res, err, refusal, detail = win_open_for_act(pid, start, force_kill ?WIN_PROCESS_TERMINATE: WIN_PROCESS_QUERY_LIMITED_INFORMATION)
 	if res != .Done { return }
-	defer _ = win.CloseHandle(h)   // (held through the windows' walk: the PID stays this process's)
+	defer _ = win.CloseHandle(h) // (held through the windows' walk: the PID stays this process's)
 	if force_kill { return win_terminate_handle(h) }
 
-	st := Close_Enum_State{pid = win.DWORD(pid)}
-	_ = win.EnumWindows(close_enum_cb, win.LPARAM(uintptr(&st)))
+	st := Close_Enum_State {pid = win.DWORD(pid)}
+	_   = win.EnumWindows(close_enum_cb, win.LPARAM(uintptr(&st)))
 	if st.sent > 0 { return .Done, 0, .None, "", true }
 	if st.seen > 0 { return .Denied, 0, .None, "", false }
 
@@ -130,12 +130,12 @@ win_terminate_handle :: proc(h: win.HANDLE) -> (res: process.Act_Result, err: in
 	e := win.GetLastError()
 	// (a process that is ending already answers ERROR_ACCESS_DENIED)
 	if win.WaitForSingleObject(h, 0) == win.WAIT_OBJECT_0 { return .Gone, 0, .None, "", false }
-	return e == win.ERROR_ACCESS_DENIED ? .Denied : .Failed, int(e), .None, "", false
+	return e == win.ERROR_ACCESS_DENIED ? .Denied: .Failed, int(e), .None, "", false
 }
 
 win_act_suspend :: proc(pid: i32, start: u64, suspend: bool) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string) {
-	d := win_dyn()
-	fn := suspend ? d.NtSuspendProcess : d.NtResumeProcess
+	d  := win_dyn()
+	fn := suspend ?d.NtSuspendProcess: d.NtResumeProcess
 	if fn == nil { return .Unsupported, 0, .None, "" }
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, WIN_PROCESS_SUSPEND_RESUME)
@@ -143,10 +143,10 @@ win_act_suspend :: proc(pid: i32, start: u64, suspend: bool) -> (res: process.Ac
 	defer _ = win.CloseHandle(h)
 	st := fn(h)
 	if st == winapi.STATUS_SUCCESS { return .Done, 0, .None, "" }
-	return st == winapi.STATUS_ACCESS_DENIED ? .Denied : .Failed, int(st), .None, ""
+	return st == winapi.STATUS_ACCESS_DENIED ? .Denied: .Failed, int(st), .None, ""
 }
 
-@(private = "file") suspend_lock: sync.Mutex   // (two presses: the second one sees what the first one did)
+@(private = "file") suspend_lock: sync.Mutex // (two presses: the second one sees what the first one did)
 
 // Suspends the process, or resumes it when it is suspended: decided on a handle held through the act. Nothing is done
 // when it cannot be told (a second suspension would want a second resumption), nor to an app that Windows itself froze.
@@ -170,7 +170,7 @@ win_act_suspend_toggle :: proc(pid: i32, start: u64, guard: Guard) -> (sig: proc
 @(private = "file")
 win_failed :: proc() -> (process.Act_Result, int) {
 	e := win.GetLastError()
-	return e == win.ERROR_ACCESS_DENIED ? .Denied : .Failed, int(e)
+	return e == win.ERROR_ACCESS_DENIED ? .Denied: .Failed, int(e)
 }
 
 win_act_priority :: proc(pid: i32, start: u64, nice: i8) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string) {
@@ -193,14 +193,14 @@ win_act_efficiency :: proc(pid: i32, start: u64, enable: bool) -> (res: process.
 	defer _ = win.CloseHandle(h)
 	// Off gives the choice back to the system (no bit under control): a bit under control and not set would ask for the
 	// highest speed for good, which the process had not before.
-	on := enable ? winapi.PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0
-	pt := winapi.PROCESS_POWER_THROTTLING_STATE{Version = winapi.PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask = on, StateMask = on}
+	on := enable ?winapi.PROCESS_POWER_THROTTLING_EXECUTION_SPEED: 0
+	pt := winapi.PROCESS_POWER_THROTTLING_STATE {Version = winapi.PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask = on, StateMask = on}
 	if !d.SetProcessInformation(h, WIN_PROC_INFO_POWER_THROTTLING, &pt, size_of(pt)) {
 		res, err = win_failed()
 		return
 	}
 	// Task Manager pairs EcoQoS with the Idle priority class, and gives Normal back with it.
-	if !d.SetPriorityClass(h, win.DWORD(enable ? winapi.IDLE_PRIORITY_CLASS : winapi.NORMAL_PRIORITY_CLASS)) { res, err = win_failed() }
+	if !d.SetPriorityClass(h, win.DWORD(enable ?winapi.IDLE_PRIORITY_CLASS: winapi.NORMAL_PRIORITY_CLASS)) { res, err = win_failed() }
 	return
 }
 
@@ -215,7 +215,9 @@ win_cpu_sets :: proc() -> []winapi.Decoded_Cpu_Set {
 	buf := win_bytes(int(need))
 	if !d.GetSystemCpuSetInformation(raw_data(buf), need, &need, win.GetCurrentProcess(), 0) { return nil }
 	sizes := (mem.make_slice(int, int(d.GetActiveProcessorGroupCount()), context.temp_allocator) or_else nil)
+
 	for &s, g in sizes { s = int(d.GetActiveProcessorCount(u16(g))) }
+
 	out := collections.array_make(winapi.Decoded_Cpu_Set, 0, context.temp_allocator)
 	winapi.decode_cpu_sets(buf[:min(int(need), len(buf))], sizes, &out)
 	return collections.to_slice(&out)
@@ -224,7 +226,7 @@ win_cpu_sets :: proc() -> []winapi.Decoded_Cpu_Set {
 @(private = "file")
 win_groups :: proc() -> int {
 	d := win_dyn()
-	return d.GetActiveProcessorGroupCount != nil ? int(d.GetActiveProcessorGroupCount()) : 1
+	return d.GetActiveProcessorGroupCount != nil ?int(d.GetActiveProcessorGroupCount()): 1
 }
 
 // With several processor groups a mask says nothing of the other groups: the process's default CPU sets do (none: every
@@ -249,9 +251,11 @@ win_act_affinity_read :: proc(pid: i32, start: u64) -> (set: process.Cpu_Set, re
 				return {}, res, err
 			}
 		}
+
 		for c in all {
 			if c.index < process.CPU_SET_MAX && (len(ids) == 0 || slice.contains(ids, c.id)) { process.cpu_set_put(&set, c.index) }
 		}
+
 		return set, .Done, 0
 	}
 
@@ -260,9 +264,11 @@ win_act_affinity_read :: proc(pid: i32, start: u64) -> (set: process.Cpu_Set, re
 		res, err = win_failed()
 		return {}, res, err
 	}
-	for i in 0 ..< min(64, process.CPU_SET_MAX) {
+
+	for i in 0..<min(64, process.CPU_SET_MAX) {
 		if (pmask & (uintptr(1) << uint(i))) != 0 { process.cpu_set_put(&set, i) }
 	}
+
 	return set, .Done, 0
 }
 
@@ -278,21 +284,25 @@ win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res
 		if d.SetProcessDefaultCpuSets == nil { return .Unsupported, 0, .None, "" }
 		ids := collections.array_make(u32, 64, context.temp_allocator)
 		all := win_cpu_sets()
+
 		for c in all {
 			if c.index < process.CPU_SET_MAX && process.cpu_set_has(set, c.index) { _ = collections.append(&ids, c.id) }
 		}
+
 		if ids.count == 0 { return .Failed, 0, .None, "" }
 		// (every processor: no default set, as a process that was never limited)
 		if ids.count == len(all) { collections.clear(&ids) }
 		id_slice := collections.to_slice(&ids)
-		if !d.SetProcessDefaultCpuSets(h, len(id_slice) > 0 ? raw_data(id_slice) : nil, u32(len(id_slice))) { res, err = win_failed() }
+		if !d.SetProcessDefaultCpuSets(h, len(id_slice) > 0 ?raw_data(id_slice): nil, u32(len(id_slice))) { res, err = win_failed() }
 		return
 	}
 
 	mask: uintptr
-	for i in 0 ..< 64 {
+
+	for i in 0..<64 {
 		if process.cpu_set_has(set, i) { mask |= uintptr(1) << uint(i) }
 	}
+
 	if mask == 0 { return .Failed, 0, .None, "" }
 	if !d.SetProcessAffinityMask(h, mask) { res, err = win_failed() }
 	return
@@ -300,12 +310,13 @@ win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res
 
 @(private = "file")
 act_work :: proc(data: rawptr) {
-	a := (^Act)(data)
+	a       := (^Act)(data)
 	targets := collections.to_slice(&a.targets)
-	owners := collections.to_slice(&a.owners)
+	owners  := collections.to_slice(&a.owners)
 	switch a.kind {
 	case .Signal:
 		force := a.sig == .Kill
+
 		for t, i in targets {
 			r, e, ref, det, closed := win_act_terminate(t.pid, t.start, force)
 			if r == .Done {
@@ -359,8 +370,8 @@ act_keep :: proc(a: ^Act, r: process.Act_Result, e: int, refusal: Refusal_Kind, 
 @(private = "file")
 refusal_said :: proc(app: ^App, a: ^Act) -> bool {
 	switch a.refusal {
-	case .None:      return false
-	case .Critical:  say(app, i18n.tr("Refused: {} is a critical Windows process (ending it crashes the system)"), a.name)
+	case .None: return false
+	case .Critical: say(app, i18n.tr("Refused: {} is a critical Windows process (ending it crashes the system)"), a.name)
 	case .Protected: say(app, i18n.tr("Refused: {} is a protected process ({})"), a.name, a.refusal_detail)
 	}
 	return true
@@ -396,9 +407,9 @@ act_done :: proc(data: rawptr, _: u64) {
 		case .Done:
 			if p := find_proc(&app.sampler, targets[0].pid, targets[0].start); p != nil {
 				p.extra.efficiency = a.efficiency_on
-				p.nice = a.efficiency_on ? 19 : 0
+				p.nice = a.efficiency_on ?19: 0
 			}
-			say(app, a.efficiency_on ? i18n.tr("Efficiency mode enabled for {}") : i18n.tr("Efficiency mode disabled for {}"), a.name)
+			say(app, a.efficiency_on ?i18n.tr("Efficiency mode enabled for {}"): i18n.tr("Efficiency mode disabled for {}"), a.name)
 			sample_soon(app)
 		case .Denied:
 			say(app, i18n.tr("Access denied: run Inspecteur as an administrator to change Efficiency mode for {}"), a.name)
@@ -407,17 +418,17 @@ act_done :: proc(data: rawptr, _: u64) {
 		}
 	case .Affinity_Read:
 		#partial switch a.result {
-		case .Done:   affinity_show(app, targets[0], a.name, a.set)
-		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Done: affinity_show(app, targets[0], a.name, a.set)
+		case .Gone: say(app, i18n.tr("{} has ended already"), a.name)
 		case .Denied: say(app, i18n.tr("Access denied: run Inspecteur as an administrator to read the affinity of {}"), a.name)
-		case:         say(app, i18n.tr("The affinity of {} cannot be read"), a.name)
+		case: say(app, i18n.tr("The affinity of {} cannot be read"), a.name)
 		}
 	case .Affinity_Set:
 		#partial switch a.result {
-		case .Done:   say(app, i18n.tr("{} runs on {} now"), a.name, cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX)))
-		case .Gone:   say(app, i18n.tr("{} has ended already"), a.name)
+		case .Done: say(app, i18n.tr("{} runs on {} now"), a.name, cpu_set_text(a.set, min(app.machine.core_total.count, process.CPU_SET_MAX)))
+		case .Gone: say(app, i18n.tr("{} has ended already"), a.name)
 		case .Denied: say(app, i18n.tr("Access denied: only its owner, or {}, may change the affinity of {}"), ADMIN, a.name)
-		case:         say(app, i18n.tr("The affinity of {} cannot be changed"), a.name)
+		case: say(app, i18n.tr("The affinity of {} cannot be changed"), a.name)
 		}
 	}
 }
@@ -427,8 +438,8 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	if a.guarded {
 		switch a.guard {
 		case .None:
-		case .Self:           say(app, i18n.tr("Inspecteur does not suspend itself: nothing could resume it"))
-		case .Ancestor:       say(app, i18n.tr("{} runs Inspecteur: suspended, it would stop Inspecteur too"), a.name)
+		case .Self: say(app, i18n.tr("Inspecteur does not suspend itself: nothing could resume it"))
+		case .Ancestor: say(app, i18n.tr("{} runs Inspecteur: suspended, it would stop Inspecteur too"), a.name)
 		case .Display_Server: say(app, i18n.tr("{} draws the desktop: suspended, it would freeze every window, this one too"), a.name)
 		}
 		return
@@ -448,10 +459,10 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		say(app, i18n.tr("{} cannot be changed (error {})"), a.name, a.errno)
 	case a.sent > 0:
 		#partial switch a.sig {
-		case .Kill:     say(app, i18n.tr("Killed {}"), a.name)
-		case .Stop:     say(app, i18n.tr("Suspended {}"), a.name)
+		case .Kill: say(app, i18n.tr("Killed {}"), a.name)
+		case .Stop: say(app, i18n.tr("Suspended {}"), a.name)
 		case .Continue: say(app, i18n.tr("Resumed {}"), a.name)
-		case:           say(app, a.closed_window ? i18n.tr("Asked {} to close its window") : i18n.tr("Ended {}"), a.name)
+		case: say(app, a.closed_window ?i18n.tr("Asked {} to close its window"): i18n.tr("Ended {}"), a.name)
 		}
 	case:
 		say(app, i18n.tr("{} has ended already"), a.name)
@@ -460,7 +471,7 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	#partial switch a.sig {
 	case .Stop, .Continue:
 		for t in collections.to_slice(&a.targets) {
-			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped : .Sleeping }
+			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped: .Sleeping }
 		}
 	}
 	sample_soon(app)

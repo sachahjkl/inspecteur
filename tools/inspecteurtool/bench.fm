@@ -20,20 +20,21 @@ cdp :: #import "trame:cdp"
 cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
-BENCH_DIR    :: "build/bench"
+BENCH_DIR :: "build/bench"
 BENCH_STARTS :: 3
-BENCH_SETTLE :: 2 * time.Second   // after the first frame, before the CPU is measured
-CLOCK_TICKS  :: 100               // USER_HZ: the unit of /proc/<pid>/stat's times
+BENCH_SETTLE :: 2 * time.Second // after the first frame, before the CPU is measured
+CLOCK_TICKS :: 100 // USER_HZ: the unit of /proc/<pid>/stat's times
 
 @(private)
 sleep_dur :: proc(d: time.Duration) {
-	threads.sleep(d > time.Millisecond ? d : time.Millisecond)
+	threads.sleep(d > time.Millisecond ?d: time.Millisecond)
 }
 
 run_bench :: proc(args: []string) -> cli.Exit {
-	seconds := 10
+	seconds  := 10
 	software := false
 	no_build := false
+
 	for a in args {
 		switch a {
 		case "--software": software = true
@@ -42,12 +43,14 @@ run_bench :: proc(args: []string) -> cli.Exit {
 			if v, ok := strconv.parse_int(a, 10); ok { seconds = v }
 		}
 	}
+
 	if !no_build && !toolbox.program_build(build_options(), release = true) { return .Failed }
-	renderer := software ? "pixman" : "vulkan"
+	renderer := software ?"pixman": "vulkan"
 	starts: [BENCH_STARTS]f64
-	for k in 0 ..< BENCH_STARTS {
+
+	for k in 0..<BENCH_STARTS {
 		s: toolbox.Program_Session
-		if why := session_start(&s, BENCH_DIR, {"--first-frame"}, renderer = renderer); why != "" {
+		if why := session_start(&s, BENCH_DIR, { "--first-frame" }, renderer = renderer); why != "" {
 			_ = os.write_standard_error(fmt.temp("inspecteurtool bench: {}\n", why))
 			toolbox.program_session_stop(&s)
 			return .Failed
@@ -59,17 +62,19 @@ run_bench :: proc(args: []string) -> cli.Exit {
 			return .Failed
 		}
 		starts[k] = ms
-		_ = os.write_standard_output(fmt.temp("start {}: first frame after {:.1f} ms (in the process, ms: {})\n", k + 1, ms, detail))
-		output := (strings.clone(s.log, context.temp_allocator) or_else "")
+		_         = os.write_standard_output(fmt.temp("start {}: first frame after {:.1f} ms (in the process, ms: {})\n", k + 1, ms, detail))
+		output   := (strings.clone(s.log, context.temp_allocator) or_else "")
 		if k == BENCH_STARTS - 1 {
 			rest(&s, seconds, "at rest")
 			// (the sections that read on threads of their own, shown: what they cost while they are on the screen)
 			Section_Key :: struct { key, name: string }
-			for section in ([2]Section_Key{{"ctrl+4", "Services"}, {"ctrl+6", "Connections"}}) {
+
+			for section in ([2]Section_Key { { "ctrl+4", "Services" }, { "ctrl+6", "Connections" } }) {
 				if show(&s, section.key) { rest(&s, seconds, fmt.temp("{} shown", section.name)) }
 			}
+
 			// (on a workspace nobody sees: the compositor shows none of its pictures)
-			if show(&s, "ctrl+1") && toolbox.run({"swaymsg", "-q", "-s", s.sway.ipc, "workspace", "away"}) {
+			if show(&s, "ctrl+1") && toolbox.run({ "swaymsg", "-q", "-s", s.sway.ipc, "workspace", "away" }) {
 				rest(&s, seconds, "on a hidden workspace")
 				_ = toolbox.run({"swaymsg", "-q", "-s", s.sway.ipc, "workspace", "1"})
 				rest(&s, seconds, "shown again")
@@ -87,6 +92,7 @@ run_bench :: proc(args: []string) -> cli.Exit {
 			}
 		}
 	}
+
 	slice.sort(starts[:])
 	_ = os.write_standard_output(fmt.temp("cold start: {:.1f} ms (median of {}; {:.1f} to {:.1f})\n", starts[BENCH_STARTS / 2], BENCH_STARTS, starts[0], starts[BENCH_STARTS - 1]))
 	_ = os.remove_all(BENCH_DIR)
@@ -97,9 +103,10 @@ run_bench :: proc(args: []string) -> cli.Exit {
 @(private = "file")
 first_frame_ms :: proc(s: ^toolbox.Program_Session) -> (ms: f64, detail: string, ok: bool) {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, _ := tool_read_file(context.temp_allocator, s.log)
-		text := string(data)
+		text    := string(data)
 		if i := strings.index_string(text, "first-frame "); i >= 0 {
 			line := text[i + len("first-frame "):]
 			if j := strings.index_byte(line, '\n'); j >= 0 {
@@ -113,6 +120,7 @@ first_frame_ms :: proc(s: ^toolbox.Program_Session) -> (ms: f64, detail: string,
 		}
 		sleep_dur(10 * time.Millisecond)
 	}
+
 	return
 }
 
@@ -131,21 +139,22 @@ rest :: proc(s: ^toolbox.Program_Session, seconds: int, what: string) {
 	sleep_dur(BENCH_SETTLE)
 	pid := toolbox.sway_program_pid(&s.sway, s.program)
 	if pid == 0 { pid = int(s.program.pid) }
-	b0 := metrics_reset(s)
-	t0, _ := ticks_of(pid)
+	b0       := metrics_reset(s)
+	t0, _    := ticks_of(pid)
 	threads0 := thread_ticks(pid)
 	sleep_dur(time.Duration(seconds) * time.Second)
-	t1, rss := ticks_of(pid)
-	threads1 := thread_ticks(pid)
+	t1, rss   := ticks_of(pid)
+	threads1  := thread_ticks(pid)
 	b1, mline := metrics_read(s)
-	share := 100 * f64(t1 - t0) / CLOCK_TICKS / f64(seconds)
+	share     := 100 * f64(t1 - t0) / CLOCK_TICKS / f64(seconds)
 	_ = os.write_standard_output(fmt.temp("{}: {:.2f}% of one core over {} s ({} ticks), {} builds, {:.1f} MB resident{}\n", what, share, seconds, t1 - t0, b1 - b0 - 1, f64(rss) / (1024 * 1024), mline))
+
 	// where it went: each thread that used some
 	for e in threads1.entries {
 		if e.state != .Occupied { continue }
-		tid, after := e.key, e.value
+		tid, after     := e.key, e.value
 		prev, has_prev := collections.get(&threads0, tid)
-		d := after.ticks - (has_prev ? prev.ticks : 0)
+		d := after.ticks - (has_prev ?prev.ticks: 0)
 		if d > 0 {
 			_ = os.write_standard_output(fmt.temp("  thread {} {}: {} ticks\n", tid, after.name, d))
 		}
@@ -184,9 +193,9 @@ metrics_read :: proc(s: ^toolbox.Program_Session) -> (build: int, summary: strin
 	}
 	if dmg_v, dmg_ok := json.object_get(&obj, "damage"); dmg_ok {
 		if dmg, ok := dmg_v.(json.Object); ok {
-			share := cdp.number(json.object_get(&dmg, "drawnShare") or_else nil)
+			share   := cdp.number(json.object_get(&dmg, "drawnShare") or_else nil)
 			part, _ := cdp.integer(json.object_get(&dmg, "partial") or_else nil)
-			summary = fmt.temp(" (build {:.2f} ms, layout {:.2f} ms, damage {:.1f}% partial={})", b50, l50, share * 100, part)
+			summary  = fmt.temp(" (build {:.2f} ms, layout {:.2f} ms, damage {:.1f}% partial={})", b50, l50, share * 100, part)
 		}
 	}
 	if summary == "" {
@@ -196,16 +205,18 @@ metrics_read :: proc(s: ^toolbox.Program_Session) -> (build: int, summary: strin
 		if fobj, ok := fr.(json.Object); ok {
 			if arr_v, a_has := json.object_get(&fobj, "frames"); a_has {
 				if arr, aok := arr_v.(json.Array); aok && json.array_len(&arr) > 0 {
-					sb := strings.builder_make(0, context.temp_allocator)
+					sb    := strings.builder_make(0, context.temp_allocator)
 					items := json.array_slice(&arr)
 					start := max(0, len(items) - 16)
+
 					for item, idx in items[start:] {
 						fms := 0.0
 						if fo, f_ok := item.(json.Object); f_ok {
 							fms = cdp.number(json.object_get(&fo, "frameMs") or_else nil)
 						}
-						fmt.write(&sb, "{}{:.0f}", idx == 0 ? "" : ",", fms)
+						fmt.write(&sb, "{}{:.0f}", idx == 0 ?"": ",", fms)
 					}
+
 					summary = fmt.temp("{} frameMs=[{}]", summary, strings.to_string(&sb))
 				}
 			}
@@ -220,29 +231,32 @@ Thread_Ticks :: struct { name: string, ticks: u64 }
 // Each thread of a process: its name and its CPU ticks.
 @(private = "file")
 thread_ticks :: proc(pid: int) -> collections.Map(int, Thread_Ticks) {
-	out := collections.map_make(int, Thread_Ticks, 16, context.temp_allocator)
+	out        := collections.map_make(int, Thread_Ticks, 16, context.temp_allocator)
 	tasks, err := os.read_directory(fmt.temp("/proc/{}/task", pid), context.temp_allocator)
 	if err != .None { return out }
+
 	for t in tasks {
-		tid := strconv.parse_int(t.name, 10) or_else 0
+		tid      := strconv.parse_int(t.name, 10) or_else 0
 		ticks, _ := ticks_of(pid, tid)
-		name, _ := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/task/{}/comm", pid, tid))
-		_ = collections.set(&out, tid, Thread_Ticks{strings.trim_space(string(name)), ticks})
+		name, _  := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/task/{}/comm", pid, tid))
+		_         = collections.set(&out, tid, Thread_Ticks {strings.trim_space(string(name)), ticks})
 	}
+
 	return out
 }
 
 // user + system CPU ticks and resident bytes of a process (of one of its threads: tid).
 @(private = "file")
 ticks_of :: proc(pid: int, tid: int = 0) -> (ticks: u64, rss: u64) {
-	path := tid > 0 ? fmt.temp("/proc/{}/task/{}/stat", pid, tid) : fmt.temp("/proc/{}/stat", pid)
+	path     := tid > 0 ?fmt.temp("/proc/{}/task/{}/stat", pid, tid): fmt.temp("/proc/{}/stat", pid)
 	data, ok := tool_read_file(context.temp_allocator, path)
 	if !ok { return }
 	text := string(data)
-	rp := strings.last_index_byte(text, ')')
+	rp   := strings.last_index_byte(text, ')')
 	if rp < 0 || rp + 1 >= len(text) { return }
-	rest := text[rp + 1:]
+	rest  := text[rp + 1:]
 	field := 3
+
 	for word in strings.fields_iterator(&rest) {
 		switch field {
 		case 14, 15: ticks += u64(strconv.parse_uint(word, 10) or_else 0)
@@ -252,5 +266,6 @@ ticks_of :: proc(pid: int, tid: int = 0) -> (ticks: u64, rss: u64) {
 		}
 		field += 1
 	}
+
 	return
 }

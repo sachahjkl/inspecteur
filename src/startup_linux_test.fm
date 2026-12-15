@@ -11,22 +11,22 @@ desktop :: #import "trame:desktop"
 // of a name hides the system's.
 @(test)
 the_autostart_folders_follow_the_roots :: proc(t: ^testing.T) {
-	got := autostart_dirs(desktop.Xdg_Roots{config = []string{"/home/u/.config", "/etc/xdg", "/opt/xdg"}})
+	got       := autostart_dirs(desktop.Xdg_Roots {config = []string {"/home/u/.config", "/etc/xdg", "/opt/xdg"}})
 	joined, _ := strings.join(got, ",", context.temp_allocator)
-	testing.expectf(t, slice.equal(got, []string{"/home/u/.config/autostart", "/etc/xdg/autostart", "/opt/xdg/autostart"}), "{}", joined)
+	testing.expectf(t, slice.equal(got, []string {"/home/u/.config/autostart", "/etc/xdg/autostart", "/opt/xdg/autostart"}), "{}", joined)
 	testing.expect_value(t, len(autostart_dirs({})), 0)
 }
 
 @(test)
 an_autostart_entry_says_when_it_starts :: proc(t: ^testing.T) {
 	text := "[Desktop Entry]\nType=Application\nName=Syncer\nExec=syncer --tray\nIcon=syncer\nOnlyShowIn=GNOME;KDE;\n"
-	e := autostart_entry(text, []string{"KDE"})
+	e    := autostart_entry(text, []string {"KDE"})
 	testing.expect_value(t, e.name, "Syncer")
 	testing.expect_value(t, e.exec, "syncer --tray")
 	testing.expect(t, e.application && e.enabled && e.in_desktop)
-	testing.expect(t, !autostart_entry(text, []string{"sway"}).in_desktop)
+	testing.expect(t, !autostart_entry(text, []string {"sway"}).in_desktop)
 	testing.expect(t, !autostart_entry(text, nil).in_desktop)
-	testing.expect(t, !autostart_entry("[Desktop Entry]\nName=A\nNotShowIn=sway;\n", []string{"sway"}).in_desktop)
+	testing.expect(t, !autostart_entry("[Desktop Entry]\nName=A\nNotShowIn=sway;\n", []string {"sway"}).in_desktop)
 	testing.expect(t, !autostart_entry("[Desktop Entry]\nName=A\nHidden=true\n", nil).enabled)
 	testing.expect(t, !autostart_entry("[Desktop Entry]\nName=A\nX-GNOME-Autostart-enabled=false\n", nil).enabled)
 	testing.expect(t, !autostart_entry("[Desktop Entry]\nType=Link\nName=A\n", nil).application)

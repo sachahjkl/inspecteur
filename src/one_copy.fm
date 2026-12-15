@@ -29,13 +29,13 @@ one_copy_quit :: proc() -> bool { return instance.quit(one_copy_options()) }
 // At a start with the window: hands `tab` (asked: `asked`) to a running Inspecteur. `forwarded`: it took it, this start
 // ends; else `owner` is this one's to serve (First), or nothing (another copy, or one that does not answer).
 one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: instance.Owner, owns: bool) {
-	token := platform.activation_token_from_env(context.temp_allocator)
-	args := [1]string{TAB_LABELS[tab]}
-	message := instance.launch_encode({token = token, args = asked ? args[:] : nil})
+	token      := platform.activation_token_from_env(context.temp_allocator)
+	args       := [1]string {TAB_LABELS[tab]}
+	message    := instance.launch_encode({token = token, args = asked ?args[:]: nil})
 	outcome, o := instance.acquire(one_copy_options(), message)
 	switch outcome {
-	case .Forwarded:      return true, {}, false
-	case .First:          return false, o, true
+	case .Forwarded: return true, {}, false
+	case .First: return false, o, true
 	case .Other_Instance, .Unresponsive:
 	}
 	return false, {}, false

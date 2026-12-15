@@ -32,69 +32,69 @@ kernel32_tz_lib :: #foreign "system:Kernel32.lib"
 	SystemTimeToTzSpecificLocalTime :: proc(tz: rawptr, universal: ^win.SYSTEMTIME, local: ^win.SYSTEMTIME) -> win.BOOL ---
 }
 
-WIN_SC_MANAGER_CONNECT           :: win.DWORD(0x0001)
+WIN_SC_MANAGER_CONNECT :: win.DWORD(0x0001)
 WIN_SC_MANAGER_ENUMERATE_SERVICE :: win.DWORD(0x0004)
 
-WIN_SERVICE_QUERY_CONFIG         :: win.DWORD(0x0001)
-WIN_SERVICE_CHANGE_CONFIG        :: win.DWORD(0x0002)
-WIN_SERVICE_QUERY_STATUS         :: win.DWORD(0x0004)
+WIN_SERVICE_QUERY_CONFIG :: win.DWORD(0x0001)
+WIN_SERVICE_CHANGE_CONFIG :: win.DWORD(0x0002)
+WIN_SERVICE_QUERY_STATUS :: win.DWORD(0x0004)
 WIN_SERVICE_ENUMERATE_DEPENDENTS :: win.DWORD(0x0008)
-WIN_SERVICE_START                :: win.DWORD(0x0010)
-WIN_SERVICE_STOP                 :: win.DWORD(0x0020)
-WIN_SERVICE_PAUSE_CONTINUE       :: win.DWORD(0x0040)
+WIN_SERVICE_START :: win.DWORD(0x0010)
+WIN_SERVICE_STOP :: win.DWORD(0x0020)
+WIN_SERVICE_PAUSE_CONTINUE :: win.DWORD(0x0040)
 
-WIN_SERVICE_KERNEL_DRIVER        :: win.DWORD(0x00000001)
-WIN_SERVICE_FILE_SYSTEM_DRIVER   :: win.DWORD(0x00000002)
-WIN_SERVICE_WIN32_OWN_PROCESS    :: win.DWORD(0x00000010)
-WIN_SERVICE_WIN32_SHARE_PROCESS  :: win.DWORD(0x00000020)
-WIN_SERVICE_WIN32                :: WIN_SERVICE_WIN32_OWN_PROCESS | WIN_SERVICE_WIN32_SHARE_PROCESS
-WIN_SERVICE_DRIVER               :: WIN_SERVICE_KERNEL_DRIVER | WIN_SERVICE_FILE_SYSTEM_DRIVER
+WIN_SERVICE_KERNEL_DRIVER :: win.DWORD(0x00000001)
+WIN_SERVICE_FILE_SYSTEM_DRIVER :: win.DWORD(0x00000002)
+WIN_SERVICE_WIN32_OWN_PROCESS :: win.DWORD(0x00000010)
+WIN_SERVICE_WIN32_SHARE_PROCESS :: win.DWORD(0x00000020)
+WIN_SERVICE_WIN32 :: WIN_SERVICE_WIN32_OWN_PROCESS | WIN_SERVICE_WIN32_SHARE_PROCESS
+WIN_SERVICE_DRIVER :: WIN_SERVICE_KERNEL_DRIVER | WIN_SERVICE_FILE_SYSTEM_DRIVER
 
-WIN_SERVICE_ACTIVE               :: win.DWORD(0x00000001)
-WIN_SERVICE_STATE_ALL            :: win.DWORD(0x00000003)
+WIN_SERVICE_ACTIVE :: win.DWORD(0x00000001)
+WIN_SERVICE_STATE_ALL :: win.DWORD(0x00000003)
 
-@(private = "file") SERVICE_CONTROL_STOP     :: win.DWORD(0x00000001)
-@(private = "file") SERVICE_CONTROL_PAUSE    :: win.DWORD(0x00000002)
+@(private = "file") SERVICE_CONTROL_STOP :: win.DWORD(0x00000001)
+@(private = "file") SERVICE_CONTROL_PAUSE :: win.DWORD(0x00000002)
 @(private = "file") SERVICE_CONTROL_CONTINUE :: win.DWORD(0x00000003)
 
-@(private = "file") SERVICE_ACCEPT_STOP           :: u32(0x00000001)
+@(private = "file") SERVICE_ACCEPT_STOP :: u32(0x00000001)
 @(private = "file") SERVICE_ACCEPT_PAUSE_CONTINUE :: u32(0x00000002)
 
-@(private = "file") SERVICE_CONFIG_DESCRIPTION              :: win.DWORD(1)
-@(private = "file") SERVICE_CONFIG_DELAYED_AUTO_START_INFO  :: win.DWORD(3)
-@(private = "file") SERVICE_CONFIG_LAUNCH_PROTECTED         :: win.DWORD(12)
-@(private = "file") SERVICE_NO_CHANGE                       :: win.DWORD(0xFFFFFFFF)
+@(private = "file") SERVICE_CONFIG_DESCRIPTION :: win.DWORD(1)
+@(private = "file") SERVICE_CONFIG_DELAYED_AUTO_START_INFO :: win.DWORD(3)
+@(private = "file") SERVICE_CONFIG_LAUNCH_PROTECTED :: win.DWORD(12)
+@(private = "file") SERVICE_NO_CHANGE :: win.DWORD(0xFFFFFFFF)
 
-@(private = "file") WIN_ERROR_INSUFFICIENT_BUFFER    :: win.DWORD(122)
+@(private = "file") WIN_ERROR_INSUFFICIENT_BUFFER :: win.DWORD(122)
 @(private = "file") ERROR_DEPENDENT_SERVICES_RUNNING :: win.DWORD(1051)
-@(private = "file") ERROR_SERVICE_ALREADY_RUNNING    :: win.DWORD(1056)
-@(private = "file") ERROR_PROC_NOT_FOUND             :: win.DWORD(127)
-@(private = "file") ERROR_SERVICE_NOT_ACTIVE         :: win.DWORD(1062)
+@(private = "file") ERROR_SERVICE_ALREADY_RUNNING :: win.DWORD(1056)
+@(private = "file") ERROR_PROC_NOT_FOUND :: win.DWORD(127)
+@(private = "file") ERROR_SERVICE_NOT_ACTIVE :: win.DWORD(1062)
 
 @(private = "file")
 Win_Scm_Procs :: struct {
-	OpenSCManagerW:          proc "system" (machine, db: win.LPCWSTR, access: win.DWORD) -> win.HANDLE,
-	CloseServiceHandle:      proc "system" (h: win.HANDLE) -> win.BOOL,
-	EnumServicesStatusExW:   proc "system" (scm: win.HANDLE, info_level: win.DWORD, svc_type, state: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed, count, resume: ^win.DWORD, group: win.LPCWSTR) -> win.BOOL,
-	OpenServiceW:            proc "system" (scm: win.HANDLE, name: win.LPCWSTR, access: win.DWORD) -> win.HANDLE,
-	QueryServiceConfigW:     proc "system" (svc: win.HANDLE, buf: rawptr, buf_size: win.DWORD, needed: ^win.DWORD) -> win.BOOL,
-	QueryServiceConfig2W:    proc "system" (svc: win.HANDLE, info_level: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed: ^win.DWORD) -> win.BOOL,
-	QueryServiceStatusEx:    proc "system" (svc: win.HANDLE, info_level: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed: ^win.DWORD) -> win.BOOL,
-	EnumDependentServicesW:  proc "system" (svc: win.HANDLE, state: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed, count: ^win.DWORD) -> win.BOOL,
-	StartServiceW:           proc "system" (svc: win.HANDLE, num_args: win.DWORD, args: ^win.LPCWSTR) -> win.BOOL,
-	ControlService:          proc "system" (svc: win.HANDLE, control: win.DWORD, status: rawptr) -> win.BOOL,
-	ChangeServiceConfigW:    proc "system" (svc: win.HANDLE, svc_type, start_type, err_ctrl: win.DWORD, bin, load_grp: win.LPCWSTR, tag_id: ^win.DWORD, deps, start_name, pass, disp: win.LPCWSTR) -> win.BOOL,
-	ChangeServiceConfig2W:   proc "system" (svc: win.HANDLE, info_level: win.DWORD, info: rawptr) -> win.BOOL,
+	OpenSCManagerW:        proc "system" (machine, db: win.LPCWSTR, access: win.DWORD) -> win.HANDLE,
+	CloseServiceHandle:    proc "system" (h: win.HANDLE) -> win.BOOL,
+	EnumServicesStatusExW: proc "system" (scm: win.HANDLE, info_level: win.DWORD, svc_type, state: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed, count, resume: ^win.DWORD, group: win.LPCWSTR) -> win.BOOL,
+	OpenServiceW:         proc "system" (scm: win.HANDLE, name: win.LPCWSTR, access: win.DWORD) -> win.HANDLE,
+	QueryServiceConfigW:  proc "system" (svc: win.HANDLE, buf: rawptr, buf_size: win.DWORD, needed: ^win.DWORD) -> win.BOOL,
+	QueryServiceConfig2W: proc "system" (svc: win.HANDLE, info_level: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed: ^win.DWORD) -> win.BOOL,
+	QueryServiceStatusEx: proc "system" (svc: win.HANDLE, info_level: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed: ^win.DWORD) -> win.BOOL,
+	EnumDependentServicesW: proc "system" (svc: win.HANDLE, state: win.DWORD, buf: rawptr, buf_size: win.DWORD, needed, count: ^win.DWORD) -> win.BOOL,
+	StartServiceW:         proc "system" (svc: win.HANDLE, num_args: win.DWORD, args: ^win.LPCWSTR) -> win.BOOL,
+	ControlService:        proc "system" (svc: win.HANDLE, control: win.DWORD, status: rawptr) -> win.BOOL,
+	ChangeServiceConfigW:  proc "system" (svc: win.HANDLE, svc_type, start_type, err_ctrl: win.DWORD, bin, load_grp: win.LPCWSTR, tag_id: ^win.DWORD, deps, start_name, pass, disp: win.LPCWSTR) -> win.BOOL,
+	ChangeServiceConfig2W: proc "system" (svc: win.HANDLE, info_level: win.DWORD, info: rawptr) -> win.BOOL,
 }
 
 @(private = "file")
 Win_Evt_Procs :: struct {
-	EvtQuery:                 proc "system" (session: win.HANDLE, path, query: win.LPCWSTR, flags: win.DWORD) -> win.HANDLE,
-	EvtNext:                  proc "system" (res_set: win.HANDLE, count: win.DWORD, events: [^]win.HANDLE, timeout, flags: win.DWORD, returned: ^win.DWORD) -> win.BOOL,
-	EvtRender:                proc "system" (ctx, fragment: win.HANDLE, flags, buf_size: win.DWORD, buf: rawptr, buf_used, prop_count: ^win.DWORD) -> win.BOOL,
+	EvtQuery:  proc "system" (session: win.HANDLE, path, query: win.LPCWSTR, flags: win.DWORD) -> win.HANDLE,
+	EvtNext:   proc "system" (res_set: win.HANDLE, count: win.DWORD, events: [^]win.HANDLE, timeout, flags: win.DWORD, returned: ^win.DWORD) -> win.BOOL,
+	EvtRender: proc "system" (ctx, fragment: win.HANDLE, flags, buf_size: win.DWORD, buf: rawptr, buf_used, prop_count: ^win.DWORD) -> win.BOOL,
 	EvtOpenPublisherMetadata: proc "system" (session: win.HANDLE, pub_id, log_file: win.LPCWSTR, locale, flags: win.DWORD) -> win.HANDLE,
 	EvtFormatMessage:         proc "system" (pub_meta, event: win.HANDLE, msg_id, val_count: win.DWORD, values: rawptr, flags, buf_size: win.DWORD, buf: [^]u16, buf_used: ^win.DWORD) -> win.BOOL,
-	EvtClose:                 proc "system" (h: win.HANDLE) -> win.BOOL,
+	EvtClose: proc "system" (h: win.HANDLE) -> win.BOOL,
 }
 
 @(private = "file") win_scm_once: sync.Once
@@ -105,36 +105,36 @@ Win_Evt_Procs :: struct {
 @(private = "file")
 win_scm :: proc() -> ^Win_Scm_Procs {
 	sync.once_do(&win_scm_once, proc() {
-		if adv := win_system_library("advapi32.dll"); adv != nil {
-			win_proc(&win_scm_procs.OpenSCManagerW,         adv, "OpenSCManagerW")
-			win_proc(&win_scm_procs.CloseServiceHandle,     adv, "CloseServiceHandle")
-			win_proc(&win_scm_procs.EnumServicesStatusExW,  adv, "EnumServicesStatusExW")
-			win_proc(&win_scm_procs.OpenServiceW,           adv, "OpenServiceW")
-			win_proc(&win_scm_procs.QueryServiceConfigW,    adv, "QueryServiceConfigW")
-			win_proc(&win_scm_procs.QueryServiceConfig2W,   adv, "QueryServiceConfig2W")
-			win_proc(&win_scm_procs.QueryServiceStatusEx,   adv, "QueryServiceStatusEx")
-			win_proc(&win_scm_procs.EnumDependentServicesW, adv, "EnumDependentServicesW")
-			win_proc(&win_scm_procs.StartServiceW,          adv, "StartServiceW")
-			win_proc(&win_scm_procs.ControlService,         adv, "ControlService")
-			win_proc(&win_scm_procs.ChangeServiceConfigW,   adv, "ChangeServiceConfigW")
-			win_proc(&win_scm_procs.ChangeServiceConfig2W,  adv, "ChangeServiceConfig2W")
-		}
-	})
+			if adv := win_system_library("advapi32.dll"); adv != nil {
+				win_proc(&win_scm_procs.OpenSCManagerW, adv, "OpenSCManagerW")
+				win_proc(&win_scm_procs.CloseServiceHandle, adv, "CloseServiceHandle")
+				win_proc(&win_scm_procs.EnumServicesStatusExW, adv, "EnumServicesStatusExW")
+				win_proc(&win_scm_procs.OpenServiceW, adv, "OpenServiceW")
+				win_proc(&win_scm_procs.QueryServiceConfigW, adv, "QueryServiceConfigW")
+				win_proc(&win_scm_procs.QueryServiceConfig2W, adv, "QueryServiceConfig2W")
+				win_proc(&win_scm_procs.QueryServiceStatusEx, adv, "QueryServiceStatusEx")
+				win_proc(&win_scm_procs.EnumDependentServicesW, adv, "EnumDependentServicesW")
+				win_proc(&win_scm_procs.StartServiceW, adv, "StartServiceW")
+				win_proc(&win_scm_procs.ControlService, adv, "ControlService")
+				win_proc(&win_scm_procs.ChangeServiceConfigW, adv, "ChangeServiceConfigW")
+				win_proc(&win_scm_procs.ChangeServiceConfig2W, adv, "ChangeServiceConfig2W")
+			}
+		})
 	return &win_scm_procs
 }
 
 @(private = "file")
 win_evt :: proc() -> ^Win_Evt_Procs {
 	sync.once_do(&win_evt_once, proc() {
-		if w := win_system_library("wevtapi.dll"); w != nil {
-			win_proc(&win_evt_procs.EvtQuery,                 w, "EvtQuery")
-			win_proc(&win_evt_procs.EvtNext,                  w, "EvtNext")
-			win_proc(&win_evt_procs.EvtRender,                w, "EvtRender")
-			win_proc(&win_evt_procs.EvtOpenPublisherMetadata, w, "EvtOpenPublisherMetadata")
-			win_proc(&win_evt_procs.EvtFormatMessage,         w, "EvtFormatMessage")
-			win_proc(&win_evt_procs.EvtClose,                 w, "EvtClose")
-		}
-	})
+			if w := win_system_library("wevtapi.dll"); w != nil {
+				win_proc(&win_evt_procs.EvtQuery, w, "EvtQuery")
+				win_proc(&win_evt_procs.EvtNext, w, "EvtNext")
+				win_proc(&win_evt_procs.EvtRender, w, "EvtRender")
+				win_proc(&win_evt_procs.EvtOpenPublisherMetadata, w, "EvtOpenPublisherMetadata")
+				win_proc(&win_evt_procs.EvtFormatMessage, w, "EvtFormatMessage")
+				win_proc(&win_evt_procs.EvtClose, w, "EvtClose")
+			}
+		})
 	return &win_evt_procs
 }
 
@@ -157,18 +157,22 @@ win_scm_list :: proc(scm: win.HANDLE, svc_type, state: win.DWORD, data: rawptr, 
 	if s.EnumServicesStatusExW == nil { return ERROR_PROC_NOT_FOUND }
 	buf := win_bytes(128 * 1024)
 	resume: win.DWORD
-	for _ in 0 ..< 64 {
+
+	for _ in 0..<64 {
 		needed, count: win.DWORD
 		e := win.DWORD(0)
-		if !s.EnumServicesStatusExW(scm, 0 /* SC_ENUM_PROCESS_INFO */, svc_type, state, raw_data(buf), win.DWORD(len(buf)), &needed, &count, &resume, nil) {
+		if !s.EnumServicesStatusExW(scm, 0 /* SC_ENUM_PROCESS_INFO */ , svc_type, state, raw_data(buf), win.DWORD(len(buf)), &needed, &count, &resume, nil) {
 			e = win.GetLastError()
 			if e != WIN_ERROR_MORE_DATA { return e }
 		}
 		entries := ([^]winapi.ENUM_SERVICE_STATUS_PROCESSW64)(raw_data(buf))[:min(int(count), len(buf) / size_of(winapi.ENUM_SERVICE_STATUS_PROCESSW64))]
+
 		for entry in entries { visit(data, entry) }
+
 		if e == 0 { return 0 }
 		if count == 0 { return e }
 	}
+
 	return WIN_ERROR_MORE_DATA
 }
 
@@ -176,45 +180,45 @@ win_scm_list :: proc(scm: win.HANDLE, svc_type, state: win.DWORD, data: rawptr, 
 // Model types
 
 Win_Service_Filter :: enum u8 { Services, Shared, Drivers }
-WIN_SERVICE_FILTER_KEYS   := [Win_Service_Filter]string{.Services = "services", .Shared = "shared", .Drivers = "drivers"}
-WIN_SERVICE_FILTER_LABELS := [Win_Service_Filter]string{.Services = i18n.later("Services"), .Shared = i18n.later("Shared (svchost)"), .Drivers = i18n.later("Drivers")}
+WIN_SERVICE_FILTER_KEYS   := [Win_Service_Filter]string {.Services = "services", .Shared = "shared", .Drivers = "drivers"}
+WIN_SERVICE_FILTER_LABELS := [Win_Service_Filter]string {.Services = i18n.later("Services"), .Shared = i18n.later("Shared (svchost)"), .Drivers = i18n.later("Drivers")}
 
 Win_Service_Action :: enum u8 { None, Start, Stop, Restart, Pause, Continue, Set_Startup }
 
-WIN_SERVICE_ACTION_DOING := [Win_Service_Action]string{
-	.None        = "",
-	.Start       = i18n.later("Starting {}…"),
-	.Stop        = i18n.later("Stopping {}…"),
-	.Restart     = i18n.later("Restarting {}…"),
-	.Pause       = i18n.later("Pausing {}…"),
-	.Continue    = i18n.later("Resuming {}…"),
+WIN_SERVICE_ACTION_DOING := [Win_Service_Action]string {
+	.None = "",
+	.Start = i18n.later("Starting {}…"),
+	.Stop = i18n.later("Stopping {}…"),
+	.Restart = i18n.later("Restarting {}…"),
+	.Pause = i18n.later("Pausing {}…"),
+	.Continue = i18n.later("Resuming {}…"),
 	.Set_Startup = i18n.later("Changing startup type of {}…"),
 }
 
-WIN_SERVICE_ACTION_DONE := [Win_Service_Action]string{
-	.None        = "",
-	.Start       = i18n.later("Started {}"),
-	.Stop        = i18n.later("Stopped {}"),
-	.Restart     = i18n.later("Restarted {}"),
-	.Pause       = i18n.later("Paused {}"),
-	.Continue    = i18n.later("Resumed {}"),
+WIN_SERVICE_ACTION_DONE := [Win_Service_Action]string {
+	.None = "",
+	.Start = i18n.later("Started {}"),
+	.Stop = i18n.later("Stopped {}"),
+	.Restart = i18n.later("Restarted {}"),
+	.Pause = i18n.later("Paused {}"),
+	.Continue = i18n.later("Resumed {}"),
 	.Set_Startup = i18n.later("Changed startup type of {}"),
 }
 
 Win_Startup_Type :: enum u8 { Unknown, Boot, System, Automatic, Automatic_Delayed, Manual, Disabled }
 
-WIN_STARTUP_TYPE_LABELS := [Win_Startup_Type]string{
-	.Unknown           = "?",   // its configuration cannot be read by this user
-	.Boot              = i18n.later("Boot"),
-	.System            = i18n.later("System"),
-	.Automatic         = i18n.later("Automatic"),
+WIN_STARTUP_TYPE_LABELS := [Win_Startup_Type]string {
+	.Unknown = "?", // its configuration cannot be read by this user
+	.Boot = i18n.later("Boot"),
+	.System = i18n.later("System"),
+	.Automatic = i18n.later("Automatic"),
 	.Automatic_Delayed = i18n.later("Automatic (Delayed)"),
-	.Manual            = i18n.later("Manual"),
-	.Disabled          = i18n.later("Disabled"),
+	.Manual = i18n.later("Manual"),
+	.Disabled = i18n.later("Disabled"),
 }
 
 // The values of the palette's form.
-WIN_STARTUP_TYPE_KEYS := [Win_Startup_Type]string{
+WIN_STARTUP_TYPE_KEYS := [Win_Startup_Type]string {
 	.Unknown = "", .Boot = "boot", .System = "system", .Automatic = "automatic", .Automatic_Delayed = "delayed", .Manual = "manual", .Disabled = "disabled",
 }
 
@@ -223,42 +227,42 @@ WIN_EDITABLE_STARTUPS := Win_Startup_Type.[.Automatic, .Automatic_Delayed, .Manu
 
 Win_Service_State :: enum u8 { Unknown, Stopped, Start_Pending, Stop_Pending, Running, Continue_Pending, Pause_Pending, Paused }
 
-WIN_SERVICE_STATE_LABELS := [Win_Service_State]string{
-	.Unknown          = "?",
-	.Stopped          = i18n.later("Stopped"),
-	.Start_Pending    = i18n.later("Starting"),
-	.Stop_Pending     = i18n.later("Stopping"),
-	.Running          = i18n.later("Running"),
+WIN_SERVICE_STATE_LABELS := [Win_Service_State]string {
+	.Unknown = "?",
+	.Stopped = i18n.later("Stopped"),
+	.Start_Pending = i18n.later("Starting"),
+	.Stop_Pending = i18n.later("Stopping"),
+	.Running = i18n.later("Running"),
 	.Continue_Pending = i18n.later("Resuming"),
-	.Pause_Pending    = i18n.later("Pausing"),
-	.Paused           = i18n.later("Paused"),
+	.Pause_Pending = i18n.later("Pausing"),
+	.Paused = i18n.later("Paused"),
 }
 
 EventLog_Level :: enum u8 { All, Warnings, Errors }
-EVENTLOG_LEVEL_KEYS   := [EventLog_Level]string{.All = "all", .Warnings = "warnings", .Errors = "errors"}
-EVENTLOG_LEVEL_LABELS := [EventLog_Level]string{.All = i18n.later("All"), .Warnings = i18n.later("Warnings"), .Errors = i18n.later("Errors")}
+EVENTLOG_LEVEL_KEYS   := [EventLog_Level]string {.All = "all", .Warnings = "warnings", .Errors = "errors"}
+EVENTLOG_LEVEL_LABELS := [EventLog_Level]string {.All = i18n.later("All"), .Warnings = i18n.later("Warnings"), .Errors = i18n.later("Errors")}
 
 eventlog_level_keeps :: proc(l: EventLog_Level, lvl: u8) -> bool {
 	// Windows Event Log levels: 1 Critical, 2 Error, 3 Warning, 4 Info, 5 Verbose.
 	switch l {
-	case .All:      return true
+	case .All: return true
 	case .Warnings: return lvl >= 1 && lvl <= 3
-	case .Errors:   return lvl == 1 || lvl == 2
+	case .Errors: return lvl == 1 || lvl == 2
 	}
 	return true
 }
 
 Win_Service :: struct {
-	name:          string,
-	display_name:  string,
-	state:         Win_Service_State,
-	startup_type:  Win_Startup_Type,
-	service_type:  u32,
-	pid:           i32,
-	account:       string,
-	binary_path:   string,
+	name:         string,
+	display_name: string,
+	state:        Win_Service_State,
+	startup_type: Win_Startup_Type,
+	service_type: u32,
+	pid:         i32,
+	account:     string,
+	binary_path: string,
 	svchost_group: string,
-	protection:    u32,      // 0=None, 1=Windows, 2=Windows Light, 3=Antimalware Light
+	protection:    u32, // 0=None, 1=Windows, 2=Windows Light, 3=Antimalware Light
 	can_stop:      bool,
 	can_pause:     bool,
 	is_driver:     bool,
@@ -286,11 +290,11 @@ Win_Event_Entry :: struct {
 }
 
 Win_Service_Details :: struct {
-	arena:         mem.Growing_Arena,
-	name:          string,
-	description:   string,
-	binary_path:   string,
-	account:       string,
+	arena:       mem.Growing_Arena,
+	name:        string,
+	description: string,
+	binary_path: string,
+	account:     string,
 	svchost_group: string,
 	protection:    string,
 	dependencies:  collections.Array(string),
@@ -304,52 +308,52 @@ Win_Service_Ask :: struct {
 	filter:       Win_Service_Filter,
 	action:       Win_Service_Action,
 	startup_type: Win_Startup_Type,
-	names:        collections.Array(string),   // heap
+	names:        collections.Array(string), // heap
 }
 
 @(private = "file")
 Win_Details_Ask :: struct {
-	name: string,   // heap
+	name: string, // heap
 }
 
 // Detached Event Log window instance (JOURNAL_VIEW "<service>").
 Event_Window :: struct {
-	name:        string,   // owned
-	job:         tasks.Job,
-	demo:        ^Demo,
-	state:       ^ui.State,
-	details:     ^Win_Service_Details,
-	level:       EventLog_Level,
-	follow:      bool,
-	search:      ui.Line_Edit,
-	search_key:  ui.Key,
-	vl:          ui.Virtual_List,
-	next:        time.Monotonic_Instant,
-	serial:      int,
-	shown:       collections.Array(int),
-	shown_ids:   collections.Array(u64),
-	shown_of:    int,
+	name:       string, // owned
+	job:        tasks.Job,
+	demo:       ^Demo,
+	state:      ^ui.State,
+	details:    ^Win_Service_Details,
+	level:      EventLog_Level,
+	follow:     bool,
+	search:     ui.Line_Edit,
+	search_key: ui.Key,
+	vl:         ui.Virtual_List,
+	next:       time.Monotonic_Instant,
+	serial:     int,
+	shown:      collections.Array(int),
+	shown_ids:  collections.Array(u64),
+	shown_of:   int,
 	shown_level: EventLog_Level,
 	shown_query: string,
 }
 
 Services :: struct {
-	job:              tasks.Job,
-	details_job:      tasks.Job,
-	demo:             ^Demo,
-	state:            ^ui.State,
-	mutex:            sync.Mutex,
-	ask:              Win_Service_Ask,
-	details_ask:      Win_Details_Ask,
-	filter:           Win_Service_Filter,
-	list:             ^Win_Service_List,
-	details:          ^Win_Service_Details,
-	rows:             Section_Table,
-	readings:         u64,
-	select_name:      string,   // owned: a service to select once a reading lists it (Go to service)
-	pending:          Win_Service_Action,
-	next:             time.Monotonic_Instant,
-	details_for:      u64,
+	job:         tasks.Job,
+	details_job: tasks.Job,
+	demo:        ^Demo,
+	state:       ^ui.State,
+	mutex:       sync.Mutex,
+	ask:         Win_Service_Ask,
+	details_ask: Win_Details_Ask,
+	filter:      Win_Service_Filter,
+	list:        ^Win_Service_List,
+	details:     ^Win_Service_Details,
+	rows:        Section_Table,
+	readings:    u64,
+	select_name: string, // owned: a service to select once a reading lists it (Go to service)
+	pending:     Win_Service_Action,
+	next:        time.Monotonic_Instant,
+	details_for: u64,
 	// Event log viewer inside the details pane.
 	event_level:      EventLog_Level,
 	event_follow:     bool,
@@ -363,7 +367,7 @@ Services :: struct {
 	event_shown_of:   int,
 	event_shown_lvl:  EventLog_Level,
 	event_shown_q:    string,
-	windows:          collections.Map(string, ^Event_Window),
+	windows: collections.Map(string, ^Event_Window),
 }
 
 WIN_SERVICE_COLUMNS := ui.Table_Column.[
@@ -378,23 +382,23 @@ WIN_SERVICE_COLUMNS := ui.Table_Column.[
 ]
 
 SERVICE_AFTER_ACTION :: 500 * time.Millisecond
-EVENTLOG_FOLLOW_MS   :: 3000
+EVENTLOG_FOLLOW_MS :: 3000
 EVENTLOG_MAX_ENTRIES :: 400
 EVENTLOG_MAX_SCANNED :: 600
 
 services_init :: proc(s: ^Services, app: ^App) {
 	section_table_init(&s.rows, app, WIN_SERVICE_COLUMNS[:])
 	section_layout_load(&s.rows, &app.prefs, "services")
-	s.demo            = app.demo
-	s.state           = &app.main.state
-	s.filter          = app.settings.extra.service_filter
-	s.event_level     = app.settings.extra.eventlog_level
-	s.event_follow    = app.settings.extra.eventlog_follow
-	s.event_shown     = collections.array_make(int, 0, context.allocator)
+	s.demo         = app.demo
+	s.state        = &app.main.state
+	s.filter       = app.settings.extra.service_filter
+	s.event_level  = app.settings.extra.eventlog_level
+	s.event_follow = app.settings.extra.eventlog_follow
+	s.event_shown  = collections.array_make(int, 0, context.allocator)
 	s.event_shown_ids = collections.array_make(u64, 0, context.allocator)
 	s.windows         = collections.map_make(string, ^Event_Window, 0, context.allocator)
-	s.job             = {work = win_services_work, data = s}
-	s.details_job     = {work = win_details_work, data = s}
+	s.job         = {work = win_services_work, data = s}
+	s.details_job = {work = win_details_work, data = s}
 }
 
 services_destroy :: proc(s: ^Services) {
@@ -427,6 +431,7 @@ win_service_details_free :: proc(d: ^Win_Service_Details) {
 @(private = "file")
 ask_names_free :: proc(names: ^collections.Array(string)) {
 	for n in collections.to_slice(names) { mem.free(n, os.heap_allocator()) }
+
 	collections.destroy(names)
 }
 
@@ -439,12 +444,13 @@ services_ask :: proc(app: ^App, action := Win_Service_Action.None, names: []stri
 	sync.mutex_lock(&s.mutex)
 	s.ask.filter = s.filter
 	if action != .None {
-		s.ask.action = action
+		s.ask.action       = action
 		s.ask.startup_type = startup
 		ask_names_free(&s.ask.names)
-		heap := os.heap_allocator()
+		heap       := os.heap_allocator()
 		s.ask.names = collections.array_make(string, 0, heap)
 		_ = collections.reserve(&s.ask.names, len(names))
+
 		for n in names { _ = collections.append(&s.ask.names, (strings.clone(n, heap) or_else "")) }
 	}
 	sync.mutex_unlock(&s.mutex)
@@ -468,27 +474,30 @@ win_services_work :: proc(data: rawptr) {
 	l := (mem.new(Win_Service_List, os.heap_allocator()) or_else nil)
 	a := arena_allocator(&l.arena)
 	sync.mutex_lock(&s.mutex)
-	filter := s.ask.filter
-	action := s.ask.action
-	startup := s.ask.startup_type
+	filter    := s.ask.filter
+	action    := s.ask.action
+	startup   := s.ask.startup_type
 	ask_names := collections.to_slice(&s.ask.names)
-	asked := (mem.make_slice(string, len(ask_names), a) or_else nil)
+	asked     := (mem.make_slice(string, len(ask_names), a) or_else nil)
+
 	for n, i in ask_names { asked[i] = (strings.clone(n, a) or_else "") }
+
 	ask_names_free(&s.ask.names)
 	s.ask.action = .None
 	sync.mutex_unlock(&s.mutex)
 
 	l.filter = filter
-	l.units = collections.array_make(Win_Service, 0, a)
-	_ = collections.reserve(&l.units, 128)
+	l.units  = collections.array_make(Win_Service, 0, a)
+	_        = collections.reserve(&l.units, 128)
 
 	if action != .None {
 		l.action = action
-		l.acted = asked
+		l.acted  = asked
+
 		for name in asked {
-			why := s.demo != nil ? DEMO_REFUSED : win_service_act(name, action, startup)
+			why := s.demo != nil ?DEMO_REFUSED: win_service_act(name, action, startup)
 			if why == "" { continue }
-			if l.failures == 0 { l.failure, _ = strings.concatenate([]string{name, ": ", why}, a) }
+			if l.failures == 0 { l.failure, _ = strings.concatenate([]string { name, ": ", why }, a) }
 			l.failures += 1
 		}
 	}
@@ -503,22 +512,24 @@ win_services_work :: proc(data: rawptr) {
 
 @(private = "file")
 win_services_posted :: proc(data: rawptr, _: u64) {
-	l := (^Win_Service_List)(data)
+	l   := (^Win_Service_List)(data)
 	app := the_app
 	if app == nil { win_service_list_free(l); return }
 	s := &app.services
 	win_service_list_free(s.list)
-	s.list = l
+	s.list      = l
 	s.readings += 1
+
 	for u in collections.to_slice(&l.units) {
 		if u.state == .Running { l.running += 1 }
 		if u.state == .Stopped && (u.startup_type == .Automatic || u.startup_type == .Automatic_Delayed) {
 			l.stopped_auto += 1
 		}
 	}
+
 	if l.action != .None {
 		s.pending = .None
-		n := len(l.acted)
+		n        := len(l.acted)
 		switch {
 		case l.failures == 0 && n == 1:
 			say(app, i18n.tr(WIN_SERVICE_ACTION_DONE[l.action]), l.acted[0])
@@ -557,30 +568,30 @@ win_details_work :: proc(data: rawptr) {
 
 @(private = "file")
 win_details_posted :: proc(data: rawptr, _: u64) {
-	d := (^Win_Service_Details)(data)
+	d   := (^Win_Service_Details)(data)
 	app := the_app
 	if app == nil { win_service_details_free(d); return }
 	s := &app.services
 	win_service_details_free(s.details)
-	s.details = d
+	s.details       = d
 	s.event_serial += 1
 }
 
 win_services_rows :: proc(app: ^App) {
-	s := &app.services
+	s  := &app.services
 	st := &s.rows
 	section_rows_reset(st, len(WIN_SERVICE_COLUMNS))
 	if s.list != nil && s.list.filter == s.filter {
 		for u in collections.to_slice(&s.list.units) {
-			status := i18n.tr(WIN_SERVICE_STATE_LABELS[u.state])
+			status  := i18n.tr(WIN_SERVICE_STATE_LABELS[u.state])
 			startup := i18n.tr(WIN_STARTUP_TYPE_LABELS[u.startup_type])
-			pid_s := u.pid > 0 ? fmt.temp("{}", u.pid) : ""
-			prot := win_service_protection_label(u.protection)
-			tone := ui.Table_Tone.Normal
+			pid_s   := u.pid > 0 ?fmt.temp("{}", u.pid): ""
+			prot    := win_service_protection_label(u.protection)
+			tone    := ui.Table_Tone.Normal
 			if u.state == .Stopped { tone = .Dim }
 			if u.state == .Stopped && (u.startup_type == .Automatic || u.startup_type == .Automatic_Delayed) { tone = .Bad }
-			icon := Row_Icon{glyph = u.is_driver ? lucide.CPU : lucide.SETTINGS}
-			hay, _ := strings.join([]string{u.name, u.display_name, status, startup, pid_s, u.svchost_group, u.account, prot}, " ", context.temp_allocator)
+			icon   := Row_Icon {glyph = u.is_driver ?lucide.CPU: lucide.SETTINGS}
+			hay, _ := strings.join([]string {u.name, u.display_name, status, startup, pid_s, u.svchost_group, u.account, prot}, " ", context.temp_allocator)
 			section_row(st, name_id(u.name), hay, icon, tone)
 			ui.table_data_cell(&st.data, u.name)
 			ui.table_data_cell(&st.data, u.display_name)
@@ -646,7 +657,7 @@ win_startup_type_of :: proc(code: u32, delayed: bool) -> Win_Startup_Type {
 	switch code {
 	case 0: return .Boot
 	case 1: return .System
-	case 2: return delayed ? .Automatic_Delayed : .Automatic
+	case 2: return delayed ? .Automatic_Delayed: .Automatic
 	case 3: return .Manual
 	case 4: return .Disabled
 	}
@@ -673,61 +684,61 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 	defer sc.CloseServiceHandle(scm)
 
 	Reading :: struct { sc: ^Win_Scm_Procs, scm: win.HANDLE, filter: Win_Service_Filter, out: ^collections.Array(Win_Service), a: Allocator, cfg_buf: []u8 }
-	r := Reading{sc, scm, filter, out, a, win_bytes(8192)}
-	svc_type := filter == .Drivers ? WIN_SERVICE_DRIVER : WIN_SERVICE_WIN32
+	r        := Reading {sc, scm, filter, out, a, win_bytes(8192)}
+	svc_type := filter == .Drivers ?WIN_SERVICE_DRIVER: WIN_SERVICE_WIN32
 	e := win_scm_list(scm, svc_type, WIN_SERVICE_STATE_ALL, &r, proc(data: rawptr, entry: winapi.ENUM_SERVICE_STATUS_PROCESSW64) {
-		r := (^Reading)(data)
-		sc, a := r.sc, r.a
-		stype := entry.ServiceStatusProcess.dwServiceType
-		if r.filter == .Shared && (stype & u32(WIN_SERVICE_WIN32_SHARE_PROCESS)) == 0 { return }
+			r     := (^Reading)(data)
+			sc, a := r.sc, r.a
+			stype := entry.ServiceStatusProcess.dwServiceType
+			if r.filter == .Shared && (stype & u32(WIN_SERVICE_WIN32_SHARE_PROCESS)) == 0 { return }
 
-		name := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpServiceName)), 256, a)
-		disp := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpDisplayName)), 256, a)
-		if name == "" { return }
+			name := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpServiceName)), 256, a)
+			disp := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpDisplayName)), 256, a)
+			if name == "" { return }
 
-		u := Win_Service{
-			name         = name,
-			display_name = disp != "" ? disp : name,
-			state        = win_service_state_of(entry.ServiceStatusProcess.dwCurrentState),
-			service_type = stype,
-			pid          = i32(entry.ServiceStatusProcess.dwProcessId),
-			can_stop     = (entry.ServiceStatusProcess.dwControlsAccepted & SERVICE_ACCEPT_STOP) != 0,
-			can_pause    = (entry.ServiceStatusProcess.dwControlsAccepted & SERVICE_ACCEPT_PAUSE_CONTINUE) != 0,
-			is_driver    = (stype & u32(WIN_SERVICE_DRIVER)) != 0,
-		}
+			u := Win_Service {
+				name         = name,
+				display_name = disp != "" ?disp: name,
+				state        = win_service_state_of(entry.ServiceStatusProcess.dwCurrentState),
+				service_type = stype,
+				pid       = i32(entry.ServiceStatusProcess.dwProcessId),
+				can_stop  = (entry.ServiceStatusProcess.dwControlsAccepted & SERVICE_ACCEPT_STOP) != 0,
+				can_pause = (entry.ServiceStatusProcess.dwControlsAccepted & SERVICE_ACCEPT_PAUSE_CONTINUE) != 0,
+				is_driver = (stype & u32(WIN_SERVICE_DRIVER)) != 0,
+			}
 
-		// Query startup type, binary path, account, svchost group, and PPL launch protection.
-		if sc.OpenServiceW != nil {
-			wname := tk_base.utf8_to_wstring(name, context.temp_allocator)
-			sh := sc.OpenServiceW(r.scm, wname, WIN_SERVICE_QUERY_CONFIG)
-			if sh != nil {
-				defer sc.CloseServiceHandle(sh)
-				cneed: win.DWORD
-				if sc.QueryServiceConfigW != nil && sc.QueryServiceConfigW(sh, raw_data(r.cfg_buf), win.DWORD(len(r.cfg_buf)), &cneed) {
-					cfg: winapi.QUERY_SERVICE_CONFIGW64
-					mem.bytes_copy(mem.ptr_to_bytes(&cfg), r.cfg_buf[:size_of(cfg)])
-					delayed := false
-					if cfg.dwStartType == 2 && sc.QueryServiceConfig2W != nil {
-						dinfo: win.BOOL
-						dneed: win.DWORD
-						if sc.QueryServiceConfig2W(sh, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &dinfo, size_of(dinfo), &dneed) && bool(dinfo) {
-							delayed = true
+			// Query startup type, binary path, account, svchost group, and PPL launch protection.
+			if sc.OpenServiceW != nil {
+				wname := tk_base.utf8_to_wstring(name, context.temp_allocator)
+				sh    := sc.OpenServiceW(r.scm, wname, WIN_SERVICE_QUERY_CONFIG)
+				if sh != nil {
+					defer sc.CloseServiceHandle(sh)
+					cneed: win.DWORD
+					if sc.QueryServiceConfigW != nil && sc.QueryServiceConfigW(sh, raw_data(r.cfg_buf), win.DWORD(len(r.cfg_buf)), &cneed) {
+						cfg: winapi.QUERY_SERVICE_CONFIGW64
+						mem.bytes_copy(mem.ptr_to_bytes(&cfg), r.cfg_buf[:size_of(cfg)])
+						delayed := false
+						if cfg.dwStartType == 2 && sc.QueryServiceConfig2W != nil {
+							dinfo: win.BOOL
+							dneed: win.DWORD
+							if sc.QueryServiceConfig2W(sh, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &dinfo, size_of(dinfo), &dneed) && bool(dinfo) {
+								delayed = true
+							}
+						}
+						u.startup_type = win_startup_type_of(cfg.dwStartType, delayed)
+						u.binary_path  = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpBinaryPathName)), 1024, a)
+						u.account      = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpServiceStartName)), 256, a)
+						if u.binary_path != "" && strings.contains((strings.to_lower(u.binary_path, context.temp_allocator) or_else ""), "svchost") {
+							grp := winapi.parse_svchost_group(u.binary_path)
+							if grp != "" { u.svchost_group = (strings.clone(grp, a) or_else "") }
 						}
 					}
-					u.startup_type = win_startup_type_of(cfg.dwStartType, delayed)
-					u.binary_path = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpBinaryPathName)), 1024, a)
-					u.account     = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpServiceStartName)), 256, a)
-					if u.binary_path != "" && strings.contains((strings.to_lower(u.binary_path, context.temp_allocator) or_else ""), "svchost") {
-						grp := winapi.parse_svchost_group(u.binary_path)
-						if grp != "" { u.svchost_group = (strings.clone(grp, a) or_else "") }
-					}
+					u.protection = win_service_protection(sh)
 				}
-				u.protection = win_service_protection(sh)
 			}
-		}
-		if r.filter == .Shared && u.svchost_group == "" { return }
-		_ = collections.append(r.out, u)
-	})
+			if r.filter == .Shared && u.svchost_group == "" { return }
+			_ = collections.append(r.out, u)
+		})
 	if e != 0 { return fmt.temp(i18n.tr("Cannot list Windows services (error {})."), int(e)) }
 	slice.sort_by(collections.to_slice(out), proc(x, y: Win_Service) -> bool { return (strings.to_lower(x.name, context.temp_allocator) or_else "") < (strings.to_lower(y.name, context.temp_allocator) or_else "") })
 	return ""
@@ -736,7 +747,7 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 // Queries active dependent services for Stop confirmation warnings (safe read-only call).
 win_service_active_dependents :: proc(name: string) -> []string {
 	out := collections.array_make(string, 0, context.temp_allocator)
-	sc := win_scm()
+	sc  := win_scm()
 	if sc.OpenSCManagerW == nil || sc.OpenServiceW == nil || sc.EnumDependentServicesW == nil { return collections.to_slice(&out) }
 	scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
 	if scm == nil { return collections.to_slice(&out) }
@@ -759,17 +770,19 @@ win_service_active_dependents :: proc(name: string) -> []string {
 		lpServiceName: u64,
 		lpDisplayName: u64,
 		Status:        [7]u32,
-		_pad:          u32,
+		_pad: u32,
 	}
 	n := min(int(count), len(buf) / size_of(Enum_Service_Status_W64))
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		e: Enum_Service_Status_W64
 		off := i * size_of(Enum_Service_Status_W64)
-		mem.bytes_copy(mem.ptr_to_bytes(&e), buf[off : off + size_of(e)])
+		mem.bytes_copy(mem.ptr_to_bytes(&e), buf[off:off + size_of(e)])
 		if dn := win_wstr_to_utf8(([^]u16)(uintptr(e.lpServiceName)), 256, context.temp_allocator); dn != "" {
 			_ = collections.append(&out, dn)
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -782,10 +795,11 @@ win_service_wait :: proc(sh: win.HANDLE, want: Win_Service_State) -> string {
 	sc := win_scm()
 	if sc.QueryServiceStatusEx == nil { return "" }
 	since := time.monotonic_now()
+
 	for {
 		ssp: winapi.SERVICE_STATUS_PROCESS
 		need: win.DWORD
-		if !sc.QueryServiceStatusEx(sh, 0 /* SC_STATUS_PROCESS_INFO */, &ssp, size_of(ssp), &need) {
+		if !sc.QueryServiceStatusEx(sh, 0 /* SC_STATUS_PROCESS_INFO */ , &ssp, size_of(ssp), &need) {
 			return fmt.temp(i18n.tr("error {}"), int(win.GetLastError()))
 		}
 		state := win_service_state_of(ssp.dwCurrentState)
@@ -825,11 +839,11 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 
 	access: win.DWORD
 	#partial switch action {
-	case .Start:       access = WIN_SERVICE_START | WIN_SERVICE_QUERY_STATUS
-	case .Stop:        access = WIN_SERVICE_STOP | WIN_SERVICE_QUERY_STATUS
-	case .Restart:     access = WIN_SERVICE_STOP | WIN_SERVICE_START | WIN_SERVICE_QUERY_STATUS
-	case .Pause:       access = WIN_SERVICE_PAUSE_CONTINUE | WIN_SERVICE_QUERY_STATUS
-	case .Continue:    access = WIN_SERVICE_PAUSE_CONTINUE | WIN_SERVICE_QUERY_STATUS
+	case .Start: access = WIN_SERVICE_START | WIN_SERVICE_QUERY_STATUS
+	case .Stop: access = WIN_SERVICE_STOP | WIN_SERVICE_QUERY_STATUS
+	case .Restart: access = WIN_SERVICE_STOP | WIN_SERVICE_START | WIN_SERVICE_QUERY_STATUS
+	case .Pause: access = WIN_SERVICE_PAUSE_CONTINUE | WIN_SERVICE_QUERY_STATUS
+	case .Continue: access = WIN_SERVICE_PAUSE_CONTINUE | WIN_SERVICE_QUERY_STATUS
 	case .Set_Startup: access = WIN_SERVICE_CHANGE_CONFIG
 	}
 
@@ -848,7 +862,7 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 		return fmt.temp(i18n.tr("protected service ({}) cannot be modified"), win_service_protection_label(prot))
 	}
 
-	status_buf: [7]u32   // SERVICE_STATUS
+	status_buf: [7]u32 // SERVICE_STATUS
 	#partial switch action {
 	case .Start:
 		if !sc.StartServiceW(sh, 0, nil) {
@@ -881,10 +895,10 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 		delayed := false
 		switch startup {
 		case .Unknown, .Boot, .System: return fmt.temp(i18n.tr("cannot change startup type (error {})"), int(win.ERROR_INVALID_PARAMETER))
-		case .Automatic:         st_code = 2
+		case .Automatic: st_code = 2
 		case .Automatic_Delayed: st_code = 2; delayed = true
-		case .Manual:            st_code = 3
-		case .Disabled:          st_code = 4
+		case .Manual: st_code = 3
+		case .Disabled: st_code = 4
 		}
 		if sc.ChangeServiceConfigW == nil || !sc.ChangeServiceConfigW(sh, SERVICE_NO_CHANGE, st_code, SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil) {
 			e := win.GetLastError()
@@ -892,7 +906,7 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 			return fmt.temp(i18n.tr("cannot change startup type (error {})"), int(e))
 		}
 		if st_code == 2 && sc.ChangeServiceConfig2W != nil {
-			dflag: win.BOOL = delayed ? win.TRUE : win.FALSE
+			dflag: win.BOOL = delayed ?win.TRUE: win.FALSE
 			if !sc.ChangeServiceConfig2W(sh, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &dflag) {
 				return win_service_refused(name, i18n.tr("cannot change startup type (error {})"), win.GetLastError())
 			}
@@ -904,7 +918,7 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 // Reads detailed SCM configuration, dependencies, active dependents, and Windows Event Log entries for one service.
 win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 	display := ""
-	sc := win_scm()
+	sc      := win_scm()
 	if sc.OpenSCManagerW != nil && sc.OpenServiceW != nil {
 		scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
 		if scm != nil {
@@ -919,17 +933,20 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 					mem.bytes_copy(mem.ptr_to_bytes(&cfg), cfg_buf[:size_of(cfg)])
 					d.binary_path = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpBinaryPathName)), 1024, a)
 					d.account     = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpServiceStartName)), 256, a)
-					display = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpDisplayName)), 256, context.temp_allocator)
+					display       = win_wstr_to_utf8(([^]u16)(uintptr(cfg.lpDisplayName)), 256, context.temp_allocator)
 					if grp := winapi.parse_svchost_group(d.binary_path); grp != "" {
 						d.svchost_group = (strings.clone(grp, a) or_else "")
 					}
 					if cfg.lpDependencies != 0 {
 						// Walk NUL-separated UTF-16LE multi-string directly.
-						p := ([^]u16)(uintptr(cfg.lpDependencies))
+						p   := ([^]u16)(uintptr(cfg.lpDependencies))
 						idx := 0
+
 						for idx < 4096 && p[idx] != 0 {
 							start := idx
+
 							for idx < 4096 && p[idx] != 0 { idx += 1 }
+
 							if dep := win_utf16_to_utf8(p[start:idx], a); dep != "" { _ = collections.append(&d.dependencies, dep) }
 							idx += 1
 						}
@@ -948,9 +965,11 @@ win_service_details_read :: proc(d: ^Win_Service_Details, a: Allocator) {
 			}
 		}
 	}
+
 	for dep in win_service_active_dependents(d.name) {
 		_ = collections.append(&d.dependents, (strings.clone(dep, a) or_else ""))
 	}
+
 	win_eventlog_read(d.name, display, &d.events, &d.event_problem, a)
 }
 
@@ -962,10 +981,10 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 		problem^ = (strings.clone(i18n.tr("Windows Event Log API (wevtapi.dll) is unavailable."), a) or_else "")
 		return
 	}
-	EvtQueryChannelPath      :: win.DWORD(0x1)
+	EvtQueryChannelPath :: win.DWORD(0x1)
 	EvtQueryReverseDirection :: win.DWORD(0x200)
-	EvtRenderEventXml        :: win.DWORD(1)
-	EvtFormatMessageEvent    :: win.DWORD(1)
+	EvtRenderEventXml :: win.DWORD(1)
+	EvtFormatMessageEvent :: win.DWORD(1)
 
 	// Query the newest System channel events from Service Control Manager or the service's own provider.
 	// (a name with a quote would end the query's text: the Service Control Manager's events alone then)
@@ -985,8 +1004,8 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 
 	// (the Service Control Manager names a service by its display name, its name in some events; as a value alone: "Power"
 	// is not in "PowerShell")
-	lower_name := (strings.to_lower(fmt.temp(">{}<", service_name), context.temp_allocator) or_else "")
-	lower_display := display_name != "" ? (strings.to_lower(fmt.temp(">{}<", winapi.xml_escape(display_name)), context.temp_allocator) or_else "") : lower_name
+	lower_name    := (strings.to_lower(fmt.temp(">{}<", service_name), context.temp_allocator) or_else "")
+	lower_display := display_name != "" ? (strings.to_lower(fmt.temp(">{}<", winapi.xml_escape(display_name)), context.temp_allocator) or_else ""): lower_name
 	// (a publisher's metadata takes milliseconds to open: once each)
 	publishers := collections.map_make(string, win.HANDLE, 0, context.temp_allocator)
 	defer {
@@ -998,10 +1017,12 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 	msg_buf := (mem.make_slice(u16, 4096, context.temp_allocator) or_else nil)
 	handles: [32]win.HANDLE
 	scanned := 0
+
 	for out.count < EVENTLOG_MAX_ENTRIES && scanned < EVENTLOG_MAX_SCANNED {
 		returned: win.DWORD
 		if !ev.EvtNext(q, len(handles), &handles[0], 1000, 0, &returned) || returned == 0 { break }
-		for i in 0 ..< int(returned) {
+
+		for i in 0..<int(returned) {
 			h := handles[i]
 			defer ev.EvtClose(h)
 			scanned += 1
@@ -1015,7 +1036,7 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 					continue
 				}
 			}
-			xml := winapi.decode_utf16le(xml_buf[:min(int(used), len(xml_buf))], context.temp_allocator)
+			xml  := winapi.decode_utf16le(xml_buf[:min(int(used), len(xml_buf))], context.temp_allocator)
 			prov := xml_attr(xml, "Provider", "Name")
 			// Keep all events from the service's own provider; filter Service Control Manager events to those naming this service.
 			if !strings.equal_fold(prov, service_name) {
@@ -1028,7 +1049,7 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 				pm, opened := collections.get(&publishers, prov)
 				if !opened {
 					pm = ev.EvtOpenPublisherMetadata(nil, tk_base.utf8_to_wstring(prov, context.temp_allocator), nil, 0, 0)
-					_ = collections.set(&publishers, prov, pm)
+					_  = collections.set(&publishers, prov, pm)
 				}
 				if pm != nil {
 					mused: win.DWORD
@@ -1043,20 +1064,21 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 			msg, _ = strings.replace_all(strings.trim_space(msg), "\r\n", " ", context.temp_allocator)
 			msg, _ = strings.replace_all(msg, "\n", " ", context.temp_allocator)
 
-			ts := xml_attr(xml, "TimeCreated", "SystemTime")
-			ts = win_event_local_time(ts)
+			ts  := xml_attr(xml, "TimeCreated", "SystemTime")
+			ts   = win_event_local_time(ts)
 			lvl := u8(parse_u32_simple(xml_elem(xml, "Level")))
 			eid := parse_u32_simple(xml_elem(xml, "EventID"))
 
-			_ = collections.append(out, Win_Event_Entry{
-				timestamp = (strings.clone(ts, a) or_else ""),
-				level     = lvl,
-				event_id  = eid,
-				provider  = (strings.clone(prov, a) or_else ""),
-				message   = (strings.clone(msg, a) or_else ""),
-			})
+			_ = collections.append(out, Win_Event_Entry {
+					timestamp = (strings.clone(ts, a) or_else ""),
+					level     = lvl,
+					event_id  = eid,
+					provider  = (strings.clone(prov, a) or_else ""),
+					message   = (strings.clone(msg, a) or_else ""),
+				})
 		}
 	}
+
 	if out.count == 0 {
 		problem^ = (strings.clone(i18n.tr("No recent entries for this service in the System Event Log."), a) or_else "")
 	}
@@ -1067,7 +1089,7 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 win_event_local_time :: proc(utc: string) -> string {
 	t, ok := winapi.parse_event_time(utc)
 	if !ok { return utc }
-	st := win.SYSTEMTIME{wYear = u16(t[0]), wMonth = u16(t[1]), wDay = u16(t[2]), wHour = u16(t[3]), wMinute = u16(t[4]), wSecond = u16(t[5])}
+	st := win.SYSTEMTIME {wYear = u16(t[0]), wMonth = u16(t[1]), wDay = u16(t[2]), wHour = u16(t[3]), wMinute = u16(t[4]), wSecond = u16(t[5])}
 	local: win.SYSTEMTIME
 	if !SystemTimeToTzSpecificLocalTime(nil, &st, &local) { return utc }
 	return fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond)
@@ -1076,48 +1098,49 @@ win_event_local_time :: proc(utc: string) -> string {
 @(private = "file")
 xml_attr :: proc(xml, tag, attr: string) -> string {
 	needle := fmt.temp("<{} ", tag)
-	start := strings.index_string(xml, needle)
+	start  := strings.index_string(xml, needle)
 	if start < 0 { return "" }
 	rest := xml[start:]
-	gt := strings.index_byte(rest, '>')
+	gt   := strings.index_byte(rest, '>')
 	if gt > 0 { rest = rest[:gt] }
-	akey := fmt.temp("{}='", attr)
+	akey  := fmt.temp("{}='", attr)
 	quote := u8('\'')
-	pos := strings.index_string(rest, akey)
+	pos   := strings.index_string(rest, akey)
 	if pos < 0 {
-		akey = fmt.temp("{}=\"", attr)
+		akey  = fmt.temp("{}=\"", attr)
 		quote = '"'
-		pos = strings.index_string(rest, akey)
+		pos   = strings.index_string(rest, akey)
 	}
 	if pos < 0 { return "" }
 	val := rest[pos + len(akey):]
 	end := strings.index_byte(val, quote)
-	return end >= 0 ? val[:end] : val
+	return end >= 0 ?val[:end]: val
 }
 
 @(private = "file")
 xml_elem :: proc(xml, tag: string) -> string {
-	open := fmt.temp("<{}", tag)
+	open  := fmt.temp("<{}", tag)
 	start := strings.index_string(xml, open)
 	if start < 0 { return "" }
 	rest := xml[start + len(open):]
-	gt := strings.index_byte(rest, '>')
+	gt   := strings.index_byte(rest, '>')
 	if gt < 0 { return "" }
-	rest = rest[gt + 1:]
+	rest   = rest[gt + 1:]
 	close := fmt.temp("</{}>", tag)
-	end := strings.index_string(rest, close)
-	return end >= 0 ? strings.trim_space(rest[:end]) : ""
+	end   := strings.index_string(rest, close)
+	return end >= 0 ?strings.trim_space(rest[:end]): ""
 }
 
 @(private = "file")
 xml_event_data_summary :: proc(xml: string) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
+	b    := strings.builder_make(0, context.temp_allocator)
 	rest := xml
+
 	for {
 		i := strings.index_string(rest, "<Data")
 		if i < 0 { break }
 		rest = rest[i + 5:]
-		gt := strings.index_byte(rest, '>')
+		gt  := strings.index_byte(rest, '>')
 		if gt < 0 { break }
 		rest = rest[gt + 1:]
 		end := strings.index_string(rest, "</Data>")
@@ -1129,15 +1152,18 @@ xml_event_data_summary :: proc(xml: string) -> string {
 		}
 		rest = rest[end + 7:]
 	}
+
 	return strings.to_string(&b)
 }
 
 @(private = "file")
 parse_u32_simple :: proc(s: string) -> u32 {
 	v: u32
+
 	for c in s {
 		if c < '0' || c > '9' { break }
 		v = v * 10 + u32(c - '0')
 	}
+
 	return v
 }

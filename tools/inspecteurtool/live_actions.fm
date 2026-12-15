@@ -22,14 +22,15 @@ toolbox :: #import "trame:toolbox"
 // and its processes are those of a transient scope whose name holds the entry's id (the way a launcher names a scope).
 // Its program is a name no process has: only that scope's processes are the app's.
 live_app_id :: proc() -> string { return fmt.temp("inspecteurlive{}", os.pid()) }
+
 live_app_name :: proc() -> string { return fmt.temp("Inspecteur live app {}", os.pid()) }
 
 live_app_files :: proc() -> []toolbox.Program_File {
 	entry := fmt.temp("[Desktop Entry]\nType=Application\nName={}\nExec=inspecteur-live-app-{}\n", live_app_name(), os.pid())
 	// Inspecteur's own window is an app's (its app id, inspecteur, the window class of this entry): its row has the
 	// window's button (live_app_window), on a runner where Inspecteur is not installed too
-	own := "[Desktop Entry]\nType=Application\nName=Inspecteur\nExec=inspecteur-live-none\nStartupWMClass=inspecteur\n"
-	files := (mem.make_slice(toolbox.Program_File, 2, context.temp_allocator) or_else nil)
+	own     := "[Desktop Entry]\nType=Application\nName=Inspecteur\nExec=inspecteur-live-none\nStartupWMClass=inspecteur\n"
+	files   := (mem.make_slice(toolbox.Program_File, 2, context.temp_allocator) or_else nil)
 	files[0] = {fmt.temp("data/applications/{}.desktop", live_app_id()), entry}
 	files[1] = {fmt.temp("data/applications/{}window.desktop", live_app_id()), own}
 	return files
@@ -37,7 +38,7 @@ live_app_files :: proc() -> []toolbox.Program_File {
 
 // Inspecteur's own row: Suspend is refused, and the process does not stop.
 live_guards :: proc(l: ^Live) {
-	c := &l.c
+	c        := &l.c
 	prog_pid := toolbox.sway_program_pid(&l.sway, l.program)
 	if prog_pid == 0 { prog_pid = int(l.program.pid) }
 	pid := fmt.temp("{}", prog_pid)
@@ -55,7 +56,9 @@ live_guards :: proc(l: ^Live) {
 		check(l, cdp.key(c, "Right"), "Right opens Inspecteur's group")
 		cdp.wait_idle(c, SESSION_WAIT)
 		at = -1
+
 		for b, i in cdp.find_name(c, "c1") { if b.text == pid { at = i } }
+
 		if !check(l, at >= 0, "its process's PID cell is in view") { return }
 		_, clicked = cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{}}}`, at))
 		cdp.wait_idle(c, SESSION_WAIT)
@@ -65,7 +68,7 @@ live_guards :: proc(l: ^Live) {
 	check(l, cdp.key(c, "ctrl+p"), "Ctrl+P: Suspend")
 	check(l, cdp.wait_for(c, "Inspecteur does not suspend itself", SESSION_WAIT), "it is refused ({:q})", footer(c))
 	stopped := wait_state(prog_pid, 'T', 500 * time.Millisecond)
-	if stopped { _ = linux.kill(linux.Pid(prog_pid), .SIGCONT) }   // (the test's own child: resumed whatever happened)
+	if stopped { _ = linux.kill(linux.Pid(prog_pid), .SIGCONT) } // (the test's own child: resumed whatever happened)
 	check(l, !stopped, "Inspecteur still runs")
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")
 }
@@ -76,12 +79,14 @@ live_access_denied :: proc(l: ^Live) {
 	c := &l.c
 	if linux.getuid() == 0 { check(l, true, "the test runs as root: PID 1's files are readable, skipped"); return }
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")
+
 	// (the PIDs from the lowest: PID 1 is the first background process)
-	for _ in 0 ..< 2 {
+	for _ in 0..<2 {
 		if turns(column_numbers(c, "c1"), true) <= 1 { break }
 		cdp.click_name(c, "hd_1")
 		cdp.wait_idle(c, SESSION_WAIT)
 	}
+
 	at := pid_cell(c, "1")
 	if at < 0 { check(l, true, "PID 1 is not in view: skipped"); return }
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{}}}`, at))
@@ -98,13 +103,13 @@ live_access_denied :: proc(l: ^Live) {
 live_group_kill :: proc(l: ^Live) {
 	c := &l.c
 	if user_bus_address() == "" { check(l, true, "no session bus here: the group's kill is skipped"); return }
-	unit := fmt.temp("app-{}-1.scope", live_app_id())
-	mark_a := fmt.temp("300.{}41", os.pid())
-	mark_b := fmt.temp("300.{}42", os.pid())
+	unit       := fmt.temp("app-{}-1.scope", live_app_id())
+	mark_a     := fmt.temp("300.{}41", os.pid())
+	mark_b     := fmt.temp("300.{}42", os.pid())
 	child, err := tk_process.start({command = {"systemd-run", "--user", "--scope", "--quiet", fmt.temp("--unit={}", unit), "--", "sh", "-c", fmt.temp("sleep {} & exec sleep {}", mark_a, mark_b)}})
 	if !check(l, err == .None, "two sleeps of this test in a scope of their own, {}", unit) { return }
 	reaped := false
-	pid_a := 0
+	pid_a  := 0
 	defer {
 		// (whatever failed: the test's own processes, found by their marks, and its scope)
 		if !reaped { _ = os.process_kill(&child); _, _ = os.process_wait(&child, SESSION_WAIT) }
@@ -122,7 +127,9 @@ live_group_kill :: proc(l: ^Live) {
 	label := fmt.temp("{}, 2 processes", name)
 	if !check(l, wait_named_text(c, "n", name), "its group is there") { return }
 	at := -1
+
 	for b, i in cdp.find_name(c, "n") { if b.text == name { at = i } }
+
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"n","index":{}}}`, at))
 	cdp.wait_idle(c, SESSION_WAIT)
 	if !check(l, ok && selected_row_name(c) == label, "the row selected is the group ({:q})", selected_row_name(c)) { return }
@@ -130,7 +137,7 @@ live_group_kill :: proc(l: ^Live) {
 	if !check(l, cdp.wait_for(c, fmt.temp("Kill {} (2 processes)?", name), SESSION_WAIT), "the kill of the 2 processes is asked") { return }
 	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") { return }
 	ps, werr := os.process_wait(&child, SESSION_WAIT)
-	reaped = werr == .None && ps.exited
+	reaped    = werr == .None && ps.exited
 	check(l, reaped && ps.exit_code == 128 + 9, "the group's first process ends by SIGKILL (code {})", ps.exit_code)
 	check(l, wait_gone(pid_a, mark_a), "and the other one too")
 	check(l, cdp.wait_for(c, label, SESSION_WAIT, gone = true), "the group goes")
@@ -140,7 +147,7 @@ live_group_kill :: proc(l: ^Live) {
 // The commands' keys: the palette runs a command, F1 shows the keys, Ctrl+Tab goes from a section to the next,
 // Ctrl+Shift+C opens the columns' menu, Ctrl+Shift+L switches light and dark.
 live_commands :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	check(l, cdp.key(c, "Escape") && cdp.key(c, "ctrl+2"), "the Processes section")
 	check(l, cdp.key(c, "ctrl+k") && cdp.wait_name(c, "palette_top", SESSION_WAIT), "Ctrl+K opens the palette")
@@ -160,9 +167,11 @@ live_commands :: proc(l: ^Live) {
 	sheet_end :: proc(c: ^cdp.Client) -> bool {
 		w, h, ok := cdp.window_size(c)
 		if !ok { return false }
-		for _ in 0 ..< SHEET_WHEELS {
+
+		for _ in 0..<SHEET_WHEELS {
 			_, _ = cdp.call(c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":"mouseWheel","x":{},"y":{},"deltaX":0,"deltaY":{}}}`, int(w / 2), int(h / 2), SHEET_WHEEL_DELTA))
 		}
+
 		return true
 	}
 	check(l, sheet_end(c) && cdp.wait_for(c, "Suspend or resume", SESSION_WAIT), "its end has the last section's commands")
@@ -175,10 +184,10 @@ live_commands :: proc(l: ^Live) {
 	check(l, cdp.key(c, "Escape") && cdp.wait_for(c, "Default columns", SESSION_WAIT, gone = true), "Escape closes the menu")
 	// From the system's version, the key goes to the other one than the system shows: dark on a desktop in dark, light on
 	// a runner that has no dark setting. Either is right; the second press must give the other.
-	first := "light"
+	first   := "light"
 	pressed := cdp.key(c, "ctrl+shift+l")
 	if pressed && !file_has(prefs, "appearance.mode\tlight") { first = "dark" }
-	other := first == "light" ? "dark" : "light"
+	other := first == "light" ?"dark": "light"
 	check(l, pressed && file_has(prefs, fmt.temp("appearance.mode\t{}", first)), "Ctrl+Shift+L: the {} version, kept", first)
 	check(l, cdp.key(c, "ctrl+shift+l") && file_has(prefs, fmt.temp("appearance.mode\t{}", other)), "again: the {} version", other)
 	check(l, cdp.click_name(c, "theme") && cdp.wait_for(c, "As the system", SESSION_WAIT) && cdp.click_text(c, "As the system"), "back to the system's version")
@@ -187,7 +196,7 @@ live_commands :: proc(l: ^Live) {
 
 // The install's dialog, at the first start of a copy that is not installed: Keep standalone closes it for good.
 live_setup_offer :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	check(l, cdp.wait_name(c, "setup_standalone", SESSION_WAIT), "the install's dialog shows at the first start")
 	check(l, cdp.click_name(c, "setup_standalone") && cdp.wait_name(c, "setup_standalone", SESSION_WAIT, gone = true), "Do not install closes it")
@@ -198,11 +207,11 @@ live_setup_offer :: proc(l: ^Live) {
 // ~/.local/opt, its menu entry and its icons in its data folder; Uninstall takes it all away. So do
 // `inspecteur --install` and `--uninstall` with a data folder of this test, and `--status` says each state.
 live_setup :: proc(l: ^Live) {
-	c := &l.c
-	data := fmt.temp("{}/data", l.dir)
+	c       := &l.c
+	data    := fmt.temp("{}/data", l.dir)
 	program := fmt.temp("{}/.local/opt/FromentSoftware/Inspecteur/inspecteur", l.dir)
-	entry := fmt.temp("{}/applications/inspecteur.desktop", data)
-	icon := fmt.temp("{}/icons/hicolor/64x64/apps/inspecteur.png", data)
+	entry   := fmt.temp("{}/applications/inspecteur.desktop", data)
+	icon    := fmt.temp("{}/icons/hicolor/64x64/apps/inspecteur.png", data)
 	check(l, cdp.key(c, "ctrl+,") && cdp.wait_for(c, "Appearance", SESSION_WAIT), "Ctrl+,: the settings")
 	check(l, cdp.click_text(c, "Installation") && cdp.wait_for(c, "Install Inspecteur", SESSION_WAIT), "the Installation page")
 	check(l, cdp.click_name(c, "setup_install"), "Install")
@@ -222,13 +231,13 @@ live_setup :: proc(l: ^Live) {
 		fmt.temp("XDG_DATA_HOME={}", cli_dir),
 		fmt.temp("HOME={}", l.dir))
 	run_cmd :: proc(args: []string, env: []string) -> int {
-		cmd := collections.array_make(string, 0, context.temp_allocator)
-		_ = collections.append(&cmd, PROGRAM)
-		_ = collections.append_slice(&cmd, args)
+		cmd    := collections.array_make(string, 0, context.temp_allocator)
+		_       = collections.append(&cmd, PROGRAM)
+		_       = collections.append_slice(&cmd, args)
 		p, err := tk_process.start({command = collections.to_slice(&cmd), env = env})
 		if err != .None { return -1 }
 		st, werr := os.process_wait(&p, SETUP_WAIT)
-		return werr == .None && st.exited ? st.exit_code : -1
+		return werr == .None && st.exited ?st.exit_code: -1
 	}
 	cli_entry := fmt.temp("{}/applications/inspecteur.desktop", cli_dir)
 	check(l, run_cmd({"--status"}, env) == 1, "inspecteur --status: not installed (1)")
@@ -240,7 +249,7 @@ live_setup :: proc(l: ^Live) {
 // The settings (Ctrl+,): the preferences' page in place of the sections, General first (the licence), the toolkit's
 // standard settings and inspecteur's own; a switch there changes a preference, kept; Escape goes back.
 live_settings :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	prefs := fmt.temp("{}/config/FromentSoftware/Inspecteur/prefs", l.dir)
 	check(l, cdp.key(c, "ctrl+,") && cdp.wait_for(c, "Appearance", SESSION_WAIT) && cdp.wait_for(c, "Updates", SESSION_WAIT), "Ctrl+,: the settings, their pages")
 	check(l, cdp.click_text(c, "Licence") && cdp.wait_for(c, "Unregistered", SESSION_WAIT), "the Licence page says the licence's state")
@@ -264,10 +273,11 @@ live_settings :: proc(l: ^Live) {
 // Clicks the open menu's line that says `text`: other boxes can show the same words (a panel's header its title).
 // The toolkit names a menu's line mi_<its index>_<its words>; its words are in a child box.
 click_menu_item :: proc(c: ^cdp.Client, text: string) -> bool {
-	for i in 0 ..< MENU_ITEMS_MOST {
+	for i in 0..<MENU_ITEMS_MOST {
 		name := fmt.temp("mi_{}_{}", i, text)
 		if len(cdp.find_name(c, name)) > 0 { return cdp.click_name(c, name) }
 	}
+
 	return false
 }
 
@@ -277,7 +287,7 @@ MENU_ITEMS_MOST :: 32
 // Mission Control (Ctrl+1): its panels; one closed from its menu, brought back; the layout as at first; one in a window
 // of its own, kept, and back in the section when its window closes.
 live_mission :: proc(l: ^Live) {
-	c := &l.c
+	c     := &l.c
 	views := fmt.temp("{}/state/FromentSoftware/Inspecteur/views.txt", l.dir)
 	check(l, cdp.key(c, "ctrl+1") && cdp.wait_name(c, "mc_machine", SESSION_WAIT) && cdp.wait_name(c, "mc_health", SESSION_WAIT) && cdp.wait_name(c, "mc_cpu", SESSION_WAIT), "Ctrl+1: Mission Control, its panels")
 	check(l, cdp.wait_name(c, "mc_cpu_0", SESSION_WAIT), "the busiest processes are listed")
@@ -297,7 +307,7 @@ live_mission :: proc(l: ^Live) {
 
 // One Inspecteur at a time: a second start with --section hands it to this one, which shows it, and ends.
 live_one_copy :: proc(l: ^Live) {
-	c := &l.c
+	c      := &l.c
 	p, err := tk_process.start({command = {PROGRAM, "--section", "startup"}, env = l.session.env})
 	if !check(l, err == .None, "a second start, --section startup") { return }
 	st, werr := os.process_wait(&p, SESSION_WAIT)
@@ -309,7 +319,7 @@ live_one_copy :: proc(l: ^Live) {
 // The colour of the page's background (a pixel of the window's corner, under the title bar).
 @(private = "file")
 page_pixel :: proc(c: ^cdp.Client) -> u32 {
-	png, ok := cdp.screenshot(c, cdp.Clip{4, 120, 1, 1}, context.temp_allocator)
+	png, ok := cdp.screenshot(c, cdp.Clip {4, 120, 1, 1}, context.temp_allocator)
 	if !ok { return 0 }
 	pic, dok := cdp.png_decode(png, context.temp_allocator)
 	if !dok || len(pic.pixels) < 3 { return 0 }
@@ -319,10 +329,12 @@ page_pixel :: proc(c: ^cdp.Client) -> u32 {
 @(private = "file")
 wait_page_pixel_not :: proc(c: ^cdp.Client, before: u32) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if page_pixel(c) != before { return true }
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
@@ -342,14 +354,18 @@ select_named :: proc(l: ^Live, pid, name: string) -> bool {
 // The pid of the process whose command line holds `mark`, once there is one (0: none came).
 wait_mark :: proc(mark: string) -> int {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		fis, _ := os.read_directory("/proc", context.temp_allocator)
+
 		for fi in fis {
 			pid, ok := strconv.parse_int(fi.name, 10)
 			if ok && has_mark(pid, mark) { return pid }
 		}
+
 		sleep_dur(SESSION_POLL)
 	}
+
 	return 0
 }
 
@@ -364,10 +380,12 @@ has_mark :: proc(pid: int, mark: string) -> bool {
 // The process `pid` with `mark` is gone (its pid ended, or names another process now).
 wait_gone :: proc(pid: int, mark: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if !has_mark(pid, mark) { return true }
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
@@ -377,27 +395,31 @@ SETUP_WAIT :: 120 * time.Second
 @(private = "file")
 wait_present :: proc(path: string, limit: time.Duration) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), limit)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if os.exists(path) { return true }
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
 @(private = "file")
 wait_missing :: proc(path: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if !os.exists(path) { return true }
 		sleep_dur(SESSION_POLL)
 	}
+
 	return false
 }
 
 // The processes of the cgroup of `pid` (cgroup v2), when that cgroup is the scope `unit`; none otherwise.
 @(private = "file")
 scope_pids :: proc(pid: int, unit: string) -> []int {
-	out := collections.array_make(int, 0, context.temp_allocator)
+	out      := collections.array_make(int, 0, context.temp_allocator)
 	data, ok := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/cgroup", pid))
 	if !ok { return collections.to_slice(&out) }
 	line := strings.trim_space(string(data))
@@ -407,8 +429,10 @@ scope_pids :: proc(pid: int, unit: string) -> []int {
 	procs, pok := tool_read_file(context.temp_allocator, fmt.temp("/sys/fs/cgroup{}/cgroup.procs", line[3:]))
 	if !pok { return collections.to_slice(&out) }
 	rest := string(procs)
+
 	for word in strings.fields_iterator(&rest) {
 		if v, vok := strconv.parse_int(word, 10); vok { _ = collections.append(&out, v) }
 	}
+
 	return collections.to_slice(&out)
 }

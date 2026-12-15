@@ -20,14 +20,14 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 	gcore := program_in_path("gcore")
 	if gcore == "" { return "", i18n.tr("gcore is not installed: it comes with gdb") }
 	if s, ok := process.process_start_time(pid); !ok || s != start { return "", i18n.tr("the process has ended") }
-	dir := fmt.temp("{}/dumps", platform.user_dir(.Cache, APP_FOLDER, context.temp_allocator))
-	_ = os.make_directory_all(dir)
-	now := time.instant_now()
+	dir      := fmt.temp("{}/dumps", platform.user_dir(.Cache, APP_FOLDER, context.temp_allocator))
+	_         = os.make_directory_all(dir)
+	now      := time.instant_now()
 	y, mo, d := time.date(now)
 	h, mi, sec := time.clock(now)
-	safe, _ := strings.replace_all(name, "/", "_", context.temp_allocator)
-	base := fmt.temp("{}/{}-{:04d}{:02d}{:02d}-{:02d}{:02d}{:02d}", dir, safe, y, int(mo), d, h, mi, sec)
-	ran := process.run([]string{gcore, "-o", base, fmt.temp("{}", pid)}, {}, context.temp_allocator)
+	safe, _    := strings.replace_all(name, "/", "_", context.temp_allocator)
+	base       := fmt.temp("{}/{}-{:04d}{:02d}{:02d}-{:02d}{:02d}{:02d}", dir, safe, y, int(mo), d, h, mi, sec)
+	ran        := process.run([]string {gcore, "-o", base, fmt.temp("{}", pid)}, {}, context.temp_allocator)
 	// (gcore names the file <base>.<pid>)
 	path = fmt.temp("{}.{}", base, pid)
 	if ran.ok && os.exists(path) {
@@ -38,14 +38,14 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 		}
 		return path, ""
 	}
-	_ = os.remove(path)
+	_      = os.remove(path)
 	scope := strings.trim_space(read_text("/proc/sys/kernel/yama/ptrace_scope"))
 	if scope != "" && scope != "0" {
 		return "", fmt.temp(i18n.tr("the kernel lets only a process's parents or root read its memory (kernel.yama.ptrace_scope = {})"), scope)
 	}
 	text := strings.trim_space(ran.stderr)
 	if i := strings.last_index_byte(text, '\n'); i >= 0 { text = text[i + 1:] }
-	return "", text != "" ? (strings.clone(text, context.temp_allocator) or_else "") : i18n.tr("gcore could not read it")
+	return "", text != "" ? (strings.clone(text, context.temp_allocator) or_else ""): i18n.tr("gcore could not read it")
 }
 
 // The path of `name` in $PATH ("" when it is in none of its folders).
@@ -56,5 +56,6 @@ program_in_path :: proc(name: string) -> string {
 		p := fmt.temp("{}/{}", dir, name)
 		if os.exists(p) { return p }
 	}
+
 	return ""
 }

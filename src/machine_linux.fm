@@ -24,35 +24,35 @@ i18n :: #import "trame:i18n"
 // A disk's sector, as /proc/diskstats counts them (always 512 bytes, whatever the disk's own).
 SECTOR_BYTES :: 512
 // The interfaces left out: the loopback (its type), and the virtual links of containers and bridges.
-NET_SKIPPED :: [4]string{"veth", "docker", "br-", "virbr"}
+NET_SKIPPED :: [4]string {"veth", "docker", "br-", "virbr"}
 
 // The hwmon drivers of a processor's sensors, and the labels of its package's temperature, the first shown.
-CPU_HWMON := [5]string{"k10temp", "zenpower", "coretemp", "cpu_thermal", "soc_thermal"}
-PACKAGE_LABELS := [3]string{"Tdie", "Tctl", "Package id 0"}
+CPU_HWMON      := [5]string {"k10temp", "zenpower", "coretemp", "cpu_thermal", "soc_thermal"}
+PACKAGE_LABELS := [3]string {"Tdie", "Tctl", "Package id 0"}
 
 Machine_Reader :: struct {
-	buf:          []u8,
-	fds_init:     bool,
-	stat_fd:      i32,
-	meminfo_fd:   i32,
-	loadavg_fd:   i32,
-	uptime_fd:    i32,
-	filenr_fd:    i32,
+	buf:        []u8,
+	fds_init:   bool,
+	stat_fd:    i32,
+	meminfo_fd: i32,
+	loadavg_fd: i32,
+	uptime_fd:  i32,
+	filenr_fd:  i32,
 	diskstats_fd: i32,
 	netdev_fd:    i32,
 	pressure_fds: [Pressure_Kind]i32,
 	pm_fd:        i32,
 	throttle_fd:  i32,
 	temps_listed: bool,
-	temp_files:   [TEMPS_MAX]Temp_File,      // the package's first
+	temp_files:   [TEMPS_MAX]Temp_File, // the package's first
 	temp_n:       int,
 	// the cores' temperatures, by core_id: coretemp's "Core <id>" files (Intel), else ryzen_smu's power table (AMD)
-	core_files:   [CORES_TOLD_MAX]Temp_File, // path_len 0: none for that core
-	core_file_n:  int,
-	pm:           Pm_Table,                  // cores 0: no table read
-	pm_failures:  int,                       // reads of the table that failed in a row
-	core_of:      collections.Array(i32),    // each logical processor's core_id (-1: not told)
-	no_throttle, no_pressure: bool,          // the files are not there: not looked for again
+	core_files:  [CORES_TOLD_MAX]Temp_File, // path_len 0: none for that core
+	core_file_n: int,
+	pm: Pm_Table, // cores 0: no table read
+	pm_failures: int, // reads of the table that failed in a row
+	core_of:     collections.Array(i32), // each logical processor's core_id (-1: not told)
+	no_throttle, no_pressure: bool, // the files are not there: not looked for again
 }
 
 // The core_ids a temperature is kept for.
@@ -67,17 +67,17 @@ RYZEN_SMU :: "/sys/kernel/ryzen_smu_drv"
 Pm_Table :: struct { version: u32, first, cores: int }
 
 @(rodata)
-PM_TABLES := [10]Pm_Table{
-	{0x1E0004, 108, 4},    // Zen (Raven Ridge)
-	{0x240803, 179, 16},   // Zen 2 (Matisse, two CCDs)
-	{0x240903, 163, 8},    // Zen 2 (Matisse)
-	{0x370003, 208, 8},    // Zen 2 (Renoir)
+PM_TABLES := [10]Pm_Table {
+	{0x1E0004, 108, 4}, // Zen (Raven Ridge)
+	{0x240803, 179, 16}, // Zen 2 (Matisse, two CCDs)
+	{0x240903, 163, 8}, // Zen 2 (Matisse)
+	{0x370003, 208, 8}, // Zen 2 (Renoir)
 	{0x370005, 208, 8},
-	{0x380804, 201, 16},   // Zen 3 (Vermeer)
+	{0x380804, 201, 16}, // Zen 3 (Vermeer)
 	{0x380805, 204, 16},
 	{0x380904, 185, 8},
 	{0x380905, 188, 8},
-	{0x400005, 216, 8},    // Zen 3 (Cezanne)
+	{0x400005, 216, 8}, // Zen 3 (Cezanne)
 }
 
 // After so many failed reads in a row, the table is not read again (the driver loaded, its SMU not answering).
@@ -92,8 +92,11 @@ machine_fds_reset :: proc(r: ^Machine_Reader) {
 	r.fds_init = true
 	r.stat_fd, r.meminfo_fd, r.loadavg_fd, r.uptime_fd, r.filenr_fd = -1, -1, -1, -1, -1
 	r.diskstats_fd, r.netdev_fd, r.pm_fd, r.throttle_fd = -1, -1, -1, -1
+
 	for k in Pressure_Kind { r.pressure_fds[k] = -1 }
+
 	for &f in r.temp_files { f.fd = -1 }
+
 	for &f in r.core_files { f.fd = -1 }
 }
 
@@ -118,8 +121,11 @@ machine_reader_destroy :: proc(r: ^Machine_Reader) {
 		close_fd(&r.netdev_fd)
 		close_fd(&r.pm_fd)
 		close_fd(&r.throttle_fd)
+
 		for k in Pressure_Kind { close_fd(&r.pressure_fds[k]) }
+
 		for &f in r.temp_files[:r.temp_n] { close_fd(&f.fd) }
+
 		for &f in r.core_files { close_fd(&f.fd) }
 	}
 	mem.free(r.buf, context.allocator)
@@ -130,32 +136,35 @@ machine_reader_destroy :: proc(r: ^Machine_Reader) {
 // Reads a kept multi-page seq_file from offset 0 with lseek + read loop (opens lazily on first call).
 @(private = "file")
 read_kept_seq :: proc(fd: ^i32, path: cstring, buf: []u8) -> (data: []u8, ok: bool) {
-	for _ in 0 ..< 2 {
+	for _ in 0..<2 {
 		if fd^ < 0 {
 			f, err := linux.open(path, {.CLOEXEC})
 			if err != .NONE { return nil, false }
 			fd^ = f
 		}
 		if _, lerr := linux.lseek(fd^, 0, .SET); lerr == .NONE {
-			n := 0
+			n    := 0
 			good := true
+
 			for n < len(buf) {
 				k, re := linux.read(fd^, buf[n:])
 				if re != .NONE { good = false; break }
 				if k <= 0 { break }
 				n += k
 			}
+
 			if good { return buf[:n], true }
 		}
 		close_fd(fd)
 	}
+
 	return nil, false
 }
 
 // Reads a kept small single-record procfs/sysfs file with pread at offset 0 (falls back to loop if near one page).
 @(private = "file")
 read_kept_small :: proc(fd: ^i32, path: cstring, buf: []u8) -> (data: []u8, ok: bool) {
-	for _ in 0 ..< 2 {
+	for _ in 0..<2 {
 		if fd^ < 0 {
 			f, err := linux.open(path, {.CLOEXEC})
 			if err != .NONE { return nil, false }
@@ -166,18 +175,21 @@ read_kept_small :: proc(fd: ^i32, path: cstring, buf: []u8) -> (data: []u8, ok: 
 			n := k
 			if n >= PROC_ONE_READ_CAP {
 				good := true
+
 				for n < len(buf) {
 					m, e := linux_pread(fd^, buf[n:], i64(n))
 					if e != .NONE { good = false; break }
 					if m <= 0 { break }
 					n += m
 				}
+
 				if !good { close_fd(fd); continue }
 			}
 			return buf[:n], true
 		}
 		close_fd(fd)
 	}
+
 	return nil, false
 }
 
@@ -185,9 +197,9 @@ read_kept_small :: proc(fd: ^i32, path: cstring, buf: []u8) -> (data: []u8, ok: 
 temp_file_read :: proc(f: ^Temp_File, buf: []u8) -> (celsius: f32, ok: bool) {
 	if f.path_len == 0 || f.path_len >= len(f.path) { return 0, false }
 	f.path[f.path_len] = 0
-	data, rok := read_kept_small(&f.fd, cstring(&f.path[0]), buf)
+	data, rok         := read_kept_small(&f.fd, cstring(&f.path[0]), buf)
 	if !rok || len(data) == 0 { return 0, false }
-	pos := 0
+	pos    := 0
 	w, has := next_token(string(data), &pos)
 	if !has { return 0, false }
 	if v, pok := parse_ascii_i64(w); pok { return f32(v) / 1000, true }
@@ -199,8 +211,8 @@ machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 	if !r.fds_init { machine_fds_reset(r) }
 	if r.buf == nil { r.buf = (mem.make_slice(u8, PROC_READ_MAX, context.allocator) or_else nil) }
 	c.core_total_ns = collections.array_make(u64, 32, context.temp_allocator)
-	c.core_idle_ns = collections.array_make(u64, 32, context.temp_allocator)
-	c.disks = collections.array_make(Disk_Counters, 16, context.temp_allocator)
+	c.core_idle_ns  = collections.array_make(u64, 32, context.temp_allocator)
+	c.disks         = collections.array_make(Disk_Counters, 16, context.temp_allocator)
 	c.nets = collections.array_make(Net_Counters, 8, context.temp_allocator)
 
 	if text, ok := read_kept_seq(&r.stat_fd, "/proc/stat", r.buf); ok {
@@ -231,22 +243,26 @@ machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 @(private = "file")
 sensors_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 	if !r.temps_listed { temps_list(r) }
+
 	for &f in r.temp_files[:r.temp_n] {
 		v, ok := temp_file_read(&f, r.buf[:256])
 		if !ok { continue }
 		t := &c.temps[c.temp_count]
-		t.label_len = copy(t.label[:], f.label[:f.label_len])
-		t.celsius = v
+		t.label_len   = copy(t.label[:], f.label[:f.label_len])
+		t.celsius     = v
 		c.temp_count += 1
 	}
+
 	core_temps_read(r, c)
 	if !r.no_pressure {
-		names := [Pressure_Kind]cstring{.Cpu = "/proc/pressure/cpu", .Memory = "/proc/pressure/memory", .Io = "/proc/pressure/io"}
+		names := [Pressure_Kind]cstring {.Cpu = "/proc/pressure/cpu", .Memory = "/proc/pressure/memory", .Io = "/proc/pressure/io"}
+
 		for path, k in names {
 			text, ok := read_kept_small(&r.pressure_fds[k], path, r.buf[:1024])
 			if !ok { r.no_pressure = true; break }
 			c.pressure[k] = parse_pressure(string(text))
 		}
+
 		c.has_pressure = !r.no_pressure
 	}
 	// (Intel's count of the package's slowdowns; AMD's processors tell none)
@@ -265,13 +281,17 @@ sensors_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 @(private = "file")
 temps_list :: proc(r: ^Machine_Reader) {
 	r.temps_listed = true
+
 	for dir in list_dir("/sys/class/hwmon") {
 		base := fmt.temp("/sys/class/hwmon/{}", dir)
 		name := read_text(fmt.temp("{}/name", base))
-		cpu := false
+		cpu  := false
+
 		for n in CPU_HWMON { if n == name { cpu = true } }
+
 		if !cpu { continue }
-		for i in 1 ..= TEMPS_MAX {
+
+		for i in 1..=TEMPS_MAX {
 			if r.temp_n >= TEMPS_MAX { break }
 			input := fmt.temp("{}/temp{}_input", base, i)
 			if !os.exists(input) { continue }
@@ -280,23 +300,25 @@ temps_list :: proc(r: ^Machine_Reader) {
 			// (a core's: by its core_id, shown with its logical processors, not in the list)
 			if id, is_core := core_label_id(label); is_core {
 				if id < CORES_TOLD_MAX && r.core_files[id].path_len == 0 {
-					r.core_files[id].path_len = copy(r.core_files[id].path[:len(r.core_files[id].path) - 1], transmute([]u8)input)
-					r.core_files[id].fd = -1
+					r.core_files[id].path_len = copy(r.core_files[id].path[:len(r.core_files[id].path) - 1], transmute([]u8) input)
+					r.core_files[id].fd       = -1
 					r.core_file_n += 1
 				}
 				continue
 			}
-			f := &r.temp_files[r.temp_n]
-			f.path_len = copy(f.path[:len(f.path) - 1], transmute([]u8)input)
-			f.label_len = copy(f.label[:], transmute([]u8)label)
-			f.fd = -1
-			r.temp_n += 1
+			f         := &r.temp_files[r.temp_n]
+			f.path_len = copy(f.path[:len(f.path) - 1], transmute([]u8) input)
+			f.label_len = copy(f.label[:], transmute([]u8) label)
+			f.fd        = -1
+			r.temp_n   += 1
 		}
 	}
+
 	if r.core_file_n == 0 { pm_table_find(r) }
+
 	// the package's first: the first of PACKAGE_LABELS found
 	for want in PACKAGE_LABELS {
-		for i in 0 ..< r.temp_n {
+		for i in 0..<r.temp_n {
 			if string(r.temp_files[i].label[:r.temp_files[i].label_len]) != want { continue }
 			r.temp_files[0], r.temp_files[i] = r.temp_files[i], r.temp_files[0]
 			return
@@ -332,13 +354,15 @@ core_temps_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 			return
 		}
 		r.pm_failures = 0
-		for k in 0 ..< min(r.pm.cores, CORES_TOLD_MAX) {
-			o := (r.pm.first + k) * 4
+
+		for k in 0..<min(r.pm.cores, CORES_TOLD_MAX) {
+			o         := (r.pm.first + k) * 4
 			celsius[k] = transmute(f32)(u32(data[o]) | u32(data[o + 1]) << 8 | u32(data[o + 2]) << 16 | u32(data[o + 3]) << 24)
 		}
 	}
 	c.core_celsius = collections.array_make(f32, n, context.temp_allocator)
 	_ = collections.resize(&c.core_celsius, n)
+
 	for id, i in collections.to_slice(&r.core_of) {
 		if id < 0 || id >= CORES_TOLD_MAX { continue }
 		v := celsius[id]
@@ -351,9 +375,10 @@ core_temps_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 @(private = "file")
 core_ids_list :: proc(r: ^Machine_Reader, n: int) {
 	_ = collections.resize(&r.core_of, n)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		id, ok := strconv.parse_int(read_text(fmt.temp("/sys/devices/system/cpu/cpu{}/topology/core_id", i)), 10)
-		r.core_of.data[i] = ok ? i32(id) : -1
+		r.core_of.data[i] = ok ?i32(id): -1
 	}
 }
 
@@ -364,6 +389,7 @@ pm_table_find :: proc(r: ^Machine_Reader) {
 	data, _, ok := read_file(buf[:], linux.AT_FDCWD, RYZEN_SMU + "/pm_table_version")
 	if !ok || len(data) < 4 { return }
 	version := u32(data[0]) | u32(data[1]) << 8 | u32(data[2]) << 16 | u32(data[3]) << 24
+
 	for t in PM_TABLES { if t.version == version { r.pm = t; return } }
 }
 
@@ -376,12 +402,13 @@ cpu_info_read :: proc() -> (info: Cpu_Info) {
 	// the frequencies of cpufreq, in kHz: the base when the driver tells it (intel_pstate), the most it may reach
 	khz :: proc(path: string) -> f32 { return f32(strconv.parse_f64(read_text(path)) or_else 0) / 1000 }
 	info.base_mhz = khz("/sys/devices/system/cpu/cpu0/cpufreq/base_frequency")
-	info.max_mhz = khz("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+	info.max_mhz  = khz("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
 	// the caches: each copy once (a cache shared by several processors lists them all in shared_cpu_list)
 	seen := collections.map_make(string, bool, 64, context.temp_allocator)
-	for cpu in 0 ..< info.logical {
-		for index in 0 ..< 8 {
-			dir := fmt.temp("/sys/devices/system/cpu/cpu{}/cache/index{}", cpu, index)
+
+	for cpu in 0..<info.logical {
+		for index in 0..<8 {
+			dir   := fmt.temp("/sys/devices/system/cpu/cpu{}/cache/index{}", cpu, index)
 			level := strconv.parse_int(read_text(fmt.temp("{}/level", dir))) or_else 0
 			if level < 1 || level > 4 { break }
 			key := fmt.temp("{} {} {}", level, read_text(fmt.temp("{}/type", dir)), read_text(fmt.temp("{}/shared_cpu_list", dir)))
@@ -390,6 +417,7 @@ cpu_info_read :: proc() -> (info: Cpu_Info) {
 			info.cache[level - 1] += parse_size_k(read_text(fmt.temp("{}/size", dir)))
 		}
 	}
+
 	return
 }
 
@@ -397,12 +425,14 @@ cpu_info_read :: proc() -> (info: Cpu_Info) {
 cpu_mhz_now :: proc(cores: []f32) -> f32 {
 	sum: f64
 	n := 0
+
 	for &mhz, cpu in cores {
 		v, ok := strconv.parse_f64(read_text(fmt.temp("/sys/devices/system/cpu/cpu{}/cpufreq/scaling_cur_freq", cpu)))
-		mhz = ok ? f32(v / 1000) : 0
+		mhz    = ok ?f32(v / 1000): 0
 		if ok { sum += v; n += 1 }
 	}
-	return n > 0 ? f32(sum / f64(n) / 1000) : 0
+
+	return n > 0 ?f32(sum / f64(n) / 1000): 0
 }
 
 // A file of /proc/pressure: "some avg10=0.23 avg60=1.59 avg300=1.89 total=..." and the same for "full".
@@ -413,12 +443,15 @@ parse_pressure :: proc(text: string) -> (p: Pressure) {
 	}
 	i := 0
 	n := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
-		pos := 0
+		pos     := 0
 		f0, ok0 := next_token(line, &pos)
 		f1, ok1 := next_token(line, &pos)
 		f2, ok2 := next_token(line, &pos)
@@ -428,6 +461,7 @@ parse_pressure :: proc(text: string) -> (p: Pressure) {
 		case "full": p.full10, p.full60 = avg(f1, "avg10="), avg(f2, "avg60=")
 		}
 	}
+
 	return
 }
 
@@ -440,17 +474,18 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 	if err != .None { return }
 	slice.sort_by(fis, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
 	mounts := mounts_by_disk()
+
 	for fi in fis {
 		dir := fmt.temp("/sys/block/{}", fi.name)
 		if !os.exists(fmt.temp("{}/device", dir)) { continue }
 		sectors := u64(strconv.parse_uint(read_text(fmt.temp("{}/size", dir)), 10) or_else 0)
 		if sectors == 0 { continue }
-		d := Disk_Info{name = (strings.clone(fi.name, context.temp_allocator) or_else ""), model = read_text(fmt.temp("{}/device/model", dir)), capacity = sectors * SECTOR_BYTES}
+		d := Disk_Info {name = (strings.clone(fi.name, context.temp_allocator) or_else ""), model = read_text(fmt.temp("{}/device/model", dir)), capacity = sectors * SECTOR_BYTES}
 		switch {
-		case read_text(fmt.temp("{}/removable", dir)) == "1":       d.kind = i18n.later("Removable")
-		case strings.has_prefix(fi.name, "nvme"):                                                               d.kind = "NVMe SSD"
+		case read_text(fmt.temp("{}/removable", dir)) == "1": d.kind = i18n.later("Removable")
+		case strings.has_prefix(fi.name, "nvme"): d.kind = "NVMe SSD"
 		case read_text(fmt.temp("{}/queue/rotational", dir)) == "1": d.kind = "HDD"
-		case:                                                                                                   d.kind = "SSD"
+		case: d.kind = "SSD"
 		}
 		if list := collections.get_ptr(&mounts, d.name); list != nil {
 			s := collections.to_slice(list)
@@ -466,40 +501,46 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 // (its root, or a btrfs subvolume's) says where it is.
 @(private = "file")
 mounts_by_disk :: proc() -> collections.Map(string, collections.Array(string)) {
-	out := collections.map_make(string, collections.Array(string), 8, context.temp_allocator)
+	out      := collections.map_make(string, collections.Array(string), 8, context.temp_allocator)
 	data, ok := read_file_bytes("/proc/self/mountinfo", context.temp_allocator)
 	if !ok { return out }
 	rest := string(data)
+
 	for line in strings.lines_iterator(&rest) {
 		m, mok := parse_mountinfo_line(line)
-		if !mok || !strings.has_prefix(m.device, "/dev/") { continue }   // (no device: tmpfs, proc...)
+		if !mok || !strings.has_prefix(m.device, "/dev/") { continue } // (no device: tmpfs, proc...)
 		// (the source, not the device number: btrfs gives its mounts numbers of no device)
-		subvol_opt, _ := strings.concatenate([]string{"subvol=", m.root}, context.temp_allocator)
+		subvol_opt, _ := strings.concatenate([]string {"subvol=", m.root}, context.temp_allocator)
 		if m.root != "/" && !has_option(m.options, subvol_opt) { continue }
 		device := m.device[strings.last_index_byte(m.device, '/') + 1:]
 		link: [256]u8
 		if n, lerr := linux.readlink((strings.clone_to_cstring(m.device, context.temp_allocator) or_else nil), link[:]); lerr == .NONE && n > 0 {
-			target := string(link[:n])   // (/dev/mapper/cryptroot -> ../dm-0)
-			device = (strings.clone(target[strings.last_index_byte(target, '/') + 1:], context.temp_allocator) or_else "")
+			target := string(link[:n]) // (/dev/mapper/cryptroot -> ../dm-0)
+			device  = (strings.clone(target[strings.last_index_byte(target, '/') + 1:], context.temp_allocator) or_else "")
 		}
+
 		for name in disks_of(fmt.temp("/sys/class/block/{}", device), 0) {
 			if list := collections.get_ptr(&out, name); list != nil {
 				already := false
+
 				for p in collections.to_slice(list) { if p == m.mount { already = true } }
+
 				if !already { _ = collections.append(list, m.mount) }
 			} else {
 				arr := collections.array_make(string, 4, context.temp_allocator)
-				_ = collections.append(&arr, m.mount)
-				_ = collections.set(&out, name, arr)
+				_    = collections.append(&arr, m.mount)
+				_    = collections.set(&out, name, arr)
 			}
 		}
 	}
+
 	return out
 }
 
 @(private = "file")
 has_option :: proc(options, option: string) -> bool {
 	for o in (strings.split(options, ",", context.temp_allocator) or_else nil) { if o == option { return true } }
+
 	return false
 }
 
@@ -512,13 +553,15 @@ disks_of :: proc(sys_path: string, depth: int) -> []string {
 	n, err := linux.readlink((strings.clone_to_cstring(sys_path, context.temp_allocator) or_else nil), link[:])
 	if err != .NONE || n <= 0 { return collections.to_slice(&out) }
 	parts := (strings.split((strings.clone(string(link[:n]), context.temp_allocator) or_else ""), "/", context.temp_allocator) or_else nil)
-	name := parts[len(parts) - 1]
+	name  := parts[len(parts) - 1]
 	switch {
 	case os.exists(fmt.temp("/sys/class/block/{}/partition", name)) && len(parts) >= 2:
 		_ = collections.append(&out, parts[len(parts) - 2])
 	case os.exists(fmt.temp("/sys/block/{}/slaves", name)):
 		slaves, _ := os.read_directory(fmt.temp("/sys/block/{}/slaves", name), context.temp_allocator)
+
 		for s in slaves { _ = collections.append_slice(&out, disks_of(fmt.temp("/sys/class/block/{}", s.name), depth + 1)) }
+
 		if len(slaves) == 0 { _ = collections.append(&out, name) }
 	case:
 		_ = collections.append(&out, name)
@@ -536,31 +579,35 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 	if err != .None { return }
 	slice.sort_by(fis, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
 	addrs := platform.interface_addresses(context.temp_allocator)
+
 	for fi in fis {
-		dir := fmt.temp("/sys/class/net/{}", fi.name)
+		dir  := fmt.temp("/sys/class/net/{}", fi.name)
 		kind := read_text(fmt.temp("{}/type", dir))
-		if kind == "772" { continue }   // (the loopback)
+		if kind == "772" { continue } // (the loopback)
 		skip := false
+
 		for prefix in NET_SKIPPED { if strings.has_prefix(fi.name, prefix) { skip = true } }
+
 		if skip { continue }
-		n := Net_Info{name = (strings.clone(fi.name, context.temp_allocator) or_else ""), mac = read_text(fmt.temp("{}/address", dir))}
+		n := Net_Info {name = (strings.clone(fi.name, context.temp_allocator) or_else ""), mac = read_text(fmt.temp("{}/address", dir))}
 		switch {
 		case os.exists(fmt.temp("{}/wireless", dir)) || os.exists(fmt.temp("{}/phy80211", dir)): n.kind = "Wi-Fi"
-		case kind == "1" && os.exists(fmt.temp("{}/device", dir)):                                                                                    n.kind = "Ethernet"
-		case kind == "65534":                                                                                                                                                                        n.kind = i18n.later("Tunnel")
-		case:                                                                                                                                                                                        n.kind = i18n.later("Virtual")
+		case kind == "1" && os.exists(fmt.temp("{}/device", dir)): n.kind = "Ethernet"
+		case kind == "65534": n.kind = i18n.later("Tunnel")
+		case: n.kind = i18n.later("Virtual")
 		}
-		state := read_text(fmt.temp("{}/operstate", dir))
-		n.up = state == "up" || state == "unknown"
+		state       := read_text(fmt.temp("{}/operstate", dir))
+		n.up         = state == "up" || state == "unknown"
 		n.speed_mbps = max(0, strconv.parse_int(read_text(fmt.temp("{}/speed", dir))) or_else 0)
-		list := collections.array_make(string, 0, context.temp_allocator)
-		families := [2]platform.Address_Family{.IP4, .IP6}
+		list        := collections.array_make(string, 0, context.temp_allocator)
+		families    := [2]platform.Address_Family {.IP4, .IP6}
 		ip_buf: [64]u8
+
 		for family in families {
 			for a in addrs {
 				if a.family != family || a.name != n.name { continue }
 				if family == .IP4 {
-					if s, ferr := addr.format_ip4(ip_buf[:], addr.Ip4{a.addr[0], a.addr[1], a.addr[2], a.addr[3]}); ferr == .None {
+					if s, ferr := addr.format_ip4(ip_buf[:], addr.Ip4 { a.addr[0], a.addr[1], a.addr[2], a.addr[3] }); ferr == .None {
 						_ = collections.append(&list, (strings.clone(s, context.temp_allocator) or_else ""))
 					}
 				} else {
@@ -570,8 +617,9 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 				}
 			}
 		}
+
 		n.addrs = collections.to_slice(&list)
-		_ = collections.append(out, n)
+		_       = collections.append(out, n)
 	}
 }
 
@@ -579,9 +627,9 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 // The files' formats (pure: unit tests read them)
 
 Cpu_Times :: struct {
-	total, idle: u64,   // clock ticks
-	core_total, core_idle: collections.Array(u64),   // temporary allocator
-	boot_time:   i64,
+	total, idle: u64, // clock ticks
+	core_total, core_idle: collections.Array(u64), // temporary allocator
+	boot_time: i64,
 }
 
 // Parses /proc/stat directly into Machine_Counters without intermediate core slices.
@@ -589,9 +637,12 @@ Cpu_Times :: struct {
 parse_cpu_times_into :: proc(text: string, c: ^Machine_Counters) {
 	i := 0
 	n := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		if len(line) < 4 { continue }
@@ -601,17 +652,19 @@ parse_cpu_times_into :: proc(text: string, c: ^Machine_Counters) {
 			continue
 		}
 		if line[0] != 'c' || line[1] != 'p' || line[2] != 'u' { continue }
-		pos := 3
+		pos   := 3
 		whole := line[3] == ' '
 		if !whole { for pos < len(line) && !is_ascii_space(line[pos]) { pos += 1 } }
 		total, idle: u64
-		for field in 0 ..< 8 {
+
+		for field in 0..<8 {
 			w, ok := next_token(line, &pos)
 			if !ok { break }
-			v, _ := parse_ascii_u64(w)
+			v, _  := parse_ascii_u64(w)
 			total += v
 			if field == 3 || field == 4 { idle += v }
 		}
+
 		if whole {
 			c.cpu_total_ns, c.cpu_idle_ns = total * TICK_NS, idle * TICK_NS
 		} else {
@@ -625,12 +678,15 @@ parse_cpu_times_into :: proc(text: string, c: ^Machine_Counters) {
 // time is in the user time already), idle + iowait as idle; the boot time.
 parse_cpu_times :: proc(text: string) -> (t: Cpu_Times) {
 	t.core_total = collections.array_make(u64, 32, context.temp_allocator)
-	t.core_idle = collections.array_make(u64, 32, context.temp_allocator)
+	t.core_idle  = collections.array_make(u64, 32, context.temp_allocator)
 	i := 0
 	n := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		if len(line) < 4 { continue }
@@ -640,17 +696,19 @@ parse_cpu_times :: proc(text: string) -> (t: Cpu_Times) {
 			continue
 		}
 		if line[0] != 'c' || line[1] != 'p' || line[2] != 'u' { continue }
-		pos := 3
+		pos   := 3
 		whole := line[3] == ' '
 		if !whole { for pos < len(line) && !is_ascii_space(line[pos]) { pos += 1 } }
 		total, idle: u64
-		for field in 0 ..< 8 {
+
+		for field in 0..<8 {
 			w, ok := next_token(line, &pos)
 			if !ok { break }
-			v, _ := parse_ascii_u64(w)
+			v, _  := parse_ascii_u64(w)
 			total += v
 			if field == 3 || field == 4 { idle += v }
 		}
+
 		if whole {
 			t.total, t.idle = total, idle
 		} else {
@@ -658,6 +716,7 @@ parse_cpu_times :: proc(text: string) -> (t: Cpu_Times) {
 			_ = collections.append(&t.core_idle, idle)
 		}
 	}
+
 	return
 }
 
@@ -670,70 +729,78 @@ parse_meminfo :: proc(text: string) -> (m: Mem_Fields) {
 	}
 	i := 0
 	n := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		colon := strings.index_byte(line, ':')
 		if colon < 0 { continue }
 		switch line[:colon] {
-		case "MemTotal":     m.total = val(line, colon + 1)
-		case "MemFree":      m.free = val(line, colon + 1)
+		case "MemTotal": m.total = val(line, colon + 1)
+		case "MemFree": m.free = val(line, colon + 1)
 		case "MemAvailable": m.available = val(line, colon + 1)
-		case "Buffers":      m.buffers = val(line, colon + 1)
-		case "Cached":       m.cached = val(line, colon + 1)
+		case "Buffers": m.buffers = val(line, colon + 1)
+		case "Cached": m.cached = val(line, colon + 1)
 		case "SReclaimable": m.reclaimable = val(line, colon + 1)
-		case "Shmem":        m.shared = val(line, colon + 1)
-		case "Dirty":        m.dirty = val(line, colon + 1)
-		case "SwapTotal":    m.swap_total = val(line, colon + 1)
-		case "SwapFree":     m.swap_free = val(line, colon + 1)
+		case "Shmem": m.shared = val(line, colon + 1)
+		case "Dirty": m.dirty = val(line, colon + 1)
+		case "SwapTotal": m.swap_total = val(line, colon + 1)
+		case "SwapFree": m.swap_free = val(line, colon + 1)
 		case "Committed_AS": m.committed = val(line, colon + 1)
-		case "CommitLimit":  m.commit_limit = val(line, colon + 1)
+		case "CommitLimit": m.commit_limit = val(line, colon + 1)
 		}
 	}
+
 	return
 }
 
 parse_loadavg :: proc(text: string) -> (load: [3]f32) {
 	pos := 0
-	for i in 0 ..< 3 {
+
+	for i in 0..<3 {
 		w, ok := next_token(text, &pos)
 		if !ok { break }
 		load[i] = f32(strconv.parse_f64(w) or_else 0)
 	}
+
 	return
 }
 
 // /proc/cpuinfo: the model, the sockets (physical ids), the cores (physical id and core id), the logical processors.
 parse_cpuinfo :: proc(text: string) -> (c: Cpu_Info) {
 	sockets := collections.map_make(string, bool, 4, context.temp_allocator)
-	cores := collections.map_make(string, bool, 64, context.temp_allocator)
-	socket := ""
-	rest := text
+	cores   := collections.map_make(string, bool, 64, context.temp_allocator)
+	socket  := ""
+	rest    := text
+
 	for line in strings.lines_iterator(&rest) {
 		colon := strings.index_byte(line, ':')
 		if colon < 0 { continue }
 		key, value := strings.trim_space(line[:colon]), strings.trim_space(line[colon + 1:])
 		switch key {
-		case "processor":   c.logical += 1
-		case "model name":  if c.model == "" { c.model = (strings.clone(value, context.allocator) or_else "") }
+		case "processor": c.logical += 1
+		case "model name": if c.model == "" { c.model = (strings.clone(value, context.allocator) or_else "") }
 		case "physical id":
 			socket = value
-			_ = collections.set(&sockets, (strings.clone(value, context.temp_allocator) or_else ""), true)
+			_      = collections.set(&sockets, (strings.clone(value, context.temp_allocator) or_else ""), true)
 		case "core id":
-			ckey, _ := strings.concatenate([]string{socket, "/", value}, context.temp_allocator)
-			_ = collections.set(&cores, ckey, true)
+			ckey, _ := strings.concatenate([]string {socket, "/", value}, context.temp_allocator)
+			_        = collections.set(&cores, ckey, true)
 		}
 	}
-	c.sockets, c.cores = max(sockets.count, 1), cores.count > 0 ? cores.count : c.logical
+
+	c.sockets, c.cores = max(sockets.count, 1), cores.count > 0 ?cores.count: c.logical
 	return
 }
 
 // "32K", "512K", "32768K", "1M" (a cache's size in /sys), in bytes.
 parse_size_k :: proc(s: string) -> u64 {
 	unit: u64 = 1
-	v := s
+	v        := s
 	if strings.has_suffix(v, "K") { unit, v = 1024, v[:len(v) - 1] }
 	if strings.has_suffix(v, "M") { unit, v = 1024 * 1024, v[:len(v) - 1] }
 	return u64(strconv.parse_uint(v, 10) or_else 0) * unit
@@ -745,28 +812,33 @@ Disk_Stat :: struct { name: string, sectors_read, sectors_written, io_ms: u64 }
 parse_diskstats_into :: proc(text: string, out: ^collections.Array(Disk_Counters)) {
 	i := 0
 	n := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		pos := 0
 		name: string
 		s_read, s_write, io_ms: u64
 		count := 0
+
 		for count < 13 {
 			w, ok := next_token(line, &pos)
 			if !ok { break }
 			switch count {
-			case 2:  name = w
-			case 5:  s_read, _ = parse_ascii_u64(w)
-			case 9:  s_write, _ = parse_ascii_u64(w)
+			case 2: name = w
+			case 5: s_read, _ = parse_ascii_u64(w)
+			case 9: s_write, _ = parse_ascii_u64(w)
 			case 12: io_ms, _ = parse_ascii_u64(w)
 			}
 			count += 1
 		}
+
 		if count < 13 { continue }
-		_ = collections.append(out, Disk_Counters{name = (strings.clone(name, context.temp_allocator) or_else ""), read_bytes = s_read * SECTOR_BYTES, written_bytes = s_write * SECTOR_BYTES, busy_ms = io_ms})
+		_ = collections.append(out, Disk_Counters {name = (strings.clone(name, context.temp_allocator) or_else ""), read_bytes = s_read * SECTOR_BYTES, written_bytes = s_write * SECTOR_BYTES, busy_ms = io_ms})
 	}
 }
 
@@ -774,30 +846,36 @@ parse_diskstats_into :: proc(text: string, out: ^collections.Array(Disk_Counters
 // allocator).
 parse_diskstats :: proc(text: string) -> []Disk_Stat {
 	out := collections.array_make(Disk_Stat, 16, context.temp_allocator)
-	i := 0
-	n := len(text)
+	i   := 0
+	n   := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		pos := 0
 		d: Disk_Stat
 		count := 0
+
 		for count < 13 {
 			w, ok := next_token(line, &pos)
 			if !ok { break }
 			switch count {
-			case 2:  d.name = w
-			case 5:  d.sectors_read, _ = parse_ascii_u64(w)
-			case 9:  d.sectors_written, _ = parse_ascii_u64(w)
+			case 2: d.name = w
+			case 5: d.sectors_read, _ = parse_ascii_u64(w)
+			case 9: d.sectors_written, _ = parse_ascii_u64(w)
 			case 12: d.io_ms, _ = parse_ascii_u64(w)
 			}
 			count += 1
 		}
+
 		if count < 13 { continue }
 		_ = collections.append(&out, d)
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -807,9 +885,12 @@ Net_Stat :: struct { name: string, rx, tx: u64 }
 parse_net_dev_into :: proc(text: string, out: ^collections.Array(Net_Counters)) {
 	i := 0
 	n := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		colon := strings.index_byte(line, ':')
@@ -817,25 +898,30 @@ parse_net_dev_into :: proc(text: string, out: ^collections.Array(Net_Counters)) 
 		pos := colon + 1
 		rx, tx: u64
 		count := 0
+
 		for count < 9 {
 			w, ok := next_token(line, &pos)
 			if !ok { break }
 			if count == 0 { rx, _ = parse_ascii_u64(w) } else if count == 8 { tx, _ = parse_ascii_u64(w) }
 			count += 1
 		}
+
 		if count < 9 { continue }
-		_ = collections.append(out, Net_Counters{name = (strings.clone(strings.trim_space(line[:colon]), context.temp_allocator) or_else ""), rx = rx, tx = tx})
+		_ = collections.append(out, Net_Counters {name = (strings.clone(strings.trim_space(line[:colon]), context.temp_allocator) or_else ""), rx = rx, tx = tx})
 	}
 }
 
 // /proc/net/dev: per interface, the bytes received and sent.
 parse_net_dev :: proc(text: string) -> []Net_Stat {
 	out := collections.array_make(Net_Stat, 8, context.temp_allocator)
-	i := 0
-	n := len(text)
+	i   := 0
+	n   := len(text)
+
 	for i < n {
 		start := i
+
 		for i < n && text[i] != '\n' { i += 1 }
+
 		line := text[start:i]
 		if i < n { i += 1 }
 		colon := strings.index_byte(line, ':')
@@ -843,15 +929,18 @@ parse_net_dev :: proc(text: string) -> []Net_Stat {
 		pos := colon + 1
 		rx, tx: u64
 		count := 0
+
 		for count < 9 {
 			w, ok := next_token(line, &pos)
 			if !ok { break }
 			if count == 0 { rx, _ = parse_ascii_u64(w) } else if count == 8 { tx, _ = parse_ascii_u64(w) }
 			count += 1
 		}
+
 		if count < 9 { continue }
-		_ = collections.append(&out, Net_Stat{name = strings.trim_space(line[:colon]), rx = rx, tx = tx})
+		_ = collections.append(&out, Net_Stat {name = strings.trim_space(line[:colon]), rx = rx, tx = tx})
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -866,7 +955,7 @@ parse_mountinfo_line :: proc(line: string) -> (m: Mount_Line, ok: bool) {
 	head := (strings.fields(line[:dash], context.temp_allocator) or_else nil)
 	tail := (strings.fields(line[dash + 3:], context.temp_allocator) or_else nil)
 	if len(head) < 5 || len(tail) < 2 { return }
-	return {mount = mount_unescape(head[4]), root = mount_unescape(head[3]), kind = tail[0], device = mount_unescape(tail[1]), options = len(tail) > 2 ? tail[2] : ""}, true
+	return {mount = mount_unescape(head[4]), root = mount_unescape(head[3]), kind = tail[0], device = mount_unescape(tail[1]), options = len(tail) > 2 ?tail[2]: ""}, true
 }
 
 // A path as the kernel writes it in mountinfo: a space, a tab, a newline and a backslash are "\040", "\011", "\012" and
@@ -874,17 +963,19 @@ parse_mountinfo_line :: proc(line: string) -> (m: Mount_Line, ok: bool) {
 mount_unescape :: proc(s: string) -> string {
 	if strings.index_byte(s, '\\') < 0 { return s }
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for i := 0; i < len(s); i += 1 {
 		if s[i] == '\\' && i + 4 <= len(s) {
 			v, ok := strconv.parse_uint(s[i + 1:i + 4], 8)
 			if ok && v < 256 {
-				_ = strings.builder_write_byte(&b, u8(v))
+				_  = strings.builder_write_byte(&b, u8(v))
 				i += 3
 				continue
 			}
 		}
 		_ = strings.builder_write_byte(&b, s[i])
 	}
+
 	return strings.to_string(&b)
 }
 

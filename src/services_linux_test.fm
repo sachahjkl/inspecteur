@@ -27,7 +27,7 @@ a_journal_entry_reads_from_json :: proc(t: ^testing.T) {
 	testing.expect(t, bok)
 	testing.expect_value(t, b.message, "hi")
 	testing.expect_value(t, b.ident, "sh")
-	testing.expect_value(t, b.priority, u8(6))   // (no PRIORITY: info)
+	testing.expect_value(t, b.priority, u8(6)) // (no PRIORITY: info)
 	_, bad := journal_entry_parse("-- No entries --", context.temp_allocator)
 	testing.expect(t, !bad)
 	testing.expect(t, journal_level_keeps(.Errors, 3) && !journal_level_keeps(.Errors, 4))

@@ -12,9 +12,9 @@ mem :: #import "std:memory"
 i18n :: #import "trame:i18n"
 
 App_Window :: struct {
-	entry:  int,      // its app's desktop entry
-	id:     u64,      // the system's handle or toplevel id; 0: the demo's
-	title:  string,   // owned
+	entry:  int, // its app's desktop entry
+	id:     u64, // the system's handle or toplevel id; 0: the demo's
+	title:  string, // owned
 	active: bool,
 }
 
@@ -23,6 +23,7 @@ DEMO_WINDOWS :: 4
 
 app_windows_clear :: proc(app: ^App) {
 	for w in collections.to_slice(&app.windows) { mem.free(w.title, context.allocator) }
+
 	collections.clear(&app.windows)
 }
 
@@ -30,14 +31,16 @@ app_windows_clear :: proc(app: ^App) {
 windows_of :: proc(app: ^App, entry: int) -> []App_Window {
 	out := collections.array_make(App_Window, 0, context.temp_allocator)
 	if entry < 0 { return collections.to_slice(&out) }
+
 	for w in collections.to_slice(&app.windows) { if w.entry == entry { collections.append(&out, w) } }
+
 	return collections.to_slice(&out)
 }
 
 // The desktop entry of a row: an app's, or a process's own.
 row_entry :: proc(app: ^App, r: Row) -> int {
 	#partial switch r.kind {
-	case .App:     return app.table.groups.data[r.index].entry
+	case .App: return app.table.groups.data[r.index].entry
 	case .Process: return app.sampler.procs.data[r.index].entry
 	}
 	return -1

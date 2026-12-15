@@ -35,7 +35,7 @@ cmd_tip :: proc(c: Cmd) -> string { return ui.command_tip(COMMANDS[c]) }
 
 // A menu's line of the command: its label, its key, greyed when it cannot act; clicked: it is run.
 cmd_item :: proc(app: ^App, c: Cmd, label := "") {
-	if ui.menu_item(label != "" ? label : cmd_label(c), ui.command_shortcut(COMMANDS[c]), icon = COMMANDS[c].icon, disabled = !cmd_can(app, c), icon_font = app.icons).clicked { cmd_run(app, c) }
+	if ui.menu_item(label != "" ?label: cmd_label(c), ui.command_shortcut(COMMANDS[c]), icon = COMMANDS[c].icon, disabled = !cmd_can(app, c), icon_font = app.icons).clicked { cmd_run(app, c) }
 }
 
 // The keys the filter keeps while it has the keyboard and some text: they edit it. (The keys that type text, Space and
@@ -43,7 +43,7 @@ cmd_item :: proc(app: ^App, c: Cmd, label := "") {
 @(private = "file")
 editing_chord :: proc(ch: ui.Chord) -> bool {
 	// (Ctrl+C copies, Ctrl+A selects the text, Ctrl+Delete erases a word: the filter's while it has text)
-	if ch.mods - {.Shift} != {} { return ch.mods == {.Ctrl} && (ch.key == .C || ch.key == .A || ch.key == .Delete) }
+	if ch.mods - { .Shift } != {} { return ch.mods == { .Ctrl } && (ch.key == .C || ch.key == .A || ch.key == .Delete) }
 	#partial switch ch.key {
 	case .Delete, .Left, .Right, .Home, .End: return true
 	}
@@ -61,6 +61,7 @@ commands_keys :: proc(app: ^App, field_keeps: bool, window_only := false) {
 		if field_keeps {
 			// (the keys are a slice that COMMANDS shares: a copy is edited, never the table)
 			cmd.keys = (slice.clone(cmd.keys, context.temp_allocator) or_else nil)
+
 			for &ch in cmd.keys { if editing_chord(ch) { ch = {} } }
 		}
 		if ui.command_pressed(cmd, !cmd_can(app, c)) { cmd_run(app, c) }
@@ -72,6 +73,7 @@ commands_keys :: proc(app: ^App, field_keeps: bool, window_only := false) {
 // command is the toolkit's whole (ui.palette_keys reads its keys, the sheet lists it): COMMANDS has no line for it.
 window_keys :: proc(app: ^App) {
 	ui.palette_keys(&app.palette)
+
 	for c in Cmd {
 		if COMMANDS[c].scope != .Window { continue }
 		if ui.command_pressed(COMMANDS[c], !cmd_can(app, c)) { cmd_run(app, c) }
@@ -86,22 +88,23 @@ window_keys :: proc(app: ^App) {
 // when what cmd_can reads changes (Palette_Can: a few numbers of the state, compared at each build, never the commands
 // one by one); each change is a new version, the one thing the palette compares.
 Palette_List :: struct {
-	cmds:     collections.Array(Cmd),          // the command of each line of the table
+	cmds:     collections.Array(Cmd), // the command of each line of the table
 	table:    collections.Array(ui.Command),
 	disabled: collections.Array(bool),
-	tab:      Tab,                             // the section it was made for
-	can:      Palette_Can,                     // what `disabled` was read for
-	version:  u64,                             // 0: not made
+	tab:      Tab, // the section it was made for
+	can:      Palette_Can, // what `disabled` was read for
+	version:  u64, // 0: not made
 }
 
 // The commands source's table and `disabled` as they are now, given to the palette (which compares the version only).
 @(private = "file")
 palette_list_keep :: proc(app: ^App) {
-	l := &app.palette_list
+	l    := &app.palette_list
 	made := l.version == 0 || l.tab != app.tab
 	if made {
 		collections.clear(&l.cmds)
 		collections.clear(&l.table)
+
 		for c in Cmd {
 			// (the Properties' commands act in their view)
 			if cmd_is_props(c) { continue }
@@ -109,12 +112,15 @@ palette_list_keep :: proc(app: ^App) {
 			collections.append(&l.cmds, c)
 			collections.append(&l.table, COMMANDS[c])
 		}
-		_ = collections.resize(&l.disabled, l.cmds.count)
+
+		_     = collections.resize(&l.disabled, l.cmds.count)
 		l.tab = app.tab
 	}
 	if can := palette_can(app); made || can != l.can {
 		l.can = can
+
 		for c, i in collections.to_slice(&l.cmds) { l.disabled.data[i] = !cmd_can(app, c) }
+
 		l.version += 1
 	}
 	ui.palette_commands(&app.palette, collections.to_slice(&l.table), collections.to_slice(&l.disabled), {version = l.version, choices = command_choices, user = app})
@@ -157,7 +163,9 @@ palette_settings_add :: proc(app: ^App) {
 shortcuts_open :: proc(app: ^App) {
 	if app.sheet_commands.count == 0 {
 		for c in Cmd { if cmd_tab(c) == nil && !cmd_is_props(c) { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+
 		for c in Cmd { if _, ok := cmd_tab(c).?; ok { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+
 		for c in Cmd { if cmd_is_props(c) { collections.append(&app.sheet_commands, COMMANDS[c]) } }
 	}
 	ui.shortcuts_sheet_open(&app.sheet, collections.to_slice(&app.sheet_commands))
@@ -167,9 +175,9 @@ shortcuts_open :: proc(app: ^App) {
 light_dark_switch :: proc(app: ^App) {
 	mode: ui.Theme_Mode
 	switch app.settings.look.mode {
-	case .Light:  mode = .Dark
-	case .Dark:   mode = .Light
-	case .System: mode = app.theme_shown.light ? .Dark : .Light
+	case .Light: mode = .Dark
+	case .Dark: mode = .Light
+	case .System: mode = app.theme_shown.light ? .Dark: .Light
 	}
 	mode_set(app, mode)
 }
@@ -190,17 +198,17 @@ THEME_OF_BOTH :: "Silver"
 mode_set :: proc(app: ^App, mode: ui.Theme_Mode) {
 	look_set(app, prefs_page.MODE_PREF, THEME_MODE_KEYS[mode])
 	def, _, ok := ui.theme_find(collections.to_slice(&app.themes_file.all), app.settings.look.theme)
-	lacks := ok && (def.versions == .Dark_Only && mode == .Light || def.versions == .Light_Only && mode == .Dark)
+	lacks      := ok && (def.versions == .Dark_Only && mode == .Light || def.versions == .Light_Only && mode == .Dark)
 	if lacks {
 		old := (strings.clone(app.settings.look.theme, context.temp_allocator) or_else "")
 		look_set(app, prefs_page.THEME_PREF, THEME_OF_BOTH)
-		say(app, mode == .Light ? i18n.tr("Light colours: {} has no light version, {} has") : i18n.tr("Dark colours: {} has no dark version, {} has"), old, THEME_OF_BOTH)
+		say(app, mode == .Light ?i18n.tr("Light colours: {} has no light version, {} has"): i18n.tr("Dark colours: {} has no dark version, {} has"), old, THEME_OF_BOTH)
 		return
 	}
 	#partial switch mode {
 	case .Light: say(app, i18n.tr("Light colours"))
-	case .Dark:  say(app, i18n.tr("Dark colours"))
-	case:        say(app, i18n.tr("Colours as the system's"))
+	case .Dark: say(app, i18n.tr("Dark colours"))
+	case: say(app, i18n.tr("Colours as the system's"))
 	}
 }
 

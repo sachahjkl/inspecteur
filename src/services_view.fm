@@ -36,9 +36,9 @@ build_services :: proc(app: ^App, em: f32) {
 	section_bar(app, i18n.tr("Services"), note, em, services_actions, services_manager_choice)
 	// (the table is the space's centre; the details and the journals dock around it)
 	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.views_dock(&app.views, SERVICES_SPACE, {content = true}) {
+	if ui.views_dock(&app.views, SERVICES_SPACE, { content = true }) {
 		empty := ""
-		if s.list != nil && s.list.manager == s.manager { empty = s.list.problem != "" ? s.list.problem : i18n.tr("No service.") }
+		if s.list != nil && s.list.manager == s.manager { empty = s.list.problem != "" ?s.list.problem: i18n.tr("No service.") }
 		ev := section_table_build(&s.rows, empty)
 		if ev.sorted { ui.table_apply(&s.rows.table, &s.rows.data, app.query) }
 		if ev.sorted || ev.resized || ev.moved { section_layout_save(&s.rows, &app.prefs, "services") }
@@ -48,7 +48,7 @@ build_services :: proc(app: ^App, em: f32) {
 	}
 	// (the details follow the selection: another service selected is read at once)
 	u, selected := selected_service(app)
-	id := selected ? name_id(u.name) : 0
+	id := selected ?name_id(u.name): 0
 	if service_details_shown(app) && id != s.details_for {
 		s.details_for = id
 		if selected { details_ask(app, u.name) }
@@ -57,9 +57,9 @@ build_services :: proc(app: ^App, em: f32) {
 }
 
 service_register :: proc(app: ^App) {
-	ui.view_register(&app.views, SERVICE_VIEW, service_view, ui.View_Options{title = i18n.later("Details and journal"), icon = lucide.SCROLL_TEXT, home = .Panel,
-		panel = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = DETAILS_EM},
-		dialog = {width_em = 64, height_em = 40}})
+	ui.view_register(&app.views, SERVICE_VIEW, service_view, ui.View_Options {title = i18n.later("Details and journal"), icon = lucide.SCROLL_TEXT, home = .Panel,
+			panel = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = DETAILS_EM},
+			dialog = {width_em = 64, height_em = 40}})
 }
 
 // Whether the details are open, wherever they are.
@@ -92,7 +92,7 @@ service_details_body :: proc(app: ^App, v: ^ui.View, em: f32) {
 	if ui.row(.Center, {}, "###svc_details_head") {
 		ui.view_drag_handle(v, ui.parent_box())
 		ui.space(ui.SPACE_3)
-		title := selected ? u.name : i18n.tr("No service selected")
+		title := selected ?u.name: i18n.tr("No service selected")
 		ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
 		ui.label(fmt.temp("{}###svc_details_name", ui.text_shown(title)))
 		ui.space(ui.SPACE_3)
@@ -106,7 +106,7 @@ service_details_body :: proc(app: ^App, v: ^ui.View, em: f32) {
 				if d.restarts > 0 { collections.append(&parts, fmt.temp(i18n.tr(int(d.restarts), "restarted {} time", "restarted {} times"), d.restarts)) }
 				if d.file != "" { collections.append(&parts, d.file) }
 				joined, _ := strings.join(collections.to_slice(&parts), "  ·  ", context.temp_allocator)
-				info = joined
+				info       = joined
 			}
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
 			ui.label_tip(fmt.temp("{}###svc_details_info", ui.text_shown(info)))
@@ -131,7 +131,7 @@ service_details_switch :: proc(app: ^App) {
 	}
 	app.services.details_for = 0
 	tab_show(app, .Services)
-	say(app, service_details_shown(app) ? i18n.tr("The selected service's details and journal") : i18n.tr("Details hidden"))
+	say(app, service_details_shown(app) ?i18n.tr("The selected service's details and journal"): i18n.tr("Details hidden"))
 }
 
 // The selected service's unit file, opened (the person's text editor).
@@ -169,8 +169,8 @@ service_can :: proc(app: ^App, c: Cmd) -> bool {
 	#partial switch c {
 	case .Service_Start, .Service_Stop, .Service_Restart, .Service_Enable, .Service_Disable:
 		return len(service_targets(app, service_cmd_action(c))) > 0
-	case .Service_Open:    return u.pid > 0
-	case .Service_Copy:    return true
+	case .Service_Open: return u.pid > 0
+	case .Service_Copy: return true
 	case .Service_Open_File:
 		d := app.services.pane.details
 		return d != nil && d.name == u.name && d.manager == app.services.manager && d.file != ""
@@ -196,15 +196,15 @@ services_actions :: proc(app: ^App, em: f32) {
 // System or User, at the right of the bar.
 @(private = "file")
 services_manager_choice :: proc(app: ^App, em: f32) {
-	s := &app.services
-	labels := [2]string{i18n.tr(MANAGER_LABELS[.System]), i18n.tr(MANAGER_LABELS[.User])}
-	sel := int(s.manager)
-	key := ui.command_shortcut(COMMANDS[.Service_Manager])
-	tips := [2]string{
+	s      := &app.services
+	labels := [2]string {i18n.tr(MANAGER_LABELS[.System]), i18n.tr(MANAGER_LABELS[.User])}
+	sel    := int(s.manager)
+	key    := ui.command_shortcut(COMMANDS[.Service_Manager])
+	tips := [2]string {
 		fmt.temp(i18n.tr("The system's services ({})"), key),
 		fmt.temp(i18n.tr("The user's services ({})"), key),
 	}
-	ui.next({height = ui.px(ui.dense(em * 2))})   // (as wide as its labels: ui.segmented's own width)
+	ui.next({height = ui.px(ui.dense(em * 2))}) // (as wide as its labels: ui.segmented's own width)
 	if ui.segmented("svc_manager", labels[:], &sel, tips[:]) { services_switch(app, Manager(sel)) }
 }
 
@@ -241,17 +241,17 @@ services_menu :: proc(app: ^App, em: f32) {
 		cmd_item(app, .Service_Copy)
 		cmd_item(app, .Service_Open_File)
 		ui.menu_separator()
-		cmd_item(app, .Service_Details, service_details_shown(app) ? i18n.tr("Hide the details") : i18n.tr("Details and journal"))
+		cmd_item(app, .Service_Details, service_details_shown(app) ?i18n.tr("Hide the details"): i18n.tr("Details and journal"))
 	}
 }
 
 // The action of a command of the manager (.None: the command is not one).
 service_cmd_action :: proc(c: Cmd) -> Service_Action {
 	#partial switch c {
-	case .Service_Start:   return .Start
-	case .Service_Stop:    return .Stop
+	case .Service_Start: return .Start
+	case .Service_Stop: return .Stop
 	case .Service_Restart: return .Restart
-	case .Service_Enable:  return .Enable
+	case .Service_Enable: return .Enable
 	case .Service_Disable: return .Disable
 	}
 	return .None
@@ -261,10 +261,10 @@ service_cmd_action :: proc(c: Cmd) -> Service_Action {
 service_takes :: proc(u: Service, action: Service_Action) -> bool {
 	running := u.active == "active" || u.active == "activating" || u.active == "reloading"
 	#partial switch action {
-	case .Start:   return !running && u.load != "masked"
-	case .Stop:    return running
+	case .Start: return !running && u.load != "masked"
+	case .Stop: return running
 	case .Restart: return u.load != "masked" && u.load != "not-found"
-	case .Enable:  return u.file == "disabled"
+	case .Enable: return u.file == "disabled"
 	case .Disable: return u.file == "enabled" || u.file == "enabled-runtime" || u.file == "linked"
 	}
 	return false
@@ -272,12 +272,14 @@ service_takes :: proc(u: Service, action: Service_Action) -> bool {
 
 // The services selected that `action` means something for, in the order shown.
 service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
-	s := &app.services
+	s   := &app.services
 	out := collections.array_make(Service, 0, context.temp_allocator)
 	if s.list == nil || s.list.manager != s.manager { return collections.to_slice(&out) }
+
 	for r in selected_rows(&s.rows.table) {
 		if r < s.list.units.count && service_takes(s.list.units.data[r], action) { collections.append(&out, s.list.units.data[r]) }
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -286,12 +288,14 @@ service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
 service_do :: proc(app: ^App, action: Service_Action) {
 	targets := service_targets(app, action)
 	if len(targets) == 0 { return }
-	names := (mem.make_slice(string, len(targets), context.temp_allocator) or_else nil)
+	names  := (mem.make_slice(string, len(targets), context.temp_allocator) or_else nil)
 	danger := ""
+
 	for u, i in targets {
 		names[i] = u.name
 		if danger == "" { danger = service_danger(app, u) }
 	}
+
 	if action == .Stop || action == .Restart {
 		confirm_service(app, action, names, danger)
 		return
@@ -316,12 +320,14 @@ service_act_now :: proc(app: ^App, action: Service_Action, units: []string) {
 service_danger :: proc(app: ^App, u: Service) -> string {
 	if u.pid > 0 {
 		switch guard_of(app, u.pid) {
-		case .Display_Server:  return i18n.tr("It runs the desktop: the session ends with it.")
+		case .Display_Server: return i18n.tr("It runs the desktop: the session ends with it.")
 		case .Self, .Ancestor: return i18n.tr("Inspecteur runs under it: Inspecteur ends with it.")
 		case .None:
 		}
 	}
+
 	for unit in app.own_units { if unit == u.name { return i18n.tr("Inspecteur runs in it: Inspecteur ends with it.") } }
+
 	return ""
 }
 
@@ -337,11 +343,13 @@ service_copy :: proc(app: ^App) {
 	s := &app.services
 	if s.list == nil { return }
 	names := collections.array_make(string, 0, context.temp_allocator)
+
 	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { collections.append(&names, s.list.units.data[r].name) } }
+
 	if names.count == 0 { return }
 	text, _ := strings.join(collections.to_slice(&names), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, text)
-	announce(app, i18n.tr("Copied"), names.count == 1 ? text : fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
+	announce(app, i18n.tr("Copied"), names.count == 1 ?text: fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
 }
 
 services_search_focused :: proc(app: ^App) -> bool {
@@ -360,19 +368,21 @@ mission_services :: proc(app: ^App, em: f32) {
 	if s.list.problem != "" { mission_note(s.list.problem, em); return }
 	// (counted when the list was read: services_take)
 	failed := s.list.failed
-	n := s.list.units.count
-	mission_note(fmt.temp(s.manager == .System ? i18n.tr(n, "{} service of the system: {} running, {} failed", "{} services of the system: {} running, {} failed") : i18n.tr(n, "{} service of the user: {} running, {} failed", "{} services of the user: {} running, {} failed"), n, s.list.running, failed), em)
+	n      := s.list.units.count
+	mission_note(fmt.temp(s.manager == .System ?i18n.tr(n, "{} service of the system: {} running, {} failed", "{} services of the system: {} running, {} failed"): i18n.tr(n, "{} service of the user: {} running, {} failed", "{} services of the user: {} running, {} failed"), n, s.list.running, failed), em)
 	k := 0
+
 	for u in collections.to_slice(&s.list.units) {
 		if k >= failed { break }
 		if u.active != "failed" { continue }
-		if mission_line(app, fmt.temp("mc_svc_{}", k), u.name, u.description, unit_word("failed"), -1, "bad", em, {kind = .Service, name = u.name}) {
+		if mission_line(app, fmt.temp("mc_svc_{}", k), u.name, u.description, unit_word("failed"), -1, "bad", em, { kind = .Service, name = u.name }) {
 			tab_show(app, .Services)
 			service_select(app, u.name)
 		}
 		k += 1
 		if k >= MISSION_TOP { break }
 	}
+
 	if failed == 0 { mission_note(i18n.tr("No service failed."), em) }
 }
 
@@ -385,7 +395,7 @@ mission_service_menu_items :: proc(app: ^App, name: string) {
 	}
 	if !found { ui.menu_close(); return }
 	if ui.menu_item(i18n.tr("Show in Services"), icon = lucide.SETTINGS, icon_font = app.icons).clicked { tab_show(app, .Services); service_select(app, name) }
-	q := u.pid > 0 ? find_pid(&app.sampler, u.pid) : nil
+	q := u.pid > 0 ?find_pid(&app.sampler, u.pid): nil
 	if ui.menu_item(i18n.tr("Show its process"), icon = lucide.LAYOUT_LIST, disabled = q == nil, icon_font = app.icons).clicked { processes_reveal(app, q.pid, q.start) }
 	if ui.menu_item(cmd_label(.Service_Details), icon = COMMANDS[.Service_Details].icon, icon_font = app.icons).clicked {
 		tab_show(app, .Services)

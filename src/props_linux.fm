@@ -25,14 +25,14 @@ PROPS_FILE_MAX :: 16 * 1024 * 1024
 @(private = "file")
 proc_dir_open :: proc(pid: i32, start: u64) -> (dir: i32, state: Read_State) {
 	path: [32]u8
-	b := strings.builder_from_bytes(path[:len(path) - 1])
-	_, _ = strings.builder_write_string(&b, "/proc/")
-	_, _ = strings.builder_write_i64(&b, i64(pid))
+	b      := strings.builder_from_bytes(path[:len(path) - 1])
+	_, _    = strings.builder_write_string(&b, "/proc/")
+	_, _    = strings.builder_write_i64(&b, i64(pid))
 	d, err := linux.open(cstring(&path[0]), {.DIRECTORY, .CLOEXEC})
 	if err != .NONE { return -1, .Gone }
 	buf: [1024]u8
 	text, _, ok := read_file(buf[:], d, "stat")
-	st, parsed := parse_stat(string(text))
+	st, parsed  := parse_stat(string(text))
 	if !ok || !parsed || st.start != start {
 		_ = linux.close(d)
 		return -1, .Gone
@@ -65,17 +65,19 @@ proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Thread_Row), 
 	tasks, err := linux.openat(dir, "task", {.DIRECTORY, .CLOEXEC})
 	if err != .NONE { return state_of(err) }
 	defer _ = linux.close(tasks)
+
 	for name in dir_names(tasks) {
 		tid, is_num := strconv.parse_int(name, 10)
 		if !is_num { continue }
 		buf: [1024]u8
-		stat_rel, _ := strings.concatenate([]string{name, "/stat"}, context.temp_allocator)
+		stat_rel, _ := strings.concatenate([]string {name, "/stat"}, context.temp_allocator)
 		text, _, ok := read_file(buf[:], tasks, stat_rel)
-		if !ok { continue }   // (a thread that ended)
+		if !ok { continue } // (a thread that ended)
 		t, parsed := parse_stat(string(text))
 		if !parsed { continue }
-		_ = collections.append(out, Thread_Row{tid = i32(tid), name = (strings.clone(t.comm, allocator) or_else ""), state = proc_state_of(t.state), cpu_ns = t.ticks * TICK_NS, nice = t.nice})
+		_ = collections.append(out, Thread_Row {tid = i32(tid), name = (strings.clone(t.comm, allocator) or_else ""), state = proc_state_of(t.state), cpu_ns = t.ticks * TICK_NS, nice = t.nice})
 	}
+
 	slice.sort_by(collections.to_slice(out), proc(x, y: Thread_Row) -> bool { return x.tid < y.tid })
 	return .Read
 }
@@ -88,13 +90,15 @@ proc_files :: proc(pid: i32, start: u64, out: ^collections.Array(File_Row), allo
 	if err != .NONE { return state_of(err) }
 	defer _ = linux.close(fds)
 	link: [4096]u8
+
 	for name in dir_names(fds) {
 		fd, is_num := strconv.parse_int(name, 10)
 		if !is_num { continue }
 		k, lerr := linux_readlinkat(fds, (strings.clone_to_cstring(name, context.temp_allocator) or_else nil), link[:])
-		if lerr != .NONE { continue }   // (closed in between)
-		_ = collections.append(out, File_Row{fd = fd, target = (strings.clone(string(link[:k]), allocator) or_else "")})
+		if lerr != .NONE { continue } // (closed in between)
+		_ = collections.append(out, File_Row {fd = fd, target = (strings.clone(string(link[:k]), allocator) or_else "")})
 	}
+
 	slice.sort_by(collections.to_slice(out), proc(x, y: File_Row) -> bool { return x.fd < y.fd })
 	return .Read
 }
@@ -102,16 +106,20 @@ proc_files :: proc(pid: i32, start: u64, out: ^collections.Array(File_Row), allo
 proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Module_Row), allocator: Allocator = context.allocator) -> Read_State {
 	maps, st := read_whole(pid, start, "maps")
 	if st != .Read { return st }
-	for m in parse_maps(maps) { _ = collections.append(out, Module_Row{(strings.clone(m.path, allocator) or_else ""), m.size}) }
+
+	for m in parse_maps(maps) { _ = collections.append(out, Module_Row { (strings.clone(m.path, allocator) or_else ""), m.size }) }
+
 	return .Read
 }
 
 proc_environment :: proc(pid: i32, start: u64, out: ^collections.Array(string), allocator: Allocator = context.allocator) -> Read_State {
 	env, st := read_whole(pid, start, "environ")
 	if st != .Read { return st }
+
 	for v in (strings.split(strings.trim_right(env, "\x00"), "\x00", context.temp_allocator) or_else nil) {
 		if v != "" { _ = collections.append(out, (strings.clone(v, allocator) or_else "")) }
 	}
+
 	slice.sort(collections.to_slice(out))
 	return .Read
 }
@@ -127,12 +135,14 @@ read_whole :: proc(pid: i32, start: u64, name: string) -> (text: string, state: 
 	defer _ = linux.close(fd)
 	data := collections.array_make(u8, 64 * 1024, context.temp_allocator)
 	chunk: [64 * 1024]u8
+
 	for data.count < PROPS_FILE_MAX {
 		n, rerr := linux.read(fd, chunk[:])
 		if rerr != .NONE { return "", state_of(rerr) }
 		if n <= 0 { break }
 		_ = collections.append_slice(&data, chunk[:n])
 	}
+
 	if data.count == 0 { return "", .Denied }
 	return string(collections.to_slice(&data)), .Read
 }
@@ -142,42 +152,51 @@ read_whole :: proc(pid: i32, start: u64, name: string) -> (text: string, state: 
 dir_names :: proc(dir: i32) -> []string {
 	out := collections.array_make(string, 0, context.temp_allocator)
 	buf: [16 * 1024]u8
+
 	for {
 		n, err := linux.getdents(dir, buf[:])
 		if err != .NONE || n <= 0 { break }
 		off := 0
+
 		for d in linux.dirent_iterate_buf(buf[:n], &off) {
 			name := linux.dirent_name(d)
 			if name != "." && name != ".." { _ = collections.append(&out, (strings.clone(name, context.temp_allocator) or_else "")) }
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
 // /proc/<pid>/maps: the files mapped, each with the sum of its mappings' sizes, largest first (temporary allocator).
 parse_maps :: proc(text: string) -> []Module_Row {
 	sizes := collections.map_make(string, u64, 64, context.temp_allocator)
-	rest := text
+	rest  := text
+
 	for line in strings.lines_iterator(&rest) {
 		// start-end perms offset dev inode path
-		f := line
+		f      := line
 		rng, _ := strings.fields_iterator(&f)
-		for _ in 0 ..< 4 { _, _ = strings.fields_iterator(&f) }
+
+		for _ in 0..<4 { _, _ = strings.fields_iterator(&f) }
+
 		path := strings.trim_space(f)
-		if !strings.has_prefix(path, "/") { continue }   // ([heap], [stack], anonymous memory)
+		if !strings.has_prefix(path, "/") { continue } // ([heap], [stack], anonymous memory)
 		dash := strings.index_byte(rng, '-')
 		if dash < 0 { continue }
-		lo := strconv.parse_u64(rng[:dash], 16) or_else 0
-		hi := strconv.parse_u64(rng[dash + 1:], 16) or_else 0
+		lo   := strconv.parse_u64(rng[:dash], 16) or_else 0
+		hi   := strconv.parse_u64(rng[dash + 1:], 16) or_else 0
 		prev := (collections.get(&sizes, path) or_else {})
-		_ = collections.set(&sizes, path, prev + (hi - min(lo, hi)))
+		_     = collections.set(&sizes, path, prev + (hi - min(lo, hi)))
 	}
+
 	out := collections.array_make(Module_Row, sizes.count, context.temp_allocator)
+
 	for e in sizes.entries {
 		if e.state != .Occupied { continue }
-		_ = collections.append(&out, Module_Row{e.key, e.value})
+		_ = collections.append(&out, Module_Row {e.key, e.value})
 	}
+
 	res := collections.to_slice(&out)
-	slice.sort_by(res, proc(x, y: Module_Row) -> bool { return x.size != y.size ? x.size > y.size : x.path < y.path })
+	slice.sort_by(res, proc(x, y: Module_Row) -> bool { return x.size != y.size ?x.size > y.size: x.path < y.path })
 	return res
 }

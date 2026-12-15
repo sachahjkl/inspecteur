@@ -14,27 +14,29 @@ toolbox :: #import "trame:toolbox"
 
 run_bench_reader :: proc(args: []string) -> cli.Exit {
 	fast := false
+
 	for a in args {
 		if a == "--fast" { fast = true }
 	}
+
 	p := project()
 	if !toolbox.build_native(p, release = !fast) { return .Failed }
-	_ = os.make_directory_all(toolbox.BUILD_DIR)
-	exe := fmt.temp("{}/bench_reader{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
+	_     = os.make_directory_all(toolbox.BUILD_DIR)
+	exe  := fmt.temp("{}/bench_reader{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 8, context.temp_allocator)
-	_ = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false))
-	opts := toolbox.Formula_Build_Options{
-		pkg             = "src",
-		out             = exe,
-		root            = toolbox.toolkit_dir(p),
-		collections     = toolbox.project_collections(p),
-		defines         = collections.to_slice(&defs),
-		release         = !fast,
-		test            = true,
-		link_native     = true,
+	_     = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false))
+	opts := toolbox.Formula_Build_Options {
+		pkg         = "src",
+		out         = exe,
+		root        = toolbox.toolkit_dir(p),
+		collections = toolbox.project_collections(p),
+		defines     = collections.to_slice(&defs),
+		release     = !fast,
+		test        = true,
+		link_native = true,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
 	ok := toolbox.run({exe}, {env = toolbox.env_with(nil, "INSPECTEUR_BENCH=1"), echo = true})
-	return ok ? .Done : .Failed
+	return ok ? .Done: .Failed
 }

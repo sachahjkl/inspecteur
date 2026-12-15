@@ -6,7 +6,7 @@
 // (its text is the toolkit's ui.ink_on, tested there: the theme's ink that reads on it)
 @(test)
 heat_goes_green_yellow_red :: proc(t: ^testing.T) {
-	DARK_PAGE := draw.srgb(0.10, 0.10, 0.11, 1)
+	DARK_PAGE  := draw.srgb(0.10, 0.10, 0.11, 1)
 	LIGHT_PAGE := draw.srgb(0.97, 0.97, 0.97, 1)
 	// a light load: green, the most of its colour in green
 	bg, _ := heat_colors(0.1, DARK_PAGE)
@@ -18,7 +18,7 @@ heat_goes_green_yellow_red :: proc(t: ^testing.T) {
 	bg, _ = heat_colors(1, DARK_PAGE)
 	testing.expect(t, bg.r > 0.3 && bg.g < 0.05, "full is red")
 	// more than full stays red; a lighter load is nearer the page
-	over, _ := heat_colors(3, DARK_PAGE)
+	over, _      := heat_colors(3, DARK_PAGE)
 	full, border := heat_colors(1, DARK_PAGE)
 	testing.expect_value(t, over, full)
 	low, _ := heat_colors(0.1, LIGHT_PAGE)

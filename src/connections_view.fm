@@ -16,9 +16,9 @@ lucide :: #import "trame:lucide"
 build_connections :: proc(app: ^App, em: f32) {
 	c := &app.connections
 	if c.rows.table.query != app.query { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
-	note := c.read ? fmt.temp(i18n.tr(c.sockets.count, "{} socket, {} listening or open", "{} sockets, {} listening or open"), c.sockets.count, c.listening_or_open) : i18n.tr("Reading…")
+	note := c.read ?fmt.temp(i18n.tr(c.sockets.count, "{} socket, {} listening or open", "{} sockets, {} listening or open"), c.sockets.count, c.listening_or_open): i18n.tr("Reading…")
 	section_bar(app, i18n.tr("Connections"), note, em, connections_actions)
-	ev := section_table_build(&c.rows, c.read ? i18n.tr("No socket.") : "")
+	ev := section_table_build(&c.rows, c.read ?i18n.tr("No socket."): "")
 	if ev.sorted { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
 	if ev.sorted || ev.resized || ev.moved { section_layout_save(&c.rows, &app.prefs, "connections") }
 	section_header_menu(&c.rows, ev, "connections", em)
@@ -68,6 +68,7 @@ connections_menu :: proc(app: ^App, em: f32) {
 // of a socket's process that has ended (0: none).
 sockets_chosen :: proc(app: ^App) -> (c: Chosen, gone: i32) {
 	seen := collections.map_make(i32, bool, 16, context.temp_allocator)
+
 	for r in selected_rows(&app.connections.rows.table) {
 		if r >= app.connections.sockets.count { continue }
 		s := app.connections.sockets.data[r]
@@ -75,9 +76,10 @@ sockets_chosen :: proc(app: ^App) -> (c: Chosen, gone: i32) {
 		collections.set(&seen, s.pid, true)
 		p := find_proc(&app.sampler, s.pid, s.start)
 		if p == nil { gone = s.pid; continue }
-		collections.append(&c.targets, Target{p.pid, p.start})
+		collections.append(&c.targets, Target {p.pid, p.start})
 		if c.targets.count == 1 { c.name = fmt.to_string(i18n.tr("{} (PID {})"), p.name, p.pid, allocator = context.allocator) }
 	}
+
 	if c.targets.count > 1 {
 		mem.free(c.name, context.allocator)
 		c.name = fmt.to_string(i18n.tr(c.targets.count, "{} processes", "{} processes"), c.targets.count, allocator = context.allocator)
@@ -95,9 +97,9 @@ connection_signal :: proc(app: ^App, kill: bool) {
 		return
 	}
 	switch {
-	case kill:                confirm_ask(app, c, .Kill)
+	case kill: confirm_ask(app, c, .Kill)
 	case c.targets.count > 1: confirm_ask(app, c, .Terminate)
-	case:                     signal_or_confirm(app, &c, .Terminate)
+	case: signal_or_confirm(app, &c, .Terminate)
 	}
 }
 
@@ -110,15 +112,17 @@ connection_reveal :: proc(app: ^App) {
 // The addresses of the sockets selected (the remote one, else the local one), a line each.
 connection_copy :: proc(app: ^App) {
 	lines := collections.array_make(string, 0, context.temp_allocator)
+
 	for r in selected_rows(&app.connections.rows.table) {
 		if r >= app.connections.sockets.count { continue }
-		s := app.connections.sockets.data[r]
+		s    := app.connections.sockets.data[r]
 		text := remote_text(s)
 		if text == "" { text = endpoint_text(s.local, s.lport, s.v6) }
 		collections.append(&lines, text)
 	}
+
 	if lines.count == 0 { return }
 	text, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, text)
-	announce(app, i18n.tr("Copied"), lines.count == 1 ? text : fmt.temp(i18n.tr(lines.count, "{} address", "{} addresses"), lines.count))
+	announce(app, i18n.tr("Copied"), lines.count == 1 ?text: fmt.temp(i18n.tr(lines.count, "{} address", "{} addresses"), lines.count))
 }

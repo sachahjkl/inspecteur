@@ -24,21 +24,21 @@ DEMO_REFUSED :: "this is the demo: nothing was changed"
 
 DEMO_LOGICAL :: 16
 DEMO_MEMORY :: u64(32) * 1024 * 1024 * 1024
-DEMO_BOOT_AGO :: 3 * 86400 + 5 * 3600 + 17 * 60   // seconds the demo machine has been up at the start
+DEMO_BOOT_AGO :: 3 * 86400 + 5 * 3600 + 17 * 60 // seconds the demo machine has been up at the start
 DEMO_USER :: "alex"
 DEMO_PROCS_COUNT :: 44
 
 Demo :: struct {
-	start:      time.Instant,                // when the demo started: its clock
-	shift:      f64,                      // seconds added to its clock (demo_preroll: the minute before the start)
-	machine_ns: i64,                      // the machine's last reading
+	start:      time.Instant, // when the demo started: its clock
+	shift:      f64, // seconds added to its clock (demo_preroll: the minute before the start)
+	machine_ns: i64, // the machine's last reading
 	last_ns:    i64,
-	cpu_ns:     [DEMO_PROCS_COUNT]u64,    // each process's CPU time so far
+	cpu_ns:     [DEMO_PROCS_COUNT]u64, // each process's CPU time so far
 	io:         [DEMO_PROCS_COUNT][2]u64,
-	total_ns, idle_ns: u64,
+	total_ns, idle_ns:     u64,
 	core_total, core_idle: [DEMO_LOGICAL]u64,
-	disk:       [2][3]u64,                // read, written, busy ms
-	net:        [2][2]u64,                // received, sent
+	disk: [2][3]u64, // read, written, busy ms
+	net:  [2][2]u64, // received, sent
 }
 
 Demo_Proc :: struct {
@@ -46,21 +46,22 @@ Demo_Proc :: struct {
 	name:      string,
 	user:      string,
 	cmd:       string,
-	load:      f32,    // its CPU, in logical processors (0.5: half of one), at the middle of its swing
-	mem_mb:    u64,    // its private memory
+	load:      f32, // its CPU, in logical processors (0.5: half of one), at the middle of its swing
+	mem_mb:    u64, // its private memory
 	threads:   i32,
-	io_kb:     u64,    // kilobytes per second it reads (and writes half of)
+	io_kb:     u64, // kilobytes per second it reads (and writes half of)
 	gpu_mb:    u64,
 }
 
 demo_proc_of :: proc(pid: i32) -> (Demo_Proc, bool) {
 	for q in DEMO_PROCS { if q.pid == pid { return q, true } }
+
 	return {}, false
 }
 
 // The processes, by pid; a process's parent comes before it.
 @(private = "file")
-DEMO_PROCS := [DEMO_PROCS_COUNT]Demo_Proc{
+DEMO_PROCS := [DEMO_PROCS_COUNT]Demo_Proc {
 	{1, 0, "systemd", "root", "/usr/lib/systemd/systemd --system", 0.002, 12, 1, 0, 0},
 	{312, 1, "systemd-journald", "root", "/usr/lib/systemd/systemd-journald", 0.004, 24, 1, 6, 0},
 	{340, 1, "systemd-udevd", "root", "/usr/lib/systemd/systemd-udevd", 0.0, 9, 1, 0, 0},
@@ -109,7 +110,7 @@ DEMO_PROCS := [DEMO_PROCS_COUNT]Demo_Proc{
 
 // The apps of the demo's menu: an id, a name, an icon of the theme, a program.
 @(private = "file")
-DEMO_APPS := [8][4]string{
+DEMO_APPS := [8][4]string {
 	{"org.mozilla.firefox", "Firefox", "demo:browser", "firefox"},
 	{"org.mozilla.Thunderbird", "Thunderbird", "demo:mail", "thunderbird"},
 	{"org.gnome.Console", "Console", "demo:terminal", "kgx"},
@@ -126,7 +127,7 @@ Demo_Icon :: struct { name, glyph: string, tint: [4]f32 }
 // The demo's icons: a glyph of Lucide on a tile of its colour, drawn the same on every machine (no icon theme is read:
 // the pictures show nothing of the machine they are made on).
 @(private = "file")
-DEMO_ICONS := [10]Demo_Icon{
+DEMO_ICONS := [10]Demo_Icon {
 	{"demo:browser", lucide.GLOBE, {0.85, 0.42, 0.16, 1}},
 	{"demo:mail", lucide.SEND_HORIZONAL, {0.18, 0.47, 0.85, 1}},
 	{"demo:terminal", lucide.TERMINAL, {0.22, 0.24, 0.27, 1}},
@@ -139,17 +140,19 @@ DEMO_ICONS := [10]Demo_Icon{
 	{"demo:alarm", lucide.BELL, {0.80, 0.55, 0.15, 1}},
 }
 
-@(private = "file") DEMO_ROOT_MOUNTS := [3]string{"/", "/boot", "/home"}
-@(private = "file") DEMO_DATA_MOUNTS := [1]string{"/mnt/data"}
-@(private = "file") DEMO_WIRED_ADDRS := [3]string{"192.0.2.10", "2001:db8::10", "fe80::200:5eff:fe00:5301"}
+@(private = "file") DEMO_ROOT_MOUNTS := [3]string {"/", "/boot", "/home"}
+@(private = "file") DEMO_DATA_MOUNTS := [1]string {"/mnt/data"}
+@(private = "file") DEMO_WIRED_ADDRS := [3]string {"192.0.2.10", "2001:db8::10", "fe80::200:5eff:fe00:5301"}
 
 // The demo's icon of `name` (none for a name it does not have).
 demo_icon :: proc(name: string) -> Icon {
-	for d in DEMO_ICONS { if d.name == name { return {ok = true, glyph = d.glyph, tint = d.tint} } }
+	for d in DEMO_ICONS { if d.name == name { return { ok = true, glyph = d.glyph, tint = d.tint } } }
+
 	return {}
 }
 
 demo_init :: proc(d: ^Demo) { d.start = time.instant_now() }
+
 demo_destroy :: proc(d: ^Demo) {}
 
 @(private = "file")
@@ -160,11 +163,12 @@ demo_seconds :: proc(d: ^Demo) -> f64 { return f64(time.instant_difference(d.sta
 // It runs before the sampling's job starts, on the window's thread: the demo's readings are made up, they call nothing.
 demo_preroll :: proc(d: ^Demo, app: ^App, now_ns: i64) {
 	m := &app.machine
-	for i in 0 ..< HISTORY_POINTS {
-		back := HISTORY_POINTS - i
+
+	for i in 0..<HISTORY_POINTS {
+		back   := HISTORY_POINTS - i
 		d.shift = -f64(back)
-		at := now_ns - i64(back) * 1_000_000_000
-		r := (mem.new(Reading, context.allocator) or_else nil)
+		at     := now_ns - i64(back) * 1_000_000_000
+		r      := (mem.new(Reading, context.allocator) or_else nil)
 		reading_make(&app.sampling, r, {history = true}, at)
 		reading_keep(app, r)
 		machine_apply(m, r)
@@ -175,6 +179,7 @@ demo_preroll :: proc(d: ^Demo, app: ^App, now_ns: i64) {
 			snap: Gpu_Snapshot
 			demo_gpus_read(d, &snap)
 			if m.gpus.count != snap.count { _ = collections.resize(&m.gpus, snap.count) }
+
 			for &g, k in collections.to_slice(&m.gpus) {
 				g.read = snap.gpus[k]
 				ui.value_history_push(&g.util_hist, g.read.util)
@@ -183,6 +188,7 @@ demo_preroll :: proc(d: ^Demo, app: ^App, now_ns: i64) {
 			}
 		}
 	}
+
 	d.shift = 0
 }
 
@@ -197,20 +203,21 @@ demo_catalog :: proc(c: ^Catalog) {
 }
 
 demo_procs_read :: proc(d: ^Demo, now_ns: i64, out: ^collections.Array(Proc_Counters)) {
-	dt := d.last_ns > 0 ? f64(now_ns - d.last_ns) / 1e9 : 0
+	dt       := d.last_ns > 0 ?f64(now_ns - d.last_ns) / 1e9: 0
 	d.last_ns = now_ns
-	t := demo_seconds(d)
+	t        := demo_seconds(d)
+
 	for p, i in DEMO_PROCS {
-		load := f64(p.load) * swing(t, 7 + f64(i % 5) * 3, f64(i))
+		load        := f64(p.load) * swing(t, 7 + f64(i % 5) * 3, f64(i))
 		d.cpu_ns[i] += u64(load * dt * 1e9)
-		d.io[i][0] += u64(f64(p.io_kb) * 1024 * dt * swing(t, 5 + f64(i % 3), f64(i) * 0.7))
-		d.io[i][1] += d.io[i][0] / 2 - min(d.io[i][1], d.io[i][0] / 2)
-		mem_bytes := p.mem_mb * 1024 * 1024
-		collections.append(out, Proc_Counters{
-			pid = p.pid, ppid = p.ppid, start = u64(p.pid) * 7, comm = p.name, cpu_ns = d.cpu_ns[i], threads = p.threads,
-			state = load > 0.2 ? .Running : .Sleeping, resident = mem_bytes + mem_bytes / 3, private = mem_bytes,
-			io_read = d.io[i][0], io_write = d.io[i][1], io_known = p.user == DEMO_USER,
-		})
+		d.io[i][0]  += u64(f64(p.io_kb) * 1024 * dt * swing(t, 5 + f64(i % 3), f64(i) * 0.7))
+		d.io[i][1]  += d.io[i][0] / 2 - min(d.io[i][1], d.io[i][0] / 2)
+		mem_bytes   := p.mem_mb * 1024 * 1024
+		collections.append(out, Proc_Counters {
+				pid = p.pid, ppid = p.ppid, start = u64(p.pid) * 7, comm = p.name, cpu_ns = d.cpu_ns[i], threads = p.threads,
+				state = load > 0.2 ? .Running: .Sleeping, resident = mem_bytes + mem_bytes / 3, private = mem_bytes,
+				io_read = d.io[i][0], io_write = d.io[i][1], io_known = p.user == DEMO_USER,
+			})
 	}
 }
 
@@ -220,43 +227,48 @@ demo_proc_facts :: proc(d: ^Demo, c: Proc_Counters) -> Proc_Facts {
 		exe := p.cmd
 		if i := strings.index_byte(exe, ' '); i >= 0 { exe = exe[:i] }
 		if !strings.has_prefix(exe, "/") {
-			joined, _ := strings.concatenate([]string{"/usr/bin/", p.name}, context.temp_allocator)
-			exe = joined
+			joined, _ := strings.concatenate([]string {"/usr/bin/", p.name}, context.temp_allocator)
+			exe        = joined
 		}
 		start_sec, _ := time.instant_to_unix_seconds(d.start)
-		return {name = p.name, cmdline = p.cmd, exe = p.user == DEMO_USER ? exe : "", user = p.user,
+		return {name = p.name, cmdline = p.cmd, exe = p.user == DEMO_USER ?exe: "", user = p.user,
 			started = start_sec - DEMO_BOOT_AGO + i64(p.pid) * 9}
 	}
+
 	return {name = c.comm}
 }
 
 demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 	// (the counters grow with the time since the last reading: a reading sooner than the period gives the same rates)
-	dt := d.machine_ns > 0 ? max(f64(now_ns - d.machine_ns) / 1e9, 0.001) : 1
+	dt := d.machine_ns > 0 ?max(f64(now_ns - d.machine_ns) / 1e9, 0.001): 1
 	d.machine_ns = now_ns
 	t := demo_seconds(d)
 	// the processors: each its own swing, three busier (the compilers of the demo)
 	c.core_total_ns = collections.array_make(u64, DEMO_LOGICAL, context.temp_allocator)
-	c.core_idle_ns = collections.array_make(u64, DEMO_LOGICAL, context.temp_allocator)
+	c.core_idle_ns  = collections.array_make(u64, DEMO_LOGICAL, context.temp_allocator)
 	step := u64(dt * 1e9)
-	for i in 0 ..< DEMO_LOGICAL {
-		busy := clamp(0.06 + 0.22 * swing(t, 9 + f64(i), f64(i) * 1.3, 0.9) + (i < 3 ? 0.35 : 0), 0, 1)
+
+	for i in 0..<DEMO_LOGICAL {
+		busy := clamp(0.06 + 0.22 * swing(t, 9 + f64(i), f64(i) * 1.3, 0.9) + (i < 3 ?0.35: 0), 0, 1)
 		d.core_total[i] += step
-		d.core_idle[i] += u64((1 - busy) * f64(step))
+		d.core_idle[i]  += u64((1 - busy) * f64(step))
 		collections.append(&c.core_total_ns, d.core_total[i])
 		collections.append(&c.core_idle_ns, d.core_idle[i])
 	}
+
 	d.total_ns, d.idle_ns = 0, 0
-	for i in 0 ..< DEMO_LOGICAL { d.total_ns += d.core_total[i]; d.idle_ns += d.core_idle[i] }
+
+	for i in 0..<DEMO_LOGICAL { d.total_ns += d.core_total[i]; d.idle_ns += d.core_idle[i] }
+
 	c.cpu_total_ns, c.cpu_idle_ns = d.total_ns, d.idle_ns
 	start_sec, _ := time.instant_to_unix_seconds(d.start)
-	c.boot_time = start_sec - DEMO_BOOT_AGO
-	c.uptime = f64(DEMO_BOOT_AGO) + t
-	c.load = {f32(2.1 + 0.4 * math.sin(t / 30)), 1.8, 1.5}
-	c.has_load = true
-	c.handles = 14_208
-	used := u64(f64(DEMO_MEMORY) * (0.38 + 0.03 * math.sin(t / 20)))
-	cached := DEMO_MEMORY / 4
+	c.boot_time   = start_sec - DEMO_BOOT_AGO
+	c.uptime      = f64(DEMO_BOOT_AGO) + t
+	c.load        = {f32(2.1 + 0.4 * math.sin(t / 30)), 1.8, 1.5}
+	c.has_load    = true
+	c.handles     = 14_208
+	used         := u64(f64(DEMO_MEMORY) * (0.38 + 0.03 * math.sin(t / 20)))
+	cached       := DEMO_MEMORY / 4
 	c.mem = {
 		total = DEMO_MEMORY, free = DEMO_MEMORY - used - cached, available = DEMO_MEMORY - used, buffers = 410 * 1024 * 1024,
 		cached = cached, reclaimable = 900 * 1024 * 1024, shared = 1100 * 1024 * 1024, dirty = 12 * 1024 * 1024,
@@ -264,40 +276,47 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 		committed = used + used / 2, commit_limit = DEMO_MEMORY / 2 + 8 * 1024 * 1024 * 1024,
 	}
 	c.disks = collections.array_make(Disk_Counters, 2, context.temp_allocator)
-	for k in 0 ..< 2 {
-		rate := (k == 0 ? 6.0 : 0.6) * 1024 * 1024 * swing(t, 11 + f64(k) * 7, f64(k), 0.95)
+
+	for k in 0..<2 {
+		rate         := (k == 0 ?6.0: 0.6) * 1024 * 1024 * swing(t, 11 + f64(k) * 7, f64(k), 0.95)
 		d.disk[k][0] += u64(rate * dt)
 		d.disk[k][1] += u64(rate * 0.6 * dt)
-		d.disk[k][2] += u64(min(1000, rate / (k == 0 ? 120_000 : 40_000)) * dt)
-		collections.append(&c.disks, Disk_Counters{k == 0 ? "nvme0n1" : "sda", d.disk[k][0], d.disk[k][1], d.disk[k][2]})
+		d.disk[k][2] += u64(min(1000, rate / (k == 0 ?120_000: 40_000)) * dt)
+		collections.append(&c.disks, Disk_Counters {k == 0 ?"nvme0n1": "sda", d.disk[k][0], d.disk[k][1], d.disk[k][2]})
 	}
+
 	// the sensors: the package (k10temp's Tctl) and its two dies, warmer with the compilers; what waits on the CPU and
 	// on the disks
-	labels := [3]string{"Tctl", "Tccd1", "Tccd2"}
+	labels := [3]string {"Tctl", "Tccd1", "Tccd2"}
+
 	for l, k in labels {
 		tc := &c.temps[k]
 		tc.label_len = copy(tc.label[:], l)
-		tc.celsius = f32(61 + 7 * math.sin(t / 17) + 4 * math.sin(t / 5.3) - f64(k) * 4)
+		tc.celsius   = f32(61 + 7 * math.sin(t / 17) + 4 * math.sin(t / 5.3) - f64(k) * 4)
 	}
+
 	c.temp_count = len(labels)
 	// each core's, the two logical processors of a core (i and i + 8) the same; the compilers' cores warmer
 	c.core_celsius = collections.array_make(f32, DEMO_LOGICAL, context.temp_allocator)
 	_ = collections.resize(&c.core_celsius, DEMO_LOGICAL)
-	for i in 0 ..< DEMO_LOGICAL {
+
+	for i in 0..<DEMO_LOGICAL {
 		core := i % (DEMO_LOGICAL / 2)
-		c.core_celsius.data[i] = f32(52 + 9 * swing(t, 13 + f64(core), f64(core) * 0.7, 0.9) + (core < 3 ? 9 : 0))
+		c.core_celsius.data[i] = f32(52 + 9 * swing(t, 13 + f64(core), f64(core) * 0.7, 0.9) + (core < 3 ?9: 0))
 	}
-	c.has_pressure = true
-	c.pressure[.Cpu] = {some10 = f32(6 + 4 * swing(t, 23, 0.4, 0.8)), some60 = 6.8, full10 = 0, full60 = 0}
+
+	c.has_pressure      = true
+	c.pressure[.Cpu]    = {some10 = f32(6 + 4 * swing(t, 23, 0.4, 0.8)), some60 = 6.8, full10 = 0, full60 = 0}
 	c.pressure[.Memory] = {some10 = f32(0.4 * swing(t, 31, 1.1)), some60 = 0.3, full10 = 0.1, full60 = 0.05}
-	c.pressure[.Io] = {some10 = f32(2.5 * swing(t, 19, 2.2, 0.9)), some60 = 2.1, full10 = f32(1.2 * swing(t, 19, 2.2, 0.9)), full60 = 0.9}
+	c.pressure[.Io]     = {some10 = f32(2.5 * swing(t, 19, 2.2, 0.9)), some60 = 2.1, full10 = f32(1.2 * swing(t, 19, 2.2, 0.9)), full60 = 0.9}
 	c.nets = collections.array_make(Net_Counters, 2, context.temp_allocator)
-	for k in 0 ..< 2 {
-		if k == 1 { collections.append(&c.nets, Net_Counters{"wlp4s0", 0, 0}); continue }
+
+	for k in 0..<2 {
+		if k == 1 { collections.append(&c.nets, Net_Counters { "wlp4s0", 0, 0 }); continue }
 		rx := 2.4e6 * swing(t, 13, 0.5, 0.9)
 		d.net[k][0] += u64(rx * dt)
 		d.net[k][1] += u64(rx * 0.12 * dt)
-		collections.append(&c.nets, Net_Counters{"enp5s0", d.net[k][0], d.net[k][1]})
+		collections.append(&c.nets, Net_Counters {"enp5s0", d.net[k][0], d.net[k][1]})
 	}
 }
 
@@ -310,34 +329,37 @@ demo_cpu_info :: proc() -> Cpu_Info {
 demo_cpu_mhz :: proc(d: ^Demo, cores: []f32) -> f32 {
 	t := demo_seconds(d)
 	sum: f32
+
 	for &mhz, i in cores {
-		boost: f64 = i < 3 ? 900 : 200
-		mhz = f32(4400 + boost + 250 * math.sin(t / 4 + f64(i)))
-		sum += mhz
+		boost: f64 = i < 3 ?900: 200
+		mhz        = f32(4400 + boost + 250 * math.sin(t / 4 + f64(i)))
+		sum       += mhz
 	}
-	return len(cores) > 0 ? sum / f32(len(cores)) : 0
+
+	return len(cores) > 0 ?sum / f32(len(cores)): 0
 }
 
 demo_devices :: proc(d: ^Demo, disks: ^collections.Array(Disk_Info), nets: ^collections.Array(Net_Info)) {
-	collections.append(disks, Disk_Info{name = "nvme0n1", model = "Samsung SSD 980 PRO 1TB", kind = "NVMe SSD", capacity = 1_000_204_886_016, mounts = DEMO_ROOT_MOUNTS[:]})
-	collections.append(disks, Disk_Info{name = "sda", model = "WDC WD40EFRX-68N32N0", kind = "HDD", capacity = 4_000_787_030_016, mounts = DEMO_DATA_MOUNTS[:]})
-	collections.append(nets, Net_Info{name = "enp5s0", kind = "Ethernet", mac = "00:00:5e:00:53:01", up = true, speed_mbps = 1000, addrs = DEMO_WIRED_ADDRS[:]})
-	collections.append(nets, Net_Info{name = "wlp4s0", kind = "Wi-Fi", mac = "00:00:5e:00:53:02", up = false})
+	collections.append(disks, Disk_Info {name = "nvme0n1", model = "Samsung SSD 980 PRO 1TB", kind = "NVMe SSD", capacity = 1_000_204_886_016, mounts = DEMO_ROOT_MOUNTS[:]})
+	collections.append(disks, Disk_Info {name = "sda", model = "WDC WD40EFRX-68N32N0", kind = "HDD", capacity = 4_000_787_030_016, mounts = DEMO_DATA_MOUNTS[:]})
+	collections.append(nets, Net_Info {name = "enp5s0", kind = "Ethernet", mac = "00:00:5e:00:53:01", up = true, speed_mbps = 1000, addrs = DEMO_WIRED_ADDRS[:]})
+	collections.append(nets, Net_Info {name = "wlp4s0", kind = "Wi-Fi", mac = "00:00:5e:00:53:02", up = false})
 }
 
 // (the GPU thread's: constants and the clock only)
 demo_gpus_read :: proc(d: ^Demo, snap: ^Gpu_Snapshot) {
-	t := demo_seconds(d)
-	g := &snap.gpus[0]
+	t         := demo_seconds(d)
+	g         := &snap.gpus[0]
 	g.name_len = copy(g.name[:], "NVIDIA GeForce RTX 4070")
 	g.driver_len = copy(g.driver[:], "560.35.03")
-	g.vendor = "NVIDIA"
+	g.vendor     = "NVIDIA"
 	g.has_util, g.has_mem, g.has_temp, g.has_power, g.has_clock = true, true, true, true, true
-	g.util = f32(18 * swing(t, 10, 0.3, 0.8))
+	g.util      = f32(18 * swing(t, 10, 0.3, 0.8))
 	g.mem_total = 12 * 1024 * 1024 * 1024
-	g.mem_used = u64(f64(g.mem_total) * (0.21 + 0.02 * math.sin(t / 9)))
+	g.mem_used  = u64(f64(g.mem_total) * (0.21 + 0.02 * math.sin(t / 9)))
 	g.temp_c, g.power_w, g.clock_mhz = f32(47 + 4 * math.sin(t / 13)), f32(38 + 10 * math.sin(t / 7)), 2475
 	snap.count = 1
+
 	for p, i in DEMO_PROCS {
 		if p.gpu_mb == 0 { continue }
 		gpu_proc_add(snap, 0, p.pid, p.gpu_mb * 1024 * 1024)
@@ -348,24 +370,26 @@ demo_gpus_read :: proc(d: ^Demo, snap: ^Gpu_Snapshot) {
 
 demo_sockets_read :: proc(d: ^Demo, out: ^collections.Array(Socket)) {
 	v4 :: proc(a, b, c, e: u8) -> (r: [16]u8) { r[0], r[1], r[2], r[3] = a, b, c, e; return }
+
 	v6_local :: proc() -> (r: [16]u8) { r[15] = 1; return }
+
 	start :: proc(pid: i32) -> u64 { return u64(pid) * 7 }
 	host := v4(192, 0, 2, 10)
-	collections.append_slice(out, []Socket{
-		Socket{proto = .TCP, local = v4(127, 0, 0, 1), lport = 631, state = .Listening, key = 9001, pid = 702, start = start(702)},
-		Socket{proto = .TCP, lport = 22, state = .Listening, key = 9002, pid = 690, start = start(690)},
-		Socket{proto = .TCP, v6 = true, lport = 22, state = .Listening, key = 9003, pid = 690, start = start(690)},
-		Socket{proto = .TCP, local = v4(127, 0, 0, 1), lport = 5432, state = .Listening, key = 9004, pid = 733, start = start(733)},
-		Socket{proto = .TCP, lport = 22000, state = .Listening, key = 9005, pid = 1301, start = start(1301)},
-		Socket{proto = .TCP, local = host, lport = 51844, remote = v4(198, 51, 100, 23), rport = 443, state = .Established, key = 9006, pid = 1486, start = start(1486)},
-		Socket{proto = .TCP, local = host, lport = 51850, remote = v4(198, 51, 100, 40), rport = 443, state = .Established, key = 9007, pid = 1486, start = start(1486)},
-		Socket{proto = .TCP, local = host, lport = 51862, remote = v4(203, 0, 113, 7), rport = 443, state = .Established, key = 9008, pid = 1486, start = start(1486)},
-		Socket{proto = .TCP, local = host, lport = 40122, remote = v4(203, 0, 113, 80), rport = 993, state = .Established, key = 9009, pid = 1520, start = start(1520)},
-		Socket{proto = .TCP, local = host, lport = 22000, remote = v4(198, 51, 100, 77), rport = 41820, state = .Established, key = 9010, pid = 1301, start = start(1301)},
-		Socket{proto = .TCP, local = host, lport = 51700, remote = v4(198, 51, 100, 23), rport = 443, state = .Time_Wait},
-		Socket{proto = .UDP, lport = 5353, state = .Open, key = 9011},
-		Socket{proto = .UDP, local = v4(127, 0, 0, 53), lport = 53, state = .Open, key = 9012},
-		Socket{proto = .UDP, local = host, lport = 21027, state = .Open, key = 9013, pid = 1301, start = start(1301)},
-		Socket{proto = .UDP, v6 = true, local = v6_local(), lport = 323, state = .Open, key = 9014},
-	})
+	collections.append_slice(out, []Socket {
+			Socket {proto = .TCP, local = v4(127, 0, 0, 1), lport = 631, state = .Listening, key = 9001, pid = 702, start = start(702)},
+			Socket {proto = .TCP, lport = 22, state = .Listening, key = 9002, pid = 690, start = start(690)},
+			Socket {proto = .TCP, v6 = true, lport = 22, state = .Listening, key = 9003, pid = 690, start = start(690)},
+			Socket {proto = .TCP, local = v4(127, 0, 0, 1), lport = 5432, state = .Listening, key = 9004, pid = 733, start = start(733)},
+			Socket {proto = .TCP, lport = 22000, state = .Listening, key = 9005, pid = 1301, start = start(1301)},
+			Socket {proto = .TCP, local = host, lport = 51844, remote = v4(198, 51, 100, 23), rport = 443, state = .Established, key = 9006, pid = 1486, start = start(1486)},
+			Socket {proto = .TCP, local = host, lport = 51850, remote = v4(198, 51, 100, 40), rport = 443, state = .Established, key = 9007, pid = 1486, start = start(1486)},
+			Socket {proto = .TCP, local = host, lport = 51862, remote = v4(203, 0, 113, 7), rport = 443, state = .Established, key = 9008, pid = 1486, start = start(1486)},
+			Socket {proto = .TCP, local = host, lport = 40122, remote = v4(203, 0, 113, 80), rport = 993, state = .Established, key = 9009, pid = 1520, start = start(1520)},
+			Socket {proto = .TCP, local = host, lport = 22000, remote = v4(198, 51, 100, 77), rport = 41820, state = .Established, key = 9010, pid = 1301, start = start(1301)},
+			Socket {proto = .TCP, local = host, lport = 51700, remote = v4(198, 51, 100, 23), rport = 443, state = .Time_Wait},
+			Socket {proto = .UDP, lport = 5353, state = .Open, key = 9011},
+			Socket {proto = .UDP, local = v4(127, 0, 0, 53), lport = 53, state = .Open, key = 9012},
+			Socket {proto = .UDP, local = host, lport = 21027, state = .Open, key = 9013, pid = 1301, start = start(1301)},
+			Socket {proto = .UDP, v6 = true, local = v6_local(), lport = 323, state = .Open, key = 9014},
+		})
 }

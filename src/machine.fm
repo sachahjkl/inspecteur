@@ -27,10 +27,10 @@ DEVICES_EVERY :: 10
 History :: ui.Value_History(HISTORY_POINTS)
 
 Cpu_Info :: struct {
-	model:            string,   // owned
+	model: string, // owned
 	sockets, cores, logical: int,
-	base_mhz, max_mhz: f32,     // 0: not told by the system
-	cache:            [4]u64,   // bytes of each level, all of its copies (L1: data and instructions)
+	base_mhz, max_mhz:       f32, // 0: not told by the system
+	cache: [4]u64, // bytes of each level, all of its copies (L1: data and instructions)
 }
 
 Mem_Fields :: struct {
@@ -41,22 +41,22 @@ Mem_Fields :: struct {
 // What the system says of the machine at one moment: counters since it started, amounts now. The platform's reader
 // fills it; its lists are in the temporary allocator.
 Machine_Counters :: struct {
-	cpu_total_ns, cpu_idle_ns:   u64,                          // all processors' time, and the part they were idle (or waiting on I/O)
-	core_total_ns, core_idle_ns: collections.Array(u64),       // each logical processor's
-	boot_time:    i64,                                         // unix seconds
-	load:         [3]f32,                                      // the load average over 1, 5 and 15 minutes
-	has_load:     bool,                                        // false on systems with no load average (Windows)
-	uptime:       f64,                                         // seconds
-	handles:      u64,                                         // the open file handles of the whole system
-	mem:          Mem_Fields,
-	disks:        collections.Array(Disk_Counters),
-	nets:         collections.Array(Net_Counters),
-	temps:        [TEMPS_MAX]Temp,                             // the processor's sensors, the package's first
-	temp_count:   int,
-	core_celsius: collections.Array(f32),                      // each logical processor's core's temperature (0: not told)
+	cpu_total_ns, cpu_idle_ns:   u64, // all processors' time, and the part they were idle (or waiting on I/O)
+	core_total_ns, core_idle_ns: collections.Array(u64), // each logical processor's
+	boot_time:  i64, // unix seconds
+	load:       [3]f32, // the load average over 1, 5 and 15 minutes
+	has_load:   bool, // false on systems with no load average (Windows)
+	uptime:     f64, // seconds
+	handles:    u64, // the open file handles of the whole system
+	mem:        Mem_Fields,
+	disks:      collections.Array(Disk_Counters),
+	nets:       collections.Array(Net_Counters),
+	temps:      [TEMPS_MAX]Temp, // the processor's sensors, the package's first
+	temp_count: int,
+	core_celsius: collections.Array(f32), // each logical processor's core's temperature (0: not told)
 	pressure:     [Pressure_Kind]Pressure,
-	has_pressure: bool,                                        // the kernel tells it (PSI)
-	throttled:    u64,                                         // the times the processor slowed down for its heat, since boot (0: not told)
+	has_pressure: bool, // the kernel tells it (PSI)
+	throttled:    u64, // the times the processor slowed down for its heat, since boot (0: not told)
 }
 
 Disk_Counters :: struct { name: string, read_bytes, written_bytes, busy_ms: u64 }
@@ -79,52 +79,53 @@ core_celsius_range :: proc(m: ^Machine) -> (low, high: f32, ok: bool) {
 		if !ok { low, high, ok = v, v, true; continue }
 		low, high = min(low, v), max(high, v)
 	}
+
 	return
 }
 
 // What waits on a resource (pressure stall information): the share of the time some task (`some`), or every task
 // (`full`), waited on it, over the last 10 and 60 seconds, in percent. The CPU's `full` is not told by every kernel.
 Pressure_Kind :: enum u8 { Cpu, Memory, Io }
-PRESSURE_NAMES := [Pressure_Kind]string{.Cpu = i18n.later("CPU"), .Memory = i18n.later("Memory"), .Io = i18n.later("I/O")}
+PRESSURE_NAMES := [Pressure_Kind]string {.Cpu = i18n.later("CPU"), .Memory = i18n.later("Memory"), .Io = i18n.later("I/O")}
 Pressure :: struct { some10, some60, full10, full60: f32 }
 Net_Counters :: struct { name: string, rx, tx: u64 }
 
 // A disk as the system lists it (disks_list; texts in the temporary allocator).
 Disk_Info :: struct {
-	name, model, kind: string,   // nvme0n1, "Samsung SSD 970 EVO Plus 1TB", "NVMe SSD" (SSD, HDD, Removable)
-	capacity:          u64,
-	mounts:            []string,  // where its file systems are
+	name, model, kind: string, // nvme0n1, "Samsung SSD 970 EVO Plus 1TB", "NVMe SSD" (SSD, HDD, Removable)
+	capacity: u64,
+	mounts:   []string, // where its file systems are
 }
 
 // A network interface as the system lists it (nets_list; texts in the temporary allocator).
 Net_Info :: struct {
-	name, kind, mac: string,   // "enp5s0", "Ethernet" (Wi-Fi, Tunnel, Virtual), "aa:bb:..."
-	up:              bool,
-	speed_mbps:      int,      // 0: unknown (down, virtual)
-	addrs:           []string, // IPv4 then IPv6
+	name, kind, mac: string, // "enp5s0", "Ethernet" (Wi-Fi, Tunnel, Virtual), "aa:bb:..."
+	up:         bool,
+	speed_mbps: int, // 0: unknown (down, virtual)
+	addrs:      []string, // IPv4 then IPv6
 }
 
 Disk :: struct {
-	name, model, kind: string,               // owned
-	capacity:    u64,
-	mounts:      collections.Array(string),  // owned
+	name, model, kind: string, // owned
+	capacity: u64,
+	mounts:   collections.Array(string), // owned
 	read_bytes, written_bytes, busy_ms: u64,
-	seen:        bool,                       // its counters were read once (a rate needs two readings)
-	read_rate, write_rate: f64,              // bytes per second
-	active:      f32,                        // percent of the time it was busy
-	listed:      bool,                       // in the last list of the disks
+	seen: bool, // its counters were read once (a rate needs two readings)
+	read_rate, write_rate: f64, // bytes per second
+	active: f32, // percent of the time it was busy
+	listed: bool, // in the last list of the disks
 	read_hist, write_hist, active_hist: History,
 }
 
 Net :: struct {
-	name, kind, mac: string,                 // owned
-	speed_mbps:  int,
-	up:          bool,
-	addrs:       collections.Array(string),  // owned
-	rx, tx:      u64,
-	seen:        bool,
-	rx_rate, tx_rate: f64,                   // bytes per second
-	listed:      bool,
+	name, kind, mac: string, // owned
+	speed_mbps:      int,
+	up:     bool,
+	addrs:  collections.Array(string), // owned
+	rx, tx: u64,
+	seen:   bool,
+	rx_rate, tx_rate: f64, // bytes per second
+	listed: bool,
 	rx_hist, tx_hist: History,
 }
 
@@ -132,48 +133,48 @@ Net :: struct {
 // (machine_apply).
 Machine :: struct {
 	// the CPU
-	total_ns, idle_ns: u64,                  // all processors' time at the last sample
-	d_total_ns: u64,                         // since the sample before (the processes' CPU % is their share of it)
+	total_ns, idle_ns: u64, // all processors' time at the last sample
+	d_total_ns:        u64, // since the sample before (the processes' CPU % is their share of it)
 	core_total, core_idle: collections.Array(u64),
-	cpu:        f32,
-	core_cpu:   collections.Array(f32),
-	cpu_hist:   History,
+	cpu:         f32,
+	core_cpu:    collections.Array(f32),
+	cpu_hist:    History,
 	cpu_samples: [2 * HISTORY_POINTS]ui.Chart_Sample,
 	cpu_columns: [HISTORY_POINTS]ui.Chart_Column,
-	cpu_cursor: int,
-	cpu_at:     time.Monotonic_Instant,                   // when cpu_hist got its last point (the Health panel's pulse writes it after)
-	core_hist:  collections.Array(History),
-	boot_time:  i64,
-	load:       [3]f32,
-	has_load:   bool,
-	uptime:     f64,
-	handles:    u64,
-	mhz:        f32,                         // the processors' mean frequency now (read while the CPU is shown)
-	core_mhz:   collections.Array(f32),      // each logical processor's (read while the CPU is shown; 0: not told)
-	temps:      [TEMPS_MAX]Temp,             // the processor's temperatures, the package's first
-	temp_count: int,
-	temp_hist:  History,                     // the package's
-	core_celsius: collections.Array(f32),    // each logical processor's core's temperature (0: not told; empty: none told)
-	pressure:   [Pressure_Kind]Pressure,
-	pressure_hist: [Pressure_Kind]History,   // `some` over 10 s
-	has_pressure: bool,
-	throttled:  u64,                         // the times the processor slowed for its heat since boot
-	throttled_before: u64,                   // at the first sample: what was before Inspecteur
-	disk_hist, net_hist: History,            // all the disks' bytes per second, all the interfaces' (the summary)
+	cpu_cursor:  int,
+	cpu_at:      time.Monotonic_Instant, // when cpu_hist got its last point (the Health panel's pulse writes it after)
+	core_hist:   collections.Array(History),
+	boot_time:   i64,
+	load:        [3]f32,
+	has_load:    bool,
+	uptime:      f64,
+	handles:     u64,
+	mhz:         f32, // the processors' mean frequency now (read while the CPU is shown)
+	core_mhz:    collections.Array(f32), // each logical processor's (read while the CPU is shown; 0: not told)
+	temps:       [TEMPS_MAX]Temp, // the processor's temperatures, the package's first
+	temp_count:  int,
+	temp_hist:   History, // the package's
+	core_celsius:     collections.Array(f32), // each logical processor's core's temperature (0: not told; empty: none told)
+	pressure:         [Pressure_Kind]Pressure,
+	pressure_hist:    [Pressure_Kind]History, // `some` over 10 s
+	has_pressure:     bool,
+	throttled:        u64, // the times the processor slowed for its heat since boot
+	throttled_before: u64, // at the first sample: what was before Inspecteur
+	disk_hist, net_hist: History, // all the disks' bytes per second, all the interfaces' (the summary)
 	disk_rate, net_rate: f64,
-	info:       Cpu_Info,
-	info_read:  bool,
+	info:      Cpu_Info,
+	info_read: bool,
 	// the memory
-	mem:        Mem_Fields,
-	mem_hist:   History,                     // percent in use
+	mem:      Mem_Fields,
+	mem_hist: History, // percent in use
 	// the devices
-	disks:      collections.Array(Disk),
-	nets:       collections.Array(Net),
-	gpu:        Gpu_Watch,
-	gpus:       collections.Array(Gpu),
-	gpu_readings: int,                       // the GPUs' reading the graphs have a point of
-	last_ns:    i64,
-	samples:    int,
+	disks: collections.Array(Disk),
+	nets:  collections.Array(Net),
+	gpu:   Gpu_Watch,
+	gpus:  collections.Array(Gpu),
+	gpu_readings: int, // the GPUs' reading the graphs have a point of
+	last_ns:      i64,
+	samples:      int,
 }
 
 machine_init :: proc(m: ^Machine, demo: ^Demo) { gpu_start(&m.gpu, demo) }
@@ -187,9 +188,13 @@ machine_destroy :: proc(m: ^Machine) {
 	collections.destroy(&m.core_mhz)
 	collections.destroy(&m.core_celsius)
 	mem.free(m.info.model, context.allocator)
+
 	for &d in collections.to_slice(&m.disks) { disk_free(&d) }
+
 	collections.destroy(&m.disks)
+
 	for &n in collections.to_slice(&m.nets) { net_free(&n) }
+
 	collections.destroy(&m.nets)
 	collections.destroy(&m.gpus)
 }
@@ -199,7 +204,9 @@ disk_free :: proc(d: ^Disk) {
 	mem.free(d.name, context.allocator)
 	mem.free(d.model, context.allocator)
 	mem.free(d.kind, context.allocator)
+
 	for s in collections.to_slice(&d.mounts) { mem.free(s, context.allocator) }
+
 	collections.destroy(&d.mounts)
 }
 
@@ -208,7 +215,9 @@ net_free :: proc(n: ^Net) {
 	mem.free(n.name, context.allocator)
 	mem.free(n.kind, context.allocator)
 	mem.free(n.mac, context.allocator)
+
 	for s in collections.to_slice(&n.addrs) { mem.free(s, context.allocator) }
+
 	collections.destroy(&n.addrs)
 }
 
@@ -218,8 +227,8 @@ mem_used :: proc(m: ^Machine) -> u64 { return m.mem.total - min(m.mem.available,
 // frequencies when they were read. The reading's `ask.history`: the sample is one of the period's, which the graphs get a
 // point of (not one made sooner, after a signal).
 machine_apply :: proc(m: ^Machine, r: ^Reading) {
-	dt := m.last_ns > 0 ? f64(r.now_ns - m.last_ns) / 1e9 : 0
-	m.last_ns = r.now_ns
+	dt        := m.last_ns > 0 ?f64(r.now_ns - m.last_ns) / 1e9: 0
+	m.last_ns  = r.now_ns
 	m.samples += 1
 	if r.listed { devices_merge(m, collections.to_slice(&r.disks), collections.to_slice(&r.nets)) }
 	machine_take(m, r.machine, dt, r.ask.history)
@@ -227,7 +236,7 @@ machine_apply :: proc(m: ^Machine, r: ^Reading) {
 	if r.info_read {
 		mem.free(m.info.model, context.allocator)
 		m.info, m.info_read = r.info, true
-		r.info.model = ""   // (the machine's now)
+		r.info.model        = "" // (the machine's now)
 		if m.info.logical == 0 { m.info.logical = m.core_total.count }
 	}
 	if r.mhz_read {
@@ -238,15 +247,15 @@ machine_apply :: proc(m: ^Machine, r: ^Reading) {
 }
 
 cpu_chart :: proc(m: ^Machine) -> ui.Chart {
-	n := m.cpu_hist.count
+	n   := m.cpu_hist.count
 	end := HISTORY_POINTS + m.cpu_hist.head
-	return {samples = m.cpu_samples[end-n:end], columns = m.cpu_columns[:n], low = 0, high = 100}
+	return {samples = m.cpu_samples[end - n:end], columns = m.cpu_columns[:n], low = 0, high = 100}
 }
 
 // The rates and the points of the graphs from a reading `dt` seconds after the last.
 machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
-	first := m.total_ns == 0
-	m.d_total_ns = first ? 0 : c.cpu_total_ns - min(m.total_ns, c.cpu_total_ns)
+	first       := m.total_ns == 0
+	m.d_total_ns = first ?0: c.cpu_total_ns - min(m.total_ns, c.cpu_total_ns)
 	if m.d_total_ns > 0 { m.cpu = busy_percent(m.total_ns, m.idle_ns, c.cpu_total_ns, c.cpu_idle_ns) }
 	m.total_ns, m.idle_ns = c.cpu_total_ns, c.cpu_idle_ns
 	n := c.core_total_ns.count
@@ -256,11 +265,13 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 		_ = collections.resize(&m.core_cpu, n)
 		_ = collections.resize(&m.core_hist, n)
 	}
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if m.core_total.data[i] > 0 { m.core_cpu.data[i] = busy_percent(m.core_total.data[i], m.core_idle.data[i], c.core_total_ns.data[i], c.core_idle_ns.data[i]) }
 		m.core_total.data[i], m.core_idle.data[i] = c.core_total_ns.data[i], c.core_idle_ns.data[i]
 		if !first && history { ui.value_history_push(&m.core_hist.data[i], m.core_cpu.data[i]) }
 	}
+
 	if !first && history {
 		// Mirror the ring so a paused chart can borrow it across the wrap.
 		at := m.cpu_hist.head
@@ -269,14 +280,14 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 		// One point per column. Its index in the slice never changes.
 		if m.cpu_hist.count < HISTORY_POINTS {
 			m.cpu_columns[at].indices[0] = at
-			m.cpu_columns[at].count = 1
+			m.cpu_columns[at].count      = 1
 		}
 		ui.value_history_push(&m.cpu_hist, m.cpu)
 		m.cpu_cursor = m.cpu_hist.count - 1
-		m.cpu_at = time.monotonic_now()
+		m.cpu_at     = time.monotonic_now()
 	}
 	m.boot_time, m.load, m.has_load, m.uptime, m.handles, m.mem = c.boot_time, c.load, c.has_load, c.uptime, c.handles, c.mem
-	if history { ui.value_history_push(&m.mem_hist, m.mem.total > 0 ? 100 * f32(f64(mem_used(m)) / f64(m.mem.total)) : 0) }
+	if history { ui.value_history_push(&m.mem_hist, m.mem.total > 0 ?100 * f32(f64(mem_used(m)) / f64(m.mem.total)): 0) }
 	m.temps, m.temp_count = c.temps, c.temp_count
 	_ = collections.resize(&m.core_celsius, c.core_celsius.count)
 	copy(collections.to_slice(&m.core_celsius), collections.to_slice(&c.core_celsius))
@@ -290,9 +301,9 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 		for &d in collections.to_slice(&m.disks) {
 			if d.name != s.name { continue }
 			if d.seen && dt > 0 {
-				d.read_rate = rate_of(d.read_bytes, s.read_bytes, dt)
+				d.read_rate  = rate_of(d.read_bytes, s.read_bytes, dt)
 				d.write_rate = rate_of(d.written_bytes, s.written_bytes, dt)
-				d.active = min(100, f32(rate_of(d.busy_ms, s.busy_ms, dt) / 10))   // (ms busy per second, as a percent)
+				d.active     = min(100, f32(rate_of(d.busy_ms, s.busy_ms, dt) / 10)) // (ms busy per second, as a percent)
 				if history {
 					ui.value_history_push(&d.read_hist, f32(d.read_rate))
 					ui.value_history_push(&d.write_hist, f32(d.write_rate))
@@ -302,16 +313,21 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 			d.read_bytes, d.written_bytes, d.busy_ms, d.seen = s.read_bytes, s.written_bytes, s.busy_ms, true
 		}
 	}
+
 	// (the summary's: every disk's and interface's bytes per second)
 	defer if !first {
 		m.disk_rate, m.net_rate = 0, 0
+
 		for d in collections.to_slice(&m.disks) { m.disk_rate += d.read_rate + d.write_rate }
+
 		for n in collections.to_slice(&m.nets) { m.net_rate += n.rx_rate + n.tx_rate }
+
 		if history {
 			ui.value_history_push(&m.disk_hist, f32(m.disk_rate))
 			ui.value_history_push(&m.net_hist, f32(m.net_rate))
 		}
 	}
+
 	for s in collections.to_slice(&c.nets) {
 		for &n in collections.to_slice(&m.nets) {
 			if n.name != s.name { continue }
@@ -339,46 +355,62 @@ busy_percent :: proc(total0, idle0, total1, idle1: u64) -> f32 {
 // The disks and the interfaces listed again: those listed before keep their history and their counters.
 devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 	for &d in collections.to_slice(&m.disks) { d.listed = false }
+
 	for info in disks {
 		at := -1
+
 		for d, i in collections.to_slice(&m.disks) { if d.name == info.name { at = i } }
+
 		if at < 0 {
-			collections.append(&m.disks, Disk{name = (strings.clone(info.name, context.allocator) or_else "")})
+			collections.append(&m.disks, Disk {name = (strings.clone(info.name, context.allocator) or_else "")})
 			at = m.disks.count - 1
 		}
-		d := &m.disks.data[at]
+		d       := &m.disks.data[at]
 		d.listed = true
 		mem.free(d.model, context.allocator)
 		mem.free(d.kind, context.allocator)
 		d.model, d.kind, d.capacity = (strings.clone(info.model, context.allocator) or_else ""), (strings.clone(info.kind, context.allocator) or_else ""), info.capacity
+
 		for s in collections.to_slice(&d.mounts) { mem.free(s, context.allocator) }
+
 		collections.clear(&d.mounts)
+
 		for s in info.mounts { collections.append(&d.mounts, (strings.clone(s, context.allocator) or_else "")) }
 	}
+
 	for i := m.disks.count - 1; i >= 0; i -= 1 {
 		if !m.disks.data[i].listed { disk_free(&m.disks.data[i]); collections.ordered_remove(&m.disks, i) }
 	}
+
 	slice.sort_by(collections.to_slice(&m.disks), proc(a, b: Disk) -> bool { return a.name < b.name })
 
 	for &n in collections.to_slice(&m.nets) { n.listed = false }
+
 	for info in nets {
 		at := -1
+
 		for n, i in collections.to_slice(&m.nets) { if n.name == info.name { at = i } }
+
 		if at < 0 {
-			collections.append(&m.nets, Net{name = (strings.clone(info.name, context.allocator) or_else "")})
+			collections.append(&m.nets, Net {name = (strings.clone(info.name, context.allocator) or_else "")})
 			at = m.nets.count - 1
 		}
-		n := &m.nets.data[at]
+		n       := &m.nets.data[at]
 		n.listed = true
 		mem.free(n.kind, context.allocator)
 		mem.free(n.mac, context.allocator)
 		n.kind, n.mac, n.up, n.speed_mbps = (strings.clone(info.kind, context.allocator) or_else ""), (strings.clone(info.mac, context.allocator) or_else ""), info.up, info.speed_mbps
+
 		for s in collections.to_slice(&n.addrs) { mem.free(s, context.allocator) }
+
 		collections.clear(&n.addrs)
+
 		for s in info.addrs { collections.append(&n.addrs, (strings.clone(s, context.allocator) or_else "")) }
 	}
+
 	for i := m.nets.count - 1; i >= 0; i -= 1 {
 		if !m.nets.data[i].listed { net_free(&m.nets.data[i]); collections.ordered_remove(&m.nets, i) }
 	}
+
 	slice.sort_by(collections.to_slice(&m.nets), proc(a, b: Net) -> bool { return a.name < b.name })
 }

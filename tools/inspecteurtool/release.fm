@@ -20,13 +20,15 @@ inspecteur_update :: #import "../../src/update"
 // What goes beside the program in the archive: the file, and its name there (THIRD-PARTY-NOTICES holds the licences of
 // what the program embeds and links: inspecteurtool notices; on Windows, the Agility SDK's licence accompanies the
 // embedded Direct3D 12 runtime).
-DIST_FILES := [4][2]string{{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"}, {"CHANGELOG.md", "CHANGELOG.md"}}
+DIST_FILES := [4][2]string {{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"}, {"CHANGELOG.md", "CHANGELOG.md"}}
 
 // (no check of its own before the tag: the release workflow runs inspecteurtool check on the tag, then builds)
 release_config :: proc(p: toolbox.Project) -> release.Release_Options {
 	#if target.OS == .Windows {
 		files := (mem.make_slice([2]string, len(DIST_FILES) + 1, context.allocator) or_else nil)
-		for i in 0 ..< len(DIST_FILES) { files[i] = DIST_FILES[i] }
+
+		for i in 0..<len(DIST_FILES) { files[i] = DIST_FILES[i] }
+
 		files[len(DIST_FILES)] = {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"}
 		return {project = p, dist = "build/dist", files = files, update = inspecteur_update.PRODUCT}
 	} else {

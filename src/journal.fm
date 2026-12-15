@@ -16,28 +16,28 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 Journal_View :: struct {
-	job:         tasks.Job,
-	bus:         Service_Bus,      // the job's own
-	demo:        ^Demo,            // not nil: the readings are the demo's
-	state:       ^ui.State,        // the window a reading is posted to (its build takes it)
-	mutex:       sync.Mutex,
-	ask:         struct { manager: Manager, name: [SERVICE_NAME_MAX]u8, name_len: int, boot: bool },   // under the mutex
-	details:     ^Unit_Details,    // the window's
-	serial:      int,              // counts the readings taken (what is shown follows it)
+	job:     tasks.Job,
+	bus:     Service_Bus, // the job's own
+	demo:    ^Demo, // not nil: the readings are the demo's
+	state:   ^ui.State, // the window a reading is posted to (its build takes it)
+	mutex:   sync.Mutex,
+	ask:     struct { manager: Manager, name: [SERVICE_NAME_MAX]u8, name_len: int, boot: bool }, // under the mutex
+	details: ^Unit_Details, // the window's
+	serial:  int, // counts the readings taken (what is shown follows it)
 	// the entries the level and the search keep, and the counts of the levels: made again when the reading, the level
 	// or the search changes (journal_shown), not at each frame
 	shown:       collections.Array(int),
-	shown_ids:   collections.Array(u64),     // their ids in the list (journal_entry_id)
-	shown_of:    int,              // the reading they are of (serial; -1: none yet)
+	shown_ids:   collections.Array(u64), // their ids in the list (journal_entry_id)
+	shown_of:    int, // the reading they are of (serial; -1: none yet)
 	shown_level: Journal_Level,
-	shown_query: string,           // owned
+	shown_query: string, // owned
 	errors, warnings: int,
-	next:        time.Monotonic_Instant,        // when the followed journal is read again
-	vl:          ui.Virtual_List,  // the entries
-	shown_for:   u64,              // the service the list was put at the end for
-	last:        u64,              // the newest entry's id when the list was last built (a new one: back to the end)
-	search:      ui.Line_Edit,     // its own search (Ctrl+J)
-	search_key:  ui.Key,
+	next:       time.Monotonic_Instant, // when the followed journal is read again
+	vl:         ui.Virtual_List, // the entries
+	shown_for:  u64, // the service the list was put at the end for
+	last:       u64, // the newest entry's id when the list was last built (a new one: back to the end)
+	search:     ui.Line_Edit, // its own search (Ctrl+J)
+	search_key: ui.Key,
 }
 
 // A reading, and the view it is for.
@@ -50,7 +50,7 @@ Journal_Reading :: struct {
 // `state`: the window that shows the view (its build takes the readings).
 journal_view_init :: proc(v: ^Journal_View, demo: ^Demo, state: ^ui.State) {
 	v.demo, v.state = demo, state
-	v.job = {work = journal_view_work, data = v}
+	v.job      = {work = journal_view_work, data = v}
 	v.shown_of = -1
 }
 
@@ -69,9 +69,9 @@ journal_view_destroy :: proc(v: ^Journal_View) {
 // Asks for the details and the journal of the service `name` of `manager` (of this boot alone when `boot`).
 journal_view_ask :: proc(v: ^Journal_View, manager: Manager, name: string, boot: bool) {
 	sync.mutex_lock(&v.mutex)
-	v.ask.manager = manager
+	v.ask.manager  = manager
 	v.ask.name_len = copy(v.ask.name[:], name)
-	v.ask.boot = boot
+	v.ask.boot     = boot
 	sync.mutex_unlock(&v.mutex)
 	tasks.job_ask(ui.chores(), &v.job)
 }
@@ -85,12 +85,12 @@ journal_view_work :: proc(data: rawptr) {
 	sync.mutex_lock(&v.mutex)
 	ask := v.ask
 	sync.mutex_unlock(&v.mutex)
-	d := (mem.new(Unit_Details, context.allocator) or_else nil)
-	a := arena_allocator(&d.arena)
+	d        := (mem.new(Unit_Details, context.allocator) or_else nil)
+	a        := arena_allocator(&d.arena)
 	d.journal = collections.array_make(Journal_Entry, 0, a)
 	d.manager = ask.manager
-	d.boot = ask.boot
-	d.name = (strings.clone(string(ask.name[:ask.name_len]), a) or_else "")
+	d.boot    = ask.boot
+	d.name    = (strings.clone(string(ask.name[:ask.name_len]), a) or_else "")
 	d.tasks, d.cpu_ns = DETAIL_UNKNOWN, DETAIL_UNKNOWN
 	if v.demo != nil { demo_unit_details(v.demo, d, a) } else { unit_details_read(&v.bus, d, a) }
 	r := (mem.new(Journal_Reading, context.allocator) or_else nil)

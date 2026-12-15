@@ -12,6 +12,7 @@ i18n :: #import "trame:i18n"
 Reading_Windows :: struct {}
 
 reading_windows_read :: proc(w: ^Reading_Windows, demo: bool) {}
+
 reading_windows_free :: proc(w: ^Reading_Windows) {}
 
 app_windows_apply :: proc(app: ^App, _: ^Reading_Windows) {
@@ -24,15 +25,18 @@ app_windows_read :: proc(app: ^App) {
 	if app.demo != nil {
 		// (the demo's apps have their windows: the first ones of its catalog, by their names)
 		entries := collections.to_slice(&app.catalog.entries)
+
 		for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
-			collections.append(&app.windows, App_Window{entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
+			collections.append(&app.windows, App_Window {entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
 		}
+
 		return
 	}
+
 	for t in platform.toplevels(app.main.win, context.temp_allocator) {
 		e := catalog_match(&app.catalog, t.app_id, "", "")
 		if e < 0 { continue }
-		collections.append(&app.windows, App_Window{entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
+		collections.append(&app.windows, App_Window {entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
 	}
 }
 
@@ -41,9 +45,11 @@ window_show :: proc(app: ^App, entry: int) -> bool {
 	list := windows_of(app, entry)
 	if len(list) == 0 { return false }
 	pick := list[0]
+
 	for w, i in list {
 		if w.active { pick = list[(i + 1) % len(list)]; break }
 	}
+
 	if app.demo != nil {
 		say(app, i18n.tr("The window of {} comes to the front"), pick.title)
 		return true

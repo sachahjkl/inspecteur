@@ -27,7 +27,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	if !toolbox.program_build(build_options(), release = true) { return .Failed }
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
-	if why := session_start(&s, SHOTS_DIR, {"--demo", "--pref", "appearance.mode=dark"}); why != "" {
+	if why := session_start(&s, SHOTS_DIR, { "--demo", "--pref", "appearance.mode=dark" }); why != "" {
 		_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", why))
 		return .Failed
 	}
@@ -37,7 +37,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		return .Failed
 	}
 	defer cdp.close(&c)
-	_ = os.make_directory_all(out)
+	_       = os.make_directory_all(out)
 	failed := false
 	shot :: proc(c: ^cdp.Client, out, name: string, failed: ^bool) {
 		// Keep hover tips off the content while the frame settles.
@@ -50,21 +50,22 @@ run_shots :: proc(args: []string) -> cli.Exit {
 			failed^ = true
 		}
 	}
+
 	need :: proc(ok: bool, what: string, failed: ^bool) -> bool {
 		if !ok {
-			_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", what))
+			_       = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", what))
 			failed^ = true
 		}
 		return ok
 	}
 	need(cdp.wait_for(&c, "Background processes", SESSION_WAIT), "no table", &failed)
-	click_header(&c, "CPU")   // the busiest first
+	click_header(&c, "CPU") // the busiest first
 	// (the demo's minute before the start gives every row its CPU % at once: its column, c6, shows them)
 	need(cdp.wait_name(&c, "c6", SESSION_WAIT, text = "%"), "no CPU %", &failed)
 	shot(&c, out, "processes", &failed)
 
 	// the first app's group, open, and its menu
-	cdp.click_name(&c, "lrow_1")   // (row 0 is the section's title)
+	cdp.click_name(&c, "lrow_1") // (row 0 is the section's title)
 	cdp.key(&c, "ArrowRight")
 	cdp.wait_idle(&c, SESSION_WAIT)
 	cdp.key(&c, "ContextMenu")
@@ -150,9 +151,10 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	shot(&c, out, "performance_cpu_grid", &failed)
 	cdp.key(&c, "ctrl+g")
 	Device_Pic :: struct { device, picture: string }
-	pictures := [5]Device_Pic{
+	pictures := [5]Device_Pic {
 		{"dev_1_0", "performance_memory"}, {"dev_2_0", "performance_disk"}, {"dev_3_0", "performance_network"}, {"dev_4_0", "performance_gpu"}, {"dev_5_0", "performance_pressure"},
 	}
+
 	for p in pictures {
 		if !need(cdp.click_name(&c, p.device), fmt.temp("no device {}", p.device), &failed) { continue }
 		shot(&c, out, p.picture, &failed)
@@ -161,22 +163,23 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// Mission Control, once every section has read
 	cdp.key(&c, "ctrl+1")
 	if need(cdp.wait_name(&c, "mc_svc_0", SESSION_WAIT), "no Mission Control", &failed) {
-		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT)   // (the other sections' readings and the icons, come on chores)
+		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT) // (the other sections' readings and the icons, come on chores)
 		shot(&c, out, "mission_control", &failed)
 	}
 
 	// the sections that read on threads of their own: each once its reading is shown
 	Sec_Pic :: struct { key, ready, picture: string }
-	sections := [4]Sec_Pic{
+	sections := [4]Sec_Pic {
 		{"ctrl+4", "running", "services"},
 		{"ctrl+5", " on", "startup"},
 		{"ctrl+6", "listening or open", "connections"},
 		{"ctrl+7", "Operating system", "information"},
 	}
+
 	for sec in sections {
 		cdp.key(&c, sec.key)
 		if !need(cdp.wait_for(&c, sec.ready, SESSION_WAIT), fmt.temp("{} is not read", sec.picture), &failed) { continue }
-		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT)   // (the icons of the rows, loaded at their first frame)
+		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT) // (the icons of the rows, loaded at their first frame)
 		shot(&c, out, sec.picture, &failed)
 	}
 
@@ -206,7 +209,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		// (the first page is General; the picture shows the look's page)
 		cdp.click_text(&c, "Appearance")
 		need(cdp.wait_for(&c, "Light or dark", SESSION_WAIT), "no Appearance page", &failed)
-		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT)   // (the themes' cards)
+		cdp.wait_still(&c, SHOTS_STILL, SESSION_WAIT) // (the themes' cards)
 		shot(&c, out, "settings", &failed)
 		cdp.key(&c, "Escape")
 		cdp.key(&c, "Escape")
@@ -215,7 +218,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// A keyboard command cannot replace the dark mode forced at startup.
 	light: toolbox.Program_Session
 	defer toolbox.program_session_stop(&light)
-	if why := session_start(&light, SHOTS_DIR + "-light", {"--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver"}); why != "" {
+	if why := session_start(&light, SHOTS_DIR + "-light", { "--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver" }); why != "" {
 		return toolbox.done(why)
 	}
 	lc, light_error := toolbox.program_session_connect(&light)
@@ -225,9 +228,11 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	click_header(&lc, "CPU")
 	need(cdp.wait_name(&lc, "c6", SESSION_WAIT, text = "%"), "no CPU %", &failed)
 	shot(&lc, out, "processes_light", &failed)
+
 	// last: the footer says the text's size for a while after (it was in the next pictures)
 	// larger text, as a narrow window: the name column keeps its width, the last columns go past the edge
-	for _ in 0 ..< 4 { cdp.key(&lc, "ctrl+=") }
+	for _ in 0..<4 { cdp.key(&lc, "ctrl+=") }
+
 	cdp.wait_idle(&lc, SESSION_WAIT)
 	shot(&lc, out, "processes_large_text", &failed)
 	if !failed && out == SHOTS_OUT && !site_pictures(out) { failed = true }
@@ -236,7 +241,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 
 // The site's pictures (site/img) and the documentation's they are copies of: shots writes them both, so neither falls
 // behind the other.
-SITE_PICTURES :: [6][2]string{
+SITE_PICTURES :: [6][2]string {
 	{"main", "processes"}, {"properties", "properties"}, {"kill", "kill_confirm"}, {"performance", "performance_cpu"},
 	{"services", "services"}, {"tree", "processes_tree"},
 }
@@ -244,7 +249,7 @@ SITE_PICTURES :: [6][2]string{
 @(private = "file")
 site_pictures :: proc(out: string) -> bool {
 	for p in SITE_PICTURES {
-		to := fmt.temp("site/img/{}.png", p[0])
+		to  := fmt.temp("site/img/{}.png", p[0])
 		src := fmt.temp("{}/{}.png", out, p[1])
 		if err := os.copy_file(src, to); err != .None {
 			_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {} cannot be written: {}\n", to, int(err)))
@@ -252,5 +257,6 @@ site_pictures :: proc(out: string) -> bool {
 		}
 		_ = os.write_standard_output(fmt.temp("wrote {}\n", to))
 	}
+
 	return true
 }

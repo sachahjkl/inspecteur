@@ -24,19 +24,20 @@ strconv :: #import "std:text/strconv"
 
 column_of :: proc(key: string) -> (c: Column, ok: bool) {
 	for k, col in COLUMN_KEYS { if k == key { return col, true } }
+
 	return
 }
 
 Group :: struct {
-	root:    int,        // one of the app's processes (group_roots: all of them), in the sampler's list
-	entry:   int,        // its desktop entry
-	key:     u64,        // its identity (its entry)
-	first, count: int,   // its processes: Table.members[first:first + count]
-	cpu:     f32,
-	private: u64,        // the sum of its processes' private memory (their resident memory would count shared pages again)
+	root:  int, // one of the app's processes (group_roots: all of them), in the sampler's list
+	entry: int, // its desktop entry
+	key:   u64, // its identity (its entry)
+	first, count: int, // its processes: Table.members[first:first + count]
+	cpu:      f32,
+	private:  u64, // the sum of its processes' private memory (their resident memory would count shared pages again)
 	resident: u64,
-	gpu:     f32,
-	gpu_mem: u64,
+	gpu:      f32,
+	gpu_mem:  u64,
 	read_rate, write_rate: f64,
 	threads: i32,
 	extra:   Group_Extra,
@@ -46,33 +47,33 @@ Row_Kind :: enum u8 { Section, App, Process }
 
 Row :: struct {
 	kind:   Row_Kind,
-	depth:  u8,     // 1: a process of a group; in the tree, the process's depth under its first parent shown
-	branch: bool,   // in the tree: processes are under it (shown, or closed away)
-	index:  i32,    // Section: 0 apps, 1 background; App: the group; Process: the process
+	depth:  u8, // 1: a process of a group; in the tree, the process's depth under its first parent shown
+	branch: bool, // in the tree: processes are under it (shown, or closed away)
+	index:  i32, // Section: 0 apps, 1 background; App: the group; Process: the process
 }
 
 Table :: struct {
-	groups:     collections.Array(Group),
-	members:    collections.Array(int),
-	background: collections.Array(int),
-	owner:      collections.Array(int),     // each process's app process (-1: none), as table_group found them
-	rows:       collections.Array(Row),
-	ids:        collections.Array(u64),     // each row's identity, stable across samples (the list's row keys, the selection)
-	prev_ids:   collections.Array(u64),     // last built ids: ids_version bumps only when row order or membership changes
-	ids_version: u64,                       // passed to ui.vlist so unchanged row orders skip Fenwick rebuilds
-	selectable: collections.Array(bool),
-	at:         collections.Map(i32, int),  // pid -> index in sampler.procs, reused across samples
-	group_of:   collections.Map(int, int),  // desktop entry -> group index, reused across samples
-	path:       collections.Array(int),     // parent-chain scratch buffer reused by table_group
-	shown_apps, shown_background, shown_pinned: int,   // the rows each section counts (the filter's matches)
-	pinned:     collections.Map(string, bool),         // the names pinned (an app's or a process's), from processes.pinned (owned keys)
-	expanded:   collections.Map(u64, bool),            // the groups open, by key
-	tree:       bool,                       // every process under its parent (processes.view = tree), not apps and background
+	groups:      collections.Array(Group),
+	members:     collections.Array(int),
+	background:  collections.Array(int),
+	owner:       collections.Array(int), // each process's app process (-1: none), as table_group found them
+	rows:        collections.Array(Row),
+	ids:         collections.Array(u64), // each row's identity, stable across samples (the list's row keys, the selection)
+	prev_ids:    collections.Array(u64), // last built ids: ids_version bumps only when row order or membership changes
+	ids_version: u64, // passed to ui.vlist so unchanged row orders skip Fenwick rebuilds
+	selectable:  collections.Array(bool),
+	at:       collections.Map(i32, int), // pid -> index in sampler.procs, reused across samples
+	group_of: collections.Map(int, int), // desktop entry -> group index, reused across samples
+	path:     collections.Array(int), // parent-chain scratch buffer reused by table_group
+	shown_apps, shown_background, shown_pinned: int, // the rows each section counts (the filter's matches)
+	pinned:     collections.Map(string, bool), // the names pinned (an app's or a process's), from processes.pinned (owned keys)
+	expanded:   collections.Map(u64, bool), // the groups open, by key
+	tree:       bool, // every process under its parent (processes.view = tree), not apps and background
 	collapsed:  collections.Map(u64, bool), // in the tree, the processes whose children are closed away, by key
-	shown_tree: int,                        // in the tree, the processes the filter shows
-	columns:    [len(Column)]ui.Table_Column,          // what the layout's columns are (table_columns_init)
-	layout:     ui.Table_Layout,            // the columns shown, their widths, the sort (the header edits it; settings module saves it)
-	query:      string,                     // the filter, in lower case (owned)
+	shown_tree: int, // in the tree, the processes the filter shows
+	columns:    [len(Column)]ui.Table_Column, // what the layout's columns are (table_columns_init)
+	layout:     ui.Table_Layout, // the columns shown, their widths, the sort (the header edits it; settings module saves it)
+	query:      string, // the filter, in lower case (owned)
 }
 
 // The columns of the table for the toolkit's header: texts at the left, numbers at the right; a pid and a nice value
@@ -80,20 +81,23 @@ Table :: struct {
 // default.
 table_columns_init :: proc(t: ^Table) {
 	shown := columns_of(PREF_DEFS[PREF_COLUMNS].default.s)
+
 	for c in Column {
 		t.columns[int(c)] = {
 			title = COLUMN_NAMES[c], width = COLUMN_DEFAULT_EM[c], number = c not_in COLUMN_TEXT,
 			low_first = column_low_first(c), hidden = c != .Name && c not_in shown,
 		}
 	}
+
 	ui.table_layout_init(&t.layout, t.columns[:])
 }
 
 // The columns a list of their keys names ("pid,user,cpu"); a key it does not know is left out.
 columns_of :: proc(keys: string) -> (out: bit_set[Column]) {
 	for key in (strings.split(keys, ",", context.temp_allocator) or_else nil) {
-		if c, ok := column_of(strings.trim_space(key)); ok { out += {c} }
+		if c, ok := column_of(strings.trim_space(key)); ok { out += { c } }
 	}
+
 	return
 }
 
@@ -113,11 +117,11 @@ table_sort_static :: proc(t: ^Table) -> bool {
 	return false
 }
 
-SECTION_IDS :: [3]u64{0x5ec7_0000_0000_0001, 0x5ec7_0000_0000_0002, 0x5ec7_0000_0000_0003}
+SECTION_IDS :: [3]u64 {0x5ec7_0000_0000_0001, 0x5ec7_0000_0000_0002, 0x5ec7_0000_0000_0003}
 // Section rows' index: Apps, Background processes, Pinned.
-SECTION_APPS       :: 0
+SECTION_APPS :: 0
 SECTION_BACKGROUND :: 1
-SECTION_PINNED     :: 2
+SECTION_PINNED :: 2
 APP_ID_MARK :: u64(1) << 63
 
 proc_key :: proc(p: Proc) -> u64 { return u64(u32(p.pid)) << 32 | (p.start & 0xffff_ffff) }
@@ -149,16 +153,19 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 	collections.clear(&t.background)
 	n := len(procs)
 	collections.clear(&t.at)
+
 	for p, i in procs { collections.set(&t.at, p.pid, i) }
+
 	// Prune dead keys from collapsed so long-running sessions with process churn stay bounded in memory.
 	// Clearing and re-inserting live keys drops open-addressing tombstones so the bucket array never grows under churn.
 	if t.collapsed.count > 0 {
-		alive := collections.array_make(u64, t.collapsed.count, context.temp_allocator)
+		alive    := collections.array_make(u64, t.collapsed.count, context.temp_allocator)
 		has_dead := false
+
 		for e in t.collapsed.entries {
 			if e.state != .Occupied { continue }
-			k := e.key
-			pid := i32(k >> 32)
+			k       := e.key
+			pid     := i32(k >> 32)
 			idx, ok := collections.get(&t.at, pid)
 			if ok && proc_key(procs[idx]) == k {
 				_ = collections.append(&alive, k)
@@ -166,8 +173,10 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 				has_dead = true
 			}
 		}
+
 		if has_dead {
 			collections.clear(&t.collapsed)
+
 			for k in collections.to_slice(&alive) { _ = collections.set(&t.collapsed, k, true) }
 		}
 	}
@@ -179,59 +188,71 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 	// owner[i]: the root process of i's app, -1 for none; -2 not yet known. Each line of parents is walked once.
 	_ = collections.resize(&t.owner, n)
 	slice.fill(collections.to_slice(&t.owner), -2)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		collections.clear(&t.path)
-		q := i
+		q     := i
 		found := -1
+
 		for q >= 0 && t.path.count <= n {
 			if t.owner.data[q] != -2 { found = t.owner.data[q]; break }
 			collections.append(&t.path, q)
 			if procs[q].entry >= 0 {
 				// the highest process of the same app above it
 				root := q
+
 				for up := parent(&t.at, procs[root]); up >= 0 && procs[up].entry == procs[q].entry && root != up; up = parent(&t.at, procs[root]) { root = up }
+
 				found = root
 				break
 			}
 			q = parent(&t.at, procs[q])
 		}
+
 		for k in collections.to_slice(&t.path) { t.owner.data[k] = found }
 	}
+
 	collections.clear(&t.group_of)
 	counts := collections.array_make(int, 64, context.temp_allocator)
+
 	for o, i in collections.to_slice(&t.owner) {
 		if o < 0 { collections.append(&t.background, i); continue }
 		e := procs[o].entry
 		if !collections.has(&t.group_of, e) {
 			// (the first app process met stands for the group in the PID and User columns)
 			collections.set(&t.group_of, e, t.groups.count)
-			collections.append(&t.groups, Group{root = o, entry = e, key = u64(e) | APP_ID_MARK})
+			collections.append(&t.groups, Group {root = o, entry = e, key = u64(e) | APP_ID_MARK})
 			collections.append(&counts, 0)
 		}
 		counts.data[(collections.get(&t.group_of, e) or_else {})] += 1
 	}
+
 	// the members, group after group
 	first := 0
+
 	for &g, k in collections.to_slice(&t.groups) { g.first = first; first += counts.data[k] }
-	_ = collections.resize(&t.members, first)
+
+	_     = collections.resize(&t.members, first)
 	fill := (mem.make_slice(int, t.groups.count, context.temp_allocator) or_else nil)
+
 	for o, i in collections.to_slice(&t.owner) {
 		if o < 0 { continue }
 		k := (collections.get(&t.group_of, procs[o].entry) or_else {})
 		g := &t.groups.data[k]
 		t.members.data[g.first + fill[k]] = i
-		fill[k] += 1
-		p := procs[i]
-		g.cpu += p.cpu
+		fill[k]   += 1
+		p         := procs[i]
+		g.cpu     += p.cpu
 		g.private += p.private
-		g.resident += p.resident
-		g.gpu += p.gpu
-		g.gpu_mem += p.gpu_mem
-		g.read_rate += p.read_rate
+		g.resident   += p.resident
+		g.gpu        += p.gpu
+		g.gpu_mem    += p.gpu_mem
+		g.read_rate  += p.read_rate
 		g.write_rate += p.write_rate
-		g.threads += p.threads
+		g.threads    += p.threads
 		group_extra_sum(&g.extra, p)
 	}
+
 	for &g, k in collections.to_slice(&t.groups) { g.count = fill[k] }
 }
 
@@ -239,7 +260,9 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 // processes an End task on the group asks to end; the others are theirs, and end with them).
 group_roots :: proc(t: ^Table, g: Group, allocator: Allocator = context.temp_allocator) -> []int {
 	out := collections.array_make(int, 0, allocator)
+
 	for m in collections.to_slice(&t.members)[g.first:][:g.count] { if t.owner.data[m] == m { collections.append(&out, m) } }
+
 	return collections.to_slice(&out)
 }
 
@@ -266,11 +289,14 @@ TREE_DEPTH_MAX :: 24
 @(private = "file")
 table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 	procs := collections.to_slice(&s.procs)
-	q := t.query
-	n := len(procs)
+	q     := t.query
+	n     := len(procs)
 	collections.clear(&t.at)
+
 	for p, i in procs { collections.set(&t.at, p.pid, i) }
+
 	parent_idx := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
+
 	for p, i in procs {
 		if p.ppid == p.pid {
 			parent_idx[i] = -1
@@ -280,6 +306,7 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 			parent_idx[i] = -1
 		}
 	}
+
 	// what the filter shows: the matches and their parents
 	shown := (mem.make_slice(bool, n, context.temp_allocator) or_else nil)
 	if q == "" {
@@ -287,50 +314,58 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 	} else {
 		for p, i in procs {
 			if !proc_matches(p, q) { continue }
+
 			for k, steps := i, 0; k >= 0 && !shown[k] && steps <= n; steps += 1 {
 				shown[k] = true
-				k = parent_idx[k]
+				k        = parent_idx[k]
 			}
 		}
 	}
 	// Flat CSR storage for children avoids allocating one dynamic array per parent process.
-	child_count := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
+	child_count  := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
 	has_children := (mem.make_slice(bool, n, context.temp_allocator) or_else nil)
-	root_count := 0
-	t.shown_tree = 0
-	for i in 0 ..< n {
+	root_count   := 0
+	t.shown_tree  = 0
+
+	for i in 0..<n {
 		up := parent_idx[i]
 		if up >= 0 { has_children[up] = true }
 		if !shown[i] { continue }
 		t.shown_tree += 1
 		if up >= 0 && shown[up] { child_count[up] += 1 } else { root_count += 1 }
 	}
-	child_start := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
+
+	child_start    := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
 	total_children := 0
-	for i in 0 ..< n {
-		child_start[i] = total_children
+
+	for i in 0..<n {
+		child_start[i]  = total_children
 		total_children += child_count[i]
 	}
-	child_fill := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
+
+	child_fill    := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
 	children_flat := (mem.make_slice(Sort_Item, total_children, context.temp_allocator) or_else nil)
-	roots := (mem.make_slice(Sort_Item, root_count, context.temp_allocator) or_else nil)
-	root_fill := 0
-	for i in 0 ..< n {
+	roots         := (mem.make_slice(Sort_Item, root_count, context.temp_allocator) or_else nil)
+	root_fill     := 0
+
+	for i in 0..<n {
 		if !shown[i] { continue }
-		up := parent_idx[i]
+		up   := parent_idx[i]
 		item := sort_item_proc(t, s, i)
 		if up >= 0 && shown[up] {
 			children_flat[child_start[up] + child_fill[up]] = item
 			child_fill[up] += 1
 		} else {
 			roots[root_fill] = item
-			root_fill += 1
+			root_fill       += 1
 		}
 	}
+
 	walk :: proc(t: ^Table, procs: []Proc, children_flat: []Sort_Item, child_start, child_count: []int, has_children: []bool, items: []Sort_Item, depth: int) {
 		if len(items) > 1 { sort_items(items, t.layout.descending) }
+
 		for it in items {
-			p := procs[it.index]
+			p   := procs[it.index]
 			key := proc_key(p)
 			add_row(t, {kind = .Process, depth = u8(min(depth, TREE_DEPTH_MAX)), branch = has_children[it.index], index = i32(it.index)}, key, true)
 			if t.query == "" && (collections.get(&t.collapsed, key) or_else {}) { continue }
@@ -362,27 +397,29 @@ table_rows :: proc(t: ^Table, s: ^Sampler, c: ^Catalog) {
 	// pinned first, then the apps and the background processes that are not
 	if t.pinned.count > 0 {
 		pinned_groups := groups_passing(t, s, c, true)
-		pinned_procs := background_passing(t, s, true)
+		pinned_procs  := background_passing(t, s, true)
 		t.shown_pinned = len(pinned_groups) + len(pinned_procs)
 		if t.shown_pinned > 0 {
 			add(t, {kind = .Section, index = SECTION_PINNED}, SECTION_IDS[SECTION_PINNED], false)
 			add_groups(t, s, pinned_groups)
-			for it in pinned_procs { add(t, {kind = .Process, index = i32(it.index)}, proc_key(procs[it.index]), true) }
+
+			for it in pinned_procs { add(t, { kind = .Process, index = i32(it.index) }, proc_key(procs[it.index]), true) }
 		}
 	} else {
 		t.shown_pinned = 0
 	}
-	groups := groups_passing(t, s, c, false)
+	groups      := groups_passing(t, s, c, false)
 	t.shown_apps = len(groups)
 	if len(groups) > 0 {
 		add(t, {kind = .Section, index = SECTION_APPS}, SECTION_IDS[SECTION_APPS], false)
 		add_groups(t, s, groups)
 	}
-	background := background_passing(t, s, false)
+	background        := background_passing(t, s, false)
 	t.shown_background = len(background)
 	if len(background) > 0 {
 		add(t, {kind = .Section, index = SECTION_BACKGROUND}, SECTION_IDS[SECTION_BACKGROUND], false)
-		for it in background { add(t, {kind = .Process, index = i32(it.index)}, proc_key(procs[it.index]), true) }
+
+		for it in background { add(t, { kind = .Process, index = i32(it.index) }, proc_key(procs[it.index]), true) }
 	}
 }
 
@@ -390,17 +427,19 @@ table_rows :: proc(t: ^Table, s: ^Sampler, c: ^Catalog) {
 @(private = "file")
 groups_passing :: proc(t: ^Table, s: ^Sampler, c: ^Catalog, pinned: bool) -> []Sort_Item {
 	procs := collections.to_slice(&s.procs)
-	q := t.query
+	q     := t.query
 	order := collections.array_make(Sort_Item, t.groups.count, context.temp_allocator)
+
 	for g, k in collections.to_slice(&t.groups) {
 		e := c.entries.data[g.entry]
 		if (t.pinned.count > 0 && (collections.get(&t.pinned, e.name) or_else {})) != pinned { continue }
-		name_hit := q == "" || strings.contains(e.name_lower, q)
+		name_hit   := q == "" || strings.contains(e.name_lower, q)
 		member_hit := false
 		if !name_hit { for m in collections.to_slice(&t.members)[g.first:][:g.count] { if proc_matches(procs[m], q) { member_hit = true; break } } }
 		if !name_hit && !member_hit { continue }
 		collections.append(&order, sort_item_group(t, s, g, k, e.name))
 	}
+
 	if order.count > 1 { sort_items(collections.to_slice(&order), t.layout.descending) }
 	return collections.to_slice(&order)
 }
@@ -408,13 +447,15 @@ groups_passing :: proc(t: ^Table, s: ^Sampler, c: ^Catalog, pinned: bool) -> []S
 // The background processes the filter passes whose name is pinned (or not), sorted.
 @(private = "file")
 background_passing :: proc(t: ^Table, s: ^Sampler, pinned: bool) -> []Sort_Item {
-	order := collections.array_make(Sort_Item, t.background.count, context.temp_allocator)
+	order      := collections.array_make(Sort_Item, t.background.count, context.temp_allocator)
 	has_pinned := t.pinned.count > 0
+
 	for i in collections.to_slice(&t.background) {
 		p := s.procs.data[i]
 		if (has_pinned && (collections.get(&t.pinned, p.name) or_else {})) != pinned || !proc_matches(p, t.query) { continue }
 		collections.append(&order, sort_item_proc(t, s, i))
 	}
+
 	if order.count > 1 { sort_items(collections.to_slice(&order), t.layout.descending) }
 	return collections.to_slice(&order)
 }
@@ -422,19 +463,23 @@ background_passing :: proc(t: ^Table, s: ^Sampler, pinned: bool) -> []Sort_Item 
 // The rows of groups: each group, and its processes when it is open (asked, or the filter found some of them).
 @(private = "file")
 add_groups :: proc(t: ^Table, s: ^Sampler, groups: []Sort_Item) {
-	procs := collections.to_slice(&s.procs)
-	q := t.query
+	procs   := collections.to_slice(&s.procs)
+	q       := t.query
 	members := collections.array_make(Sort_Item, 0, context.temp_allocator)
+
 	for it in groups {
 		g := t.groups.data[it.index]
 		add_row(t, {kind = .App, index = i32(it.index)}, g.key, true)
 		if !((collections.get(&t.expanded, g.key) or_else {}) || q != "") { continue }
 		collections.clear(&members)
+
 		for m in collections.to_slice(&t.members)[g.first:][:g.count] {
 			if q == "" || proc_matches(procs[m], q) { collections.append(&members, sort_item_proc(t, s, m)) }
 		}
+
 		sort_items(collections.to_slice(&members), t.layout.descending)
-		for m in collections.to_slice(&members) { add_row(t, {kind = .Process, depth = 1, index = i32(m.index)}, proc_key(procs[m.index]), true) }
+
+		for m in collections.to_slice(&members) { add_row(t, { kind = .Process, depth = 1, index = i32(m.index) }, proc_key(procs[m.index]), true) }
 	}
 }
 
@@ -448,8 +493,8 @@ Sort_Item :: struct {
 
 @(private = "file")
 sort_item_proc :: proc(t: ^Table, s: ^Sampler, i: int) -> Sort_Item {
-	p := &s.procs.data[i]
-	it := Sort_Item{pid = p.pid, index = i}
+	p  := &s.procs.data[i]
+	it := Sort_Item {pid = p.pid, index = i}
 	if c, sorted := table_sort(t); sorted { sort_value(&it, c, s, p) }
 	return it
 }
@@ -458,21 +503,21 @@ sort_item_proc :: proc(t: ^Table, s: ^Sampler, i: int) -> Sort_Item {
 @(private = "file")
 sort_item_group :: proc(t: ^Table, s: ^Sampler, g: Group, k: int, name: string) -> Sort_Item {
 	root := &s.procs.data[g.root]
-	it := Sort_Item{pid = root.pid, index = k}
+	it   := Sort_Item {pid = root.pid, index = k}
 	sort, sorted := table_sort(t)
-	if !sorted { return it }   // (by its first process's PID)
+	if !sorted { return it } // (by its first process's PID)
 	#partial switch sort {
-	case .Name:       it.text = name
-	case .CPU:        it.num = f64(g.cpu)
-	case .CPU_Graph:  for m in collections.to_slice(&t.members)[g.first:][:g.count] { it.num += f64(cpu_recent(&s.procs.data[m])) }
-	case .Memory:     it.num = f64(g.private)
-	case .Resident:   it.num = f64(g.resident)
-	case .GPU:        it.num = f64(g.gpu)
+	case .Name: it.text = name
+	case .CPU: it.num = f64(g.cpu)
+	case .CPU_Graph: for m in collections.to_slice(&t.members)[g.first:][:g.count] { it.num += f64(cpu_recent(&s.procs.data[m])) }
+	case .Memory: it.num = f64(g.private)
+	case .Resident: it.num = f64(g.resident)
+	case .GPU: it.num = f64(g.gpu)
 	case .GPU_Memory: it.num = f64(g.gpu_mem)
-	case .Read:       it.num = g.read_rate
-	case .Write:      it.num = g.write_rate
-	case .Threads:    it.num = f64(g.threads)
-	case:             if !sort_group_extra(&it, sort, g, root) { sort_value(&it, sort, s, root) }
+	case .Read: it.num = g.read_rate
+	case .Write: it.num = g.write_rate
+	case .Threads: it.num = f64(g.threads)
+	case: if !sort_group_extra(&it, sort, g, root) { sort_value(&it, sort, s, root) }
 	}
 	return it
 }
@@ -480,38 +525,38 @@ sort_item_group :: proc(t: ^Table, s: ^Sampler, g: Group, k: int, name: string) 
 @(private = "file")
 sort_value :: proc(it: ^Sort_Item, c: Column, s: ^Sampler, p: ^Proc) {
 	#partial switch c {
-	case .Name:       it.text = p.name
-	case .PID:        it.num = f64(p.pid)
-	case .PPID:       it.num = f64(p.ppid)
-	case .User:       it.text = p.user
-	case .State:      it.text = state_text(p.state)
-	case .Nice:       it.num = f64(p.nice)
-	case .CPU:        it.num = f64(p.cpu)
-	case .CPU_Graph:  it.num = f64(cpu_recent(p))
-	case .Memory:     it.num = f64(p.private)
-	case .Resident:   it.num = f64(p.resident)
-	case .GPU:        it.num = f64(p.gpu)
+	case .Name: it.text = p.name
+	case .PID: it.num = f64(p.pid)
+	case .PPID: it.num = f64(p.ppid)
+	case .User: it.text = p.user
+	case .State: it.text = state_text(p.state)
+	case .Nice: it.num = f64(p.nice)
+	case .CPU: it.num = f64(p.cpu)
+	case .CPU_Graph: it.num = f64(cpu_recent(p))
+	case .Memory: it.num = f64(p.private)
+	case .Resident: it.num = f64(p.resident)
+	case .GPU: it.num = f64(p.gpu)
 	case .GPU_Memory: it.num = f64(p.gpu_mem)
-	case .Read:       it.num = p.read_rate
-	case .Write:      it.num = p.write_rate
-	case .Threads:    it.num = f64(p.threads)
-	case .Started:    it.num = f64(p.started)
-	case .Command:    it.text = p.cmdline
+	case .Read: it.num = p.read_rate
+	case .Write: it.num = p.write_rate
+	case .Threads: it.num = f64(p.threads)
+	case .Started: it.num = f64(p.started)
+	case .Command: it.text = p.cmdline
 	case .Executable: it.text = p.exe
-	case:             sort_value_extra(it, c, p)
+	case: sort_value_extra(it, c, p)
 	}
 }
 
 @(private = "file")
 sort_items :: proc(items: []Sort_Item, descending: bool) {
 	slice.sort_by(items, proc(a, b: Sort_Item) -> bool {
-		if a.text != b.text {
-			c := ascii.compare_fold(a.text, b.text)
-			if c != 0 { return c < 0 }
-		}
-		if a.num != b.num { return a.num < b.num }
-		return a.pid < b.pid
-	})
+			if a.text != b.text {
+				c := ascii.compare_fold(a.text, b.text)
+				if c != 0 { return c < 0 }
+			}
+			if a.num != b.num { return a.num < b.num }
+			return a.pid < b.pid
+		})
 	if descending {
 		for l, r := 0, len(items) - 1; l < r; l, r = l + 1, r - 1 { items[l], items[r] = items[r], items[l] }
 	}

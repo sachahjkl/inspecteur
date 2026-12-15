@@ -11,6 +11,7 @@ mission_panels_register_at_startup :: proc(t: ^testing.T) {
 	ui.views_init(&app.views, {})
 	defer ui.views_destroy(&app.views)
 	mission_register(app)
+
 	for panel in MISSION_ORDER {
 		testing.expect(t, ui.view_registered(&app.views, MISSION_VIEWS[panel]))
 	}

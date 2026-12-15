@@ -11,30 +11,32 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 	c: Catalog
 	defer catalog_destroy(&c)
 	catalog_add_entry(&c, "editor", "Editor", "", "editor", "")
-	procs := []Proc{
+	procs := []Proc {
 		{pid = 10, ppid = 1, entry = 0, name = "editor", search = "editor", private = 100, cpu = 1},
 		{pid = 11, ppid = 10, entry = -1, name = "helper", search = "helper", private = 900, cpu = 2},
 		{pid = 20, ppid = 1, entry = -1, name = "daemon", search = "daemon --x", private = 500, cpu = 9},
 		{pid = 21, ppid = 1, entry = -1, name = "cron", search = "cron", private = 50, cpu = 0},
 	}
-	s := Sampler{procs = collections.array_make(Proc, 0, context.temp_allocator)}
+	s := Sampler {procs = collections.array_make(Proc, 0, context.temp_allocator)}
 	collections.append_slice(&s.procs, procs)
 	tb: Table
 	defer table_destroy(&tb)
 	table_columns_init(&tb)
 	table_group(&tb, collections.to_slice(&s.procs))
-	testing.expect_value(t, tb.groups.data[0].private, u64(1000))   // the group's private memory: its two processes'
+	testing.expect_value(t, tb.groups.data[0].private, u64(1000)) // the group's private memory: its two processes'
 
 	// by memory, the largest first: the group, then the background by their own
 	tb.layout.sort, tb.layout.descending = int(Column.Memory), true
 	table_rows(&tb, &s, &c)
 	kinds := collections.array_make(Row_Kind, 0, context.temp_allocator)
-	pids := collections.array_make(i32, 0, context.temp_allocator)
+	pids  := collections.array_make(i32, 0, context.temp_allocator)
+
 	for r in collections.to_slice(&tb.rows) {
 		collections.append(&kinds, r.kind)
 		if r.kind == .Process { collections.append(&pids, s.procs.data[r.index].pid) }
 	}
-	testing.expect_value(t, tb.rows.count, 5)   // Apps, the group (closed: helper is in it), Background, two processes
+
+	testing.expect_value(t, tb.rows.count, 5) // Apps, the group (closed: helper is in it), Background, two processes
 	testing.expect_value(t, kinds.data[1], Row_Kind.App)
 	testing.expect(t, pids.count == 2 && pids.data[0] == 20 && pids.data[1] == 21, "the background by memory: 20, 21")
 	// the group open: its processes under it, by memory too
@@ -50,11 +52,11 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 	table_rows(&tb, &s, &c)
 	testing.expect_value(t, tb.shown_apps, 1)
 	testing.expect_value(t, tb.shown_background, 0)
-	testing.expect_value(t, tb.rows.count, 3)   // Apps, the group, helper under it
+	testing.expect_value(t, tb.rows.count, 3) // Apps, the group, helper under it
 	tb.query = "2"
 	table_rows(&tb, &s, &c)
 	testing.expect_value(t, tb.shown_apps, 0)
-	testing.expect_value(t, tb.shown_background, 2)   // 20 and 21
+	testing.expect_value(t, tb.shown_background, 2) // 20 and 21
 	tb.query = ""
 }
 
@@ -63,7 +65,7 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 the_columns_are_kept :: proc(t: ^testing.T) {
 	tb: Table
 	defer table_destroy(&tb)
-	table_layout_load(&tb, Settings{columns = "pid,cpu,resident", widths = "pid=8,command=30", sort = "cpu", descending = true})
+	table_layout_load(&tb, Settings {columns = "pid,cpu,resident", widths = "pid=8,command=30", sort = "cpu", descending = true})
 	testing.expect(t, tb.layout.shown[int(Column.Resident)] && !tb.layout.shown[int(Column.User)], "the columns asked for")
 	testing.expect_value(t, tb.layout.width[int(Column.PID)], f32(8))
 	v := table_layout_values(&tb)
@@ -74,13 +76,13 @@ the_columns_are_kept :: proc(t: ^testing.T) {
 	// a sort by a column not shown goes by name
 	tb2: Table
 	defer table_destroy(&tb2)
-	table_layout_load(&tb2, Settings{columns = "pid", sort = "cpu"})
+	table_layout_load(&tb2, Settings {columns = "pid", sort = "cpu"})
 	c, sorted := table_sort(&tb2)
 	testing.expect(t, sorted && c == .Name, "by name")
 	// unsorted, and the columns' order, kept
 	tb3: Table
 	defer table_destroy(&tb3)
-	table_layout_load(&tb3, Settings{columns = "pid,cpu,user", order = "cpu,user,pid", sort = "none"})
+	table_layout_load(&tb3, Settings {columns = "pid,cpu,user", order = "cpu,user,pid", sort = "none"})
 	_, sorted = table_sort(&tb3)
 	testing.expect(t, !sorted, "unsorted")
 	v3 := table_layout_values(&tb3)
@@ -116,13 +118,16 @@ no_key_does_two_things :: proc(t: ^testing.T) {
 		if tab, ok := cmd_tab(c).?; ok { return int(tab) }
 		return -1
 	}
+
 	for a in Cmd {
 		testing.expectf(t, COMMANDS[a].label != "" && COMMANDS[a].group != "", "{} has a label and a group", COMMANDS[a].id)
+
 		for b in Cmd {
 			if a >= b { continue }
 			pa, pb := place(a), place(b)
-			if pa != pb && pa != -1 && pb != -1 { continue }   // (two sections, or a section and the dialog)
-			if (pa == -2) != (pb == -2) { continue }           // (the dialog takes the keys while it is open)
+			if pa != pb && pa != -1 && pb != -1 { continue } // (two sections, or a section and the dialog)
+			if (pa == -2) != (pb == -2) { continue } // (the dialog takes the keys while it is open)
+
 			for ka in COMMANDS[a].keys {
 				for kb in COMMANDS[b].keys {
 					if ka.key != .None && ka == kb { testing.expectf(t, false, "{} and {} share a key", COMMANDS[a].id, COMMANDS[b].id) }

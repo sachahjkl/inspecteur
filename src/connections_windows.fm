@@ -10,9 +10,9 @@ win :: #import "std:sys/windows"
 winapi :: #import "winapi"
 
 @(private = "file") TCP_TABLE_OWNER_PID_ALL :: u32(5)
-@(private = "file") UDP_TABLE_OWNER_PID     :: u32(1)
-@(private = "file") WIN_AF_INET             :: u32(2)
-@(private = "file") WIN_AF_INET6            :: u32(23)
+@(private = "file") UDP_TABLE_OWNER_PID :: u32(1)
+@(private = "file") WIN_AF_INET :: u32(2)
+@(private = "file") WIN_AF_INET6 :: u32(23)
 @(private = "file") WIN_ERROR_INSUFFICIENT_BUFFER :: win.DWORD(122)
 
 @(private = "file")
@@ -32,17 +32,17 @@ Win_Ip_Procs :: struct {
 @(private = "file")
 win_ip :: proc() -> ^Win_Ip_Procs {
 	sync.once_do(&win_ip_once, proc() {
-		if ip := win_system_library("iphlpapi.dll"); ip != nil {
-			win_ip_procs.GetExtendedTcpTable = transmute(GetExtendedTcpTable_Proc)(win.GetProcAddress(ip, "GetExtendedTcpTable"))
-			win_ip_procs.GetExtendedUdpTable = transmute(GetExtendedUdpTable_Proc)(win.GetProcAddress(ip, "GetExtendedUdpTable"))
-		}
-	})
+			if ip := win_system_library("iphlpapi.dll"); ip != nil {
+				win_ip_procs.GetExtendedTcpTable = transmute(GetExtendedTcpTable_Proc)(win.GetProcAddress(ip, "GetExtendedTcpTable"))
+				win_ip_procs.GetExtendedUdpTable = transmute(GetExtendedUdpTable_Proc)(win.GetProcAddress(ip, "GetExtendedUdpTable"))
+			}
+		})
 	return &win_ip_procs
 }
 
 Socket_Reader :: struct {
-	buf:      []u8,                       // reused growing buffer for IP Helper tables
-	proc_buf: []u8,                       // reused buffer for PID -> creation time resolution
+	buf:      []u8, // reused growing buffer for IP Helper tables
+	proc_buf: []u8, // reused buffer for PID -> creation time resolution
 	starts:   collections.Map(i32, u64),
 }
 
@@ -95,25 +95,25 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 	}
 
 	for ds in collections.to_slice(&decoded) {
-		proto := ds.udp ? Proto.UDP : Proto.TCP
-		state := ds.udp ? Socket_State.Open : win_tcp_state(ds.mib_state)
-		_ = collections.append(out, Socket{
-			proto  = proto,
-			v6     = ds.v6,
-			local  = ds.local,
-			remote = ds.remote,
-			lport  = ds.lport,
-			rport  = ds.rport,
-			state  = state,
-			pid    = ds.pid,
-			start  = (collections.get(&r.starts, ds.pid) or_else {}),
-		})
+		proto := ds.udp ?Proto.UDP: Proto.TCP
+		state := ds.udp ?Socket_State.Open: win_tcp_state(ds.mib_state)
+		_ = collections.append(out, Socket {
+				proto  = proto,
+				v6     = ds.v6,
+				local  = ds.local,
+				remote = ds.remote,
+				lport  = ds.lport,
+				rport  = ds.rport,
+				state  = state,
+				pid    = ds.pid,
+				start  = (collections.get(&r.starts, ds.pid) or_else {}),
+			})
 	}
 }
 
 @(private = "file")
 query_tcp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) {
-	for _ in 0 ..< 6 {
+	for _ in 0..<6 {
 		sz := win.DWORD(len(buf^))
 		rc := ip.GetExtendedTcpTable(raw_data(buf^), &sz, win.FALSE, af, TCP_TABLE_OWNER_PID_ALL, 0)
 		if rc == 0 { return buf^[:min(int(sz), len(buf^))], true }
@@ -123,12 +123,13 @@ query_tcp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) 
 		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}
+
 	return nil, false
 }
 
 @(private = "file")
 query_udp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) {
-	for _ in 0 ..< 6 {
+	for _ in 0..<6 {
 		sz := win.DWORD(len(buf^))
 		rc := ip.GetExtendedUdpTable(raw_data(buf^), &sz, win.FALSE, af, UDP_TABLE_OWNER_PID, 0)
 		if rc == 0 { return buf^[:min(int(sz), len(buf^))], true }
@@ -138,24 +139,25 @@ query_udp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) 
 		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}
+
 	return nil, false
 }
 
 @(private = "file")
 win_tcp_state :: proc(mib: u32) -> Socket_State {
 	switch mib {
-	case 1:  return .Closed       // MIB_TCP_STATE_CLOSED
-	case 2:  return .Listening    // MIB_TCP_STATE_LISTEN
-	case 3:  return .Syn_Sent     // MIB_TCP_STATE_SYN_SENT
-	case 4:  return .Syn_Received // MIB_TCP_STATE_SYN_RCVD
-	case 5:  return .Established  // MIB_TCP_STATE_ESTAB
-	case 6:  return .Fin_Wait_1   // MIB_TCP_STATE_FIN_WAIT1
-	case 7:  return .Fin_Wait_2   // MIB_TCP_STATE_FIN_WAIT2
-	case 8:  return .Close_Wait   // MIB_TCP_STATE_CLOSE_WAIT
-	case 9:  return .Closing      // MIB_TCP_STATE_CLOSING
-	case 10: return .Last_Ack     // MIB_TCP_STATE_LAST_ACK
-	case 11: return .Time_Wait    // MIB_TCP_STATE_TIME_WAIT
-	case 12: return .Closed       // MIB_TCP_STATE_DELETE_TCB
+	case 1: return .Closed // MIB_TCP_STATE_CLOSED
+	case 2: return .Listening // MIB_TCP_STATE_LISTEN
+	case 3: return .Syn_Sent // MIB_TCP_STATE_SYN_SENT
+	case 4: return .Syn_Received // MIB_TCP_STATE_SYN_RCVD
+	case 5: return .Established // MIB_TCP_STATE_ESTAB
+	case 6: return .Fin_Wait_1 // MIB_TCP_STATE_FIN_WAIT1
+	case 7: return .Fin_Wait_2 // MIB_TCP_STATE_FIN_WAIT2
+	case 8: return .Close_Wait // MIB_TCP_STATE_CLOSE_WAIT
+	case 9: return .Closing // MIB_TCP_STATE_CLOSING
+	case 10: return .Last_Ack // MIB_TCP_STATE_LAST_ACK
+	case 11: return .Time_Wait // MIB_TCP_STATE_TIME_WAIT
+	case 12: return .Closed // MIB_TCP_STATE_DELETE_TCB
 	}
 	return .Unknown
 }

@@ -20,16 +20,19 @@ win_protected_service_disables_control_commands :: proc(t: ^testing.T) {
 	list := (mem.new(Win_Service_List, context.allocator) or_else nil)
 	defer mem.free(list, context.allocator)
 	defer collections.destroy(&list.units)
-	_ = collections.append(&list.units, Win_Service{name = "WinDefend", state = .Running, startup_type = .Automatic, protection = 3, can_stop = true})
-	_ = collections.append(&list.units, Win_Service{name = "Spooler", state = .Running, startup_type = .Automatic, protection = 0, can_stop = true, can_pause = true})
+	_      = collections.append(&list.units, Win_Service {name = "WinDefend", state = .Running, startup_type = .Automatic, protection = 3, can_stop = true})
+	_      = collections.append(&list.units, Win_Service {name = "Spooler", state = .Running, startup_type = .Automatic, protection = 0, can_stop = true, can_pause = true})
 	s.list = list
 	defer s.list = nil
 
 	section_rows_reset(&s.rows, len(WIN_SERVICE_COLUMNS))
+
 	for u in collections.to_slice(&list.units) {
 		section_row(&s.rows, name_id(u.name), u.name)
+
 		for _ in WIN_SERVICE_COLUMNS { ui.table_data_cell(&s.rows.data, u.name) }
 	}
+
 	ui.table_apply(&s.rows.table, &s.rows.data, "")
 
 	// (by its name: the table sorts its rows, Spooler before WinDefend)
