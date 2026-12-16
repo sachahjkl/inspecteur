@@ -73,7 +73,7 @@ group_extra_sum :: proc(g: ^Group_Extra, p: Proc) {
 	g.handles += p.extra.handles
 }
 
-sort_group_extra :: proc(it: ^Sort_Item, sort: Column, g: Group, root: ^Proc) -> bool {
+sort_group_extra :: proc(it: ^Sort_Item, sort: Column, g: Group, _: ^Proc) -> bool {
 	#partial switch sort {
 	case .Commit: it.num = f64(g.extra.commit); return true
 	case .Handles: it.num = f64(g.extra.handles); return true
@@ -96,7 +96,7 @@ nice_cell_text :: proc(nice: i8) -> string {
 	return priority_text(nice)
 }
 
-build_cell_extra :: proc(app: ^App, t: ^Table, c: Column, r: Row, p: Proc, g: ^Group, weak: bool, tip: ^string) {
+build_cell_extra :: proc(_: ^App, t: ^Table, c: Column, _: Row, p: Proc, g: ^Group, weak: bool, tip: ^string) {
 	text := ""
 	dim  := weak
 	#partial switch c {

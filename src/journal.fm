@@ -8,7 +8,6 @@
 
 #import "std:collections"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
@@ -114,7 +113,7 @@ journal_view_posted :: proc(data: rawptr, _: u64) {
 
 @(private = "file")
 unit_details_free :: proc(d: ^Unit_Details) {
-	if d == nil { return }
+	if d == nil do return
 	mem.destroy(&d.arena)
 	mem.free(d, context.allocator)
 }

@@ -256,7 +256,7 @@ page_title :: proc(title, what: string, em: f32) {
 // A graph with its captions: what it shows and its top above it, its span and its bottom under it.
 captioned_graph :: proc(app: ^App, id, what: string, series: []Series, top: f32, top_text: proc(v: f32) -> string, em: f32, height: ui.Size, floor: f32 = 0, period_ms := 0) {
 	lines     := line_series(series)
-	shown_top := ui.line_graph_top(lines, {top = top, floor = floor})
+	shown_top := ui.line_graph_top(lines, {.top, .floor})
 	// what it shows, the legend of its series (a swatch and a name each), its top
 	ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
 	if ui.row(.Center, {}, fmt.temp("###{}_caption", id)) {
@@ -266,7 +266,7 @@ captioned_graph :: proc(app: ^App, id, what: string, series: []Series, top: f32,
 				ui.label(fmt.temp("{}###l", what))
 
 				for s, i in series {
-					if s.name == "" { continue }
+					if s.name == "" do continue
 					// (from `em`: ui.space would measure in the captions' smaller text)
 					ui.spacer(ui.px(em * ui.ITEM_GAP))
 					ui.next({width = ui.px(em * 0.75), height = ui.px(em * 0.75), bg = s.color})
@@ -282,7 +282,7 @@ captioned_graph :: proc(app: ^App, id, what: string, series: []Series, top: f32,
 			}
 		}
 	}
-	ui.next({width = ui.fill(), height = height})
+	ui.next({width = ui.fill(), .height})
 	ui.line_graph(fmt.temp("###{}", id), lines, {top = shown_top, points = HISTORY_POINTS, grid = true})
 	caption(span_text(HISTORY_POINTS, period_ms > 0 ?period_ms: app.settings.refresh_ms), "0", em)
 }
@@ -514,7 +514,7 @@ net_page :: proc(app: ^App, n: ^Net, em: f32) {
 
 	// (the first ones: an interface may have many temporary IPv6 addresses)
 	join :: proc(list: []string) -> string {
-		if len(list) == 0 { return i18n.tr("none") }
+		if len(list) == 0 do return i18n.tr("none")
 		shown, _ := strings.join(list[:min(len(list), ADDRESSES_SHOWN)], "\n", context.temp_allocator)
 		return len(list) > ADDRESSES_SHOWN ?fmt.temp(i18n.tr("{}\nand {} more"), shown, len(list) - ADDRESSES_SHOWN): shown
 	}
@@ -617,7 +617,7 @@ composition_bar :: proc(parts: []Bar_Part, total: u64, em: f32) {
 	if ui.row(id = "###composition") {
 		for p, i in parts {
 			share := total > 0 ?f32(f64(p.bytes) / f64(total)): 0
-			if share <= 0 { continue }
+			if share <= 0 do continue
 			ui.next({width = ui.pct(share), height = ui.pct(1), bg = p.color})
 			ui.build_box({.Draw_Background, .Draw_Border}, fmt.temp("###part{}", i))
 		}

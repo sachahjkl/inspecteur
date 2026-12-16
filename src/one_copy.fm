@@ -31,7 +31,7 @@ one_copy_quit :: proc() -> bool { return instance.quit(one_copy_options()) }
 one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: instance.Owner, owns: bool) {
 	token      := platform.activation_token_from_env(context.temp_allocator)
 	args       := [1]string {TAB_LABELS[tab]}
-	message    := instance.launch_encode({token = token, args = asked ?args[:]: nil})
+	message    := instance.launch_encode({.token, args = asked ?args[:]: nil})
 	outcome, o := instance.acquire(one_copy_options(), message)
 	switch outcome {
 	case .Forwarded: return true, {}, false

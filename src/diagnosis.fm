@@ -134,13 +134,13 @@ ranking_make :: proc(app: ^App) {
 	// One O(N) pass finds the BUSIEST_KEEP largest processes for each measure instead of three full sorts.
 	for &p, i in collections.to_slice(&app.sampler.procs) {
 		r.threads += p.threads
-		if p.ended { continue }
+		if p.ended do continue
 		vals := [Busy_By]f64 {.Cpu = f64(p.cpu), .Memory = f64(p.private), .Disk = p.read_rate + p.write_rate}
 
 		for by in Busy_By {
 			v := vals[by]
 			k := top_len[by]
-			if k == BUSIEST_KEEP && v <= top_val[by][BUSIEST_KEEP - 1] { continue }
+			if k == BUSIEST_KEEP && v <= top_val[by][BUSIEST_KEEP - 1] do continue
 			pos := k
 			if pos == BUSIEST_KEEP { pos = BUSIEST_KEEP - 1 } else { top_len[by] = k + 1 }
 
@@ -172,7 +172,7 @@ busiest :: proc(app: ^App, by: Busy_By) -> string {
 
 	for i in collections.to_slice(&app.ranking.busiest[by]) {
 		p := &app.sampler.procs.data[i]
-		if parts.count == DIAG_TOP || busy_value(p, by) <= 0 { break }
+		if parts.count == DIAG_TOP || busy_value(p, by) <= 0 do break
 		shown: string
 		switch by {
 		case .Cpu: shown = percent_text(f64(p.cpu))
@@ -182,7 +182,7 @@ busiest :: proc(app: ^App, by: Busy_By) -> string {
 		collections.append(&parts, fmt.temp("{} ({})", p.name, shown))
 	}
 
-	if parts.count == 0 { return i18n.tr("none") }
+	if parts.count == 0 do return i18n.tr("none")
 	return join_comma(collections.to_slice(&parts))
 }
 

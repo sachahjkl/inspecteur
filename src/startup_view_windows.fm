@@ -46,7 +46,7 @@ build_startup :: proc(app: ^App, em: f32) {
 
 startup_can :: proc(app: ^App, c: Cmd) -> bool {
 	it, ok := selected_startup(app)
-	if !ok || app.startup.pending { return false }
+	if !ok || app.startup.pending do return false
 	#partial switch c {
 	case .Startup_Enable: return len(win_startup_targets(app, true)) > 0
 	case .Startup_Disable: return len(win_startup_targets(app, false)) > 0
@@ -90,11 +90,11 @@ win_startup_menu :: proc(app: ^App) {
 win_startup_targets :: proc(app: ^App, on: bool) -> []Win_Startup_Item {
 	s   := &app.startup
 	out := collections.array_make(Win_Startup_Item, 0, context.temp_allocator)
-	if s.list == nil { return collections.to_slice(&out) }
+	if s.list == nil do return collections.to_slice(&out)
 	items := collections.to_slice(&s.list.items)
 
 	for r in selected_rows(&s.rows.table) {
-		if r >= len(items) { continue }
+		if r >= len(items) do continue
 		it := items[r]
 		if it.can_toggle && it.enabled != on { _ = collections.append(&out, it) }
 	}
@@ -104,7 +104,7 @@ win_startup_targets :: proc(app: ^App, on: bool) -> []Win_Startup_Item {
 
 startup_toggle :: proc(app: ^App, on: bool) {
 	items := win_startup_targets(app, on)
-	if len(items) == 0 { return }
+	if len(items) == 0 do return
 	app.startup.pending = true
 	what := len(items) == 1 ?items[0].name: fmt.temp(i18n.tr(len(items), "{} item", "{} items"), len(items))
 	say(app, on ?i18n.tr("Enabling {}…"): i18n.tr("Disabling {}…"), what)
@@ -113,25 +113,25 @@ startup_toggle :: proc(app: ^App, on: bool) {
 
 startup_open :: proc(app: ^App) {
 	it, ok := selected_startup(app)
-	if !ok || it.target_path == "" { return }
+	if !ok || it.target_path == "" do return
 	ui.open(it.target_path, .Reveal)
 	say(app, i18n.tr("Opened the folder of {}"), it.target_path)
 }
 
 startup_copy :: proc(app: ^App) {
 	s := &app.startup
-	if s.list == nil { return }
+	if s.list == nil do return
 	lines := collections.array_make(string, 0, context.temp_allocator)
 	name  := ""
 	items := collections.to_slice(&s.list.items)
 
 	for r in selected_rows(&s.rows.table) {
-		if r >= len(items) || items[r].command == "" { continue }
+		if r >= len(items) || items[r].command == "" do continue
 		_    = collections.append(&lines, items[r].command)
 		name = items[r].name
 	}
 
-	if lines.count == 0 { return }
+	if lines.count == 0 do return
 	joined, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, joined)
 	if lines.count == 1 {
@@ -143,7 +143,7 @@ startup_copy :: proc(app: ^App) {
 
 startup_copy_location :: proc(app: ^App) {
 	it, ok := selected_startup(app)
-	if !ok || it.location == "" { return }
+	if !ok || it.location == "" do return
 	platform.set_clipboard(app.main.win, it.location)
 	announce(app, i18n.tr("Copied location"), it.location)
 }
@@ -156,11 +156,11 @@ mission_startup :: proc(app: ^App, em: f32) {
 	k := 0
 
 	for it in collections.to_slice(&s.list.items) {
-		if !it.enabled { continue }
+		if !it.enabled do continue
 		if mission_line(app, fmt.temp("mc_start_{}", k), it.name, i18n.tr(WIN_STARTUP_SOURCE_LABELS[it.source]), it.status, -1, "", em, { kind = .Startup, name = it.name }) {
 			tab_show(app, .Startup)
 		}
 		k += 1
-		if k >= MISSION_TOP { break }
+		if k >= MISSION_TOP do break
 	}
 }

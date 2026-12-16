@@ -31,18 +31,18 @@ the_acts_take_every_process_selected :: proc(t: ^testing.T) {
 
 	for r, i in collections.to_slice(&app.table.rows) { if r.kind == .Process { collections.append(&at, i) } }
 
-	if !testing.expect_value(t, at.count, 4) { return }
+	if !testing.expect_value(t, at.count, 4) do return
 	pid_at :: proc(app: ^App, row: int) -> i32 { return app.sampler.procs.data[app.table.rows.data[row].index].pid }
 	want := [3]i32 {pid_at(app, at.data[0]), pid_at(app, at.data[1]), pid_at(app, at.data[3])}
 	holds :: proc(c: Chosen, want: [3]i32) -> bool {
-		if c.targets.count != len(want) { return false }
+		if c.targets.count != len(want) do return false
 
 		for w in want {
 			found := false
 
 			for i in 0..<c.targets.count { if c.targets.data[i].pid == w { found = true } }
 
-			if !found { return false }
+			if !found do return false
 		}
 
 		return true

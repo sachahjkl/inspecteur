@@ -26,9 +26,9 @@ an_edid_names_its_monitor :: proc(t: ^testing.T) {
 	// "GSM": G=7, S=19, M=13
 	maker := u16(7) << 10 | u16(19) << 5 | u16(13)
 	edid[8], edid[9] = u8(maker >> 8), u8(maker)
-	testing.expect_value(t, edid_name(edid[:]), "GSM")
+	testing.expect_value(t, edid_name(edid), "GSM")
 	d   := edid[72:][:18]
 	d[3] = 0xFC
 	copy(d[5:], transmute([]u8) string("LG HDR 4K\n   "))
-	testing.expect_value(t, edid_name(edid[:]), "LG HDR 4K")
+	testing.expect_value(t, edid_name(edid), "LG HDR 4K")
 }

@@ -19,7 +19,6 @@
 fmt :: #import "std:format"
 #import "std:math"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "trame:draw"
@@ -143,7 +142,7 @@ mission_restore :: proc(app: ^App) {
 // The panel of the view `id`.
 @(private = "file")
 mission_panel_of :: proc(id: string) -> Mission_Panel {
-	for v, p in MISSION_VIEWS { if v == id { return p } }
+	for v, p in MISSION_VIEWS { if v == id do return p }
 
 	return .Machine
 }
@@ -371,7 +370,7 @@ Pulse_Glow :: struct { sigma, width, alpha, flash: f32 }
 // busy: how far the head wrote the newest beat (0..1), the flash (0..1), and whether a next frame shows a change.
 // Writing: phase < 1. Flashing: the head passed the spike less than a few PULSE_FLASH_MS ago. Still: neither.
 pulse_motion :: proc(since, period: f64, cpu: f32) -> (phase, flash: f32, moving: bool) {
-	if period <= 0 { return 1, 0, false }
+	if period <= 0 do return 1, 0, false
 	t    := max(since, 0)
 	phase = f32(min(t / period, 1))
 	past := t - PULSE_SPIKE * period
@@ -395,7 +394,7 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d    := (^Pulse_Draw)(user)
 	r    := b.rect
 	w, h := r.max.x - r.min.x, r.max.y - r.min.y
-	if w < 4 || h < 4 { return }
+	if w < 4 || h < 4 do return
 	p := max(1, d.scale)
 	// (a faint grid, as on the monitor's glass)
 	g   := d.grid
@@ -405,7 +404,7 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 	beat := d.em * PULSE_BEAT_EM
 	n    := min(len(d.values), int(w / beat) + 2)
-	if n == 0 { return }
+	if n == 0 do return
 	values := d.values[len(d.values) - n:]
 	base   := r.min.y + h * 0.68
 	room   := h * 0.6
@@ -431,7 +430,7 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 
-	if pts.count < 2 { return }
+	if pts.count < 2 do return
 	pts_slice := collections.to_slice(&pts)
 	head      := pts_slice[len(pts_slice) - 1]
 	draw.push_clip(dc, r)
@@ -459,7 +458,7 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	for k in 0..<pieces {
 		lo := k * per
 		hi := k == pieces - 1 ?len(pts_slice): min((k + 1) * per + 1, len(pts_slice))
-		if hi - lo < 2 { continue }
+		if hi - lo < 2 do continue
 		c   := line
 		c.a *= 0.35 + 0.65 * f32(k + 1) / pieces
 		draw.polyline(dc, pts_slice[lo:hi], 1.8 * p * (1 + 0.7 * d.flash), c)
@@ -514,7 +513,7 @@ mission_network :: proc(app: ^App, em: f32) {
 		// (by its pid alone: a socket's process often comes with no start time)
 		start := h.start
 		if q := find_pid(&app.sampler, h.pid); q != nil && !q.ended { name, start = q.name, q.start }
-		if mission_line(app, fmt.temp("mc_net_{}", k), name, fmt.temp(i18n.tr("PID {}"), h.pid), fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, { kind = .Process, pid = h.pid, start = start }) {
+		if mission_line(app, fmt.temp("mc_net_{}", k), name, fmt.temp(i18n.tr("PID {}"), h.pid), fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, { kind = .Process, pid = h.pid, .start }) {
 			mission_show_connections(app, h.pid)
 		}
 	}
@@ -626,7 +625,7 @@ mission_note :: proc(text: string, em: f32) {
 }
 
 // A link at a panel's end to its section ("Why is it slow? (F2)").
-mission_more :: proc(app: ^App, id, text: string, em: f32) -> (clicked: bool) {
+mission_more :: proc(_: ^App, id, text: string, em: f32) -> (clicked: bool) {
 	ui.space(ui.SPACE_1)
 	ui.next({width = ui.fill(), height = ui.px(em * 1.8), axis = .X, cross = .Center})
 	if ui.row(.Center, {}, fmt.temp("###{}_row", id)) {

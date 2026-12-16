@@ -64,25 +64,23 @@ Linux_Epoll_Event :: struct #packed {
 
 @(private)
 linux_errno :: proc "contextless" (raw: int) -> linux.Errno {
-	if raw < 0 && raw >= -4095 { return linux.Errno(-raw) }
+	if raw < 0 && raw >= -4095 do return linux.Errno(-raw)
 	return .NONE
 }
 
 @(private)
 linux_pread :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> (int, linux.Errno) {
-	if len(buf) == 0 { return 0, .NONE }
+	if len(buf) == 0 do return 0, .NONE
 	status := linux.read_bytes_at(fd, buf, offset)
-	err    := linux_errno(int(status))
-	if err != .NONE { return 0, err }
+	linux_errno(int(status)) or_return
 	return int(status), .NONE
 }
 
 @(private)
 linux_readlinkat :: proc "contextless" (dirfd: i32, path: cstring, buf: []u8) -> (int, linux.Errno) {
-	if len(buf) == 0 { return 0, .EINVAL }
+	if len(buf) == 0 do return 0, .EINVAL
 	status := linux.syscall(SYS_READLINKAT, i64(dirfd), path, raw_data(buf), len(buf))
-	err    := linux_errno(status)
-	if err != .NONE { return 0, err }
+	linux_errno(status) or_return
 	return status, .NONE
 }
 
@@ -100,7 +98,7 @@ linux_getrlimit :: proc "contextless" (resource: linux.RLimit_Resource, rl: ^lin
 linux_epoll_create1 :: proc "contextless" (flags: i32) -> (i32, linux.Errno) {
 	status := linux.syscall(SYS_EPOLL_CREATE1, i64(flags))
 	err    := linux_errno(status)
-	if err != .NONE { return -1, err }
+	if err != .NONE do return -1, err
 	return i32(status), .NONE
 }
 
@@ -112,8 +110,7 @@ linux_epoll_ctl :: proc "contextless" (epfd: i32, op: i32, fd: i32, event: ^Linu
 @(private = "file")
 linux_epoll_wait :: proc "contextless" (epfd: i32, events: [^]Linux_Epoll_Event, maxevents: i32, timeout: i32) -> (i32, linux.Errno) {
 	status := linux.syscall(SYS_EPOLL_WAIT, i64(epfd), events, i64(maxevents), i64(timeout))
-	err    := linux_errno(status)
-	if err != .NONE { return 0, err }
+	linux_errno(status) or_return
 	return i32(status), .NONE
 }
 
@@ -184,7 +181,7 @@ proc_reader_init :: proc(r: ^Proc_Reader) -> bool {
 proc_reader_init_root :: proc(r: ^Proc_Reader, root: string, fd_budget := -1) -> bool {
 	croot, _ := strings.clone_to_cstring(root, context.temp_allocator)
 	fd, err  := linux.open(croot, {.DIRECTORY, .CLOEXEC})
-	if err != .NONE { return false }
+	if err != .NONE do return false
 	r.proc_dir   = fd
 	r.real_proc  = root == "/proc"
 	r.kthread_ep = -1
@@ -209,7 +206,7 @@ proc_reader_init_root :: proc(r: ^Proc_Reader, root: string, fd_budget := -1) ->
 
 proc_reader_destroy :: proc(r: ^Proc_Reader) {
 	for e in r.kept.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		kp := e.value
 		if kp.stat_fd >= 0 { _ = linux.close(kp.stat_fd) }
 		if kp.statm_fd >= 0 { _ = linux.close(kp.statm_fd) }
@@ -219,7 +216,7 @@ proc_reader_destroy :: proc(r: ^Proc_Reader) {
 	collections.destroy(&r.kept)
 
 	for e in r.kthreads.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		if e.value.pidfd >= 0 { _ = linux.close(e.value.pidfd) }
 	}
 
@@ -227,7 +224,7 @@ proc_reader_destroy :: proc(r: ^Proc_Reader) {
 	if r.kthread_ep >= 0 { _ = linux.close(r.kthread_ep) }
 
 	for e in r.users.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		mem.free(e.value, context.allocator)
 	}
 
@@ -289,15 +286,15 @@ pid_path :: proc(dst: []u8, pid: i32, file: string) -> cstring {
 read_fd_once :: proc(fd: i32, buf: []u8, stats: ^Proc_Read_Stats) -> (n: int, err: linux.Errno) {
 	k, re       := linux.read(fd, buf)
 	stats.reads += 1
-	if re != .NONE || k <= 0 { return 0, re }
+	if re != .NONE || k <= 0 do return 0, re
 	n = k
-	if n < PROC_ONE_READ_CAP { return n, .NONE }
+	if n < PROC_ONE_READ_CAP do return n, .NONE
 
 	for n < len(buf) {
 		m, e        := linux.read(fd, buf[n:])
 		stats.reads += 1
-		if e != .NONE { return 0, e }
-		if m <= 0 { break }
+		if e != .NONE do return 0, e
+		if m <= 0 do break
 		n += m
 	}
 
@@ -309,15 +306,15 @@ read_fd_once :: proc(fd: i32, buf: []u8, stats: ^Proc_Read_Stats) -> (n: int, er
 pread_fd_once :: proc(fd: i32, buf: []u8, stats: ^Proc_Read_Stats) -> (n: int, err: linux.Errno) {
 	k, re        := linux_pread(fd, buf, 0)
 	stats.preads += 1
-	if re != .NONE || k <= 0 { return 0, re }
+	if re != .NONE || k <= 0 do return 0, re
 	n = k
-	if n < PROC_ONE_READ_CAP { return n, .NONE }
+	if n < PROC_ONE_READ_CAP do return n, .NONE
 
 	for n < len(buf) {
 		m, e         := linux_pread(fd, buf[n:], i64(n))
 		stats.preads += 1
-		if e != .NONE { return 0, e }
-		if m <= 0 { break }
+		if e != .NONE do return 0, e
+		if m <= 0 do break
 		n += m
 	}
 
@@ -333,12 +330,12 @@ list_pids_at :: proc(dir_fd: i32, dents: []u8, out: ^collections.Array(Pid_Entry
 	for {
 		n, e := linux.getdents(dir_fd, dents)
 		stats.getdents += 1
-		if e != .NONE || n <= 0 { break }
+		if e != .NONE || n <= 0 do break
 		offs := 0
 
 		for d in linux.dirent_iterate_buf(dents[:n], &offs) {
 			name := linux.dirent_name(d)
-			if len(name) == 0 || name[0] < '0' || name[0] > '9' { continue }
+			if len(name) == 0 || name[0] < '0' || name[0] > '9' do continue
 			pid: i32
 			valid := true
 
@@ -347,7 +344,7 @@ list_pids_at :: proc(dir_fd: i32, dents: []u8, out: ^collections.Array(Pid_Entry
 				pid = pid * 10 + i32(b - '0')
 			}
 
-			if valid && pid > 0 { _ = collections.append(out, Pid_Entry { pid = pid, ino = d.ino }) }
+			if valid && pid > 0 { _ = collections.append(out, Pid_Entry { .pid, ino = d.ino }) }
 		}
 	}
 }
@@ -355,13 +352,13 @@ list_pids_at :: proc(dir_fd: i32, dents: []u8, out: ^collections.Array(Pid_Entry
 // Evicts any kernel threads whose pidfd signalled exit since the last sample.
 @(private = "file")
 drain_exited_kthreads :: proc(r: ^Proc_Reader) {
-	if !r.real_proc || r.kthread_ep < 0 || r.kthreads.count == 0 { return }
+	if !r.real_proc || r.kthread_ep < 0 || r.kthreads.count == 0 do return
 	evs: [64]Linux_Epoll_Event
 
 	for {
 		n, err := linux_epoll_wait(r.kthread_ep, raw_data(evs[:]), i32(len(evs)), 0)
 		r.stats.epoll_waits += 1
-		if err != .NONE || n <= 0 { break }
+		if err != .NONE || n <= 0 do break
 
 		for ev in evs[:n] {
 			pid := i32(ev.data)
@@ -373,13 +370,13 @@ drain_exited_kthreads :: proc(r: ^Proc_Reader) {
 			}
 		}
 
-		if int(n) < len(evs) { break }
+		if int(n) < len(evs) do break
 	}
 }
 
 // Every process now, sorted by pid (its `comm` in the temporary allocator).
 // "" when the last reading of the processes was read; else why not (Windows: a query can fail and be said).
-procs_read_problem :: proc(r: ^Proc_Reader) -> string { return "" }
+procs_read_problem :: proc(_: ^Proc_Reader) -> string { return "" }
 
 procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 	r.readings += 1
@@ -396,7 +393,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 	collections.clear(&r.gone)
 
 	for e in r.kept.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		if e.value.seen != r.readings { _ = collections.append(&r.gone, e.key) }
 	}
 
@@ -449,16 +446,16 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 			}
 		}
 		if !stat_ok {
-			fd, oerr      := linux.openat(r.proc_dir, pid_path(pb[:], pid, "stat"), {.CLOEXEC})
+			fd, oerr      := linux.openat(r.proc_dir, pid_path(pb, pid, "stat"), {.CLOEXEC})
 			r.stats.opens += 1
-			if oerr != .NONE { continue } // (it ended in between)
+			if oerr != .NONE do continue // (it ended in between)
 			n, rerr := read_fd_once(fd, r.buf, &r.stats)
 			if rerr != .NONE || n <= 0 {
 				_ = linux.close(fd)
 				r.stats.closes += 1
 				continue
 			}
-			stat_text, stat_ok, opened_stat_fd = r.buf[:n], true, fd
+			stat_text, opened_stat_fd = r.buf[:n], fd
 		}
 
 		st, parsed := parse_stat(string(stat_text))
@@ -510,7 +507,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 		_         = collections.append(&r.comm_offs, Comm_Span {off = comm_off, len = len(st.comm)})
 
 		c := Proc_Counters {
-			pid = pid, ppid = st.ppid, start = st.start,
+			.pid, ppid = st.ppid, start = st.start,
 			cpu_ns = st.ticks * TICK_NS, threads = st.threads, state = proc_state_of(st.state), nice = st.nice,
 			resident = st.rss_pages * r.page_bytes,
 		}
@@ -529,7 +526,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 			}
 		}
 		if !statm_done {
-			if mfd, merr := linux.openat(r.proc_dir, pid_path(pb[:], pid, "statm"), { .CLOEXEC }); merr == .NONE {
+			if mfd, merr := linux.openat(r.proc_dir, pid_path(pb, pid, "statm"), { .CLOEXEC }); merr == .NONE {
 				r.stats.opens += 1
 				if n, rerr := read_fd_once(mfd, r.buf, &r.stats); rerr == .NONE && n > 0 {
 					if m, pok := parse_statm(string(r.buf[:n])); pok {
@@ -571,7 +568,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 				}
 			}
 			if !io_done {
-				ifd, ierr     := linux.openat(r.proc_dir, pid_path(pb[:], pid, "io"), {.CLOEXEC})
+				ifd, ierr     := linux.openat(r.proc_dir, pid_path(pb, pid, "io"), {.CLOEXEC})
 				r.stats.opens += 1
 				if ierr == .NONE {
 					if n, rerr := read_fd_once(ifd, r.buf, &r.stats); rerr == .NONE {
@@ -612,7 +609,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 	collections.clear(&r.gone)
 
 	for e in r.kthreads.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		if e.value.seen != r.readings { _ = collections.append(&r.gone, e.key) }
 	}
 
@@ -628,7 +625,7 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 	collections.clear(&r.gone)
 
 	for e in r.io_denied.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		if e.value.reading != r.readings { _ = collections.append(&r.gone, e.key) }
 	}
 
@@ -641,7 +638,7 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 	pb: [32]u8
 	argv0 := ""
 	// Pin /proc/<pid> once so cmdline, exe, owner (fstat) and cgroup read the same process without repeated path walks.
-	if pdir, derr := linux.openat(r.proc_dir, pid_path(pb[:], c.pid, ""), { .DIRECTORY, .CLOEXEC }); derr == .NONE {
+	if pdir, derr := linux.openat(r.proc_dir, pid_path(pb, c.pid, ""), { .DIRECTORY, .CLOEXEC }); derr == .NONE {
 		defer _ = linux.close(pdir)
 		dummy: Proc_Read_Stats
 		if fd, err := linux.openat(pdir, "cmdline", { .CLOEXEC }); err == .NONE {
@@ -657,7 +654,7 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 			}
 		}
 		link: [4096]u8 // (PATH_MAX)
-		if n, err := linux_readlinkat(pdir, "exe", link[:]); err == .NONE && n > 0 {
+		if n, err := linux_readlinkat(pdir, "exe", link); err == .NONE && n > 0 {
 			f.exe = (strings.clone(strings.trim_suffix(string(link[:n]), " (deleted)"), context.temp_allocator) or_else "")
 		}
 		stat: linux.Stat
@@ -697,11 +694,11 @@ user_name_of :: proc(r: ^Proc_Reader, uid: u32) -> string {
 @(private = "file")
 page_size :: proc(buf: []u8) -> u64 {
 	data, _, ok := read_file(buf, linux.AT_FDCWD, "/proc/self/auxv")
-	if !ok { return PAGE_BYTES_USUAL }
+	if !ok do return PAGE_BYTES_USUAL
 	words := slice.reinterpret(u64, data[:len(data) / 8 * 8])
 
 	for i := 0; i + 1 < len(words); i += 2 {
-		if words[i] == AT_PAGESZ && words[i + 1] > 0 { return words[i + 1] }
+		if words[i] == AT_PAGESZ && words[i + 1] > 0 do return words[i + 1]
 	}
 
 	return PAGE_BYTES_USUAL
@@ -711,12 +708,12 @@ page_size :: proc(buf: []u8) -> u64 {
 @(private = "file")
 users_read :: proc(r: ^Proc_Reader) {
 	data, ok := read_file_bytes("/etc/passwd", context.temp_allocator)
-	if !ok { return }
+	if !ok do return
 	pm := parse_passwd(string(data))
 
 	for e in pm.entries {
-		if e.state != .Occupied { continue }
-		if collections.has(&r.users, e.key) { continue }
+		if e.state != .Occupied do continue
+		if collections.has(&r.users, e.key) do continue
 		_ = collections.set(&r.users, e.key, (strings.clone(e.value, context.allocator) or_else ""))
 	}
 }
@@ -728,31 +725,31 @@ proc_state_now :: proc(pid: i32, start: u64) -> Proc_State {
 	prefix  := copy(pb[:], transmute([]u8) string("/proc/"))
 	_        = pid_path(pb[prefix:], pid, "stat")
 	fd, err := linux.open(cstring(&pb[0]), {.CLOEXEC})
-	if err != .NONE { return .Unknown }
+	if err != .NONE do return .Unknown
 	defer _ = linux.close(fd)
 	dummy: Proc_Read_Stats
-	n, rerr := read_fd_once(fd, buf[:], &dummy)
-	if rerr != .NONE || n <= 0 { return .Unknown }
+	n, rerr := read_fd_once(fd, buf, &dummy)
+	if rerr != .NONE || n <= 0 do return .Unknown
 	st, parsed := parse_stat(string(buf[:n]))
-	if !parsed || st.start != start { return .Unknown }
+	if !parsed || st.start != start do return .Unknown
 	return proc_state_of(st.state)
 }
 
 // The pids under /proc.
 list_pids :: proc(out: ^collections.Array(i32)) {
 	fd, err := linux.open("/proc", {.DIRECTORY, .CLOEXEC})
-	if err != .NONE { return }
+	if err != .NONE do return
 	defer _ = linux.close(fd)
 	buf: [64 * 1024]u8
 
 	for {
-		n, e := linux.getdents(fd, buf[:])
-		if e != .NONE || n <= 0 { break }
+		n, e := linux.getdents(fd, buf)
+		if e != .NONE || n <= 0 do break
 		offs := 0
 
 		for d in linux.dirent_iterate_buf(buf[:n], &offs) {
 			name := linux.dirent_name(d)
-			if len(name) == 0 || name[0] < '0' || name[0] > '9' { continue }
+			if len(name) == 0 || name[0] < '0' || name[0] > '9' do continue
 			pid: i32
 			valid := true
 
@@ -770,17 +767,17 @@ list_pids :: proc(out: ^collections.Array(i32)) {
 // (linux.AT_FDCWD: an absolute one). One open, reads, one close: no allocation.
 read_file :: proc(buf: []u8, dir: i32, path: string) -> (data: []u8, err: linux.Errno, ok: bool) {
 	name: [256]u8
-	if len(path) >= len(name) { return nil, linux.Errno(36), false }
+	if len(path) >= len(name) do return nil, linux.Errno(36), false
 	copy(name[:], transmute([]u8) path)
 	fd, e := linux.openat(dir, cstring(&name[0]), {.CLOEXEC})
-	if e != .NONE { return nil, e, false }
+	if e != .NONE do return nil, e, false
 	defer _ = linux.close(fd)
 	n := 0
 
 	for n < len(buf) {
 		k, re := linux.read(fd, buf[n:])
-		if re != .NONE { return nil, re, false }
-		if k <= 0 { break }
+		if re != .NONE do return nil, re, false
+		if k <= 0 do break
 		n += k
 	}
 
@@ -790,7 +787,7 @@ read_file :: proc(buf: []u8, dir: i32, path: string) -> (data: []u8, err: linux.
 // The names in a folder, in order (temporary allocator; none when it cannot be read).
 list_dir :: proc(path: string) -> []string {
 	fis, err := os.read_directory(path, context.temp_allocator)
-	if err != .None { return nil }
+	if err != .None do return nil
 	out := (mem.make_slice(string, len(fis), context.temp_allocator) or_else nil)
 
 	for fi, i in fis { out[i] = fi.name }
@@ -802,8 +799,8 @@ list_dir :: proc(path: string) -> []string {
 // A small file of /sys or /proc as text, trimmed ("" when it cannot be read), in the temporary allocator.
 read_text :: proc(path: string) -> string {
 	buf: [512]u8
-	data, _, ok := read_file(buf[:], linux.AT_FDCWD, path)
-	if !ok { return "" }
+	data, _, ok := read_file(buf, linux.AT_FDCWD, path)
+	if !ok do return ""
 	return (strings.clone(strings.trim_space(string(data)), context.temp_allocator) or_else "")
 }
 
@@ -818,11 +815,11 @@ is_ascii_space :: proc(c: u8) -> bool {
 // Parses a non-empty ASCII unsigned decimal integer from `s`.
 @(private)
 parse_ascii_u64 :: proc(s: string) -> (v: u64, ok: bool) {
-	if len(s) == 0 { return 0, false }
+	if len(s) == 0 do return 0, false
 
 	for i in 0..<len(s) {
 		c := s[i]
-		if c < '0' || c > '9' { return 0, false }
+		if c < '0' || c > '9' do return 0, false
 		v = v * 10 + u64(c - '0')
 	}
 
@@ -832,7 +829,7 @@ parse_ascii_u64 :: proc(s: string) -> (v: u64, ok: bool) {
 // Parses a non-empty ASCII signed decimal integer from `s`.
 @(private)
 parse_ascii_i64 :: proc(s: string) -> (v: i64, ok: bool) {
-	if len(s) == 0 { return 0, false }
+	if len(s) == 0 do return 0, false
 	i   := 0
 	neg := false
 	if s[0] == '-' {
@@ -841,12 +838,12 @@ parse_ascii_i64 :: proc(s: string) -> (v: i64, ok: bool) {
 	} else if s[0] == '+' {
 		i = 1
 	}
-	if i >= len(s) { return 0, false }
+	if i >= len(s) do return 0, false
 	acc: u64
 
 	for; i < len(s); i += 1 {
 		c := s[i]
-		if c < '0' || c > '9' { return 0, false }
+		if c < '0' || c > '9' do return 0, false
 		acc = acc * 10 + u64(c - '0')
 	}
 
@@ -886,14 +883,13 @@ Stat_Fields :: struct {
 parse_stat :: proc(text: string) -> (f: Stat_Fields, ok: bool) {
 	open  := strings.index_byte(text, '(')
 	close := strings.last_index_byte(text, ')')
-	if open < 0 || close < open { return }
+	if open < 0 || close < open do return
 	f.comm = text[open + 1:close]
 	pos   := close + 1
 	field := 3 // (the state, after the name)
 
 	for {
-		word, has := next_token(text, &pos)
-		if !has { break }
+		word := next_token(text, &pos) or_break
 		switch field {
 		case 3: f.state = word[0]
 		case 4: v, _ := parse_ascii_i64(word); f.ppid = i32(v)
@@ -937,11 +933,11 @@ parse_statm :: proc(text: string) -> (m: Statm_Fields, ok: bool) {
 	w0, ok0 := next_token(text, &pos)
 	w1, ok1 := next_token(text, &pos)
 	w2, ok2 := next_token(text, &pos)
-	if !ok0 || !ok1 || !ok2 { return }
+	if !ok0 || !ok1 || !ok2 do return
 	v0, p0 := parse_ascii_u64(w0)
 	v1, p1 := parse_ascii_u64(w1)
 	v2, p2 := parse_ascii_u64(w2)
-	if !p0 || !p1 || !p2 { return }
+	if !p0 || !p1 || !p2 do return
 	return {size = v0, resident = v1, shared = v2}, true
 }
 
@@ -987,9 +983,9 @@ parse_passwd :: proc(text: string) -> collections.Map(u32, string) {
 
 	for line in strings.lines_iterator(&rest) {
 		f := (strings.split_n(line, ":", 4, context.temp_allocator) or_else nil)
-		if len(f) < 3 || f[0] == "" { continue }
+		if len(f) < 3 || f[0] == "" do continue
 		uid, ok := strconv.parse_uint(f[2], 10)
-		if !ok || collections.has(&out, u32(uid)) { continue }
+		if !ok || collections.has(&out, u32(uid)) do continue
 		_ = collections.set(&out, u32(uid), f[0])
 	}
 
@@ -1001,7 +997,7 @@ parse_passwd :: proc(text: string) -> collections.Map(u32, string) {
 display_name :: proc(comm, argv0, exe: string) -> string {
 	name := comm
 	if len(comm) == 15 {
-		candidates := [2]string {argv0, exe}
+		candidates := [argv0, exe]
 
 		for whole in candidates {
 			base := whole

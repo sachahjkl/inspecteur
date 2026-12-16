@@ -44,7 +44,7 @@ USAGE :: `inspecteur: what runs on this computer
 
 // A section by its name in lower case ("services").
 tab_of :: proc(name: string) -> (Tab, bool) {
-	for t in Tab { if ascii.equal_fold(TAB_LABELS[t], name) { return t, true } }
+	for t in Tab { if ascii.equal_fold(TAB_LABELS[t], name) do return t, true }
 
 	return .Processes, false
 }
@@ -73,7 +73,7 @@ run :: proc(given_args: []string) -> cli.Exit {
 	defer prefs_page.program_files_destroy(&files)
 	defs := [3][]config.Def {PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
 	prefs: config.Prefs
-	given_arr, problems_arr := prefs_page.prefs_open(&prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], all_args)
+	given_arr, problems_arr := prefs_page.prefs_open(&prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, all_args)
 	defer config.prefs_destroy(&prefs)
 
 	for p in collections.to_slice(&problems_arr) {
@@ -88,7 +88,7 @@ run :: proc(given_args: []string) -> cli.Exit {
 	switch verb {
 	case "", "--first-frame", "--section", "--demo":
 		// (the section shown last; --section another)
-		opts := Run_Options {tab = .Processes, setup = cmd == .Setup, from_task_manager = from_task_manager, files = files}
+		opts := Run_Options {tab = .Processes, setup = cmd == .Setup, .from_task_manager, .files}
 		if tab, ok := tab_of(config.string_of(&prefs, "view.section")); ok { opts.tab = tab }
 
 		for i := 0; i < len(args); i += 1 {
@@ -118,7 +118,7 @@ run :: proc(given_args: []string) -> cli.Exit {
 		if !opts.demo && !opts.first_frame {
 			forwarded: bool
 			forwarded, opts.owner, opts.owns = one_copy_acquire(opts.tab, asked)
-			if forwarded { return .Done }
+			if forwarded do return .Done
 		}
 		return app_run_kept(&prefs, opts) ? .Done: .Failed
 	case "prefs":

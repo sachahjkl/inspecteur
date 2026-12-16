@@ -12,7 +12,7 @@ toolbox :: #import "trame:toolbox"
 
 LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
-LOGO_SIZES :: [8]int {16, 24, 32, 48, 64, 128, 256, 512}
+LOGO_SIZES :: [16, 24, 32, 48, 64, 128, 256, 512]
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
 LOGO_UNITS :: 512.0
 

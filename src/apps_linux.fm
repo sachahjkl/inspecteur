@@ -20,14 +20,12 @@ catalog_load :: proc(c: ^Catalog) {
 	}
 
 	for d in collections.to_slice(&c.dirs) {
-		folder, _  := strings.concatenate([]string {d, "/applications"}, context.temp_allocator)
-		files, err := os.read_directory(folder, context.temp_allocator)
-		if err != .None { continue }
+		folder, _ := strings.concatenate([]string {d, "/applications"}, context.temp_allocator)
+		files     := os.read_directory(folder, context.temp_allocator) or_continue
 
 		for f in files {
-			if !strings.has_suffix(f.name, ".desktop") { continue }
-			data, ok := read_file_bytes(f.fullpath, context.temp_allocator)
-			if !ok { continue }
+			if !strings.has_suffix(f.name, ".desktop") do continue
+			data := read_file_bytes(f.fullpath, context.temp_allocator) or_continue
 			catalog_add(c, strings.trim_suffix(f.name, ".desktop"), string(data))
 		}
 	}
@@ -38,7 +36,7 @@ catalog_add :: proc(c: ^Catalog, id, text: string) {
 	value :: proc(text, key: string) -> string { v, _ := desktop.entry_value(text, key); return v }
 	if value(text, "Type") != "Application" || value(text, "NoDisplay") == "true" || value(text, "Hidden") == "true" || value(text, "Terminal") == "true" { return }
 	name := value(text, "Name")
-	if name == "" { return }
+	if name == "" do return
 	words := collections.array_make(string, 0, context.temp_allocator)
 
 	for a in desktop.exec_arguments(value(text, "Exec")) { _ = collections.append(&words, a.text) }

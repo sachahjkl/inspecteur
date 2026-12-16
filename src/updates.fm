@@ -8,7 +8,6 @@
 // the settings' Restart now. A copy from the Nix store is left to Nix; the demo checks nothing. What is inspecteur's here:
 // its words in the status bar, and its restart.
 
-fmt :: #import "std:format"
 #import "trame:host"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
@@ -18,7 +17,7 @@ inspecteur_update :: #import "update"
 // At the start, once the window is open (its chores write the installed copy's manifest; the updater's news wakes it).
 // Nothing is checked before the install's reading says this copy is the installed one, or before Check now.
 updates_start :: proc(app: ^App) {
-	if app.demo != nil { return }
+	if app.demo != nil do return
 	prefs_page.updates_start(&app.updates, {
 			product = inspecteur_update.PRODUCT, repository = "sachahjkl/inspecteur", version = APP_VERSION,
 			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
@@ -29,7 +28,7 @@ updates_start :: proc(app: ^App) {
 // footer's message says only what the badge cannot (update.notice), once.
 updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
-	if !changed { return }
+	if !changed do return
 	host.host_settle(&app.main) // (the badge and the settings show the state)
 	if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 }

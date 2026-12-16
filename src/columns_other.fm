@@ -38,16 +38,16 @@ column_low_first :: proc(c: Column) -> bool {
 	return c == .PID || c == .PPID || c == .Nice
 }
 
-group_extra_sum :: proc(g: ^Group_Extra, p: Proc) {}
+group_extra_sum :: proc(_: ^Group_Extra, _: Proc) {}
 
-sort_group_extra :: proc(it: ^Sort_Item, sort: Column, g: Group, root: ^Proc) -> bool {
+sort_group_extra :: proc(_: ^Sort_Item, _: Column, _: Group, _: ^Proc) -> bool {
 	return false
 }
 
-sort_value_extra :: proc(it: ^Sort_Item, c: Column, p: ^Proc) {}
+sort_value_extra :: proc(_: ^Sort_Item, _: Column, _: ^Proc) {}
 
 nice_cell_text :: proc(nice: i8) -> string {
 	return fmt.temp("{}", nice)
 }
 
-build_cell_extra :: proc(app: ^App, t: ^Table, c: Column, r: Row, p: Proc, g: ^Group, weak: bool, tip: ^string) {}
+build_cell_extra :: proc(_: ^App, _: ^Table, _: Column, _: Row, _: Proc, _: ^Group, _: bool, _: ^string) {}

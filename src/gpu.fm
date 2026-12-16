@@ -78,7 +78,7 @@ gpu_start :: proc(w: ^Gpu_Watch, demo: ^Demo) {
 }
 
 gpu_stop :: proc(w: ^Gpu_Watch) {
-	if w.thread == nil { return }
+	if w.thread == nil do return
 	sync.mutex_lock(&w.mutex)
 	w.stop = true
 	sync.cond_signal(&w.cond)
@@ -93,7 +93,7 @@ gpu_stop :: proc(w: ^Gpu_Watch) {
 gpu_want :: proc(w: ^Gpu_Watch, wanted, procs: bool) {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
-	if w.wanted == wanted && w.want_procs == procs { return }
+	if w.wanted == wanted && w.want_procs == procs do return
 	w.wanted, w.want_procs = wanted, procs
 	sync.cond_signal(&w.cond)
 }
@@ -105,7 +105,7 @@ gpus_sample :: proc(m: ^Machine, history: bool) {
 	sync.mutex_lock(&w.mutex)
 	snap := w.snap
 	sync.mutex_unlock(&w.mutex)
-	if snap.readings == 0 { return }
+	if snap.readings == 0 do return
 	if m.gpus.count != snap.count { _ = collections.resize(&m.gpus, snap.count) }
 	fresh         := snap.readings != m.gpu_readings
 	m.gpu_readings = snap.readings
@@ -126,7 +126,7 @@ gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any:
 	w := &m.gpu
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
-	if w.snap.proc_count == 0 { return {}, false }
+	if w.snap.proc_count == 0 do return {}, false
 	out = collections.map_make(i32, Gpu_Proc, w.snap.proc_count, context.temp_allocator)
 
 	for p in w.snap.procs[:w.snap.proc_count] {
@@ -149,7 +149,7 @@ gpu_run :: proc(data: rawptr) {
 	sync.mutex_unlock(&w.mutex)
 
 	for {
-		snap := Gpu_Snapshot {want_procs = want_procs}
+		snap := Gpu_Snapshot {.want_procs}
 		if w.demo != nil { demo_gpus_read(w.demo, &snap) } else { gpu_read(&r, &snap, wanted) }
 		sync.mutex_lock(&w.mutex)
 		snap.readings = w.snap.readings + 1
@@ -159,17 +159,17 @@ gpu_run :: proc(data: rawptr) {
 		wanted, want_procs = w.wanted, w.want_procs
 		sync.mutex_unlock(&w.mutex)
 		mem.free_all(context.temp_allocator)
-		if stop { return }
+		if stop do return
 	}
 }
 
 // Adds the video memory of process `pid` on one GPU to the snapshot: a process that both draws and computes on it is
 // counted once (`first`: where that GPU's processes start); on two GPUs it is counted on each.
 gpu_proc_add :: proc(snap: ^Gpu_Snapshot, first: int, pid: i32, bytes: u64) {
-	for q in snap.procs[first:snap.proc_count] { if q.pid == pid { return } }
+	for q in snap.procs[first:snap.proc_count] { if q.pid == pid do return }
 
 	if snap.proc_count < GPU_PROCS_MAX {
-		snap.procs[snap.proc_count] = {pid = pid, bytes = bytes}
+		snap.procs[snap.proc_count] = {.pid, .bytes}
 		snap.proc_count += 1
 	}
 }
@@ -180,7 +180,7 @@ gpu_proc_util :: proc(snap: ^Gpu_Snapshot, first: int, pid: i32, util: f32) {
 	for &q in snap.procs[first:snap.proc_count] { if q.pid == pid { q.util = max(q.util, util); return } }
 
 	if snap.proc_count < GPU_PROCS_MAX {
-		snap.procs[snap.proc_count] = {pid = pid, util = util}
+		snap.procs[snap.proc_count] = {.pid, .util}
 		snap.proc_count += 1
 	}
 }

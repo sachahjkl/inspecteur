@@ -48,7 +48,7 @@ DEMO_USER_SERVICES := [6]Demo_Service {
 }
 
 // (a reader thread's: constants only)
-demo_services_read :: proc(d: ^Demo, manager: Manager, out: ^collections.Array(Service), allocator: Allocator) -> string {
+demo_services_read :: proc(_: ^Demo, manager: Manager, out: ^collections.Array(Service), _: Allocator) -> string {
 	list := manager == .System ?DEMO_SYSTEM_SERVICES[:]: DEMO_USER_SERVICES[:]
 
 	for s in list {
@@ -59,7 +59,7 @@ demo_services_read :: proc(d: ^Demo, manager: Manager, out: ^collections.Array(S
 	return ""
 }
 
-demo_startup_read :: proc(d: ^Demo, out: ^collections.Array(Startup_Item), allocator: Allocator) -> string {
+demo_startup_read :: proc(_: ^Demo, out: ^collections.Array(Startup_Item), _: Allocator) -> string {
 	collections.append_slice(out, []Startup_Item {
 			Startup_Item {kind = .Autostart, id = "org.gnome.Software.desktop", name = "GNOME Software", command = "gnome-software --gapplication-service", icon = "demo:software", path = "/etc/xdg/autostart/org.gnome.Software.desktop", enabled = true, status = i18n.tr("Enabled"), can_toggle = true},
 			Startup_Item {kind = .Autostart, id = "nextcloud.desktop", name = "Nextcloud", command = "nextcloud --background", icon = "demo:sync", path = "~/.config/autostart/nextcloud.desktop", enabled = false, status = i18n.tr("Disabled"), can_toggle = true},
@@ -94,7 +94,7 @@ demo_info_read :: proc(s: ^Info_Static) {
 }
 
 // (a task of the chores: the Properties of a demo process; constants alone)
-demo_props_read :: proc(d: ^Demo, pid: i32, p: ^Props_Data, a: Allocator) {
+demo_props_read :: proc(_: ^Demo, pid: i32, p: ^Props_Data, a: Allocator) {
 	q, ok := demo_proc_of(pid)
 	if !ok { p.cwd_read, p.list_read = .Gone, .Gone; return }
 	if q.user != DEMO_USER { p.cwd_read, p.list_read = .Denied, .Denied; return }
@@ -106,7 +106,7 @@ demo_props_read :: proc(d: ^Demo, pid: i32, p: ^Props_Data, a: Allocator) {
 		for k in 0..<int(q.threads) {
 			name := q.name
 			if k > 0 { name = k % 3 == 1 ?"worker": k % 3 == 2 ?"IPC I/O": "timer" }
-			collections.append(&p.threads, Thread_Row {tid = q.pid + i32(k), name = name, state = .Sleeping, cpu_ns = u64(1 + k * 3) * 1_000_000_000 / u64(k + 1), nice = 0})
+			collections.append(&p.threads, Thread_Row {tid = q.pid + i32(k), .name, state = .Sleeping, cpu_ns = u64(1 + k * 3) * 1_000_000_000 / u64(k + 1), nice = 0})
 		}
 	case .Files:
 		collections.append_slice(&p.files, []File_Row {
@@ -133,7 +133,7 @@ demo_unit_details :: proc(d: ^Demo, u: ^Unit_Details, a: Allocator) {
 	list := u.manager == .System ?DEMO_SYSTEM_SERVICES[:]: DEMO_USER_SERVICES[:]
 
 	for s in list {
-		if s.name != u.name { continue }
+		if s.name != u.name do continue
 		u.file, _ = strings.concatenate([]string {u.manager == .System ?"/usr/lib/systemd/system/": "/usr/lib/systemd/user/", s.name}, a)
 		now, _   := time.instant_to_unix_seconds(d.start)
 		u.since   = now - DEMO_BOOT_AGO + 12

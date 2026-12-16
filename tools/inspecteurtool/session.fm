@@ -45,15 +45,15 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, args: []string =
 	_ = collections.append_slice(&command, args)
 	// (its output goes to the session's inspecteur.log: the session's default for build/inspecteur)
 	return toolbox.program_session_start(s, dir, {
-			command = collections.to_slice(&command), env = collections.to_slice(&env), files = files,
-			desktop = {config = SWAY_CONFIG, renderer = renderer, homes = true, cache = own_cache},
+			command = collections.to_slice(&command), env = collections.to_slice(&env), .files,
+			desktop = {config = SWAY_CONFIG, .renderer, homes = true, cache = own_cache},
 		})
 }
 
 // The session bus that live gives inspecteur, "" none: in CI alone (CI set), where no person's desktop is behind it.
 // On a desktop the toolkit's isolation stands: inspecteur never reaches the person's bus, and live skips what needs it.
 live_user_bus :: proc() -> string {
-	if os.get_env("CI", context.temp_allocator) == "" { return "" }
+	if os.get_env("CI", context.temp_allocator) == "" do return ""
 	return user_bus_address()
 }
 

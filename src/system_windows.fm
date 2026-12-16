@@ -236,7 +236,7 @@ win_filetime_u64 :: proc(ft: win.FILETIME) -> u64 {
 
 win_proc_create_time :: proc(h: win.HANDLE) -> (u64, bool) {
 	c, e, k, u: win.FILETIME
-	if !win.GetProcessTimes(h, &c, &e, &k, &u) { return 0, false }
+	if !win.GetProcessTimes(h, &c, &e, &k, &u) do return 0, false
 	return win_filetime_u64(c), true
 }
 
@@ -244,7 +244,7 @@ win_proc_create_time :: proc(h: win.HANDLE) -> (u64, bool) {
 // If the PID was recycled or ended, closes the handle and returns .Gone so the wrong process is never touched. An unknown
 // start (0) proves nothing: it is .Gone too. While a handle on a process is open, its PID is not given to another one.
 win_open_verified :: proc(pid: i32, start: u64, access: win.DWORD) -> (h: win.HANDLE, res: process.Act_Result, err: int) {
-	if pid <= 0 || start == 0 { return nil, .Gone, 0 }
+	if pid <= 0 || start == 0 do return nil, .Gone, 0
 	want := access | WIN_PROCESS_QUERY_LIMITED_INFORMATION
 	h     = win.OpenProcess(want, win.FALSE, win.DWORD(pid))
 	if h == nil {
@@ -268,13 +268,13 @@ win_open_verified :: proc(pid: i32, start: u64, access: win.DWORD) -> (h: win.HA
 win_open_for_act :: proc(pid: i32, start: u64, access: win.DWORD) -> (h: win.HANDLE, res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string) {
 	qh: win.HANDLE
 	qh, res, err = win_open_verified(pid, start, WIN_PROCESS_QUERY_LIMITED_INFORMATION)
-	if res != .Done { return nil, res, err, .None, "" }
+	if res != .Done do return nil, res, err, .None, ""
 	defer _ = win.CloseHandle(qh)
 	s := win_query_process_safety(qh)
-	if s.critical { return nil, .Denied, 0, .Critical, "" }
+	if s.critical do return nil, .Denied, 0, .Critical, ""
 	if label, prot := winapi.decode_protection_level(s.protection); prot { return nil, .Denied, 0, .Protected, label }
 	// (whether it is critical or protected could not be read: nothing says that acting on it is safe)
-	if !s.known { return nil, .Failed, 0, .None, "" }
+	if !s.known do return nil, .Failed, 0, .None, ""
 	h, res, err = win_open_verified(pid, start, access)
 	return h, res, err, .None, ""
 }
@@ -348,7 +348,7 @@ win_query_process_safety :: proc(h: win.HANDLE) -> (s: Win_Process_Safety) {
 win_sid_integrity :: proc(sid: win.PSID) -> winapi.Integrity_Level {
 	raw       := ([^]u8)(sid)
 	sub_count := raw[1]
-	if sub_count == 0 || sub_count > 15 { return .Unknown }
+	if sub_count == 0 || sub_count > 15 do return .Unknown
 	// SID binary layout: Revision(1), SubAuthorityCount(1), IdentifierAuthority(6), SubAuthority[count](u32 each).
 	off := 8 + int(sub_count - 1) * 4
 	rid: u32
@@ -390,17 +390,17 @@ WIN_NT_THREAD_SUSPEND_COUNT :: u32(35)
 // The suspend count of a thread of the process `pid`. `gone`: it ended, or its id is another process's thread now.
 win_thread_suspend_count :: proc(pid, tid: i32) -> (count: u32, gone, ok: bool, status: u32) {
 	d := win_dyn()
-	if d.NtQueryInformationThread == nil || d.GetProcessIdOfThread == nil { return }
+	if d.NtQueryInformationThread == nil || d.GetProcessIdOfThread == nil do return
 	h := win.OpenThread(WIN_THREAD_QUERY_INFORMATION, win.FALSE, win.DWORD(tid))
 	if h == nil && win.GetLastError() == win.ERROR_ACCESS_DENIED { h = win.OpenThread(win.THREAD_QUERY_LIMITED_INFORMATION, win.FALSE, win.DWORD(tid)) }
 	if h == nil {
 		e := win.GetLastError()
-		return 0, e == win.ERROR_INVALID_PARAMETER, false, u32(e)
+		return 0, e == win.ERROR_INVALID_PARAMETER, false, e
 	}
 	defer _ = win.CloseHandle(h)
-	if d.GetProcessIdOfThread(h) != win.DWORD(pid) { return 0, true, false, 0 }
+	if d.GetProcessIdOfThread(h) != win.DWORD(pid) do return 0, true, false, 0
 	status = d.NtQueryInformationThread(h, WIN_NT_THREAD_SUSPEND_COUNT, &count, size_of(count), nil)
-	if status == winapi.STATUS_SUCCESS { return count, false, true, status }
+	if status == winapi.STATUS_SUCCESS do return count, false, true, status
 	STATUS_THREAD_IS_TERMINATING :: u32(0xC000004B)
 	return 0, status == STATUS_THREAD_IS_TERMINATING, false, status
 }
@@ -416,7 +416,7 @@ win_suspension :: proc(pid: i32, start: u64) -> (s: winapi.Suspension, raw: stri
 	if !winapi.decode_system_processes(buf, u64(uintptr(raw_data(buf))), &decoded, want_threads = true) { return .Unknown, "not decoded" }
 
 	for dp in collections.to_slice(&decoded) {
-		if dp.pid != pid || dp.create_time != start { continue }
+		if dp.pid != pid || dp.create_time != start do continue
 		counts := collections.array_make(u32, len(dp.thread_slice), context.temp_allocator)
 		read   := true
 		b      := strings.builder_make(0, context.temp_allocator)
@@ -464,21 +464,21 @@ win_utf16_to_utf8 :: proc(w: []u16, allocator: Allocator = context.temp_allocato
 
 	for c, i in w { if c == 0 { end = i; break } }
 
-	if end == 0 { return "" }
+	if end == 0 do return ""
 	res, err := tk_base.utf16_to_utf8(w[:end], allocator)
-	if err != nil { return "" }
+	if err != nil do return ""
 	return res
 }
 
 win_wstr_to_utf8 :: proc(p: [^]u16, max_chars := 32768, allocator: Allocator = context.temp_allocator) -> string {
-	if p == nil { return "" }
+	if p == nil do return ""
 	n := 0
 
 	for n < max_chars && p[n] != 0 { n += 1 }
 
-	if n == 0 { return "" }
+	if n == 0 do return ""
 	res, err := tk_base.utf16_to_utf8(p[:n], allocator)
-	if err != nil { return "" }
+	if err != nil do return ""
 	return res
 }
 
@@ -501,7 +501,7 @@ win_reg_query_string_handle :: proc(hk: win.HKEY, value_name: string, allocator:
 	typ: win.DWORD
 	size: win.DWORD
 	if win.RegGetValueW(hk, nil, vn, RRF_RT_ANY, &typ, nil, &size) != 0 || size == 0 { return "", false }
-	if typ != win.REG_SZ && typ != win.REG_EXPAND_SZ { return "", false }
+	if typ != win.REG_SZ && typ != win.REG_EXPAND_SZ do return "", false
 	buf := win_bytes(int(size) + 2)
 	if win.RegGetValueW(hk, nil, vn, RRF_RT_ANY, &typ, &buf[0], &size) != 0 { return "", false }
 	return winapi.decode_utf16le(buf[:min(int(size), len(buf))], allocator), true
@@ -529,7 +529,7 @@ win_reg_read_binary :: proc(root: win.HKEY, subkey, value_name: string, wow64_fl
 	typ: win.DWORD
 	size: win.DWORD
 	if win.RegGetValueW(hk, nil, vn, RRF_RT_ANY, &typ, nil, &size) != 0 || size == 0 { return nil, false }
-	if typ != win.REG_BINARY { return nil, false }
+	if typ != win.REG_BINARY do return nil, false
 	buf := win_bytes(int(size), allocator)
 	if win.RegGetValueW(hk, nil, vn, RRF_RT_ANY, &typ, &buf[0], &size) != 0 { return nil, false }
 	return buf[:min(int(size), len(buf))], true

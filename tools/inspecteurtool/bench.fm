@@ -93,7 +93,7 @@ run_bench :: proc(args: []string) -> cli.Exit {
 		}
 	}
 
-	slice.sort(starts[:])
+	slice.sort(starts)
 	_ = os.write_standard_output(fmt.temp("cold start: {:.1f} ms (median of {}; {:.1f} to {:.1f})\n", starts[BENCH_STARTS / 2], BENCH_STARTS, starts[0], starts[BENCH_STARTS - 1]))
 	_ = os.remove_all(BENCH_DIR)
 	return .Done
@@ -114,7 +114,7 @@ first_frame_ms :: proc(s: ^toolbox.Program_Session) -> (ms: f64, detail: string,
 				end := strings.index_byte(line, ' ')
 				if end < 0 { end = len(line) }
 				ns, parsed := strconv.parse_i64(line[:end], 10)
-				if !parsed { return }
+				if !parsed do return
 				return f64(ns - i64(time.instant_to_unix_nanoseconds(s.started))) / 1e6, strings.trim_space(line[end:]), true
 			}
 		}
@@ -128,7 +128,7 @@ first_frame_ms :: proc(s: ^toolbox.Program_Session) -> (ms: f64, detail: string,
 @(private = "file")
 show :: proc(s: ^toolbox.Program_Session, key: string) -> bool {
 	c, why := toolbox.program_session_connect(s)
-	if why != "" { return false }
+	if why != "" do return false
 	defer cdp.close(&c)
 	return cdp.key(&c, key)
 }
@@ -151,7 +151,7 @@ rest :: proc(s: ^toolbox.Program_Session, seconds: int, what: string) {
 
 	// where it went: each thread that used some
 	for e in threads1.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		tid, after     := e.key, e.value
 		prev, has_prev := collections.get(&threads0, tid)
 		d := after.ticks - (has_prev ?prev.ticks: 0)
@@ -164,12 +164,12 @@ rest :: proc(s: ^toolbox.Program_Session, seconds: int, what: string) {
 @(private = "file")
 metrics_reset :: proc(s: ^toolbox.Program_Session) -> int {
 	c, why := toolbox.program_session_connect(s)
-	if why != "" { return 0 }
+	if why != "" do return 0
 	defer cdp.close(&c)
 	r, rok := cdp.call(&c, "Toolkit.metrics", `{"reset":true}`)
-	if !rok { return 0 }
+	if !rok do return 0
 	obj, is_obj := r.(json.Object)
-	if !is_obj { return 0 }
+	if !is_obj do return 0
 	n, _ := cdp.integer(json.object_get(&obj, "build") or_else nil)
 	return n
 }
@@ -177,12 +177,12 @@ metrics_reset :: proc(s: ^toolbox.Program_Session) -> int {
 @(private = "file")
 metrics_read :: proc(s: ^toolbox.Program_Session) -> (build: int, summary: string) {
 	c, why := toolbox.program_session_connect(s)
-	if why != "" { return 0, "" }
+	if why != "" do return 0, ""
 	defer cdp.close(&c)
 	r, rok := cdp.call(&c, "Toolkit.metrics")
-	if !rok { return 0, "" }
+	if !rok do return 0, ""
 	obj, is_obj := r.(json.Object)
-	if !is_obj { return 0, "" }
+	if !is_obj do return 0, ""
 	build, _ = cdp.integer(json.object_get(&obj, "build") or_else nil)
 	b50, l50: f64
 	if bm_v, bm_ok := json.object_get(&obj, "buildMs"); bm_ok {
@@ -233,7 +233,7 @@ Thread_Ticks :: struct { name: string, ticks: u64 }
 thread_ticks :: proc(pid: int) -> collections.Map(int, Thread_Ticks) {
 	out        := collections.map_make(int, Thread_Ticks, 16, context.temp_allocator)
 	tasks, err := os.read_directory(fmt.temp("/proc/{}/task", pid), context.temp_allocator)
-	if err != .None { return out }
+	if err != .None do return out
 
 	for t in tasks {
 		tid      := strconv.parse_int(t.name, 10) or_else 0
@@ -250,10 +250,10 @@ thread_ticks :: proc(pid: int) -> collections.Map(int, Thread_Ticks) {
 ticks_of :: proc(pid: int, tid: int = 0) -> (ticks: u64, rss: u64) {
 	path     := tid > 0 ?fmt.temp("/proc/{}/task/{}/stat", pid, tid): fmt.temp("/proc/{}/stat", pid)
 	data, ok := tool_read_file(context.temp_allocator, path)
-	if !ok { return }
+	if !ok do return
 	text := string(data)
 	rp   := strings.last_index_byte(text, ')')
-	if rp < 0 || rp + 1 >= len(text) { return }
+	if rp < 0 || rp + 1 >= len(text) do return
 	rest  := text[rp + 1:]
 	field := 3
 

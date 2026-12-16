@@ -67,16 +67,16 @@ go_to_process_id :: proc(pid: i32, start: u64, allocator: Allocator = context.te
 
 go_to_process_parse :: proc(id: string) -> (pid: i32, start: u64, ok: bool) {
 	colon := strings.index_byte(id, ':')
-	if colon <= 0 { return }
+	if colon <= 0 do return
 	p, pok := strconv.parse_int(id[:colon], 10)
 	s, sok := strconv.parse_u64(id[colon + 1:], 10)
-	if !pok || !sok || p <= 0 { return }
+	if !pok || !sok || p <= 0 do return
 	return i32(p), s, true
 }
 
 // The processes of the last sample but those that ended, copied for the chore.
 @(private = "file")
-go_to_processes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+go_to_processes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app  := (^App)(src.user)
 	job  := (mem.new(Go_To_Proc_Job, context.allocator) or_else nil)
 	job.q = q
@@ -85,7 +85,7 @@ go_to_processes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q:
 	lines := collections.array_make(Go_To_Proc_Line, app.sampler.procs.count, al)
 
 	for &pr in collections.to_slice(&app.sampler.procs) {
-		if pr.ended { continue }
+		if pr.ended do continue
 		collections.append(&lines, Go_To_Proc_Line {
 				pid = pr.pid, start = pr.start,
 				name  = (strings.clone(pr.name, al) or_else ""),
@@ -116,7 +116,7 @@ go_to_proc_work :: proc(data: rawptr) {
 			tags    = (mem.make_slice(string, 1, al) or_else nil)
 			tags[0] = l.unit
 		}
-		items[i] = {id = go_to_process_id(l.pid, l.start, al), title = l.name, detail = detail, icon = lucide.LAYOUT_LIST, group = job.group, tags = tags}
+		items[i] = {id = go_to_process_id(l.pid, l.start, al), title = l.name, .detail, icon = lucide.LAYOUT_LIST, group = job.group, .tags}
 	}
 
 	job.answer.items = items

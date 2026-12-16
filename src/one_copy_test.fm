@@ -6,7 +6,6 @@ mem :: #import "std:memory"
 #import "std:testing"
 time :: #import "std:temporal"
 config :: #import "trame:config"
-#import "trame:host"
 instance :: #import "trame:instance"
 #import "trame:platform"
 #import "trame:ui"
@@ -18,13 +17,13 @@ instance :: #import "trame:instance"
 one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
 	push_context (allocator = os.heap_allocator()) {
 		win := platform.open_window_offscreen("inspecteur test", {64, 64})
-		if !testing.expect(t, win != nil, "an offscreen window") { return }
+		if !testing.expect(t, win != nil, "an offscreen window") do return
 		defer platform.destroy_window(win)
 		app := (mem.new(App, context.allocator) or_else nil)
 		defer mem.free(app, context.allocator)
 		app.prefs = config.prefs_make()
 		defer config.prefs_destroy(&app.prefs)
-		config.register(&app.prefs, PREF_DEFS_AFTER[:])
+		config.register(&app.prefs, PREF_DEFS_AFTER)
 		app.tab = .Startup
 		app.settings_open = true
 		app.main.win      = win
@@ -34,9 +33,9 @@ one_copy_quit_closes_and_ping_does_not :: proc(t: ^testing.T) {
 
 		name := fmt.to_string("inspecteur.test.one_copy.{}.{}", os.pid(), i64(time.instant_now()))
 		defer mem.free(name, context.allocator)
-		o := instance.Instance_Options {name = name, wait_ms = 2000}
+		o := instance.Instance_Options {.name, wait_ms = 2000}
 		outcome, owner := instance.acquire(o, nil)
-		if !testing.expect_value(t, outcome, instance.Outcome.First) { return }
+		if !testing.expect_value(t, outcome, instance.Outcome.First) do return
 		one_copy_serve(app, owner)
 		defer one_copy_stop(app)
 

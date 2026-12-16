@@ -30,7 +30,7 @@ info_report :: proc(app: ^App) -> []Info_Group {
 	add :: proc(lines: ^collections.Array(Info_Line), key, value: string) { if value != "" { collections.append(lines, Info_Line { key, value }) } }
 
 	group :: proc(groups: ^collections.Array(Info_Group), lines: ^collections.Array(Info_Line), title, icon: string) {
-		if lines.count == 0 { return }
+		if lines.count == 0 do return
 		collections.append(groups, Info_Group {title, icon, collections.to_slice(lines)})
 		lines^ = collections.array_make(Info_Line, 0, context.temp_allocator)
 	}
@@ -234,7 +234,7 @@ mission_system :: proc(app: ^App, em: f32) {
 	}
 
 	for f, i in facts {
-		if f[1] == "" { continue }
+		if f[1] == "" do continue
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), axis = .X, cross = .Center})
 		if ui.row(.Center, {}, fmt.temp("###mc_sys_{}", i)) {
 			ui.space(ui.SPACE_3)

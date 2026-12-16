@@ -15,7 +15,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
@@ -150,7 +149,7 @@ props_destroy :: proc(p: ^Props) {
 
 @(private = "file")
 props_data_free :: proc(d: ^Props_Data) {
-	if d == nil { return }
+	if d == nil do return
 	mem.destroy(&d.arena)
 	mem.free(d, context.allocator)
 }
@@ -174,7 +173,7 @@ props_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, PROP
 
 props_tick :: proc(app: ^App, alive: bool) {
 	p := &app.props
-	if !props_shown(app) || p.gone { return }
+	if !props_shown(app) || p.gone do return
 	if !alive { p.gone = true; return }
 	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(time.monotonic_since(p.read_at)) >= PROPS_REFRESH_MS {
 		props_read(app)
@@ -200,7 +199,7 @@ Props_Reading :: struct {
 
 props_read :: proc(app: ^App) {
 	p := &app.props
-	if p.reading { return }
+	if p.reading do return
 	p.reading = true
 	p.read_at = time.monotonic_now()
 	r        := (mem.new(Props_Reading, context.allocator) or_else nil)
@@ -326,7 +325,7 @@ win_props :: proc() -> ^Win_Props_Procs {
 @(private = "file")
 win_read_peb_params :: proc(h: win.HANDLE) -> (params: winapi.Decoded_Peb_Params, state: Read_State) {
 	d := win_dyn()
-	if d.NtQueryInformationProcess == nil { return {}, .Denied }
+	if d.NtQueryInformationProcess == nil do return {}, .Denied
 
 	// Detect WOW64 32-bit target first via ProcessWow64Information (returns 32-bit PEB address if WOW64, 0 if native 64-bit).
 	wow64_peb: u64
@@ -341,16 +340,14 @@ win_read_peb_params :: proc(h: win.HANDLE) -> (params: winapi.Decoded_Peb_Params
 		if !win.ReadProcessMemory(h, rawptr(uintptr(peb32.ProcessParameters)), &raw_params[0], len(raw_params), &got) || got < len(raw_params) {
 			return {}, .Denied
 		}
-		if p, ok := winapi.decode_peb_params_32(raw_params[:]); ok { return p, .Read }
+		if p, ok := winapi.decode_peb_params_32(raw_params); ok { return p, .Read }
 		return {}, .Denied
 	}
 
 	// Native 64-bit PEB via ProcessBasicInformation.
 	pbi: winapi.PROCESS_BASIC_INFORMATION64
 	st := d.NtQueryInformationProcess(h, WIN_NT_PROC_BASIC_INFO, &pbi, size_of(pbi), &ret)
-	if st != winapi.STATUS_SUCCESS || pbi.PebBaseAddress == 0 {
-		return {}, .Denied
-	}
+	if st != winapi.STATUS_SUCCESS || pbi.PebBaseAddress == 0 do return {}, .Denied
 	peb64: winapi.PEB64_HEAD
 	got: win.SIZE_T
 	if !win.ReadProcessMemory(h, rawptr(uintptr(pbi.PebBaseAddress)), &peb64, size_of(peb64), &got) || got < size_of(peb64) || peb64.ProcessParameters == 0 {
@@ -360,15 +357,15 @@ win_read_peb_params :: proc(h: win.HANDLE) -> (params: winapi.Decoded_Peb_Params
 	if !win.ReadProcessMemory(h, rawptr(uintptr(peb64.ProcessParameters)), &raw_params[0], len(raw_params), &got) || got < len(raw_params) {
 		return {}, .Denied
 	}
-	if p, ok := winapi.decode_peb_params_64(raw_params[:]); ok { return p, .Read }
+	if p, ok := winapi.decode_peb_params_64(raw_params); ok { return p, .Read }
 	return {}, .Denied
 }
 
 // Reads current working directory from the target process's PEB (supports both 64-bit and WOW64 32-bit).
 win_proc_cwd :: proc(pid: i32, start: u64, a: Allocator) -> (string, Read_State) {
 	h, res, _ := win_open_verified(pid, start, WIN_PROCESS_QUERY_INFORMATION | WIN_PROCESS_VM_READ)
-	if res == .Gone { return "", .Gone }
-	if res != .Done || h == nil { return "", .Denied }
+	if res == .Gone do return "", .Gone
+	if res != .Done || h == nil do return "", .Denied
 	defer _ = win.CloseHandle(h)
 
 	params, st := win_read_peb_params(h)
@@ -386,12 +383,12 @@ win_proc_cwd :: proc(pid: i32, start: u64, a: Allocator) -> (string, Read_State)
 // Reads environment variables from the target process's PEB (supports both 64-bit and WOW64 32-bit).
 win_proc_environment :: proc(pid: i32, start: u64, out: ^collections.Array(string), a: Allocator) -> Read_State {
 	h, res, _ := win_open_verified(pid, start, WIN_PROCESS_QUERY_INFORMATION | WIN_PROCESS_VM_READ)
-	if res == .Gone { return .Gone }
-	if res != .Done || h == nil { return .Denied }
+	if res == .Gone do return .Gone
+	if res != .Done || h == nil do return .Denied
 	defer _ = win.CloseHandle(h)
 
 	params, st := win_read_peb_params(h)
-	if st != .Read || params.env_addr == 0 { return .Denied }
+	if st != .Read || params.env_addr == 0 do return .Denied
 
 	// Cap environment read at 512 KB to avoid huge allocations on corrupted remote pointers.
 	env_bytes := int(params.env_size)
@@ -416,8 +413,8 @@ win_proc_environment :: proc(pid: i32, start: u64, out: ^collections.Array(strin
 
 win_proc_security :: proc(pid: i32, start: u64, d: ^Props_Data, a: Allocator) -> Read_State {
 	h, res, _ := win_open_verified(pid, start, WIN_PROCESS_QUERY_LIMITED_INFORMATION)
-	if res == .Gone { return .Gone }
-	if res != .Done || h == nil { return .Denied }
+	if res == .Gone do return .Gone
+	if res != .Done || h == nil do return .Denied
 	defer _ = win.CloseHandle(h)
 
 	dyn := win_dyn()
@@ -430,15 +427,15 @@ win_proc_security :: proc(pid: i32, start: u64, d: ^Props_Data, a: Allocator) ->
 	}
 
 	tok: win.HANDLE
-	if !win.OpenProcessToken(h, win.TOKEN_QUERY, &tok) { return .Read }
+	if !win.OpenProcessToken(h, win.TOKEN_QUERY, &tok) do return .Read
 	defer _ = win.CloseHandle(tok)
 
 	need: win.DWORD
 	_ = win.GetTokenInformation(tok, .TokenPrivileges, nil, 0, &need)
-	if need == 0 || need > 256 * 1024 { return .Read }
+	if need == 0 || need > 256 * 1024 do return .Read
 	buf := win_bytes(int(need))
 	if !win.GetTokenInformation(tok, .TokenPrivileges, raw_data(buf), need, &need) { return .Read }
-	if need < 4 { return .Read }
+	if need < 4 do return .Read
 	count: u32
 	_      = mem.bytes_copy(mem.ptr_to_bytes(&count), buf[:4])
 	avail := (int(need) - 4) / size_of(Win_Luid_And_Attributes)
@@ -480,7 +477,7 @@ win_proc_security :: proc(pid: i32, start: u64, d: ^Props_Data, a: Allocator) ->
 win_proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Thread_Row), has_deadlock: ^bool, a: Allocator) -> Read_State {
 	buf := win_bytes(256 * 1024, context.allocator)
 	defer mem.free(buf, context.allocator)
-	if !win_query_system_processes(&buf) { return .Denied }
+	if !win_query_system_processes(&buf) do return .Denied
 	decoded := collections.array_make(winapi.Decoded_Process, 256, context.temp_allocator)
 	if !winapi.decode_system_processes(buf, u64(uintptr(raw_data(buf))), &decoded, want_threads = true) { return .Denied }
 
@@ -488,14 +485,14 @@ win_proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Threa
 	target_threads: []winapi.Decoded_Thread
 
 	for dp in collections.to_slice(&decoded) {
-		if dp.pid != pid { continue }
-		if dp.create_time != start { return .Gone }
+		if dp.pid != pid do continue
+		if dp.create_time != start do return .Gone
 		found = true
 		target_threads = dp.thread_slice
 		break
 	}
 
-	if !found { return .Gone }
+	if !found do return .Gone
 
 	// Open one synchronous Wait Chain Traversal session for all threads of this process.
 	wp := win_props()
@@ -530,7 +527,7 @@ win_proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Threa
 				context_switches = th.context_switches,
 				start_address    = th.start_address,
 				wait_chain       = chain_str,
-				deadlock         = deadlock,
+				.deadlock,
 			})
 	}
 
@@ -543,7 +540,7 @@ format_wait_chain :: proc(nodes: []winapi.WAITCHAIN_NODE_INFO, deadlock: bool, a
 	if deadlock { _, _ = strings.builder_write_string(&b, i18n.tr("DEADLOCK: ")) }
 
 	for node, i in nodes {
-		if i == 0 { continue } // Node 0 is the queried thread itself.
+		if i == 0 do continue // Node 0 is the queried thread itself.
 		if i > 1 { _, _ = strings.builder_write_string(&b, " → ") }
 		switch node.ObjectType {
 		case 1: _, _ = strings.builder_write_string(&b, "CriticalSection")
@@ -663,7 +660,7 @@ file_handle_name :: proc(dup: win.HANDLE, stuck: ^int, a: Allocator) -> string {
 		_ = handle_stuck.sub(1, .Acq_Rel) // (it answered in between)
 		// (it has nothing left to do with the block, but its thread may still run)
 	}
-	name := winapi.decode_unicode_string(mem.slice_to_bytes(q.buf[:])[:q.len], u64(uintptr(&q.buf[0])), a)
+	name := winapi.decode_unicode_string(mem.slice_to_bytes(q.buf)[:q.len], u64(uintptr(&q.buf[0])), a)
 	_     = HeapFree(GetProcessHeap(), 0, q)
 	return name
 }
@@ -673,7 +670,7 @@ file_handle_name :: proc(dup: win.HANDLE, stuck: ^int, a: Allocator) -> string {
 query_handle_info :: proc(dup: win.HANDLE, access: u32, stuck: ^int, a: Allocator) -> (type_name, obj_name: string) {
 	d := win_dyn()
 	buf: [256]u64
-	bytes := mem.slice_to_bytes(buf[:])
+	bytes := mem.slice_to_bytes(buf)
 	ret: u32
 	// ObjectTypeInformation = 2 (never blocks).
 	if d.NtQueryObject != nil && d.NtQueryObject(dup, 2, raw_data(bytes), u32(len(bytes)), &ret) == winapi.STATUS_SUCCESS {
@@ -696,10 +693,10 @@ query_handle_info :: proc(dup: win.HANDLE, access: u32, stuck: ^int, a: Allocato
 
 win_proc_handles :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Handle_Row), total_out: ^int, a: Allocator) -> Read_State {
 	d := win_dyn()
-	if d.NtQuerySystemInformation == nil { return .Denied }
+	if d.NtQuerySystemInformation == nil do return .Denied
 	h, res, _ := win_open_verified(pid, start, WIN_PROCESS_DUP_HANDLE | WIN_PROCESS_QUERY_LIMITED_INFORMATION)
-	if res == .Gone { return .Gone }
-	if res != .Done || h == nil { return .Denied }
+	if res == .Gone do return .Gone
+	if res != .Done || h == nil do return .Denied
 	defer _ = win.CloseHandle(h)
 
 	buf := win_bytes(4 * 1024 * 1024, context.allocator)
@@ -710,17 +707,16 @@ win_proc_handles :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Handl
 		ret: u32
 		st := d.NtQuerySystemInformation(WIN_NT_SYSTEM_EXT_HANDLES, raw_data(buf), u32(len(buf)), &ret)
 		if st == winapi.STATUS_SUCCESS { ok = true; break }
-		if st != winapi.STATUS_INFO_LENGTH_MISMATCH { break }
-		next, gok := winapi.next_buffer_size(len(buf), ret)
-		if !gok { break }
+		if st != winapi.STATUS_INFO_LENGTH_MISMATCH do break
+		next := winapi.next_buffer_size(len(buf), ret) or_break
 		mem.free(buf, context.allocator)
 		buf = win_bytes(next, context.allocator)
 	}
 
-	if !ok { return .Denied }
+	if !ok do return .Denied
 
 	decoded := collections.array_make(winapi.Decoded_Handle, 256, context.temp_allocator)
-	if !winapi.decode_extended_handles(buf, pid, &decoded) { return .Denied }
+	if !winapi.decode_extended_handles(buf, pid, &decoded) do return .Denied
 	total_out^ = decoded.count
 
 	cur_proc      := win.GetCurrentProcess()
@@ -760,8 +756,8 @@ win_proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Modul
 	wp := win_props()
 	if wp.EnumProcessModulesEx == nil || wp.GetModuleFileNameExW == nil { return .Denied }
 	h, res, _ := win_open_verified(pid, start, WIN_PROCESS_QUERY_INFORMATION | WIN_PROCESS_VM_READ)
-	if res == .Gone { return .Gone }
-	if res != .Done || h == nil { return .Denied }
+	if res == .Gone do return .Gone
+	if res != .Done || h == nil do return .Denied
 	defer _ = win.CloseHandle(h)
 
 	LIST_MODULES_ALL :: win.DWORD(0x03)
@@ -788,7 +784,7 @@ win_proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Win_Modul
 			_ = wp.GetModuleInformation(h, m, &info, size_of(info))
 		}
 		_ = collections.append(out, Win_Module_Row {
-				path = path,
+				.path,
 				base = u64(uintptr(info.lpBaseOfDll)),
 				size = u64(info.SizeOfImage),
 			})

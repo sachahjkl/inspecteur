@@ -14,7 +14,7 @@ strconv :: #import "std:text/strconv"
 i18n :: #import "trame:i18n"
 
 // The lists of PCI devices' names, where the systems keep them.
-PCI_IDS_PATHS :: [4]string {"/run/current-system/sw/share/hwdata/pci.ids", "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"}
+PCI_IDS_PATHS :: ["/run/current-system/sw/share/hwdata/pci.ids", "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"]
 // The PCI class of a display controller (VGA, 3D, other): the first byte of the class.
 PCI_CLASS_DISPLAY :: 0x03
 // The bytes of an EDID's block that are read (the base block holds the monitor's name).
@@ -71,9 +71,9 @@ info_read :: proc(s: ^Info_Static) {
 	}
 	uts: Linux_UTS_Name
 	if linux_uname(&uts) == .NONE {
-		s.kernel   = (strings.clone(fmt.temp("Linux {} ({})", cstr(uts.release[:]), cstr(uts.version[:])), a) or_else "")
-		s.arch     = (strings.clone(cstr(uts.machine[:]), a) or_else "")
-		s.hostname = (strings.clone(cstr(uts.nodename[:]), a) or_else "")
+		s.kernel   = (strings.clone(fmt.temp("Linux {} ({})", cstr(uts.release), cstr(uts.version)), a) or_else "")
+		s.arch     = (strings.clone(cstr(uts.machine), a) or_else "")
+		s.hostname = (strings.clone(cstr(uts.nodename), a) or_else "")
 	}
 	dmi :: proc(name: string) -> string { return read_text(fmt.temp("/sys/class/dmi/id/{}", name)) }
 	s.computer = (strings.clone(joined(dmi("sys_vendor"), dmi("product_name")), a) or_else "")
@@ -126,7 +126,7 @@ os_release_name :: proc(text: string) -> string {
 
 	for line in strings.lines_iterator(&rest) {
 		eq := strings.index_byte(line, '=')
-		if eq < 0 { continue }
+		if eq < 0 do continue
 		v := strings.trim_space(line[eq + 1:])
 		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v) - 1] == v[0] { v = v[1:len(v) - 1] }
 		switch line[:eq] {
@@ -136,7 +136,7 @@ os_release_name :: proc(text: string) -> string {
 		}
 	}
 
-	if pretty != "" { return pretty }
+	if pretty != "" do return pretty
 	res, _ := strings.join([]string {name, version}, " ", context.temp_allocator)
 	return strings.trim_space(res)
 }
@@ -149,7 +149,7 @@ gpus_find :: proc(s: ^Info_Static) {
 	a        := context.allocator
 	dir      := "/sys/bus/pci/devices"
 	fis, err := os.read_directory(dir, context.temp_allocator)
-	if err != .None { return }
+	if err != .None do return
 	ids_text := ""
 
 	for p in PCI_IDS_PATHS {
@@ -158,7 +158,7 @@ gpus_find :: proc(s: ^Info_Static) {
 
 	for fi in fis {
 		class := strconv.parse_u64(strings.trim_prefix(read_text(fmt.temp("{}/{}/class", dir, fi.name)), "0x"), 16) or_else 0
-		if class >> 16 != PCI_CLASS_DISPLAY { continue }
+		if class >> 16 != PCI_CLASS_DISPLAY do continue
 		vendor := strings.trim_prefix(read_text(fmt.temp("{}/{}/vendor", dir, fi.name)), "0x")
 		device := strings.trim_prefix(read_text(fmt.temp("{}/{}/device", dir, fi.name)), "0x")
 		driver := ""
@@ -185,9 +185,9 @@ pci_names :: proc(ids, vendor, device: string) -> (vendor_name, device_name: str
 	in_vendor := false
 
 	for line in strings.lines_iterator(&rest) {
-		if len(line) == 0 || line[0] == '#' { continue }
+		if len(line) == 0 || line[0] == '#' do continue
 		if line[0] != '\t' {
-			if in_vendor { return }
+			if in_vendor do return
 			if len(line) > 6 && strings.equal_fold(line[:4], vendor) && line[4] == ' ' {
 				in_vendor   = true
 				vendor_name = strings.trim_space(line[4:])
@@ -226,17 +226,17 @@ pci_vendor_known :: proc(vendor: string) -> string {
 filesystems_find :: proc(s: ^Info_Static) {
 	a        := context.allocator
 	data, ok := read_file_bytes("/proc/self/mountinfo", context.temp_allocator)
-	if !ok { return }
+	if !ok do return
 	seen := collections.map_make(string, bool, 16, context.temp_allocator)
 	rest := string(data)
 
 	for line in strings.lines_iterator(&rest) {
 		m, mok := parse_mountinfo_line(line)
-		if !mok || !storage_kind(m.kind) || collections.has(&seen, m.device) { continue }
+		if !mok || !storage_kind(m.kind) || collections.has(&seen, m.device) do continue
 		_ = collections.set(&seen, m.device, true)
 		st: Linux_Stat_FS
 		path, _ := strings.clone_to_cstring(m.mount, context.temp_allocator)
-		if linux_statfs(path, &st) != .NONE { continue }
+		if linux_statfs(path, &st) != .NONE do continue
 		unit := u64(st.frsize > 0 ?st.frsize: st.bsize)
 		_ = collections.append(&s.fss, Info_Fs {
 				mount = (strings.clone(m.mount, a) or_else ""), device = (strings.clone(m.device, a) or_else ""), kind = (strings.clone(m.kind, a) or_else ""),
@@ -253,13 +253,13 @@ screens_find :: proc(s: ^Info_Static) {
 	a        := context.allocator
 	dir      := "/sys/class/drm"
 	fis, err := os.read_directory(dir, context.temp_allocator)
-	if err != .None { return }
+	if err != .None do return
 
 	for fi in fis {
 		// (a connector: card1-DP-2; the card itself and renderD128 have no status)
 		dash := strings.index_byte(fi.name, '-')
-		if !strings.has_prefix(fi.name, "card") || dash < 0 { continue }
-		if read_text(fmt.temp("{}/{}/status", dir, fi.name)) != "connected" { continue }
+		if !strings.has_prefix(fi.name, "card") || dash < 0 do continue
+		if read_text(fmt.temp("{}/{}/status", dir, fi.name)) != "connected" do continue
 		mode := ""
 		if modes, mok := read_file_bytes(fmt.temp("{}/{}/modes", dir, fi.name), context.temp_allocator); mok {
 			text := string(modes)
@@ -281,13 +281,13 @@ screens_find :: proc(s: ^Info_Static) {
 // The monitor's name in its EDID: its maker's three letters (bytes 8 and 9), and the text of its name's descriptor
 // (one of the four 18-byte descriptors from byte 54 whose tag, its fourth byte, is 0xFC).
 edid_name :: proc(edid: []u8) -> string {
-	if len(edid) < EDID_BASE_BYTES { return "" }
+	if len(edid) < EDID_BASE_BYTES do return ""
 	maker   := u16(edid[8]) << 8 | u16(edid[9])
 	letters := [3]u8 {u8('@' + (maker >> 10) & 31), u8('@' + (maker >> 5) & 31), u8('@' + maker & 31)}
 
 	for k in 0..<4 {
 		d := edid[54 + 18 * k:][:18]
-		if d[0] != 0 || d[1] != 0 || d[3] != 0xFC { continue }
+		if d[0] != 0 || d[1] != 0 || d[3] != 0xFC do continue
 		text := string(d[5:18])
 		if nl := strings.index_byte(text, '\n'); nl >= 0 { text = text[:nl] }
 		return strings.trim_space(text)
@@ -304,11 +304,11 @@ batteries_find :: proc(s: ^Info_Static) {
 	a        := context.allocator
 	dir      := "/sys/class/power_supply"
 	fis, err := os.read_directory(dir, context.temp_allocator)
-	if err != .None { return }
+	if err != .None do return
 
 	for fi in fis {
 		file :: proc(dir, name, f: string) -> string { return read_text(fmt.temp("{}/{}/{}", dir, name, f)) }
-		if file(dir, fi.name, "type") != "Battery" { continue }
+		if file(dir, fi.name, "type") != "Battery" do continue
 		number :: proc(text: string) -> f64 { return strconv.parse_f64(text) or_else 0 }
 		full   := number(file(dir, fi.name, "energy_full"))
 		design := number(file(dir, fi.name, "energy_full_design"))

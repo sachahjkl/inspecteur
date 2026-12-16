@@ -12,7 +12,7 @@ a_tcp_line_gives_its_socket :: proc(t: ^testing.T) {
 	list := collections.array_make(Socket, 0, context.temp_allocator)
 	parse_net_sockets(text, .TCP, false, &list)
 	testing.expect_value(t, list.count, 2)
-	if list.count < 2 { return }
+	if list.count < 2 do return
 	testing.expect_value(t, endpoint_text(list.data[0].local, list.data[0].lport, false), "127.0.0.1:631")
 	testing.expect_value(t, list.data[0].state, Socket_State.Listening)
 	testing.expect_value(t, SOCKET_STATE_TEXT[list.data[0].state], "Listening")
@@ -31,7 +31,7 @@ a_tcp6_line_gives_its_socket :: proc(t: ^testing.T) {
 	list := collections.array_make(Socket, 0, context.temp_allocator)
 	parse_net_sockets(text, .TCP, true, &list)
 	testing.expect_value(t, list.count, 2)
-	if list.count < 2 { return }
+	if list.count < 2 do return
 	testing.expect_value(t, endpoint_text(list.data[0].local, list.data[0].lport, true), "[::1]:631")
 	testing.expect_value(t, endpoint_text(list.data[1].local, list.data[1].lport, true), "*:22")
 }
@@ -44,7 +44,7 @@ a_udp_socket_is_open_or_connected :: proc(t: ^testing.T) {
 	list := collections.array_make(Socket, 0, context.temp_allocator)
 	parse_net_sockets(text, .UDP, false, &list)
 	testing.expect_value(t, list.count, 2)
-	if list.count < 2 { return }
+	if list.count < 2 do return
 	testing.expect_value(t, list.data[0].state, Socket_State.Open)
 	testing.expect_value(t, endpoint_text(list.data[0].local, list.data[0].lport, false), "*:68")
 	testing.expect_value(t, list.data[1].state, Socket_State.Connected)

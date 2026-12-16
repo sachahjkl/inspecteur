@@ -23,7 +23,7 @@ desktop :: #import "trame:desktop"
 i18n :: #import "trame:i18n"
 
 // The targets of a session: a service they want starts with it.
-SESSION_TARGETS :: [2]string {"default.target", "graphical-session.target"}
+SESSION_TARGETS :: ["default.target", "graphical-session.target"]
 
 Startup_Bus :: struct {
 	conn: ^dbus.Conn, // the session bus (the user's service manager)
@@ -78,17 +78,15 @@ autostart_read :: proc(out: ^collections.Array(Startup_Item), a: Allocator) {
 	desktops := roots.desktops
 
 	for dir in autostart_dirs(roots) {
-		fis, err := os.read_directory(dir, context.temp_allocator)
-		if err != .None { continue }
+		fis := os.read_directory(dir, context.temp_allocator) or_continue
 
 		for fi in fis {
 			if !strings.has_suffix(fi.name, ".desktop") || collections.has(&seen, fi.name) { continue }
-			_         = collections.set(&seen, fi.name, true)
-			path, _  := strings.concatenate([]string {dir, "/", fi.name}, context.temp_allocator)
-			data, ok := read_file_bytes(path, context.temp_allocator)
-			if !ok { continue }
-			e := autostart_entry(string(data), desktops)
-			if !e.application { continue }
+			_        = collections.set(&seen, fi.name, true)
+			path, _ := strings.concatenate([]string {dir, "/", fi.name}, context.temp_allocator)
+			data    := read_file_bytes(path, context.temp_allocator) or_continue
+			e       := autostart_entry(string(data), desktops)
+			if !e.application do continue
 			status := i18n.tr("Enabled")
 			if !e.enabled { status = i18n.tr("Disabled") } else if !e.in_desktop { status = i18n.tr("Not in this desktop") }
 			_ = collections.append(out, Startup_Item {
@@ -118,9 +116,9 @@ autostart_entry :: proc(text: string, desktops: []string) -> (e: Autostart_Entry
 	e.enabled     = unit_file_value(text, g, "Hidden") != "true" && unit_file_value(text, g, "X-GNOME-Autostart-enabled") != "false"
 	listed :: proc(list: string, desktops: []string) -> bool {
 		for d in (strings.split(list, ";", context.temp_allocator) or_else nil) {
-			if d == "" { continue }
+			if d == "" do continue
 
-			for cur in desktops { if strings.equal_fold(d, cur) { return true } }
+			for cur in desktops { if strings.equal_fold(d, cur) do return true }
 		}
 
 		return false
@@ -158,17 +156,15 @@ user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item
 	for target in SESSION_TARGETS {
 		w := dbus.body_writer()
 		dbus.w_string(&w, target)
-		umsg, uok := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "GetUnit", "s", collections.to_slice(&w.buf))
-		if !uok { continue }
+		umsg      := dbus.call(c, SYSTEMD_DEST, SYSTEMD_PATH, SYSTEMD_IFACE, "GetUnit", "s", collections.to_slice(&w.buf)) or_continue
 		ur        := dbus.msg_reader(&umsg)
 		unit_path := (strings.clone(dbus.r_string(&ur), context.temp_allocator) or_else "")
 		pw        := dbus.body_writer()
 		dbus.w_string(&pw, "org.freedesktop.systemd1.Unit")
 		dbus.w_string(&pw, "Wants")
-		pmsg, pok := dbus.call(c, SYSTEMD_DEST, unit_path, "org.freedesktop.DBus.Properties", "Get", "ss", collections.to_slice(&pw.buf))
-		if !pok { continue }
-		pr := dbus.msg_reader(&pmsg)
-		if dbus.r_variant_sig(&pr) != "as" { continue }
+		pmsg := dbus.call(c, SYSTEMD_DEST, unit_path, "org.freedesktop.DBus.Properties", "Get", "ss", collections.to_slice(&pw.buf)) or_continue
+		pr   := dbus.msg_reader(&pmsg)
+		if dbus.r_variant_sig(&pr) != "as" do continue
 		wend := dbus.r_array_begin(&pr, "s")
 
 		for pr.pos < wend && !pr.err {
@@ -180,11 +176,10 @@ user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item
 	}
 
 	for e in paths.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		name, path := e.key, e.value
 		state      := (collections.get(&states, name) or_else {})
-		data, rok  := read_file_bytes(path, context.temp_allocator)
-		if !rok { continue }
+		data       := read_file_bytes(path, context.temp_allocator) or_continue
 		text       := string(data)
 		install, _ := strings.join([]string {unit_file_value(text, "Install", "WantedBy"), unit_file_value(text, "Install", "RequiredBy")}, " ", context.temp_allocator)
 		by_install := false
@@ -192,7 +187,7 @@ user_services_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item
 		for target in SESSION_TARGETS { if strings.contains(install, target) { by_install = true } }
 
 		in_wanted := collections.has(&wanted, name)
-		if !by_install && !in_wanted { continue }
+		if !by_install && !in_wanted do continue
 		// (on: a session's target wants it now, or its file is enabled; a masked service never starts)
 		on := (in_wanted || state == "enabled" || state == "enabled-runtime") && state != "masked" && state != "masked-runtime"
 		// (what its [Install] section lets EnableUnitFiles and DisableUnitFiles do)
@@ -220,7 +215,7 @@ exec_command :: proc(exec: string) -> string {
 // What the Status column says of a user service: whether it starts with the session; a masked one never can.
 @(private = "file")
 unit_status :: proc(state: string, on: bool) -> string {
-	if state == "masked" || state == "masked-runtime" { return i18n.tr("Masked") }
+	if state == "masked" || state == "masked-runtime" do return i18n.tr("Masked")
 	return on ?i18n.tr("Enabled"): i18n.tr("Disabled")
 }
 
@@ -259,7 +254,7 @@ autostart_set_enabled :: proc(id: string, on: bool) -> (failure: string) {
 	text     := system_text
 	has_user := false
 	if data, ok := read_file_bytes(user_path, context.temp_allocator); ok { text, has_user = string(data), true }
-	if !has_user && !has_system { return i18n.tr("its file is gone") }
+	if !has_user && !has_system do return i18n.tr("its file is gone")
 	if on {
 		text = desktop_entry_set(text, "Hidden", "")
 		if unit_file_value(text, "Desktop Entry", "X-GNOME-Autostart-enabled") == "false" { text = desktop_entry_set(text, "X-GNOME-Autostart-enabled", "") }

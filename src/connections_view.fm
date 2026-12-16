@@ -30,7 +30,7 @@ build_connections :: proc(app: ^App, em: f32) {
 // The selected socket, when there is one.
 selected_socket :: proc(app: ^App) -> (s: Socket, ok: bool) {
 	i := ui.table_selected(&app.connections.rows.table)
-	if i < 0 || i >= app.connections.sockets.count { return }
+	if i < 0 || i >= app.connections.sockets.count do return
 	return app.connections.sockets.data[i], true
 }
 
@@ -51,7 +51,7 @@ connections_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
 }
 
 @(private = "file")
-connections_menu :: proc(app: ^App, em: f32) {
+connections_menu :: proc(app: ^App, _: f32) {
 	if ui.menu(CONNECTIONS_MENU) {
 		s, ok := selected_socket(app)
 		if !ok { ui.menu_close(); return }
@@ -70,9 +70,9 @@ sockets_chosen :: proc(app: ^App) -> (c: Chosen, gone: i32) {
 	seen := collections.map_make(i32, bool, 16, context.temp_allocator)
 
 	for r in selected_rows(&app.connections.rows.table) {
-		if r >= app.connections.sockets.count { continue }
+		if r >= app.connections.sockets.count do continue
 		s := app.connections.sockets.data[r]
-		if s.pid <= 0 || collections.has(&seen, s.pid) { continue }
+		if s.pid <= 0 || collections.has(&seen, s.pid) do continue
 		collections.set(&seen, s.pid, true)
 		p := find_proc(&app.sampler, s.pid, s.start)
 		if p == nil { gone = s.pid; continue }
@@ -105,7 +105,7 @@ connection_signal :: proc(app: ^App, kill: bool) {
 
 connection_reveal :: proc(app: ^App) {
 	s, ok := selected_socket(app)
-	if !ok || s.pid <= 0 { return }
+	if !ok || s.pid <= 0 do return
 	if !processes_reveal(app, s.pid, s.start) { say(app, i18n.tr("PID {} has ended"), s.pid) }
 }
 
@@ -114,14 +114,14 @@ connection_copy :: proc(app: ^App) {
 	lines := collections.array_make(string, 0, context.temp_allocator)
 
 	for r in selected_rows(&app.connections.rows.table) {
-		if r >= app.connections.sockets.count { continue }
+		if r >= app.connections.sockets.count do continue
 		s    := app.connections.sockets.data[r]
 		text := remote_text(s)
 		if text == "" { text = endpoint_text(s.local, s.lport, s.v6) }
 		collections.append(&lines, text)
 	}
 
-	if lines.count == 0 { return }
+	if lines.count == 0 do return
 	text, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, text)
 	announce(app, i18n.tr("Copied"), lines.count == 1 ?text: fmt.temp(i18n.tr(lines.count, "{} address", "{} addresses"), lines.count))

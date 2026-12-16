@@ -52,9 +52,9 @@ process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: 
 @(private = "file")
 program_in_path :: proc(name: string) -> string {
 	for dir in (strings.split(os.get_env("PATH", context.temp_allocator), ":", context.temp_allocator) or_else nil) {
-		if dir == "" { continue }
+		if dir == "" do continue
 		p := fmt.temp("{}/{}", dir, name)
-		if os.exists(p) { return p }
+		if os.exists(p) do return p
 	}
 
 	return ""

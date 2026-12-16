@@ -22,7 +22,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
@@ -76,7 +75,7 @@ row_menu_destroy :: proc(m: ^Row_Menu) { confirm_free(&m.confirm) }
 // The process the selected row stands for: its own, or a group's first app process; nil when none.
 selected_proc :: proc(app: ^App) -> ^Proc {
 	r, ok := selected_row(app)
-	if !ok { return nil }
+	if !ok do return nil
 	p, has := row_process(app, r)
 	// (a process that ended keeps its row a moment, fading: nothing acts on it)
 	return has && !p.ended ?p: nil
@@ -107,7 +106,7 @@ chosen_of_selection :: proc(app: ^App, whole: bool) -> (c: Chosen, ok: bool) {
 	}
 	seen := collections.map_make(i32, bool, 16, context.temp_allocator)
 	add :: proc(c: ^Chosen, seen: ^collections.Map(i32, bool), p: Proc) {
-		if collections.has(seen, p.pid) { return }
+		if collections.has(seen, p.pid) do return
 		collections.set(seen, p.pid, true)
 		collections.append(&c.targets, Target {p.pid, p.start})
 	}
@@ -148,7 +147,7 @@ chosen_of_selection :: proc(app: ^App, whole: bool) -> (c: Chosen, ok: bool) {
 chosen_tree :: proc(app: ^App) -> (c: Chosen, ok: bool) {
 	roots, has := chosen_of_selection(app, whole = true)
 	defer chosen_free(&roots)
-	if !has { return }
+	if !has do return
 	seen := collections.map_make(i32, bool, 64, context.temp_allocator)
 
 	for t in collections.to_slice(&roots.targets) { collections.set(&seen, t.pid, true) }
@@ -158,7 +157,7 @@ chosen_tree :: proc(app: ^App) -> (c: Chosen, ok: bool) {
 		changed = false
 
 		for p in collections.to_slice(&app.sampler.procs) {
-			if collections.has(&seen, p.pid) || !collections.has(&seen, p.ppid) { continue }
+			if collections.has(&seen, p.pid) || !collections.has(&seen, p.ppid) do continue
 			collections.set(&seen, p.pid, true)
 			changed = true
 		}
@@ -185,7 +184,7 @@ chosen_tree :: proc(app: ^App) -> (c: Chosen, ok: bool) {
 // The process's name, searched for on the web (the person's browser).
 search_online :: proc(app: ^App) {
 	p := selected_proc(app)
-	if p == nil { return }
+	if p == nil do return
 	name := p.name
 	if r, ok := selected_row(app); ok && r.kind == .App { name = app.catalog.entries.data[app.table.groups.data[r.index].entry].name }
 	url, _ := strings.concatenate([]string {SEARCH_URL, url_query(fmt.temp("{} process", name))}, context.temp_allocator)
@@ -229,12 +228,12 @@ ROW_MENU :: "inspecteur_row_menu"
 
 // Opens the menu of the selected row at `pos` (window pixels).
 row_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
-	if selected_proc(app) == nil { return }
+	if selected_proc(app) == nil do return
 	ui.menu_open(ROW_MENU, pos, from_keyboard = from_keyboard)
 }
 
 // The menu when open, and the confirmation's answer (built at the end of the window's build).
-row_menu_build :: proc(app: ^App, em: f32) {
+row_menu_build :: proc(app: ^App, _: f32) {
 	row_menu_items(app)
 	if ui.confirm_answer(CONFIRM_VIEW) == .Confirmed { confirm_act(app) }
 }
@@ -271,13 +270,13 @@ row_menu_items :: proc(app: ^App) {
 
 // The executable's folder in the file manager.
 open_location :: proc(app: ^App, p: ^Proc) {
-	if p.exe == "" { return }
+	if p.exe == "" do return
 	ui.open(p.exe, .Reveal)
 	say(app, i18n.tr("Opened the folder of {}"), p.exe)
 }
 
 copy_command :: proc(app: ^App, p: ^Proc) {
-	if p.cmdline == "" { return }
+	if p.cmdline == "" do return
 	platform.set_clipboard(app.main.win, p.cmdline)
 	announce(app, fmt.temp(i18n.tr("Copied the command line of {}"), p.name))
 }
@@ -287,7 +286,7 @@ copy_command :: proc(app: ^App, p: ^Proc) {
 end_selected :: proc(app: ^App) {
 	c, ok := chosen_of_selection(app, whole = false)
 	defer chosen_free(&c)
-	if !ok { return }
+	if !ok do return
 	if app.vl.selected.count > 1 { confirm_ask(app, c, .Terminate) } else { signal_or_confirm(app, &c, .Terminate) }
 }
 
@@ -308,7 +307,7 @@ end_tree_selected :: proc(app: ^App) {
 // Suspends the selected process, or resumes it when it is suspended.
 suspend_selected :: proc(app: ^App) {
 	p := selected_proc(app)
-	if p == nil || !selected_is_process(app) { return }
+	if p == nil || !selected_is_process(app) do return
 	suspend_or_resume(app, p)
 }
 
@@ -326,14 +325,14 @@ Guard :: enum u8 { None, Self, Ancestor, Display_Server }
 
 guard_of :: proc(app: ^App, pid: i32) -> Guard {
 	own := app.own_pid
-	if pid == own { return .Self }
-	if app.display_server > 0 && pid == app.display_server { return .Display_Server }
+	if pid == own do return .Self
+	if app.display_server > 0 && pid == app.display_server do return .Display_Server
 	// (the line of parents, as the last sample has it)
 	q := find_pid(&app.sampler, own)
 
 	for steps := 0; q != nil && steps < 64; steps += 1 {
-		if q.ppid == pid { return .Ancestor }
-		if q.ppid <= 1 { break }
+		if q.ppid == pid do return .Ancestor
+		if q.ppid <= 1 do break
 		q = find_pid(&app.sampler, q.ppid)
 	}
 
@@ -416,7 +415,7 @@ send_signal :: proc(app: ^App, c: ^Chosen, sig: process.Signal) {
 
 	for t in collections.to_slice(&c.targets) {
 		p := find_proc(&app.sampler, t.pid, t.start)
-		if p == nil { continue }
+		if p == nil do continue
 		collections.append(&a.targets, t)
 		collections.append(&a.owners, p.user)
 	}
@@ -440,7 +439,7 @@ props_selected :: proc(app: ^App) {
 // Enter: an app's group opens or closes; a process shows its Properties.
 default_action :: proc(app: ^App) {
 	r, ok := selected_row(app)
-	if !ok { return }
+	if !ok do return
 	if r.kind == .App { group_toggle(app, r) } else { props_selected(app) }
 }
 
@@ -466,12 +465,12 @@ priority_step :: proc(app: ^App, p: ^Proc, dir: int) {
 // nearest lower one for +1. False: there is none.
 priority_next :: proc(nice: i8, dir: int) -> (i: int, ok: bool) {
 	if dir < 0 {
-		for k := len(PRIORITIES) - 1; k >= 0; k -= 1 { if PRIORITIES[k].nice < nice { return k, true } }
+		for k := len(PRIORITIES) - 1; k >= 0; k -= 1 { if PRIORITIES[k].nice < nice do return k, true }
 
 		return
 	}
 
-	for q, k in PRIORITIES { if q.nice > nice { return k, true } }
+	for q, k in PRIORITIES { if q.nice > nice do return k, true }
 
 	return
 }

@@ -150,7 +150,7 @@ SERVICE_COLUMNS := [7]ui.Table_Column {
 }
 
 services_init :: proc(s: ^Services, app: ^App) {
-	section_table_init(&s.rows, app, SERVICE_COLUMNS[:])
+	section_table_init(&s.rows, app, SERVICE_COLUMNS)
 	section_layout_load(&s.rows, &app.prefs, "services")
 	s.manager = app.settings.extra.manager
 	s.demo    = app.demo
@@ -171,7 +171,7 @@ services_destroy :: proc(s: ^Services) {
 
 @(private = "file")
 service_list_free :: proc(l: ^Service_List) {
-	if l == nil { return }
+	if l == nil do return
 	mem.destroy(&l.arena)
 	mem.free(l, context.allocator)
 }
@@ -239,7 +239,7 @@ services_work :: proc(data: rawptr) {
 		// (one after the other: the manager queues each as a job of its own)
 		for unit in acted {
 			why := s.demo != nil ?DEMO_REFUSED: service_act(&s.bus, ask_manager, ask_action, unit)
-			if why == "" { continue }
+			if why == "" do continue
 			if l.failures == 0 {
 				msg, _   := strings.concatenate([]string {unit, ": ", why}, a)
 				l.failure = msg
@@ -447,7 +447,7 @@ service_family :: proc(unit: string) -> Service_Family {
 	low := (strings.to_lower(unit, context.temp_allocator) or_else "")
 
 	for f in SERVICE_FAMILIES {
-		for w in f.words { if strings.contains(low, w) { return f } }
+		for w in f.words { if strings.contains(low, w) do return f }
 	}
 
 	return SERVICE_FAMILIES[len(SERVICE_FAMILIES) - 1]

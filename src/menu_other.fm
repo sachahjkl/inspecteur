@@ -29,7 +29,7 @@ confirm_service_run :: proc(app: ^App, s: ^Confirm_Service) {
 
 // The service the process belongs to, selected in the Services section (its manager's: the system's or the user's).
 go_to_service :: proc(app: ^App, p: ^Proc) {
-	if p.unit == "" { return }
+	if p.unit == "" do return
 	go_to_service_named(app, p.unit_user ? .User: .System, p.unit)
 }
 
@@ -41,7 +41,7 @@ row_menu_os_items :: proc(app: ^App) {
 	}
 }
 
-row_menu_os_tuning :: proc(app: ^App) {}
+row_menu_os_tuning :: proc(_: ^App) {}
 
 // The signals that Send a signal sends (the row's menu, the palette's form), each by its words and its name. The name is
 // the value of the palette's form (SIGNAL_ARGUMENTS) and what the demo says it did not send.
@@ -53,7 +53,7 @@ SIGNAL_ITEMS := [9]struct { sig: process.Signal, label: string, name: string } {
 
 // A signal's name ("SIGHUP"); "" for a signal Send a signal does not offer.
 signal_name :: proc(sig: process.Signal) -> string {
-	for s in SIGNAL_ITEMS { if s.sig == sig { return s.name } }
+	for s in SIGNAL_ITEMS { if s.sig == sig do return s.name }
 
 	return ""
 }
@@ -68,7 +68,7 @@ signal_selected :: proc(app: ^App, sig: process.Signal) {
 	}
 	c, ok := chosen_of_selection(app, whole = false)
 	defer chosen_free(&c)
-	if !ok { return }
+	if !ok do return
 	#partial switch sig {
 	case .Stop:
 		for t in collections.to_slice(&c.targets) {
@@ -109,7 +109,7 @@ confirm_service :: proc(app: ^App, action: Service_Action, units: []string, dang
 	case: title = fmt.temp(i18n.tr("Restart {}?"), units[0])
 	}
 	ui.confirm_open(CONFIRM_VIEW, {
-			title = title,
+			.title,
 			note  = danger != "" ?fmt.temp("{} {}", danger, what): what,
 			lines = many ?units: nil,
 			act   = action == .Stop ?i18n.tr("Stop"): i18n.tr("Restart"),

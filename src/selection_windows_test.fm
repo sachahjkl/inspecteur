@@ -4,7 +4,6 @@
 // Windows SCM service action availability checks (including PPL protection refusal).
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:testing"
 #import "trame:ui"
@@ -14,7 +13,7 @@ win_protected_service_disables_control_commands :: proc(t: ^testing.T) {
 	app := (mem.new(App, context.allocator) or_else nil)
 	defer mem.free(app, context.allocator)
 	s := &app.services
-	section_table_init(&s.rows, app, WIN_SERVICE_COLUMNS[:])
+	section_table_init(&s.rows, app, WIN_SERVICE_COLUMNS)
 	defer section_table_destroy(&s.rows)
 
 	list := (mem.new(Win_Service_List, context.allocator) or_else nil)

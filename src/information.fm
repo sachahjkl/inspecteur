@@ -9,7 +9,6 @@
 
 #import "std:collections"
 mem :: #import "std:memory"
-#import "std:os"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 
@@ -52,7 +51,7 @@ information_destroy :: proc(inf: ^Information) {
 
 @(private = "file")
 info_free :: proc(s: ^Info_Static) {
-	if s == nil { return }
+	if s == nil do return
 	mem.destroy(&s.arena)
 	mem.free(s, context.allocator)
 }

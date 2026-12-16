@@ -4,7 +4,6 @@
 // chores, as a large process takes seconds. The footer says where it went, or why none was written (nothing opens by
 // itself: the file may be large and private). The system's side is dump linux module (process dump).
 
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:strings"
 i18n :: #import "trame:i18n"
@@ -50,7 +49,7 @@ dump_done :: proc(data: rawptr, _: u64) {
 	j := (^Dump_Task)(data)
 	defer dump_lost(j)
 	app := the_app
-	if app == nil { return }
+	if app == nil do return
 	app.dump.running = false
 	if j.why != "" { say(app, i18n.tr("No dump: {}"), j.why); return }
 	say(app, i18n.tr("Wrote the dump {}"), j.path)

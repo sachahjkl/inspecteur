@@ -11,7 +11,6 @@
 
 #import "std:collections"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:slice"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -75,7 +74,7 @@ temp_label :: proc(t: ^Temp) -> string { return string(t.label[:t.label_len]) }
 // The coolest and the hottest of the cores' temperatures told (ok: at least one).
 core_celsius_range :: proc(m: ^Machine) -> (low, high: f32, ok: bool) {
 	for v in collections.to_slice(&m.core_celsius) {
-		if v <= 0 { continue }
+		if v <= 0 do continue
 		if !ok { low, high, ok = v, v, true; continue }
 		low, high = min(low, v), max(high, v)
 	}
@@ -299,7 +298,7 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 
 	for s in collections.to_slice(&c.disks) {
 		for &d in collections.to_slice(&m.disks) {
-			if d.name != s.name { continue }
+			if d.name != s.name do continue
 			if d.seen && dt > 0 {
 				d.read_rate  = rate_of(d.read_bytes, s.read_bytes, dt)
 				d.write_rate = rate_of(d.written_bytes, s.written_bytes, dt)
@@ -320,7 +319,7 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 
 		for d in collections.to_slice(&m.disks) { m.disk_rate += d.read_rate + d.write_rate }
 
-		for n in collections.to_slice(&m.nets) { m.net_rate += n.rx_rate + n.tx_rate }
+		for net in collections.to_slice(&m.nets) { m.net_rate += net.rx_rate + net.tx_rate }
 
 		if history {
 			ui.value_history_push(&m.disk_hist, f32(m.disk_rate))
@@ -329,17 +328,17 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 	}
 
 	for s in collections.to_slice(&c.nets) {
-		for &n in collections.to_slice(&m.nets) {
-			if n.name != s.name { continue }
-			if n.seen && dt > 0 {
-				n.rx_rate = rate_of(n.rx, s.rx, dt)
-				n.tx_rate = rate_of(n.tx, s.tx, dt)
+		for &net in collections.to_slice(&m.nets) {
+			if net.name != s.name do continue
+			if net.seen && dt > 0 {
+				net.rx_rate = rate_of(net.rx, s.rx, dt)
+				net.tx_rate = rate_of(net.tx, s.tx, dt)
 				if history {
-					ui.value_history_push(&n.rx_hist, f32(n.rx_rate))
-					ui.value_history_push(&n.tx_hist, f32(n.tx_rate))
+					ui.value_history_push(&net.rx_hist, f32(net.rx_rate))
+					ui.value_history_push(&net.tx_hist, f32(net.tx_rate))
 				}
 			}
-			n.rx, n.tx, n.seen = s.rx, s.tx, true
+			net.rx, net.tx, net.seen = s.rx, s.tx, true
 		}
 	}
 }
@@ -347,7 +346,7 @@ machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
 // The share of the time a processor was busy between two readings of its total and idle times, in percent.
 busy_percent :: proc(total0, idle0, total1, idle1: u64) -> f32 {
 	d := total1 - min(total0, total1)
-	if d == 0 { return 0 }
+	if d == 0 do return 0
 	idle := idle1 - min(idle0, idle1)
 	return 100 * (1 - f32(f64(min(idle, d)) / f64(d)))
 }

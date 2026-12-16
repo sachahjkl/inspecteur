@@ -13,7 +13,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
@@ -68,7 +67,7 @@ service_details_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.v
 // Whether the details can be seen now: open, and the Services section shown, unless they are out of it (floating, in a
 // window of their own).
 service_details_seen :: proc(app: ^App) -> bool {
-	if !service_details_shown(app) { return false }
+	if !service_details_shown(app) do return false
 	return app.tab == .Services || ui.view_presentation(&app.views, SERVICE_VIEW) != .Panel
 }
 
@@ -137,7 +136,7 @@ service_details_switch :: proc(app: ^App) {
 // The selected service's unit file, opened (the person's text editor).
 service_open_file :: proc(app: ^App) {
 	d := app.services.pane.details
-	if d == nil || d.file == "" { return }
+	if d == nil || d.file == "" do return
 	ui.open(d.file, .Path)
 	say(app, i18n.tr("Opened {}"), d.file)
 }
@@ -151,7 +150,7 @@ services_tick :: proc(app: ^App) {
 // The milliseconds until the next reading of the services is due, while they are shown, or of the details' journal
 // while it is followed (the window wakes for it).
 services_due_ms :: proc(app: ^App) -> int {
-	if app.paused || app.held { return max(int) }
+	if app.paused || app.held do return max(int)
 	due := journal_due_ms(app)
 	if app.tab == .Services && !services_busy(app) {
 		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.services.next))) + 1, 1))
@@ -162,8 +161,7 @@ services_due_ms :: proc(app: ^App) -> int {
 // Whether a command of the section can act now: an action of the manager on one of the services selected at least, the
 // others on the cursor's.
 service_can :: proc(app: ^App, c: Cmd) -> bool {
-	u, ok := selected_service(app)
-	if !ok { return false }
+	u := selected_service(app) or_return
 	// (what asks nothing of the manager acts while an action waits)
 	if app.services.pending != .None && c != .Service_Open && c != .Service_Copy && c != .Service_Open_File { return false }
 	#partial switch c {
@@ -205,12 +203,12 @@ services_manager_choice :: proc(app: ^App, em: f32) {
 		fmt.temp(i18n.tr("The user's services ({})"), key),
 	}
 	ui.next({height = ui.px(ui.dense(em * 2))}) // (as wide as its labels: ui.segmented's own width)
-	if ui.segmented("svc_manager", labels[:], &sel, tips[:]) { services_switch(app, Manager(sel)) }
+	if ui.segmented("svc_manager", labels, &sel, tips) { services_switch(app, Manager(sel)) }
 }
 
 services_switch :: proc(app: ^App, m: Manager) {
 	s := &app.services
-	if s.manager == m { return }
+	if s.manager == m do return
 	s.manager = m
 	app.settings.extra.manager = m
 	pref_set(&app.prefs, "services.manager", MANAGER_KEYS[m])
@@ -227,7 +225,7 @@ services_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
 }
 
 @(private = "file")
-services_menu :: proc(app: ^App, em: f32) {
+services_menu :: proc(app: ^App, _: f32) {
 	if ui.menu(SERVICES_MENU) {
 		if _, ok := selected_service(app); !ok { ui.menu_close(); return }
 		cmd_item(app, .Service_Start)
@@ -287,7 +285,7 @@ service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
 // first, once for all of them: they end the services' processes.
 service_do :: proc(app: ^App, action: Service_Action) {
 	targets := service_targets(app, action)
-	if len(targets) == 0 { return }
+	if len(targets) == 0 do return
 	names  := (mem.make_slice(string, len(targets), context.temp_allocator) or_else nil)
 	danger := ""
 
@@ -305,7 +303,7 @@ service_do :: proc(app: ^App, action: Service_Action) {
 
 // The manager asked to act on `units`; the footer says it is asked, then what came of it (services_take).
 service_act_now :: proc(app: ^App, action: Service_Action, units: []string) {
-	if app.services.pending != .None || len(units) == 0 { return }
+	if app.services.pending != .None || len(units) == 0 do return
 	app.services.pending = action
 	if len(units) == 1 {
 		say(app, i18n.tr(SERVICE_ACTION_DOING[action]), units[0])
@@ -333,7 +331,7 @@ service_danger :: proc(app: ^App, u: Service) -> string {
 
 service_reveal :: proc(app: ^App) {
 	u, ok := selected_service(app)
-	if !ok || u.pid <= 0 { return }
+	if !ok || u.pid <= 0 do return
 	p := find_pid(&app.sampler, u.pid)
 	if p == nil || !processes_reveal(app, p.pid, p.start) { say(app, i18n.tr("PID {} is not in the processes' last sample"), u.pid) }
 }
@@ -341,12 +339,12 @@ service_reveal :: proc(app: ^App) {
 // The names of the services selected, a line each.
 service_copy :: proc(app: ^App) {
 	s := &app.services
-	if s.list == nil { return }
+	if s.list == nil do return
 	names := collections.array_make(string, 0, context.temp_allocator)
 
 	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { collections.append(&names, s.list.units.data[r].name) } }
 
-	if names.count == 0 { return }
+	if names.count == 0 do return
 	text, _ := strings.join(collections.to_slice(&names), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, text)
 	announce(app, i18n.tr("Copied"), names.count == 1 ?text: fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
@@ -373,14 +371,14 @@ mission_services :: proc(app: ^App, em: f32) {
 	k := 0
 
 	for u in collections.to_slice(&s.list.units) {
-		if k >= failed { break }
-		if u.active != "failed" { continue }
+		if k >= failed do break
+		if u.active != "failed" do continue
 		if mission_line(app, fmt.temp("mc_svc_{}", k), u.name, u.description, unit_word("failed"), -1, "bad", em, { kind = .Service, name = u.name }) {
 			tab_show(app, .Services)
 			service_select(app, u.name)
 		}
 		k += 1
-		if k >= MISSION_TOP { break }
+		if k >= MISSION_TOP do break
 	}
 
 	if failed == 0 { mission_note(i18n.tr("No service failed."), em) }

@@ -3,7 +3,6 @@
 // Numbers as the window shows them: CPU time, frequencies, graph spans (pure: format test reads them). Sizes, rates,
 // durations in words and the uptime are the toolkit's (trame:timefmt: size, rate, duration, stopwatch).
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
@@ -24,7 +23,7 @@ rate_text :: proc(bytes_per_s: f64) -> string { return bytes_per_s < 1 ?"": time
 
 uint_text :: proc(n: u64, allocator: Allocator = context.temp_allocator) -> string {
 	buf: [24]u8
-	s := strconv.format_u64(buf[:], n, 10) or_else ""
+	s := strconv.format_u64(buf, n, 10) or_else ""
 	return (strings.clone(s, allocator) or_else "")
 }
 
@@ -43,7 +42,7 @@ cpu_time_text :: proc(ns: u64) -> string {
 }
 
 mhz_text :: proc(mhz: f32) -> string {
-	if mhz <= 0 { return "–" }
+	if mhz <= 0 do return "–"
 	if mhz >= 1000 { return fmt.temp("{} GHz", i18n.decimal(f64(mhz) / 1000, 2)) }
 	return fmt.temp("{:.0f} MHz", mhz)
 }
@@ -76,6 +75,6 @@ cpu_list_text :: proc(cpus: []bool) -> string {
 		i = j + 1
 	}
 
-	if b.length == 0 { return i18n.tr("none") }
+	if b.length == 0 do return i18n.tr("none")
 	return strings.to_string(&b)
 }

@@ -54,7 +54,7 @@ Demo_Proc :: struct {
 }
 
 demo_proc_of :: proc(pid: i32) -> (Demo_Proc, bool) {
-	for q in DEMO_PROCS { if q.pid == pid { return q, true } }
+	for q in DEMO_PROCS { if q.pid == pid do return q, true }
 
 	return {}, false
 }
@@ -140,9 +140,9 @@ DEMO_ICONS := [10]Demo_Icon {
 	{"demo:alarm", lucide.BELL, {0.80, 0.55, 0.15, 1}},
 }
 
-@(private = "file") DEMO_ROOT_MOUNTS := [3]string {"/", "/boot", "/home"}
-@(private = "file") DEMO_DATA_MOUNTS := [1]string {"/mnt/data"}
-@(private = "file") DEMO_WIRED_ADDRS := [3]string {"192.0.2.10", "2001:db8::10", "fe80::200:5eff:fe00:5301"}
+@(private = "file") DEMO_ROOT_MOUNTS := ["/", "/boot", "/home"]
+@(private = "file") DEMO_DATA_MOUNTS := ["/mnt/data"]
+@(private = "file") DEMO_WIRED_ADDRS := ["192.0.2.10", "2001:db8::10", "fe80::200:5eff:fe00:5301"]
 
 // The demo's icon of `name` (none for a name it does not have).
 demo_icon :: proc(name: string) -> Icon {
@@ -153,7 +153,7 @@ demo_icon :: proc(name: string) -> Icon {
 
 demo_init :: proc(d: ^Demo) { d.start = time.instant_now() }
 
-demo_destroy :: proc(d: ^Demo) {}
+demo_destroy :: proc(_: ^Demo) {}
 
 @(private = "file")
 demo_seconds :: proc(d: ^Demo) -> f64 { return f64(time.instant_difference(d.start, time.instant_now())) / f64(time.Second) + d.shift }
@@ -223,7 +223,7 @@ demo_procs_read :: proc(d: ^Demo, now_ns: i64, out: ^collections.Array(Proc_Coun
 
 demo_proc_facts :: proc(d: ^Demo, c: Proc_Counters) -> Proc_Facts {
 	for p in DEMO_PROCS {
-		if p.pid != c.pid { continue }
+		if p.pid != c.pid do continue
 		exe := p.cmd
 		if i := strings.index_byte(exe, ' '); i >= 0 { exe = exe[:i] }
 		if !strings.has_prefix(exe, "/") {
@@ -271,7 +271,7 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 	cached       := DEMO_MEMORY / 4
 	c.mem = {
 		total = DEMO_MEMORY, free = DEMO_MEMORY - used - cached, available = DEMO_MEMORY - used, buffers = 410 * 1024 * 1024,
-		cached = cached, reclaimable = 900 * 1024 * 1024, shared = 1100 * 1024 * 1024, dirty = 12 * 1024 * 1024,
+		.cached, reclaimable = 900 * 1024 * 1024, shared = 1100 * 1024 * 1024, dirty = 12 * 1024 * 1024,
 		swap_total = 8 * 1024 * 1024 * 1024, swap_free = 8 * 1024 * 1024 * 1024 - 64 * 1024 * 1024,
 		committed = used + used / 2, commit_limit = DEMO_MEMORY / 2 + 8 * 1024 * 1024 * 1024,
 	}
@@ -287,7 +287,7 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 
 	// the sensors: the package (k10temp's Tctl) and its two dies, warmer with the compilers; what waits on the CPU and
 	// on the disks
-	labels := [3]string {"Tctl", "Tccd1", "Tccd2"}
+	labels := ["Tctl", "Tccd1", "Tccd2"]
 
 	for l, k in labels {
 		tc := &c.temps[k]
@@ -339,7 +339,7 @@ demo_cpu_mhz :: proc(d: ^Demo, cores: []f32) -> f32 {
 	return len(cores) > 0 ?sum / f32(len(cores)): 0
 }
 
-demo_devices :: proc(d: ^Demo, disks: ^collections.Array(Disk_Info), nets: ^collections.Array(Net_Info)) {
+demo_devices :: proc(_: ^Demo, disks: ^collections.Array(Disk_Info), nets: ^collections.Array(Net_Info)) {
 	collections.append(disks, Disk_Info {name = "nvme0n1", model = "Samsung SSD 980 PRO 1TB", kind = "NVMe SSD", capacity = 1_000_204_886_016, mounts = DEMO_ROOT_MOUNTS[:]})
 	collections.append(disks, Disk_Info {name = "sda", model = "WDC WD40EFRX-68N32N0", kind = "HDD", capacity = 4_000_787_030_016, mounts = DEMO_DATA_MOUNTS[:]})
 	collections.append(nets, Net_Info {name = "enp5s0", kind = "Ethernet", mac = "00:00:5e:00:53:01", up = true, speed_mbps = 1000, addrs = DEMO_WIRED_ADDRS[:]})
@@ -361,14 +361,14 @@ demo_gpus_read :: proc(d: ^Demo, snap: ^Gpu_Snapshot) {
 	snap.count = 1
 
 	for p, i in DEMO_PROCS {
-		if p.gpu_mb == 0 { continue }
+		if p.gpu_mb == 0 do continue
 		gpu_proc_add(snap, 0, p.pid, p.gpu_mb * 1024 * 1024)
 		// (its share of the GPU: the larger its video memory, the busier, each its own swing)
 		gpu_proc_util(snap, 0, p.pid, f32(f64(p.gpu_mb) / 40 * swing(t, 6 + f64(i % 4), f64(i))))
 	}
 }
 
-demo_sockets_read :: proc(d: ^Demo, out: ^collections.Array(Socket)) {
+demo_sockets_read :: proc(_: ^Demo, out: ^collections.Array(Socket)) {
 	v4 :: proc(a, b, c, e: u8) -> (r: [16]u8) { r[0], r[1], r[2], r[3] = a, b, c, e; return }
 
 	v6_local :: proc() -> (r: [16]u8) { r[15] = 1; return }

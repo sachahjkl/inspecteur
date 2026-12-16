@@ -10,7 +10,6 @@
 
 #import "std:collections"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
@@ -93,7 +92,7 @@ props_destroy :: proc(p: ^Props) {
 
 @(private = "file")
 props_data_free :: proc(d: ^Props_Data) {
-	if d == nil { return }
+	if d == nil do return
 	mem.destroy(&d.arena)
 	mem.free(d, context.allocator)
 }
@@ -117,7 +116,7 @@ props_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, PROP
 // when another tab is shown or every PROPS_REFRESH_MS.
 props_tick :: proc(app: ^App, alive: bool) {
 	p := &app.props
-	if !props_shown(app) || p.gone { return }
+	if !props_shown(app) || p.gone do return
 	if !alive { p.gone = true; return }
 	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(time.monotonic_since(p.read_at)) >= PROPS_REFRESH_MS { props_read(app) }
 }
@@ -136,7 +135,7 @@ Props_Reading :: struct {
 // next tick asks again).
 props_read :: proc(app: ^App) {
 	p := &app.props
-	if p.reading { return }
+	if p.reading do return
 	p.reading = true
 	p.read_at = time.monotonic_now()
 	r        := (mem.new(Props_Reading, context.allocator) or_else nil)

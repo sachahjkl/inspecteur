@@ -19,7 +19,7 @@ base_name :: proc(path: string) -> string {
 }
 
 icon_load_native :: proc(name: string, px: int) -> (desktop.File_Icon, bool) {
-	if name == "" { return {}, false }
+	if name == "" do return {}, false
 	return desktop.file_icon(name, false, px)
 }
 
@@ -31,7 +31,7 @@ catalog_load :: proc(c: ^Catalog) {
 	}
 
 	for r in roots {
-		if r == "" || strings.index_byte(r, '%') >= 0 { continue }
+		if r == "" || strings.index_byte(r, '%') >= 0 do continue
 		start_menu_walk(c, r, 0)
 	}
 }
@@ -41,9 +41,9 @@ START_MENU_DEPTH_MAX :: 4
 
 @(private = "file")
 start_menu_walk :: proc(c: ^Catalog, dir: string, depth: int) {
-	if depth > START_MENU_DEPTH_MAX { return }
+	if depth > START_MENU_DEPTH_MAX do return
 	entries, err := os.read_directory(dir, context.temp_allocator)
-	if err != .None { return }
+	if err != .None do return
 
 	for e in entries {
 		full := e.fullpath
@@ -52,13 +52,12 @@ start_menu_walk :: proc(c: ^Catalog, dir: string, depth: int) {
 			continue
 		}
 		if !strings.has_suffix((strings.to_lower(e.name, context.temp_allocator) or_else ""), ".lnk") { continue }
-		raw, rok := read_file_bytes(full, context.temp_allocator)
-		if !rok { continue }
+		raw     := read_file_bytes(full, context.temp_allocator) or_continue
 		lnk, ok := winapi.decode_lnk(raw, context.temp_allocator)
-		if !ok || lnk.target == "" { continue }
+		if !ok || lnk.target == "" do continue
 		target     := win_expand_env(lnk.target, context.temp_allocator)
 		low_target := (strings.to_lower(target, context.temp_allocator) or_else "")
-		if !strings.has_suffix(low_target, ".exe") { continue }
+		if !strings.has_suffix(low_target, ".exe") do continue
 		// Skip uninstallers and generic system hosts so they never hijack real apps.
 		base := (strings.to_lower(base_name(target), context.temp_allocator) or_else "")
 		if strings.contains(base, "unins") || base == "cmd.exe" || base == "powershell.exe" ||

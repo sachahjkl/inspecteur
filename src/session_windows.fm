@@ -13,7 +13,7 @@ own_units :: proc() -> []string { return nil }
 
 display_server_pid :: proc() -> i32 {
 	d := win_dyn()
-	if d.NtQuerySystemInformation == nil { return 0 }
+	if d.NtQuerySystemInformation == nil do return 0
 	my_session: win.DWORD
 	if d.ProcessIdToSessionId != nil {
 		_ = d.ProcessIdToSessionId(win.GetCurrentProcessId(), &my_session)
@@ -28,17 +28,17 @@ display_server_pid :: proc() -> i32 {
 			procs := collections.array_make(winapi.Decoded_Process, 0, context.temp_allocator)
 			if winapi.decode_system_processes(buf, u64(uintptr(raw_data(buf))), &procs) {
 				for p in collections.to_slice(&procs) {
-					if p.pid <= 0 { continue }
-					if p.session_id == u32(my_session) && strings.equal_fold(p.name, "dwm.exe") {
+					if p.pid <= 0 do continue
+					if p.session_id == my_session && strings.equal_fold(p.name, "dwm.exe") {
 						return p.pid
 					}
 				}
 			}
 			return 0
 		}
-		if st != winapi.STATUS_INFO_LENGTH_MISMATCH { return 0 }
+		if st != winapi.STATUS_INFO_LENGTH_MISMATCH do return 0
 		next, ok := winapi.next_buffer_size(len(buf), ret)
-		if !ok { return 0 }
+		if !ok do return 0
 		mem.free(buf, context.allocator)
 		buf = win_bytes(next, context.allocator)
 		_   = attempt

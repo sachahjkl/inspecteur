@@ -5,7 +5,6 @@
 // stays pinned when it starts again. processes.pinned keeps the names.
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:strings"
 i18n :: #import "trame:i18n"
@@ -15,7 +14,7 @@ i18n :: #import "trame:i18n"
 // its process's otherwise ("" for none).
 pin_name :: proc(app: ^App) -> string {
 	r, ok := selected_row(app)
-	if !ok { return "" }
+	if !ok do return ""
 	t := &app.table
 	switch r.kind {
 	case .App: return app.catalog.entries.data[t.groups.data[r.index].entry].name
@@ -44,7 +43,7 @@ pins_load :: proc(t: ^Table, list: string) {
 
 pins_clear :: proc(t: ^Table) {
 	for e in t.pinned.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		mem.free(e.key, context.allocator)
 	}
 
@@ -54,7 +53,7 @@ pins_clear :: proc(t: ^Table) {
 // Pins the selected row, or unpins it; kept in processes.pinned.
 pin_switch :: proc(app: ^App) {
 	name := pin_name(app)
-	if name == "" { return }
+	if name == "" do return
 	t      := &app.table
 	pinned := !(collections.get(&t.pinned, name) or_else {})
 	if pinned {
@@ -66,7 +65,7 @@ pin_switch :: proc(app: ^App) {
 	names := collections.array_make(string, 0, context.temp_allocator)
 
 	for e in t.pinned.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		collections.append(&names, e.key)
 	}
 

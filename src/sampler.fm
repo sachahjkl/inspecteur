@@ -141,7 +141,7 @@ proc_ended :: proc(p: ^Proc, now_ns: i64) -> bool {
 		p.ended, p.ended_ns = true, now_ns
 		p.cpu, p.read_rate, p.write_rate = 0, 0, 0
 	}
-	if now_ns - p.ended_ns < ENDED_KEEP_NS { return true }
+	if now_ns - p.ended_ns < ENDED_KEEP_NS do return true
 	proc_free(p)
 	return false
 }
@@ -243,9 +243,9 @@ history_tail :: proc(h: ^ui.Value_History(PROC_HISTORY_POINTS), out: []f32) -> i
 
 // The mean of the last CPU_GRAPH_POINTS points of a process's CPU (what the CPU graph column sorts by).
 cpu_recent :: proc(p: ^Proc) -> f32 {
-	if p.hist == nil { return 0 }
+	if p.hist == nil do return 0
 	buf: [CPU_GRAPH_POINTS]f32
-	n := history_tail(&p.hist.cpu, buf[:])
+	n := history_tail(&p.hist.cpu, buf)
 	sum: f32
 
 	for v in buf[:n] { sum += v }
@@ -255,7 +255,7 @@ cpu_recent :: proc(p: ^Proc) -> f32 {
 
 // A counter's rate per second between two readings `dt` seconds apart; 0 when the counter went back (it was reset).
 rate_of :: proc(before, after: u64, dt: f64) -> f64 {
-	if dt <= 0 || after < before { return 0 }
+	if dt <= 0 || after < before do return 0
 	return f64(after - before) / dt
 }
 
@@ -265,7 +265,7 @@ state_text :: proc(state: Proc_State) -> string { return i18n.tr(PROC_STATE_TEXT
 // The process (pid, start) of the last sample, nil when it is not there.
 find_proc :: proc(s: ^Sampler, pid: i32, start: u64) -> ^Proc {
 	p := find_pid(s, pid)
-	if p != nil && p.start == start { return p }
+	if p != nil && p.start == start do return p
 	return nil
 }
 
@@ -278,6 +278,6 @@ find_pid :: proc(s: ^Sampler, pid: i32) -> ^Proc {
 		if s.procs.data[mid].pid < pid { lo = mid + 1 } else { hi = mid }
 	}
 
-	if lo < s.procs.count && s.procs.data[lo].pid == pid { return &s.procs.data[lo] }
+	if lo < s.procs.count && s.procs.data[lo].pid == pid do return &s.procs.data[lo]
 	return nil
 }

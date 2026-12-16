@@ -23,7 +23,7 @@ strconv :: #import "std:text/strconv"
 #import "trame:ui"
 
 column_of :: proc(key: string) -> (c: Column, ok: bool) {
-	for k, col in COLUMN_KEYS { if k == key { return col, true } }
+	for k, col in COLUMN_KEYS { if k == key do return col, true }
 
 	return
 }
@@ -89,7 +89,7 @@ table_columns_init :: proc(t: ^Table) {
 		}
 	}
 
-	ui.table_layout_init(&t.layout, t.columns[:])
+	ui.table_layout_init(&t.layout, t.columns)
 }
 
 // The columns a list of their keys names ("pid,user,cpu"); a key it does not know is left out.
@@ -103,14 +103,14 @@ columns_of :: proc(keys: string) -> (out: bit_set[Column]) {
 
 // The sort's column; `sorted` false: none (the rows by PID, as they are read).
 table_sort :: proc(t: ^Table) -> (c: Column, sorted: bool) {
-	if t.layout.sort < 0 { return .Name, false }
+	if t.layout.sort < 0 do return .Name, false
 	return Column(t.layout.sort), true
 }
 
 // Whether the active sort depends only on per-process facts that do not change between samples unless membership changes.
 table_sort_static :: proc(t: ^Table) -> bool {
 	c, sorted := table_sort(t)
-	if !sorted { return true }
+	if !sorted do return true
 	#partial switch c {
 	case .Name, .PID, .PPID, .User, .Started, .Command, .Executable: return true
 	}
@@ -163,7 +163,7 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 		has_dead := false
 
 		for e in t.collapsed.entries {
-			if e.state != .Occupied { continue }
+			if e.state != .Occupied do continue
 			k       := e.key
 			pid     := i32(k >> 32)
 			idx, ok := collections.get(&t.at, pid)
@@ -181,7 +181,7 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 		}
 	}
 	parent :: proc(at: ^collections.Map(i32, int), p: Proc) -> int {
-		if p.ppid == p.pid { return -1 }
+		if p.ppid == p.pid do return -1
 		if i, ok := collections.get(at, p.ppid); ok { return i }
 		return -1
 	}
@@ -236,7 +236,7 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 	fill := (mem.make_slice(int, t.groups.count, context.temp_allocator) or_else nil)
 
 	for o, i in collections.to_slice(&t.owner) {
-		if o < 0 { continue }
+		if o < 0 do continue
 		k := (collections.get(&t.group_of, procs[o].entry) or_else {})
 		g := &t.groups.data[k]
 		t.members.data[g.first + fill[k]] = i
@@ -268,10 +268,10 @@ group_roots :: proc(t: ^Table, g: Group, allocator: Allocator = context.temp_all
 
 // Whether a process passes the filter: its name or command line holds the query, or its pid starts with it.
 proc_matches :: proc(p: Proc, query: string) -> bool {
-	if query == "" { return true }
-	if strings.contains(p.search, query) { return true }
+	if query == "" do return true
+	if strings.contains(p.search, query) do return true
 	buf: [16]u8
-	return strings.has_prefix(strconv.format_i64(buf[:], i64(p.pid), 10) or_else "", query)
+	return strings.has_prefix(strconv.format_i64(buf, i64(p.pid), 10) or_else "", query)
 }
 
 @(private = "file")
@@ -313,7 +313,7 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 		slice.fill(shown, true)
 	} else {
 		for p, i in procs {
-			if !proc_matches(p, q) { continue }
+			if !proc_matches(p, q) do continue
 
 			for k, steps := i, 0; k >= 0 && !shown[k] && steps <= n; steps += 1 {
 				shown[k] = true
@@ -330,7 +330,7 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 	for i in 0..<n {
 		up := parent_idx[i]
 		if up >= 0 { has_children[up] = true }
-		if !shown[i] { continue }
+		if !shown[i] do continue
 		t.shown_tree += 1
 		if up >= 0 && shown[up] { child_count[up] += 1 } else { root_count += 1 }
 	}
@@ -349,7 +349,7 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 	root_fill     := 0
 
 	for i in 0..<n {
-		if !shown[i] { continue }
+		if !shown[i] do continue
 		up   := parent_idx[i]
 		item := sort_item_proc(t, s, i)
 		if up >= 0 && shown[up] {
@@ -368,7 +368,7 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 			p   := procs[it.index]
 			key := proc_key(p)
 			add_row(t, {kind = .Process, depth = u8(min(depth, TREE_DEPTH_MAX)), branch = has_children[it.index], index = i32(it.index)}, key, true)
-			if t.query == "" && (collections.get(&t.collapsed, key) or_else {}) { continue }
+			if t.query == "" && (collections.get(&t.collapsed, key) or_else {}) do continue
 			cnt := child_count[it.index]
 			if cnt > 0 {
 				walk(t, procs, children_flat, child_start, child_count, has_children, children_flat[child_start[it.index]:][:cnt], depth + 1)
@@ -436,7 +436,7 @@ groups_passing :: proc(t: ^Table, s: ^Sampler, c: ^Catalog, pinned: bool) -> []S
 		name_hit   := q == "" || strings.contains(e.name_lower, q)
 		member_hit := false
 		if !name_hit { for m in collections.to_slice(&t.members)[g.first:][:g.count] { if proc_matches(procs[m], q) { member_hit = true; break } } }
-		if !name_hit && !member_hit { continue }
+		if !name_hit && !member_hit do continue
 		collections.append(&order, sort_item_group(t, s, g, k, e.name))
 	}
 
@@ -470,7 +470,7 @@ add_groups :: proc(t: ^Table, s: ^Sampler, groups: []Sort_Item) {
 	for it in groups {
 		g := t.groups.data[it.index]
 		add_row(t, {kind = .App, index = i32(it.index)}, g.key, true)
-		if !((collections.get(&t.expanded, g.key) or_else {}) || q != "") { continue }
+		if !((collections.get(&t.expanded, g.key) or_else {}) || q != "") do continue
 		collections.clear(&members)
 
 		for m in collections.to_slice(&t.members)[g.first:][:g.count] {
@@ -505,7 +505,7 @@ sort_item_group :: proc(t: ^Table, s: ^Sampler, g: Group, k: int, name: string) 
 	root := &s.procs.data[g.root]
 	it   := Sort_Item {pid = root.pid, index = k}
 	sort, sorted := table_sort(t)
-	if !sorted { return it } // (by its first process's PID)
+	if !sorted do return it // (by its first process's PID)
 	#partial switch sort {
 	case .Name: it.text = name
 	case .CPU: it.num = f64(g.cpu)
@@ -523,7 +523,7 @@ sort_item_group :: proc(t: ^Table, s: ^Sampler, g: Group, k: int, name: string) 
 }
 
 @(private = "file")
-sort_value :: proc(it: ^Sort_Item, c: Column, s: ^Sampler, p: ^Proc) {
+sort_value :: proc(it: ^Sort_Item, c: Column, _: ^Sampler, p: ^Proc) {
 	#partial switch c {
 	case .Name: it.text = p.name
 	case .PID: it.num = f64(p.pid)
@@ -552,9 +552,9 @@ sort_items :: proc(items: []Sort_Item, descending: bool) {
 	slice.sort_by(items, proc(a, b: Sort_Item) -> bool {
 			if a.text != b.text {
 				c := ascii.compare_fold(a.text, b.text)
-				if c != 0 { return c < 0 }
+				if c != 0 do return c < 0
 			}
-			if a.num != b.num { return a.num < b.num }
+			if a.num != b.num do return a.num < b.num
 			return a.pid < b.pid
 		})
 	if descending {

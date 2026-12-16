@@ -33,7 +33,7 @@ Catalog :: struct {
 // Adds an entry and the names that lead to it: its id, the last part of a reverse-domain id, its program, its window class.
 catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: string) {
 	// a desktop file id names one entry: the first folder's (the user's) wins
-	if collections.has(&c.keys, key_of(id)) { return }
+	if collections.has(&c.keys, key_of(id)) do return
 	at := c.entries.count
 	collections.append(&c.entries, App_Entry {
 			id         = (strings.clone(id, context.allocator) or_else ""),
@@ -43,7 +43,7 @@ catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: st
 		})
 	add :: proc(c: ^Catalog, key: string, at: int) {
 		k := unwrapped(key_of(key))
-		if k == "" || collections.has(&c.keys, k) { return }
+		if k == "" || collections.has(&c.keys, k) do return
 		collections.set(&c.keys, (strings.clone(k, context.allocator) or_else ""), at)
 	}
 	add(c, id, at)
@@ -56,31 +56,31 @@ catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: st
 
 // The programs that start another one (env, sudo, flatpak, systemd-run...): an entry's Exec that begins with one of them
 // names its program further on.
-LAUNCHERS := [25]string {
+LAUNCHERS := [
 	"env", "sudo", "doas", "pkexec", "xdg-open", "gio", "gtk-launch", "systemd-run", "uwsm", "app2unit", "dbus-launch",
 	"dbus-run-session", "nix", "nix-shell", "steam-run", "bwrap", "flatpak", "flatpak-spawn", "nice", "ionice", "setsid",
 	"firejail", "gamemoderun", "prime-run", "exec",
-}
+]
 // The words of a launcher that come before the program (`flatpak run`, `gio launch`, `uwsm app`, `nix run`).
-LAUNCHER_WORDS := [7]string {"run", "launch", "app", "open", "shell", "exec", "--"}
+LAUNCHER_WORDS := ["run", "launch", "app", "open", "shell", "exec", "--"]
 // A launcher's options that take the next word as their value (`sudo -u alex`, `nice -n 5`, `systemd-run --unit x`; not
 // `--user`: systemd-run's takes none).
-LAUNCHER_VALUED := [8]string {"-u", "-g", "-n", "-p", "-c", "--unit", "--slice", "--command"}
+LAUNCHER_VALUED := ["-u", "-g", "-n", "-p", "-c", "--unit", "--slice", "--command"]
 // The programs that run a script or a program of their own (an interpreter, a runtime, a shell): the program is the
 // first argument that is not an option. By name, or by the start of it (python3.12, electron32, wine64, nodejs).
-INTERPRETERS         := [16]string {"sh", "bash", "dash", "zsh", "fish", "ksh", "mono", "dotnet", "java", "deno", "bun", "lua", "php", "tclsh", "wish", "osascript"}
-INTERPRETER_PREFIXES := [8]string {"python", "perl", "ruby", "node", "electron", "wine", "pypy", "luajit"}
+INTERPRETERS         := ["sh", "bash", "dash", "zsh", "fish", "ksh", "mono", "dotnet", "java", "deno", "bun", "lua", "php", "tclsh", "wish", "osascript"]
+INTERPRETER_PREFIXES := ["python", "perl", "ruby", "node", "electron", "wine", "pypy", "luajit"]
 
 is_launcher :: proc(name: string) -> bool {
-	for l in LAUNCHERS { if name == l { return true } }
+	for l in LAUNCHERS { if name == l do return true }
 
 	return false
 }
 
 is_interpreter :: proc(name: string) -> bool {
-	for i in INTERPRETERS { if name == i { return true } }
+	for i in INTERPRETERS { if name == i do return true }
 
-	for p in INTERPRETER_PREFIXES { if strings.has_prefix(name, p) { return true } }
+	for p in INTERPRETER_PREFIXES { if strings.has_prefix(name, p) do return true }
 
 	return false
 }
@@ -99,8 +99,8 @@ program_of :: proc(args: []string) -> string {
 
 			for i < len(args) {
 				w := args[i]
-				if slice.contains(LAUNCHER_VALUED[:], w) { i += 2; continue }
-				if slice.contains(LAUNCHER_WORDS[:], w) || strings.has_prefix(w, "-") || strings.contains(w, "=") || is_number(w) { i += 1; continue }
+				if slice.contains(LAUNCHER_VALUED, w) { i += 2; continue }
+				if slice.contains(LAUNCHER_WORDS, w) || strings.has_prefix(w, "-") || strings.contains(w, "=") || is_number(w) { i += 1; continue }
 				break
 			}
 		case is_interpreter(base):
@@ -108,7 +108,7 @@ program_of :: proc(args: []string) -> string {
 
 			for i < len(args) && strings.has_prefix(args[i], "-") {
 				if (args[i] == "-c" || args[i] == "-m") && i + 1 < len(args) {
-					if args[i] == "-m" { return args[i + 1] }
+					if args[i] == "-m" do return args[i + 1]
 					return program_of((strings.fields(args[i + 1], context.temp_allocator) or_else nil))
 				}
 				i += 1
@@ -125,9 +125,9 @@ program_of :: proc(args: []string) -> string {
 
 @(private = "file")
 is_number :: proc(w: string) -> bool {
-	if w == "" { return false }
+	if w == "" do return false
 
-	for c in transmute([]u8) w { if c < '0' || c > '9' { return false } }
+	for c in transmute([]u8) w { if c < '0' || c > '9' do return false }
 
 	return true
 }
@@ -153,7 +153,7 @@ catalog_destroy :: proc(c: ^Catalog) {
 	collections.destroy(&c.entries)
 
 	for e in c.keys.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		mem.free(e.key, context.allocator)
 	}
 
@@ -168,7 +168,7 @@ catalog_destroy :: proc(c: ^Catalog) {
 // unit. -1: none.
 catalog_match :: proc(c: ^Catalog, name, exe, scope: string, cmdline := "") -> int {
 	lookup :: proc(c: ^Catalog, key: string) -> int {
-		if key == "" { return -1 }
+		if key == "" do return -1
 		if at, ok := collections.get(&c.keys, unwrapped(key_of(key))); ok { return at }
 		return -1
 	}
@@ -184,7 +184,7 @@ catalog_match :: proc(c: ^Catalog, name, exe, scope: string, cmdline := "") -> i
 // "app-org.chromium.Chromium-56418.scope", "app-ShojiWM-ghostty-d5e1a437.scope", "app-com.mitchellh.ghostty.service":
 // the whole name between "app-" and the unit's type, then each of its parts apart by '-'.
 scope_match :: proc(c: ^Catalog, scope: string) -> int {
-	if !strings.has_prefix(scope, "app-") { return -1 }
+	if !strings.has_prefix(scope, "app-") do return -1
 	s := scope[4:]
 	if i := strings.last_index_byte(s, '.'); i >= 0 && (strings.has_suffix(s, ".scope") || strings.has_suffix(s, ".service")) { s = s[:i] }
 	if i := strings.index_byte(s, '@'); i >= 0 { s = s[:i] }
@@ -218,11 +218,11 @@ ICON_PX :: 32
 // there is none, or not yet (the row draws the generic icon). The first ask reads the theme on the chores (its folders
 // and its file, which can wait); the texture is made when the picture comes back (icon_done), and the rows redrawn.
 icon_of :: proc(app: ^App, name: string) -> Icon {
-	if name == "" { return {} }
+	if name == "" do return {}
 	// (Inspecteur's own row: its logo, whatever the icon theme has)
-	if name == identity.SLUG && app.logo.ok { return app.logo }
+	if name == identity.SLUG && app.logo.ok do return app.logo
 	// (the demo's apps: icons of its own, the same on every machine; no theme is read)
-	if app.demo != nil { return demo_icon(name) }
+	if app.demo != nil do return demo_icon(name)
 	if ic, asked := collections.get(&app.app_icons, name); asked { return ic }
 	collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon {})
 	r     := (mem.new(Icon_Reading, context.allocator) or_else nil)
@@ -250,7 +250,7 @@ icon_done :: proc(data: rawptr, _: u64) {
 	r := (^Icon_Reading)(data)
 	defer icon_lost(r)
 	app := the_app
-	if app == nil || !r.ok { return }
+	if app == nil || !r.ok do return
 	ic := Icon {tex = render.create_texture_rgba(&app.shared.r, r.pic.size.x, r.pic.size.y), ok = true}
 	render.update_texture_rgba(&app.shared.r, ic.tex, 0, 0, r.pic.size.x, r.pic.size.y, r.pic.rgba)
 	if collections.has(&app.app_icons, r.name) {
@@ -271,7 +271,7 @@ icon_lost :: proc(data: rawptr) {
 
 icons_destroy :: proc(icons: ^collections.Map(string, Icon), r: ^render.Renderer) {
 	for e in icons.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		if e.value.ok { render.destroy_texture(r, e.value.tex) }
 		mem.free(e.key, context.allocator)
 	}

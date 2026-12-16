@@ -57,7 +57,7 @@ Proc_Extra :: struct {
 	service_names: string, // owned: comma-separated SCM service names hosted in this process
 }
 
-proc_learn_extra :: proc(p: ^Proc, c: Proc_Counters, f: Proc_Facts) {
+proc_learn_extra :: proc(p: ^Proc, _: Proc_Counters, f: Proc_Facts) {
 	p.extra.integrity     = f.extra.integrity
 	p.extra.protection    = f.extra.protection
 	p.extra.critical      = f.extra.critical
@@ -111,7 +111,7 @@ Proc_Reader :: struct {
 @(private = "file") SVC_MAP_EVERY :: 10
 
 proc_reader_init :: proc(r: ^Proc_Reader) -> bool {
-	if win_dyn().NtQuerySystemInformation == nil { return false }
+	if win_dyn().NtQuerySystemInformation == nil do return false
 	r.buf        = win_bytes(256 * 1024, context.allocator)
 	r.sid_cache  = collections.map_make(string, string, 64, context.allocator)
 	r.svc_by_pid = collections.map_make(i32, string, 64, context.allocator)
@@ -123,7 +123,7 @@ proc_reader_destroy :: proc(r: ^Proc_Reader) {
 	mem.free(r.buf, context.allocator)
 
 	for e in r.sid_cache.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		mem.free(e.key, context.allocator)
 		mem.free(e.value, context.allocator)
 	}
@@ -131,7 +131,7 @@ proc_reader_destroy :: proc(r: ^Proc_Reader) {
 	collections.destroy(&r.sid_cache)
 
 	for e in r.svc_by_pid.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		mem.free(e.value, context.allocator)
 	}
 
@@ -164,10 +164,9 @@ win_query_system_processes :: proc(buf: ^[]u8, q: ^Win_Nt_Query = nil) -> bool {
 		qp.tries += 1
 		qp.given, qp.needed = u32(len(buf^)), 0
 		qp.status = d.NtQuerySystemInformation(WIN_NT_SYSTEM_PROCESS_INFO, raw_data(buf^), qp.given, &qp.needed)
-		if qp.status == winapi.STATUS_SUCCESS { return true }
+		if qp.status == winapi.STATUS_SUCCESS do return true
 		if qp.status != winapi.STATUS_INFO_LENGTH_MISMATCH && qp.status != winapi.STATUS_BUFFER_TOO_SMALL { return false }
-		next, ok := winapi.next_buffer_size(len(buf^), qp.needed)
-		if !ok { return false }
+		next := winapi.next_buffer_size(len(buf^), qp.needed) or_return
 		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}
@@ -177,12 +176,12 @@ win_query_system_processes :: proc(buf: ^[]u8, q: ^Win_Nt_Query = nil) -> bool {
 
 // "" when the last reading of the processes was read; else why not (the window says it, and keeps the last list).
 procs_read_problem :: proc(r: ^Proc_Reader) -> string {
-	if r.query.status == winapi.STATUS_SUCCESS { return "" }
+	if r.query.status == winapi.STATUS_SUCCESS do return ""
 	return win_nt_query_text(r.query)
 }
 
 procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
-	if !win_query_system_processes(&r.buf, &r.query) { return }
+	if !win_query_system_processes(&r.buf, &r.query) do return
 	if r.svc_ticks % SVC_MAP_EVERY == 0 {
 		win_refresh_service_pid_map(&r.svc_by_pid)
 	}
@@ -200,19 +199,19 @@ procs_read :: proc(r: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
 
 	for dp in decoded_slice {
 		// PID 0 is System Idle Process; skip so CPU % sums against real processes as on Linux.
-		if dp.pid == 0 { continue }
+		if dp.pid == 0 do continue
 		name := dp.name
 		if name == "" && dp.pid == 4 { name = "System" }
 		state := Proc_State.Sleeping
 		if dp.all_suspended || dp.create_time != 0 && (collections.get(&r.suspended, dp.pid) or_else {}) == dp.create_time { state = .Stopped } else if dp.any_running { state = .Running }
 		_ = collections.append(out, Proc_Counters {
-				pid      = dp.pid,
-				ppid     = winapi.true_parent(dp.ppid, dp.create_time, &created),
-				start    = dp.create_time,
-				comm     = name,
-				cpu_ns   = dp.cpu_ns,
-				threads  = dp.threads,
-				state    = state,
+				pid     = dp.pid,
+				ppid    = winapi.true_parent(dp.ppid, dp.create_time, &created),
+				start   = dp.create_time,
+				comm    = name,
+				cpu_ns  = dp.cpu_ns,
+				threads = dp.threads,
+				.state,
 				nice     = winapi.base_priority_to_nice(dp.base_priority),
 				resident = dp.working_set,
 				private  = dp.private_ws,
@@ -249,7 +248,7 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 	}
 
 	h, res, _ := win_open_verified(c.pid, c.start, WIN_PROCESS_QUERY_LIMITED_INFORMATION)
-	if res != .Done || h == nil { return }
+	if res != .Done || h == nil do return
 	defer _ = win.CloseHandle(h)
 
 	d := win_dyn()
@@ -274,7 +273,7 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 	if d.NtQueryInformationProcess != nil {
 		// (a UNICODE_STRING, then its text: 32767 characters at most. Its size is asked first)
 		small: [512]u64
-		cmd_buf := mem.slice_to_bytes(small[:])
+		cmd_buf := mem.slice_to_bytes(small)
 		ret: u32
 		st := d.NtQueryInformationProcess(h, WIN_NT_PROC_CMDLINE_INFO, raw_data(cmd_buf), u32(len(cmd_buf)), &ret)
 		if st != winapi.STATUS_SUCCESS && int(ret) > len(cmd_buf) && ret <= 1 << 17 {
@@ -329,7 +328,7 @@ proc_facts :: proc(r: ^Proc_Reader, c: Proc_Counters) -> (f: Proc_Facts) {
 win_sid_lookup_cached :: proc(r: ^Proc_Reader, sid: win.PSID) -> string {
 	raw       := ([^]u8)(sid)
 	sub_count := int(raw[1])
-	if sub_count < 0 || sub_count > 15 { return "" }
+	if sub_count < 0 || sub_count > 15 do return ""
 	sid_len := 8 + sub_count * 4
 	key     := string(raw[:sid_len])
 	if cached, ok := collections.get(&r.sid_cache, key); ok { return cached }
@@ -349,9 +348,9 @@ win_sid_lookup_cached :: proc(r: ^Proc_Reader, sid: win.PSID) -> string {
 			resolved = n
 		}
 	}
-	if resolved == "" { return "" }
+	if resolved == "" do return ""
 	// (a process keeps the text as its user for its whole life: nothing leaves the cache before the end)
-	if r.sid_cache.count >= SID_CACHE_MAX { return "" }
+	if r.sid_cache.count >= SID_CACHE_MAX do return ""
 	owned_val := (strings.clone(resolved, context.allocator) or_else "")
 	_ = collections.set(&r.sid_cache, (strings.clone(key, context.allocator) or_else ""), owned_val)
 	return owned_val
@@ -368,13 +367,13 @@ suspended_check :: proc(r: ^Proc_Reader, procs: []winapi.Decoded_Process) {
 	gone := collections.array_make(i32, 0, context.temp_allocator)
 
 	for e in r.suspended.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		pid   := e.key
 		start := e.value
 		keep  := false
 
 		for &p in procs {
-			if p.pid != pid || p.create_time != start { continue }
+			if p.pid != pid || p.create_time != start do continue
 			count, _, ok, _ := win_thread_suspend_count(pid, p.first_tid)
 			keep = ok && count > 0
 			break
@@ -408,22 +407,22 @@ proc_state_now :: proc(pid: i32, start: u64) -> Proc_State {
 @(private = "file")
 win_refresh_service_pid_map :: proc(out: ^collections.Map(i32, string)) {
 	for e in out.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		mem.free(e.value, context.allocator)
 	}
 
 	collections.clear(out)
 	scm := win_scm_open(WIN_SC_MANAGER_ENUMERATE_SERVICE)
-	if scm == nil { return }
+	if scm == nil do return
 	defer win_scm_close(scm)
 
 	builders := collections.map_make(i32, strings.Builder, 64, context.temp_allocator)
 	win_scm_list(scm, WIN_SERVICE_WIN32, WIN_SERVICE_ACTIVE, &builders, proc(data: rawptr, entry: winapi.ENUM_SERVICE_STATUS_PROCESSW64) {
 			builders := (^collections.Map(i32, strings.Builder))(data)
 			pid      := i32(entry.ServiceStatusProcess.dwProcessId)
-			if pid <= 0 { return }
+			if pid <= 0 do return
 			sname := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpServiceName)), 256, context.temp_allocator)
-			if sname == "" { return }
+			if sname == "" do return
 			b, exists := collections.get(builders, pid)
 			if !exists { b = strings.builder_make(0, context.temp_allocator) }
 			if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, ", ") }
@@ -432,7 +431,7 @@ win_refresh_service_pid_map :: proc(out: ^collections.Map(i32, string)) {
 		})
 
 	for e in builders.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		b := e.value
 		_  = collections.set(out, e.key, (strings.clone(strings.to_string(&b), context.allocator) or_else ""))
 	}

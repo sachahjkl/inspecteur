@@ -3,7 +3,6 @@
 
 // Windows-specific command palette tests (Startup type choices and Efficiency mode command).
 
-fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"

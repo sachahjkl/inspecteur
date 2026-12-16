@@ -11,7 +11,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
@@ -21,9 +20,9 @@ lucide :: #import "trame:lucide"
 
 // Syslog's levels, by priority: the word the pane shows and the colour's tag ("" the text's own).
 @(rodata)
-JOURNAL_LEVEL_WORDS := [8]string {"emerg", "alert", "crit", "error", "warning", "notice", "info", "debug"}
+JOURNAL_LEVEL_WORDS := ["emerg", "alert", "crit", "error", "warning", "notice", "info", "debug"]
 @(rodata)
-JOURNAL_LEVEL_TAGS := [8]string {"bad", "bad", "bad", "bad", "warn", "", "", "weak"}
+JOURNAL_LEVEL_TAGS := ["bad", "bad", "bad", "bad", "warn", "", "", "weak"]
 
 // The widths of the entries' columns, in ems: the time (with the date: every boot), the level, the program.
 @(private = "file") TIME_EM :: 5.4
@@ -67,7 +66,7 @@ journal_build :: proc(app: ^App, v: ^Journal_View, name: string, manager: Manage
 journal_list :: proc(app: ^App, v: ^Journal_View, shown: []int, ids: []u64, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	rows, ok := ui.vlist("###svc_journal", &v.vl, ids)
-	if !ok { return }
+	if !ok do return
 
 	for i in rows.first..<rows.last { journal_row(app, v, v.details.journal.data[shown[i]], i, em) }
 }
@@ -84,7 +83,7 @@ journal_note :: proc(text: string, em: f32) {
 // level or the search changes). The counts of the levels are made with them (v.errors, v.warnings).
 journal_shown :: proc(app: ^App, v: ^Journal_View) -> []int {
 	d := v.details
-	if d == nil { return nil }
+	if d == nil do return nil
 	q := (strings.to_lower(strings.trim_space(ui.line_edit_string(&v.search)), context.temp_allocator) or_else "")
 	if v.shown_of == v.serial && v.shown_level == app.settings.extra.journal_level && v.shown_query == q { return collections.to_slice(&v.shown) }
 	v.shown_of, v.shown_level = v.serial, app.settings.extra.journal_level
@@ -112,7 +111,7 @@ journal_entry_id :: proc(e: Journal_Entry) -> u64 { return name_id(e.message) ~ 
 @(private = "file")
 journal_at_end :: proc(vl: ^ui.Virtual_List) -> bool {
 	b := ui.box_from_key(vl.key)
-	if b == nil { return true }
+	if b == nil do return true
 	return b.view_off.y >= ui.view_limit(b) - 2
 }
 
@@ -143,7 +142,7 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			}
 			sel := int(app.settings.extra.journal_level)
 			ui.next({height = ui.px(bar_h)}) // (as wide as its labels: ui.segmented's own width)
-			if ui.segmented("svc_journal_level", labels[:], &sel, tips[:]) { journal_level_set(app, Journal_Level(sel)) }
+			if ui.segmented("svc_journal_level", labels, &sel, tips) { journal_level_set(app, Journal_Level(sel)) }
 			ui.space(ui.CONTROL_GAP)
 			boot := app.settings.extra.journal_boot ?0: 1
 			bkey := ui.command_shortcut(COMMANDS[.Journal_Boot])
@@ -153,12 +152,12 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			}
 			boot_labels := [2]string {i18n.tr("This boot"), i18n.tr("Every boot")}
 			ui.next({height = ui.px(bar_h)})
-			if ui.segmented("svc_journal_boot", boot_labels[:], &boot, btips[:]) { journal_boot_set(app, boot == 0) }
+			if ui.segmented("svc_journal_boot", boot_labels, &boot, btips) { journal_boot_set(app, boot == 0) }
 			ui.space(ui.CONTROL_GAP)
 			follow := app.settings.extra.journal_follow
 			ui.next({width = ui.px(em * 2.2), height = ui.px(bar_h)})
 			tip := follow ?fmt.temp(i18n.tr("Following: new entries come in at the end ({} stops)"), ui.command_shortcut(COMMANDS[.Journal_Follow])): cmd_tip(.Journal_Follow)
-			follow_button := ui.button("svc_journal_follow", icon = follow ?lucide.ARROW_DOWN: lucide.PAUSE, o = {tip = tip, intent = follow ? .Primary: .Neutral, face = follow ? .Raised: .Ghost})
+			follow_button := ui.button("svc_journal_follow", icon = follow ?lucide.ARROW_DOWN: lucide.PAUSE, o = {.tip, intent = follow ? .Primary: .Neutral, face = follow ? .Raised: .Ghost})
 			// (the commands act on the details' journal: a journal in its own window does not name them)
 			if !in_window { ui.act_command(follow_button.box, COMMANDS[.Journal_Follow].id) }
 			if follow_button.clicked { journal_run_on(app, v, .Journal_Follow) }
@@ -169,7 +168,7 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			// (the field as wide as its placeholder, at least JOURNAL_SEARCH_EM: the words are never cut)
 			placeholder := fmt.temp(i18n.tr("Search the journal ({})"), ui.command_shortcut(COMMANDS[.Journal_Search]))
 			ui.next({width = ui.px(max(em * JOURNAL_SEARCH_EM, ui.text_width(ui.top_style().font, em, placeholder) + em * 2)), height = ui.px(bar_h)})
-			res         := ui.line_edit("###svc_journal_search", &v.search, {placeholder = placeholder})
+			res         := ui.line_edit("###svc_journal_search", &v.search, {.placeholder})
 			v.search_key = res.box.key
 			ui.space(ui.SPACE_2)
 			if ui.tags("weak") {
@@ -233,9 +232,9 @@ journal_one_line :: proc(m: string) -> string {
 // The selected entry, when one is shown.
 journal_selected :: proc(app: ^App, v: ^Journal_View) -> (e: Journal_Entry, ok: bool) {
 	d := v.details
-	if d == nil || v.vl.sel < 0 { return }
+	if d == nil || v.vl.sel < 0 do return
 	shown := journal_shown(app, v)
-	if v.vl.sel >= len(shown) { return }
+	if v.vl.sel >= len(shown) do return
 	return d.journal.data[shown[v.vl.sel]], true
 }
 
@@ -284,7 +283,7 @@ journal_entry_whole :: proc(app: ^App, e: Journal_Entry, em: f32, in_window: boo
 
 // "14:03:07", or with its date "2026-11-10 14:03:07", in local time.
 journal_time_text :: proc(app: ^App, usec: i64, date: bool) -> string {
-	if usec <= 0 { return "" }
+	if usec <= 0 do return ""
 	t        := time.instant_from_unix_nanoseconds(i128(usec / 1_000_000 + i64(app.tz_offset_min) * 60) * 1_000_000_000)
 	h, mn, s := time.clock(t)
 	if date {
@@ -330,19 +329,19 @@ journal_boot_set :: proc(app: ^App, boot: bool) {
 
 // Whether a command of the journal can act now on the details': they are open, with entries for Copy.
 journal_can :: proc(app: ^App, c: Cmd) -> bool {
-	if !service_details_shown(app) || app.tab != .Services { return false }
+	if !service_details_shown(app) || app.tab != .Services do return false
 	return journal_can_on(app, &app.services.pane, c)
 }
 
 // The journal's keys, read in a view that shows one (the details, a journal on its own) while it has the keyboard. The
 // search keeps its editing keys; Escape there clears it first.
 journal_keys :: proc(app: ^App, v: ^Journal_View) {
-	if journal_search_escape(v) { return }
+	if journal_search_escape(v) do return
 	field := v.search_key != 0 && ui.focus_key() == v.search_key
 
 	for c in ([7]Cmd { .Journal_Search, .Journal_Level, .Journal_Boot, .Journal_Follow, .Journal_Copy, .Journal_Copy_Entry, .Journal_Window }) {
 		// (Alt+C is no editing key; Ctrl+J in the search gives it the keyboard again: nothing to do)
-		if field && c == .Journal_Search { continue }
+		if field && c == .Journal_Search do continue
 		if ui.command_pressed(COMMANDS[c], !journal_can_on(app, v, c)) { journal_run_on(app, v, c) }
 	}
 }
@@ -374,7 +373,7 @@ journal_run_on :: proc(app: ^App, v: ^Journal_View, c: Cmd) {
 		say(app, app.settings.extra.journal_follow ?i18n.tr("Following the journal: new entries come in at the end"): i18n.tr("The journal is not read again"))
 	case .Journal_Copy:
 		d := v.details
-		if d == nil { return }
+		if d == nil do return
 		b     := strings.builder_make(0, context.temp_allocator)
 		shown := journal_shown(app, v)
 

@@ -122,7 +122,7 @@ gpu_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot, wanted: bool) {
 		g.has_mem   = a.vram_total > 0
 	}
 
-	if !wanted { return }
+	if !wanted do return
 
 	// All-vendor utilization & VRAM via PDH GPU counters.
 	if !r.pdh.tried { pdh_init(&r.pdh) }
@@ -152,14 +152,14 @@ dxgi_list_adapters :: proc(r: ^Gpu_Reader) {
 		desc: dxgi.ADAPTER_DESC1
 		ok := win.SUCCEEDED(adapter.GetDesc1(adapter, &desc))
 		_   = adapter.Release(adapter)
-		if !ok { continue }
+		if !ok do continue
 		// Skip software renderers (Microsoft Basic Render Driver).
 		if .SOFTWARE in desc.Flags || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008C) { continue }
 
 		a := &r.adapters[r.adapter_count]
 		r.adapter_count += 1
-		name        := win_utf16_to_utf8(desc.Description[:], context.temp_allocator)
-		a.name_len   = mem.bytes_copy(a.name[:], transmute([]u8) name)
+		name        := win_utf16_to_utf8(desc.Description, context.temp_allocator)
+		a.name_len   = mem.bytes_copy(a.name, transmute([]u8) name)
 		a.vendor_id  = desc.VendorId
 		a.luid_high  = desc.AdapterLuid.HighPart
 		a.luid_low   = desc.AdapterLuid.LowPart
@@ -177,7 +177,7 @@ dxgi_list_adapters :: proc(r: ^Gpu_Reader) {
 pdh_init :: proc(p: ^Pdh_State) {
 	p.tried = true
 	p.lib   = win_system_library("pdh.dll")
-	if p.lib == nil { return }
+	if p.lib == nil do return
 	win_proc(&p.open_query, p.lib, "PdhOpenQueryW")
 	win_proc(&p.add_counter, p.lib, "PdhAddEnglishCounterW")
 	win_proc(&p.collect, p.lib, "PdhCollectQueryData")
@@ -185,7 +185,7 @@ pdh_init :: proc(p: ^Pdh_State) {
 	win_proc(&p.close_query, p.lib, "PdhCloseQuery")
 	if p.open_query == nil || p.add_counter == nil || p.collect == nil || p.get_array == nil { return }
 
-	if p.open_query(nil, 0, &p.query) != 0 || p.query == nil { return }
+	if p.open_query(nil, 0, &p.query) != 0 || p.query == nil do return
 	_     = p.add_counter(p.query, tk_base.utf8_to_wstring("\\GPU Engine(*)\\Utilization Percentage", context.temp_allocator), 0, &p.eng_counter)
 	_     = p.add_counter(p.query, tk_base.utf8_to_wstring("\\GPU Adapter Memory(*)\\Dedicated Usage", context.temp_allocator), 0, &p.mem_counter)
 	_     = p.add_counter(p.query, tk_base.utf8_to_wstring("\\GPU Process Memory(*)\\Dedicated Usage", context.temp_allocator), 0, &p.proc_counter)
@@ -195,7 +195,7 @@ pdh_init :: proc(p: ^Pdh_State) {
 
 @(private = "file")
 pdh_read_array :: proc(p: ^Pdh_State, counter: rawptr) -> []Pdh_Fmt_Countervalue_Item_W {
-	if counter == nil { return nil }
+	if counter == nil do return nil
 
 	for _ in 0..<4 {
 		sz := u32(len(p.buf))
@@ -205,9 +205,9 @@ pdh_read_array :: proc(p: ^Pdh_State, counter: rawptr) -> []Pdh_Fmt_Countervalue
 			n := min(int(count), len(p.buf) / size_of(Pdh_Fmt_Countervalue_Item_W))
 			return ([^]Pdh_Fmt_Countervalue_Item_W)(raw_data(p.buf))[:n]
 		}
-		if st != PDH_MORE_DATA { return nil }
+		if st != PDH_MORE_DATA do return nil
 		next, ok := winapi.next_buffer_size(len(p.buf), sz)
-		if !ok { return nil }
+		if !ok do return nil
 		mem.free(p.buf, context.allocator)
 		p.buf = win_bytes(next, context.allocator)
 	}
@@ -218,7 +218,7 @@ pdh_read_array :: proc(p: ^Pdh_State, counter: rawptr) -> []Pdh_Fmt_Countervalue
 @(private = "file")
 find_adapter_by_luid :: proc(r: ^Gpu_Reader, hi: i32, lo: u32) -> int {
 	for i in 0..<r.adapter_count {
-		if r.adapters[i].luid_high == hi && r.adapters[i].luid_low == lo { return i }
+		if r.adapters[i].luid_high == hi && r.adapters[i].luid_low == lo do return i
 	}
 
 	return -1
@@ -234,7 +234,7 @@ pdh_proc_add :: proc(snap: ^Gpu_Snapshot, pid: i32, bytes: u64) {
 
 @(private = "file")
 pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
-	if r.pdh.collect(r.pdh.query) != 0 { return }
+	if r.pdh.collect(r.pdh.query) != 0 do return
 	if !r.pdh.primed {
 		// PDH utilization is a delta counter; prime once so the next tick yields valid percentages.
 		r.pdh.primed = true
@@ -245,9 +245,8 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 	if items := pdh_read_array(&r.pdh, r.pdh.mem_counter); len(items) > 0 {
 		for item in items {
 			if item.FmtValue.CStatus > PDH_CSTATUS_NEW_DATA || item.szName == nil { continue }
-			inst       := win_wstr_to_utf8(item.szName, 256, context.temp_allocator)
-			hi, lo, ok := winapi.parse_pdh_adapter_luid(inst)
-			if !ok { continue }
+			inst   := win_wstr_to_utf8(item.szName, 256, context.temp_allocator)
+			hi, lo := winapi.parse_pdh_adapter_luid(inst) or_continue
 			if ai := find_adapter_by_luid(r, hi, lo); ai >= 0 && ai < snap.count {
 				snap.gpus[ai].mem_used = u64(max(item.FmtValue.Value, 0))
 				snap.gpus[ai].has_mem  = true
@@ -260,10 +259,9 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 		for item in items {
 			if item.FmtValue.CStatus > PDH_CSTATUS_NEW_DATA || item.szName == nil { continue }
 			bytes := u64(max(item.FmtValue.Value, 0))
-			if bytes == 0 { continue }
-			inst       := win_wstr_to_utf8(item.szName, 256, context.temp_allocator)
-			parsed, ok := winapi.parse_pdh_gpu_instance(inst)
-			if !ok { continue }
+			if bytes == 0 do continue
+			inst   := win_wstr_to_utf8(item.szName, 256, context.temp_allocator)
+			parsed := winapi.parse_pdh_gpu_instance(inst) or_continue
 			pdh_proc_add(snap, parsed.pid, bytes)
 		}
 	}
@@ -276,10 +274,9 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 		for item in items {
 			if item.FmtValue.CStatus > PDH_CSTATUS_NEW_DATA || item.szName == nil { continue }
 			val := item.FmtValue.Value
-			if val <= 0 { continue }
-			inst       := win_wstr_to_utf8(item.szName, 256, context.temp_allocator)
-			parsed, ok := winapi.parse_pdh_gpu_instance(inst)
-			if !ok { continue }
+			if val <= 0 do continue
+			inst   := win_wstr_to_utf8(item.szName, 256, context.temp_allocator)
+			parsed := winapi.parse_pdh_gpu_instance(inst) or_continue
 			if ai := find_adapter_by_luid(r, parsed.luid_high, parsed.luid_low); ai >= 0 && ai < snap.count {
 				k    := Eng_Key {ai, parsed.engine_idx}
 				prev := (collections.get(&eng_sum, k) or_else {})
@@ -293,7 +290,7 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 		}
 
 		for e in eng_sum.entries {
-			if e.state != .Occupied { continue }
+			if e.state != .Occupied do continue
 			k   := e.key
 			sum := e.value
 			if k.adapter >= 0 && k.adapter < snap.count {
@@ -308,7 +305,7 @@ pdh_sample :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 win_nvml_init :: proc(nv: ^Win_Nvml) {
 	nv.tried = true
 	lib     := win_system_library("nvml.dll") // (the driver puts it in System32)
-	if lib == nil { return }
+	if lib == nil do return
 	nv.lib = lib
 	win_proc(&nv.init, lib, "nvmlInit_v2")
 	win_proc(&nv.shutdown, lib, "nvmlShutdown")
@@ -332,7 +329,7 @@ win_nvml_init :: proc(nv: ^Win_Nvml) {
 win_nvml_enrich :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 	nv := &r.nv
 	n: u32
-	if nv.count(&n) != NVML_SUCCESS || n == 0 { return }
+	if nv.count(&n) != NVML_SUCCESS || n == 0 do return
 	driver: [32]u8
 	driver_len := 0
 	if nv.driver != nil && nv.driver(&driver[0], len(driver)) == NVML_SUCCESS {
@@ -342,7 +339,7 @@ win_nvml_enrich :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 
 	for i in 0..<min(int(n), GPU_MAX) {
 		dev: Nvml_Device
-		if nv.handle(u32(i), &dev) != NVML_SUCCESS { continue }
+		if nv.handle(u32(i), &dev) != NVML_SUCCESS do continue
 		// Match against the nth NVIDIA DXGI adapter, or append if DXGI had none.
 		target := -1
 		seen   := 0
@@ -356,7 +353,7 @@ win_nvml_enrich :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 
 		nv_idx += 1
 		if target < 0 {
-			if snap.count >= GPU_MAX { break }
+			if snap.count >= GPU_MAX do break
 			target      = snap.count
 			snap.count += 1
 			snap.gpus[target].vendor = "NVIDIA"
@@ -385,9 +382,9 @@ win_nvml_enrich :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 			calls := [2]proc "c" (dev: Nvml_Device, n: ^u32, infos: [^]Nvml_Process) -> i32 { nv.graphics, nv.compute }
 
 			for call in calls {
-				if call == nil { continue }
+				if call == nil do continue
 				cnt := u32(len(infos))
-				if call(dev, &cnt, &infos[0]) != NVML_SUCCESS { continue }
+				if call(dev, &cnt, &infos[0]) != NVML_SUCCESS do continue
 
 				for p in infos[:min(int(cnt), len(infos))] {
 					if p.used_gpu_memory != NVML_VALUE_NOT_AVAILABLE {

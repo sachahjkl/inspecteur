@@ -7,7 +7,6 @@
 // next build (act_done).
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:strings"
 i18n :: #import "trame:i18n"
@@ -103,7 +102,7 @@ act_done :: proc(data: rawptr, _: u64) {
 	a := (^Act)(data)
 	defer act_free(a)
 	app := the_app
-	if app == nil { return }
+	if app == nil do return
 	switch a.kind {
 	case .Signal, .Suspend: signal_said(app, a)
 	case .Priority:
@@ -171,7 +170,7 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	case:
 		say(app, i18n.tr("{} has ended already"), a.name)
 	}
-	if a.sent == 0 { return }
+	if a.sent == 0 do return
 	#partial switch a.sig {
 	case .Stop, .Continue:
 		for t in collections.to_slice(&a.targets) {

@@ -19,7 +19,6 @@
 // macOS) and commands windows module.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 i18n :: #import "trame:i18n"
@@ -55,7 +54,7 @@ editing_chord :: proc(ch: ui.Chord) -> bool {
 // some text: its editing keys are its own.
 commands_keys :: proc(app: ^App, field_keeps: bool, window_only := false) {
 	for c in Cmd {
-		if cmd_is_props(c) || COMMANDS[c].scope == .Window { continue }
+		if cmd_is_props(c) || COMMANDS[c].scope == .Window do continue
 		if t, ok := cmd_tab(c).?; ok && (window_only || t != app.tab) { continue }
 		cmd := COMMANDS[c]
 		if field_keeps {
@@ -75,7 +74,7 @@ window_keys :: proc(app: ^App) {
 	ui.palette_keys(&app.palette)
 
 	for c in Cmd {
-		if COMMANDS[c].scope != .Window { continue }
+		if COMMANDS[c].scope != .Window do continue
 		if ui.command_pressed(COMMANDS[c], !cmd_can(app, c)) { cmd_run(app, c) }
 	}
 }
@@ -107,7 +106,7 @@ palette_list_keep :: proc(app: ^App) {
 
 		for c in Cmd {
 			// (the Properties' commands act in their view)
-			if cmd_is_props(c) { continue }
+			if cmd_is_props(c) do continue
 			if t, ok := cmd_tab(c).?; ok && t != app.tab { continue }
 			collections.append(&l.cmds, c)
 			collections.append(&l.table, COMMANDS[c])
@@ -141,7 +140,7 @@ palette_build :: proc(app: ^App) {
 	l := &app.palette_list
 	palette_list_keep(app)
 	c, ok := ui.palette_chosen(&app.palette)
-	if !ok { return }
+	if !ok do return
 	if i, is := ui.palette_chosen_command(&app.palette, c); is {
 		// (by its id too: the table is made again with the section, a choice of the table before is not run)
 		if i < l.cmds.count && l.table.data[i].id == c.id { cmd_run_with(app, l.cmds.data[i], c.arguments) }
@@ -214,6 +213,6 @@ mode_set :: proc(app: ^App, mode: ui.Theme_Mode) {
 
 // A tooltip after the pointer rests on `sig`: `text`.
 tip_after :: proc(sig: ui.Signal, text: string) {
-	if text == "" || !ui.hovered_for(sig) { return }
+	if text == "" || !ui.hovered_for(sig) do return
 	if ui.tooltip() { ui.tooltip_text(text) }
 }

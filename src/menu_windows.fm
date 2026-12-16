@@ -40,7 +40,7 @@ signal_name :: proc(sig: process.Signal) -> string {
 go_to_service :: proc(app: ^App, p: ^Proc) {
 	name := p.unit
 	if name == "" { name = p.extra.service_names }
-	if name == "" { return }
+	if name == "" do return
 	if comma := strings.index_byte(name, ','); comma >= 0 { name = name[:comma] }
 	go_to_service_named(app, strings.trim_space(name))
 }
@@ -99,7 +99,7 @@ confirm_service :: proc(app: ^App, action: Win_Service_Action, names: []string, 
 	case: title = fmt.temp(i18n.tr("Restart {}?"), names[0])
 	}
 	ui.confirm_open(CONFIRM_VIEW, {
-			title = title,
+			.title,
 			note  = danger != "" ?fmt.temp("{} {}", danger, what): what,
 			lines = many ?names: nil,
 			act   = action == .Stop ?i18n.tr("Stop"): i18n.tr("Restart"),

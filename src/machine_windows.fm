@@ -203,7 +203,7 @@ win_mach :: proc() -> ^Win_Mach_Procs {
 Win_Page_Files :: struct { total, used: u64 } // pages
 
 @(private = "file")
-win_page_file_cb :: proc "system" (ctx: rawptr, info: ^winapi.ENUM_PAGE_FILE_INFORMATION64, name: [^]u16) -> win.BOOL {
+win_page_file_cb :: proc "system" (ctx: rawptr, info: ^winapi.ENUM_PAGE_FILE_INFORMATION64, _: [^]u16) -> win.BOOL {
 	sum       := (^Win_Page_Files)(ctx)
 	sum.total += info.TotalSize
 	sum.used  += info.TotalInUse
@@ -310,7 +310,7 @@ machine_read :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 	r.drive_ticks += 1
 
 	for n in 0..<len(r.drives) {
-		if !r.drives[n] { continue }
+		if !r.drives[n] do continue
 		if dc, ok := win_disk_perf(n); ok { _ = collections.append(&c.disks, dc) }
 	}
 
@@ -348,7 +348,7 @@ win_read_per_core_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 			}
 		}
 
-		if c.core_total_ns.count > 0 { return }
+		if c.core_total_ns.count > 0 do return
 	}
 	_ = win_read_group_times(r, c, 0, false)
 }
@@ -360,16 +360,16 @@ win_read_per_core_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters) {
 win_read_group_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters, group: int, grouped: bool) -> bool {
 	d      := win_dyn()
 	length := winapi.processor_performance_length(len(r.perf_buf))
-	if length == 0 { return false }
+	if length == 0 do return false
 	r.perf_asked, r.perf_given = u32(length), 0
 	if grouped {
 		gid := u16(group)
 		r.perf_status = d.NtQuerySystemInformationEx(WIN_NT_SYSTEM_PERF_INFO, &gid, size_of(gid), raw_data(r.perf_buf), u32(length), &r.perf_given)
 	} else {
-		if d.NtQuerySystemInformation == nil { return false }
+		if d.NtQuerySystemInformation == nil do return false
 		r.perf_status = d.NtQuerySystemInformation(WIN_NT_SYSTEM_PERF_INFO, raw_data(r.perf_buf), u32(length), &r.perf_given)
 	}
-	if r.perf_status != winapi.STATUS_SUCCESS { return false }
+	if r.perf_status != winapi.STATUS_SUCCESS do return false
 	decoded := collections.array_make(winapi.Decoded_Cpu_Time, 64, context.temp_allocator)
 	winapi.decode_processor_performance(r.perf_buf[:min(int(r.perf_given), length)], &decoded)
 
@@ -385,7 +385,7 @@ win_read_group_times :: proc(r: ^Machine_Reader, c: ^Machine_Counters, group: in
 win_open_physical_drive :: proc(n: int) -> win.HANDLE {
 	path := tk_base.utf8_to_wstring(fmt.temp("\\\\.\\PhysicalDrive{}", n), context.temp_allocator)
 	h    := win.CreateFileW(path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
-	if h == win.INVALID_HANDLE_VALUE { return nil }
+	if h == win.INVALID_HANDLE_VALUE do return nil
 	return h
 }
 
@@ -402,7 +402,7 @@ win_probe_physical_drives :: proc(drives: ^[32]bool) {
 			misses    = 0
 		} else {
 			misses += 1
-			if n >= 8 && misses >= 4 { break }
+			if n >= 8 && misses >= 4 do break
 		}
 	}
 }
@@ -410,12 +410,12 @@ win_probe_physical_drives :: proc(drives: ^[32]bool) {
 @(private = "file")
 win_disk_perf :: proc(n: int) -> (dc: Disk_Counters, ok: bool) {
 	h := win_open_physical_drive(n)
-	if h == nil { return }
+	if h == nil do return
 	defer _ = win.CloseHandle(h)
 	perf: winapi.DISK_PERFORMANCE
 	got: win.DWORD
 	if !DeviceIoControl(h, IOCTL_DISK_PERFORMANCE, nil, 0, &perf, size_of(perf), &got, nil) { return }
-	if got < size_of(winapi.DISK_PERFORMANCE) { return }
+	if got < size_of(winapi.DISK_PERFORMANCE) do return
 	// (the time it was not idle: the reads' and the writes' times overlap, and sum to more than the time that went)
 	busy_ticks := max(perf.QueryTime - perf.IdleTime, 0)
 	return Disk_Counters {
@@ -456,7 +456,7 @@ cpu_info_read :: proc() -> (info: Cpu_Info) {
 					rel, sz: u32
 					_ = mem.bytes_copy(mem.ptr_to_bytes(&rel), buf[off:off + 4])
 					_ = mem.bytes_copy(mem.ptr_to_bytes(&sz), buf[off + 4:off + 8])
-					if sz < 8 || off + int(sz) > limit { break }
+					if sz < 8 || off + int(sz) > limit do break
 					switch rel {
 					case 0: // RelationProcessorCore
 						info.cores += 1
@@ -484,7 +484,7 @@ cpu_info_read :: proc() -> (info: Cpu_Info) {
 // Reads current per-logical-processor frequency via CallNtPowerInformation(ProcessorInformation).
 cpu_mhz_now :: proc(cores: []f32) -> f32 {
 	m := win_mach()
-	if m.CallNtPowerInformation == nil || len(cores) == 0 { return 0 }
+	if m.CallNtPowerInformation == nil || len(cores) == 0 do return 0
 	buf := (mem.make_slice(winapi.PROCESSOR_POWER_INFORMATION, len(cores), context.temp_allocator) or_else nil)
 	ProcessorInformation :: u32(11)
 	if m.CallNtPowerInformation(ProcessorInformation, nil, 0, raw_data(buf), u32(len(buf) * size_of(winapi.PROCESSOR_POWER_INFORMATION))) != 0 {
@@ -494,7 +494,7 @@ cpu_mhz_now :: proc(cores: []f32) -> f32 {
 	n := 0
 
 	for p, i in buf {
-		if i >= len(cores) { break }
+		if i >= len(cores) do break
 		cores[i] = f32(p.CurrentMhz)
 		if p.CurrentMhz > 0 { sum += f32(p.CurrentMhz); n += 1 }
 	}
@@ -520,11 +520,11 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 
 				drive := win_utf16_to_utf8(wbuf[start:i], context.temp_allocator)
 				i     += 1
-				if len(drive) < 2 { continue }
+				if len(drive) < 2 do continue
 				// Open volume path "\\.\C:" without trailing backslash.
 				vol_path := tk_base.utf8_to_wstring(fmt.temp("\\\\.\\{}", drive[:2]), context.temp_allocator)
 				vh       := win.CreateFileW(vol_path, 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
-				if vh == win.INVALID_HANDLE_VALUE { continue }
+				if vh == win.INVALID_HANDLE_VALUE do continue
 				ebuf: [256]u8
 				got: win.DWORD
 				if DeviceIoControl(vh, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, &ebuf[0], size_of(ebuf), &got, nil) &&
@@ -564,7 +564,7 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 		h := win_open_physical_drive(n)
 		if h == nil {
 			misses += 1
-			if n >= 8 && misses >= 4 { break }
+			if n >= 8 && misses >= 4 do break
 			continue
 		}
 		misses = 0
@@ -599,12 +599,12 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 		} else if model == "" {
 			model = desc.vendor
 		}
-		kind      := has_desc ?winapi.disk_kind_from_properties(desc.bus_type, desc.removable, bool(has_seek), sp.IncursSeekPenalty != 0): "Disk"
+		kind      := has_desc ?winapi.disk_kind_from_properties(desc.bus_type, desc.removable, has_seek, sp.IncursSeekPenalty != 0): "Disk"
 		mounts, _ := collections.get(&mounts_by_disk, u32(n))
 		_ = collections.append(out, Disk_Info {
-				name     = fmt.temp("PhysicalDrive{}", n),
-				model    = model,
-				kind     = kind,
+				name = fmt.temp("PhysicalDrive{}", n),
+				.model,
+				.kind,
 				capacity = u64(max(cap_bytes, 0)),
 				mounts   = collections.to_slice(&mounts),
 			})
@@ -614,23 +614,23 @@ disks_list :: proc(out: ^collections.Array(Disk_Info)) {
 // Lists network adapters via GetAdaptersAddresses with friendly name, link kind, MAC, speed, and IPv4/IPv6 addresses.
 nets_list :: proc(out: ^collections.Array(Net_Info)) {
 	m := win_mach()
-	if m.GetAdaptersAddresses == nil { return }
+	if m.GetAdaptersAddresses == nil do return
 	flags := WIN_GAA_SKIP_ANYCAST | WIN_GAA_SKIP_MULTICAST | WIN_GAA_SKIP_DNS_SERVER
 	size  := u32(32 * 1024)
 	buf   := win_bytes(int(size))
 	rc    := m.GetAdaptersAddresses(WIN_AF_UNSPEC, flags, nil, (^WIN_IP_ADAPTER_ADDRESSES)(raw_data(buf)), &size)
-	if rc == u32(WIN_ERROR_BUFFER_OVERFLOW) && size > 0 {
+	if rc == WIN_ERROR_BUFFER_OVERFLOW && size > 0 {
 		buf = win_bytes(int(size))
 		rc  = m.GetAdaptersAddresses(WIN_AF_UNSPEC, flags, nil, (^WIN_IP_ADAPTER_ADDRESSES)(raw_data(buf)), &size)
 	}
-	if rc != 0 { return }
+	if rc != 0 do return
 
 	ip_buf: [64]u8
 
 	for cur := (^WIN_IP_ADAPTER_ADDRESSES)(raw_data(buf)); cur != nil; cur = cur.Next {
-		if cur.IfType == IF_TYPE_SOFTWARE_LOOPBACK { continue }
+		if cur.IfType == IF_TYPE_SOFTWARE_LOOPBACK do continue
 		name := cur.FriendlyName != nil ?win_wstr_to_utf8(cur.FriendlyName, 256, context.temp_allocator): ""
-		if name == "" { continue }
+		if name == "" do continue
 
 		kind := "Virtual"
 		switch cur.IfType {
@@ -658,15 +658,15 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 
 		for ua := cur.FirstUnicastAddress; ua != nil; ua = ua.Next {
 			sa := ua.Address.lpSockaddr
-			if sa == nil { continue }
+			if sa == nil do continue
 			if sa.sa_family == WIN_AF_INET4 && ua.Address.iSockaddrLength >= size_of(WIN_SOCKADDR_IN) {
 				sin := (^WIN_SOCKADDR_IN)(sa)
-				if txt, ferr := address.format_ip(ip_buf[:], address.Ip4(sin.sin_addr)); ferr == .None {
+				if txt, ferr := address.format_ip(ip_buf, address.Ip4(sin.sin_addr)); ferr == .None {
 					_ = collections.append(&v4, (strings.clone(txt, context.temp_allocator) or_else ""))
 				}
 			} else if sa.sa_family == WIN_AF_INET6 && ua.Address.iSockaddrLength >= size_of(WIN_SOCKADDR_IN6) {
 				sin6 := (^WIN_SOCKADDR_IN6)(sa)
-				if txt, ferr := address.format_ip(ip_buf[:], address.Ip6(sin6.sin6_addr)); ferr == .None {
+				if txt, ferr := address.format_ip(ip_buf, address.Ip6(sin6.sin6_addr)); ferr == .None {
 					_ = collections.append(&v6, (strings.clone(txt, context.temp_allocator) or_else ""))
 				}
 			}
@@ -679,12 +679,12 @@ nets_list :: proc(out: ^collections.Array(Net_Info)) {
 		for a in collections.to_slice(&v6) { _ = collections.append(&addrs, a) }
 
 		_ = collections.append(out, Net_Info {
-				name       = name,
-				kind       = kind,
-				mac        = mac,
-				up         = up,
-				speed_mbps = speed_mbps,
-				addrs      = collections.to_slice(&addrs),
+				.name,
+				.kind,
+				.mac,
+				.up,
+				.speed_mbps,
+				addrs = collections.to_slice(&addrs),
 			})
 	}
 }

@@ -104,7 +104,7 @@ wait_drawn :: proc(c: ^cdp.Client, name: string) -> f64 {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		share = drawn_share(c, name)
-		if share > GRAPH_DRAWN_SHARE { break }
+		if share > GRAPH_DRAWN_SHARE do break
 		sleep_dur(GRAPH_POLL)
 	}
 
@@ -115,12 +115,12 @@ wait_drawn :: proc(c: ^cdp.Client, name: string) -> f64 {
 // greys.
 drawn_share :: proc(c: ^cdp.Client, name: string) -> f64 {
 	boxes := cdp.find_name(c, name)
-	if len(boxes) == 0 { return 0 }
+	if len(boxes) == 0 do return 0
 	b       := boxes[0]
 	png, ok := cdp.screenshot(c, cdp.Clip {b.x, b.y, b.w, b.h}, context.temp_allocator)
-	if !ok { return 0 }
+	if !ok do return 0
 	pic, dok := cdp.png_decode(png, context.temp_allocator)
-	if !dok { return 0 }
+	if !dok do return 0
 	n      := pic.width * pic.height
 	tinted := 0
 
@@ -203,7 +203,7 @@ live_properties :: proc(l: ^Live) {
 	check(l, cdp.key(c, "Escape"), "Escape clears the search")
 	out_path  := fmt.temp("{}/child-output.txt", l.dir)
 	out, oerr := os.open(out_path, {.Write, .Create, .Trunc})
-	if !check(l, oerr == .None, "a file for the child's output") { return }
+	if !check(l, oerr == .None, "a file for the child's output") do return
 	mark       := fmt.temp("300.{}3", os.pid())
 	child, err := tk_process.start({command = {"sleep", mark}, stdout = out})
 	_ = os.close(out)
@@ -213,7 +213,7 @@ live_properties :: proc(l: ^Live) {
 	pid := fmt.temp("{}", child.pid)
 	check(l, cdp.type_text(c, mark), "search it")
 	check(l, cdp.wait_for(c, fmt.temp("Selected: sleep, PID {}", pid), SESSION_WAIT), "it is selected")
-	if !select_child(l, pid) { return }
+	if !select_child(l, pid) do return
 	check(l, cdp.key(c, "alt+Enter"), "Alt+Enter")
 	cdp.wait_name(c, "props_name", SESSION_WAIT)
 	if !check(l, props_is(c, pid), "its Properties open, on sleep PID {}", pid) { return }
@@ -225,14 +225,14 @@ live_properties :: proc(l: ^Live) {
 	check(l, cdp.wait_for(c, "child-output.txt", SESSION_WAIT), "it lists the file of its output")
 	check(l, cdp.click_name(c, "props_tab_4"), "the Modules tab")
 	check(l, cdp.wait_for(c, "libc", SESSION_WAIT), "it lists the C library")
-	if !check(l, props_is(c, pid), "the dialog is still the child's") { return }
-	if !check(l, cdp.click_name(c, "props_suspend"), "Suspend") { return }
+	if !check(l, props_is(c, pid), "the dialog is still the child's") do return
+	if !check(l, cdp.click_name(c, "props_suspend"), "Suspend") do return
 	check(l, wait_state(int(child.pid), 'T'), "the process is stopped (T)")
 	check(l, cdp.wait_for(c, "Resume", SESSION_WAIT), "the button says Resume")
-	if !check(l, props_is(c, pid), "the dialog is still the child's") { return }
-	if !check(l, cdp.click_name(c, "props_suspend"), "Resume") { return }
+	if !check(l, props_is(c, pid), "the dialog is still the child's") do return
+	if !check(l, cdp.click_name(c, "props_suspend"), "Resume") do return
 	check(l, wait_state(int(child.pid), 'S'), "the process sleeps again (S)")
-	if !check(l, props_is(c, pid), "the dialog is still the child's") { return }
+	if !check(l, props_is(c, pid), "the dialog is still the child's") do return
 	check(l, cdp.key(c, "ctrl+ArrowDown"), "Ctrl+Down: a lower priority")
 	check(l, wait_nice(int(child.pid), 5), "the process runs at nice 5")
 	check(l, cdp.key(c, "ctrl+p") && wait_state(int(child.pid), 'T'), "Ctrl+P suspends it")
@@ -242,8 +242,8 @@ live_properties :: proc(l: ^Live) {
 	cdp.click_name(c, "props_tab_0")
 	cdp.wait_idle(c, SESSION_WAIT)
 	check(l, cdp.shot(c, fmt.temp("{}/properties.png", l.dir)), "a picture of the Properties")
-	if !check(l, props_is(c, pid), "the dialog is still the child's") { return }
-	if !check(l, cdp.click_name(c, "props_end"), "End task") { return }
+	if !check(l, props_is(c, pid), "the dialog is still the child's") do return
+	if !check(l, cdp.click_name(c, "props_end"), "End task") do return
 	state, werr := os.process_wait(&child, SESSION_WAIT)
 	reaped       = werr == .None && state.exited
 	check(l, werr == .None && state.exited && state.exit_code == 128 + 15, "it ends by SIGTERM (code {})", state.exit_code)
@@ -267,7 +267,7 @@ wait_nice :: proc(pid: int, want: int) -> bool {
 				for word in strings.fields_iterator(&rest) {
 					if field == 19 {
 						v := strconv.parse_int(word, 10) or_else -99
-						if v == want { return true }
+						if v == want do return true
 						break
 					}
 					field += 1
@@ -284,7 +284,7 @@ wait_nice :: proc(pid: int, want: int) -> bool {
 props_is :: proc(c: ^cdp.Client, pid: string) -> bool {
 	names := cdp.find_name(c, "props_name")
 	pids  := cdp.find_name(c, "props_pid")
-	if len(names) != 1 || len(pids) != 1 || names[0].text != "sleep" { return false }
+	if len(names) != 1 || len(pids) != 1 || names[0].text != "sleep" do return false
 	t    := pids[0].text
 	want := fmt.temp("PID {}", pid)
 	return t == want || strings.has_prefix(t, fmt.temp("{} ", want))
@@ -294,7 +294,7 @@ props_is :: proc(c: ^cdp.Client, pid: string) -> bool {
 @(private = "file")
 click_last :: proc(c: ^cdp.Client, text: string) -> bool {
 	boxes := cdp.find(c, text)
-	if len(boxes) == 0 { return false }
+	if len(boxes) == 0 do return false
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"text":{},"index":{}}}`, (json.quote(text, context.temp_allocator) or_else `""`), len(boxes) - 1))
 	return ok
 }
@@ -323,7 +323,7 @@ file_has :: proc(path, text: string) -> bool {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, ok := tool_read_file(context.temp_allocator, path)
-		if ok && strings.contains(string(data), text) { return true }
+		if ok && strings.contains(string(data), text) do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -336,7 +336,7 @@ wait_cell :: proc(c: ^cdp.Client, text: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		for b in cdp.find_name(c, "c0") { if b.text == text { return true } }
+		for b in cdp.find_name(c, "c0") { if b.text == text do return true }
 
 		sleep_dur(SESSION_POLL)
 	}
@@ -426,7 +426,7 @@ live_mouse :: proc(c: ^cdp.Client, kind: string, x, y: f64) -> bool {
 live_send_signal :: proc(l: ^Live) {
 	c := &l.c
 	child, mark, started := start_child("61")
-	if !check(l, started, "start sleep {}, a child of this test", mark) { return }
+	if !check(l, started, "start sleep {}, a child of this test", mark) do return
 	reaped := false
 	defer if !reaped { _ = os.process_kill(&child); _, _ = os.process_wait(&child, SESSION_WAIT) }
 	pid := fmt.temp("{}", child.pid)

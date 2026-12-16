@@ -28,10 +28,10 @@ DOUBLE_CLICK_GAP :: 600 * time.Millisecond
 live_connections :: proc(l: ^Live) {
 	c := &l.c
 	listener, err := sock.tcp_listen(addr.socket_address(addr.Ip4 {127, 0, 0, 1}, 0))
-	if !check(l, err == .None, "a TCP listener of this test on 127.0.0.1") { return }
+	if !check(l, err == .None, "a TCP listener of this test on 127.0.0.1") do return
 	defer sock.close(&listener)
 	ep, berr := sock.tcp_local_address(listener)
-	if !check(l, berr == .None, "its port") { return }
+	if !check(l, berr == .None, "its port") do return
 	address := fmt.temp("127.0.0.1:{}", int(ep.port))
 	check(l, cdp.click_name(c, SIDE_CONNECTIONS), "the Connections section")
 	check(l, cdp.wait_name(c, "hd_3", SESSION_WAIT), "its table has its columns")
@@ -80,10 +80,10 @@ live_services :: proc(l: ^Live) {
 		return
 	}
 	check(l, wait_row_cell(c, service, "c2", "failed"), "it says failed")
-	if !select_unit(l, service) { return }
+	if !select_unit(l, service) do return
 
 	_ = os.write_entire_file(flag, nil)
-	if !check(l, cdp.key(c, "ctrl+s"), "Ctrl+S: Start") { return }
+	if !check(l, cdp.key(c, "ctrl+s"), "Ctrl+S: Start") do return
 	check(l, wait_unit(service, "active"), "the manager says it is active")
 	check(l, wait_row_cell(c, service, "c2", "active (running)"), "its row says active (running)")
 	check(l, cdp.wait_for(c, fmt.temp("Started {}", service), SESSION_WAIT), "the footer says it started")
@@ -106,10 +106,10 @@ live_services :: proc(l: ^Live) {
 	check(l, cdp.click_name(c, "view_tab_view_service") && wait_named_text(c, "svc_details_name", service), "the details' tab shows them again")
 	check(l, cdp.wait_name(c, "svc_journal_count", SESSION_WAIT), "the main window answers on")
 
-	if !select_unit(l, service) { return }
-	if !check(l, cdp.key(c, "ctrl+r"), "Ctrl+R: Restart") { return }
+	if !select_unit(l, service) do return
+	if !check(l, cdp.key(c, "ctrl+r"), "Ctrl+R: Restart") do return
 	if !check(l, cdp.wait_for(c, fmt.temp("Restart {}?", service), SESSION_WAIT), "the restart is asked first") { return }
-	if !check(l, cdp.key(c, "Enter"), "Enter confirms it") { return }
+	if !check(l, cdp.key(c, "Enter"), "Enter confirms it") do return
 	check(l, cdp.wait_for(c, fmt.temp("Restarted {}", service), SESSION_WAIT), "the footer says it restarted")
 	check(l, wait_row_cell_not(c, service, "c5", pid) && wait_unit(service, "active"), "a new main process (was {}, now {})", pid, cell_of(c, service, "c5"))
 	check(l, wait_row_cell(c, service, "c2", "active (running)"), "its row says active (running) again")
@@ -121,10 +121,10 @@ live_services :: proc(l: ^Live) {
 	check(l, wait_named_text(c, "svc_details_name", service), "the service is selected again")
 	check(l, cdp.key(c, "ctrl+f") && cdp.type_text(c, unit), "Ctrl+F, filter by its name again")
 
-	if !select_unit(l, service) { return }
-	if !check(l, cdp.key(c, "Delete"), "Delete: Stop") { return }
+	if !select_unit(l, service) do return
+	if !check(l, cdp.key(c, "Delete"), "Delete: Stop") do return
 	if !check(l, cdp.wait_for(c, fmt.temp("Stop {}?", service), SESSION_WAIT), "the stop is asked first") { return }
-	if !check(l, cdp.click_name(c, "confirm_act"), "click Stop") { return }
+	if !check(l, cdp.click_name(c, "confirm_act"), "click Stop") do return
 	check(l, cdp.wait_for(c, fmt.temp("Stopped {}", service), SESSION_WAIT), "the footer says it stopped ({:q})", footer(c))
 	check(l, wait_unit_not(service, "active", SESSION_WAIT), "the manager says it is not active")
 	check(l, cdp.key(c, "Escape"), "Escape clears the filter")
@@ -170,7 +170,7 @@ wait_unit :: proc(service, want: string, within: time.Duration = SESSION_WAIT) -
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		out, _ := toolbox.capture({"systemctl", "--user", "is-active", service})
-		if strings.trim_space(out) == want { return true }
+		if strings.trim_space(out) == want do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -184,7 +184,7 @@ wait_unit_not :: proc(service, unwanted: string, within: time.Duration = SESSION
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		out, _ := toolbox.capture({"systemctl", "--user", "is-active", service})
-		if strings.trim_space(out) != unwanted { return true }
+		if strings.trim_space(out) != unwanted do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -195,10 +195,10 @@ wait_unit_not :: proc(service, unwanted: string, within: time.Duration = SESSION
 @(private = "file")
 cell_of :: proc(c: ^cdp.Client, first, name: string) -> string {
 	for b in cdp.find_name(c, "c0") {
-		if b.text != first { continue }
+		if b.text != first do continue
 		mid := b.y + b.h / 2
 
-		for x in cdp.find_name(c, name) { if x.y <= mid && mid <= x.y + x.h { return x.text } }
+		for x in cdp.find_name(c, name) { if x.y <= mid && mid <= x.y + x.h do return x.text }
 	}
 
 	return ""
@@ -209,7 +209,7 @@ wait_row_cell :: proc(c: ^cdp.Client, first, name, want: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if cell_of(c, first, name) == want { return true }
+		if cell_of(c, first, name) == want do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -243,14 +243,14 @@ live_startup :: proc(l: ^Live) {
 	check(l, wait_row_cell(c, name, "c3", "Enabled") && wait_row_cell(c, name, "c2", "Autostart entry"), "an autostart entry, enabled")
 	check(l, cell_of(c, name, "c1") == "true --inspecteur-live", "its command")
 
-	if !select_row_named(l, name) { return }
-	if !check(l, cdp.key(c, "ctrl+d"), "Ctrl+D: Disable") { return }
+	if !select_row_named(l, name) do return
+	if !check(l, cdp.key(c, "ctrl+d"), "Ctrl+D: Disable") do return
 	check(l, file_has(path, "Hidden=true"), "its file says Hidden=true")
 	check(l, wait_row_cell(c, name, "c3", "Disabled"), "its row says Disabled")
 	check(l, cdp.wait_for(c, fmt.temp("Disabled {}", name), SESSION_WAIT), "the footer says so ({:q})", footer(c))
 
-	if !select_row_named(l, name) { return }
-	if !check(l, cdp.key(c, "ctrl+e"), "Ctrl+E: Enable") { return }
+	if !select_row_named(l, name) do return
+	if !check(l, cdp.key(c, "ctrl+e"), "Ctrl+E: Enable") do return
 	check(l, file_lacks_text(path, "Hidden="), "its file no longer hides it")
 	check(l, wait_row_cell(c, name, "c3", "Enabled"), "its row says Enabled")
 	cdp.wait_idle(c, SESSION_WAIT)
@@ -268,7 +268,7 @@ select_row_named :: proc(l: ^Live, first: string) -> bool {
 
 	for b, i in cdp.find_name(c, "c0") { if b.text == first { at = i } }
 
-	if !check(l, at >= 0, "the row of {} is in view", first) { return false }
+	if !check(l, at >= 0, "the row of {} is in view", first) do return false
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c0","index":{}}}`, at))
 	cdp.wait_idle(c, SESSION_WAIT)
 	got := selected_row_name(c)
@@ -281,7 +281,7 @@ file_lacks_text :: proc(path, text: string) -> bool {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		data, ok := tool_read_file(context.temp_allocator, path)
-		if ok && !strings.contains(string(data), text) { return true }
+		if ok && !strings.contains(string(data), text) do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -306,10 +306,10 @@ Row_Cells :: struct { process, pid, state: string }
 
 row_with :: proc(c: ^cdp.Client, name, text: string) -> (r: Row_Cells) {
 	for b in cdp.find_name(c, name) {
-		if b.text != text { continue }
+		if b.text != text do continue
 		mid := b.y + b.h / 2
 		cell :: proc(c: ^cdp.Client, name: string, mid: f64) -> string {
-			for x in cdp.find_name(c, name) { if x.y <= mid && mid <= x.y + x.h { return x.text } }
+			for x in cdp.find_name(c, name) { if x.y <= mid && mid <= x.y + x.h do return x.text }
 
 			return ""
 		}
@@ -324,7 +324,7 @@ named_texts :: proc(c: ^cdp.Client, name: string, most: int) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for box, i in cdp.find_name(c, name) {
-		if i == most { break }
+		if i == most do break
 		fmt.write(&b, "{}{:q}", i > 0 ?", ": "", box.text)
 	}
 
@@ -342,7 +342,7 @@ wait_named_text :: proc(c: ^cdp.Client, name, text: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), READER_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		for b in cdp.find_name(c, name) { if b.text == text { return true } }
+		for b in cdp.find_name(c, name) { if b.text == text do return true }
 
 		sleep_dur(SESSION_POLL)
 	}
@@ -362,7 +362,7 @@ wait_named_prefix :: proc(c: ^cdp.Client, name, prefix: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), READER_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		for b in cdp.find_name(c, name) { if strings.has_prefix(b.text, prefix) && b.text != "" { return true } }
+		for b in cdp.find_name(c, name) { if strings.has_prefix(b.text, prefix) && b.text != "" do return true }
 
 		sleep_dur(SESSION_POLL)
 	}
@@ -376,7 +376,7 @@ prefs_path :: proc(l: ^Live) -> string { return fmt.temp("{}/config/FromentSoftw
 @(private = "file")
 swaymsg :: proc(l: ^Live, args: ..string) -> (out: string, ok: bool) {
 	code: int
-	if l.sway.ipc == "" { return }
+	if l.sway.ipc == "" do return
 	cmd      := collections.array_make(string, 0, context.temp_allocator)
 	_         = collections.append_slice(&cmd, []string {"swaymsg", "-s", l.sway.ipc})
 	_         = collections.append_slice(&cmd, args)

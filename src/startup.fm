@@ -8,7 +8,6 @@
 // is read when the section is shown, on F5 and after a change.
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -84,7 +83,7 @@ STARTUP_COLUMNS := [5]ui.Table_Column {
 }
 
 startup_init :: proc(s: ^Startup, app: ^App) {
-	section_table_init(&s.rows, app, STARTUP_COLUMNS[:])
+	section_table_init(&s.rows, app, STARTUP_COLUMNS)
 	section_layout_load(&s.rows, &app.prefs, "startup")
 	s.demo  = app.demo
 	s.state = &app.main.state
@@ -101,7 +100,7 @@ startup_destroy :: proc(s: ^Startup) {
 
 @(private = "file")
 startup_list_free :: proc(l: ^Startup_List) {
-	if l == nil { return }
+	if l == nil do return
 	mem.destroy(&l.arena)
 	mem.free(l, context.allocator)
 }
@@ -159,7 +158,7 @@ startup_work :: proc(data: rawptr) {
 		for it, i in asked {
 			l.names[i] = it.name
 			why       := s.demo != nil ?DEMO_REFUSED: startup_set_enabled(&s.bus, it.kind, it.id, on)
-			if why == "" { continue }
+			if why == "" do continue
 			if l.failures == 0 { l.failure, _ = strings.concatenate([]string { it.name, ": ", why }, a) }
 			l.failures += 1
 		}
@@ -222,7 +221,7 @@ command_shown :: proc(command: string) -> string {
 	first, rest := command, ""
 	if sp := strings.index_byte(command, ' '); sp >= 0 { first, rest = command[:sp], command[sp:] }
 	slash := strings.last_index_byte(first, '/')
-	if slash < 0 || !strings.has_prefix(first, "/nix/store/") { return command }
+	if slash < 0 || !strings.has_prefix(first, "/nix/store/") do return command
 	res, _ := strings.concatenate([]string {first[slash + 1:], rest}, context.temp_allocator)
 	return res
 }
@@ -230,6 +229,6 @@ command_shown :: proc(command: string) -> string {
 selected_startup :: proc(app: ^App) -> (it: Startup_Item, ok: bool) {
 	s := &app.startup
 	i := ui.table_selected(&s.rows.table)
-	if s.list == nil || i < 0 || i >= s.list.items.count { return }
+	if s.list == nil || i < 0 || i >= s.list.items.count do return
 	return s.list.items.data[i], true
 }

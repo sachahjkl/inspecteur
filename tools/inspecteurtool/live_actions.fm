@@ -47,7 +47,7 @@ live_guards :: proc(l: ^Live) {
 	// package), its app's group: Suspend is refused either way.
 	sleep_dur(DOUBLE_CLICK_GAP)
 	at := pid_cell(c, pid)
-	if !check(l, at >= 0, "its PID cell is in view") { return }
+	if !check(l, at >= 0, "its PID cell is in view") do return
 	_, clicked := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{}}}`, at))
 	cdp.wait_idle(c, SESSION_WAIT)
 	got := selected_row_name(c)
@@ -59,7 +59,7 @@ live_guards :: proc(l: ^Live) {
 
 		for b, i in cdp.find_name(c, "c1") { if b.text == pid { at = i } }
 
-		if !check(l, at >= 0, "its process's PID cell is in view") { return }
+		if !check(l, at >= 0, "its process's PID cell is in view") do return
 		_, clicked = cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{}}}`, at))
 		cdp.wait_idle(c, SESSION_WAIT)
 		got = selected_row_name(c)
@@ -82,7 +82,7 @@ live_access_denied :: proc(l: ^Live) {
 
 	// (the PIDs from the lowest: PID 1 is the first background process)
 	for _ in 0..<2 {
-		if turns(column_numbers(c, "c1"), true) <= 1 { break }
+		if turns(column_numbers(c, "c1"), true) <= 1 do break
 		cdp.click_name(c, "hd_1")
 		cdp.wait_idle(c, SESSION_WAIT)
 	}
@@ -125,7 +125,7 @@ live_group_kill :: proc(l: ^Live) {
 	name := live_app_name()
 	check(l, cdp.key(c, "Escape") && cdp.type_text(c, name), "filter by the app's name")
 	label := fmt.temp("{}, 2 processes", name)
-	if !check(l, wait_named_text(c, "n", name), "its group is there") { return }
+	if !check(l, wait_named_text(c, "n", name), "its group is there") do return
 	at := -1
 
 	for b, i in cdp.find_name(c, "n") { if b.text == name { at = i } }
@@ -133,9 +133,9 @@ live_group_kill :: proc(l: ^Live) {
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"n","index":{}}}`, at))
 	cdp.wait_idle(c, SESSION_WAIT)
 	if !check(l, ok && selected_row_name(c) == label, "the row selected is the group ({:q})", selected_row_name(c)) { return }
-	if !check(l, cdp.key(c, "shift+Delete"), "Shift+Delete") { return }
+	if !check(l, cdp.key(c, "shift+Delete"), "Shift+Delete") do return
 	if !check(l, cdp.wait_for(c, fmt.temp("Kill {} (2 processes)?", name), SESSION_WAIT), "the kill of the 2 processes is asked") { return }
-	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") { return }
+	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") do return
 	ps, werr := os.process_wait(&child, SESSION_WAIT)
 	reaped    = werr == .None && ps.exited
 	check(l, reaped && ps.exit_code == 128 + 9, "the group's first process ends by SIGKILL (code {})", ps.exit_code)
@@ -166,7 +166,7 @@ live_commands :: proc(l: ^Live) {
 	check(l, cdp.wait_for(c, "Ctrl+K / Ctrl+Shift+P", SESSION_WAIT), "it starts with the window's commands, the palette's")
 	sheet_end :: proc(c: ^cdp.Client) -> bool {
 		w, h, ok := cdp.window_size(c)
-		if !ok { return false }
+		if !ok do return false
 
 		for _ in 0..<SHEET_WHEELS {
 			_, _ = cdp.call(c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":"mouseWheel","x":{},"y":{},"deltaX":0,"deltaY":{}}}`, int(w / 2), int(h / 2), SHEET_WHEEL_DELTA))
@@ -234,8 +234,8 @@ live_setup :: proc(l: ^Live) {
 		cmd    := collections.array_make(string, 0, context.temp_allocator)
 		_       = collections.append(&cmd, PROGRAM)
 		_       = collections.append_slice(&cmd, args)
-		p, err := tk_process.start({command = collections.to_slice(&cmd), env = env})
-		if err != .None { return -1 }
+		p, err := tk_process.start({command = collections.to_slice(&cmd), .env})
+		if err != .None do return -1
 		st, werr := os.process_wait(&p, SETUP_WAIT)
 		return werr == .None && st.exited ?st.exit_code: -1
 	}
@@ -275,7 +275,7 @@ live_settings :: proc(l: ^Live) {
 click_menu_item :: proc(c: ^cdp.Client, text: string) -> bool {
 	for i in 0..<MENU_ITEMS_MOST {
 		name := fmt.temp("mi_{}_{}", i, text)
-		if len(cdp.find_name(c, name)) > 0 { return cdp.click_name(c, name) }
+		if len(cdp.find_name(c, name)) > 0 do return cdp.click_name(c, name)
 	}
 
 	return false
@@ -309,7 +309,7 @@ live_mission :: proc(l: ^Live) {
 live_one_copy :: proc(l: ^Live) {
 	c      := &l.c
 	p, err := tk_process.start({command = {PROGRAM, "--section", "startup"}, env = l.session.env})
-	if !check(l, err == .None, "a second start, --section startup") { return }
+	if !check(l, err == .None, "a second start, --section startup") do return
 	st, werr := os.process_wait(&p, SESSION_WAIT)
 	check(l, werr == .None && st.exited && st.exit_code == 0, "it ends at once, handed over ({})", st.exit_code)
 	check(l, cdp.wait_for(c, "File", SESSION_WAIT) && cdp.wait_for(c, "Status", SESSION_WAIT), "this one shows Startup (its columns File and Status)")
@@ -320,9 +320,9 @@ live_one_copy :: proc(l: ^Live) {
 @(private = "file")
 page_pixel :: proc(c: ^cdp.Client) -> u32 {
 	png, ok := cdp.screenshot(c, cdp.Clip {4, 120, 1, 1}, context.temp_allocator)
-	if !ok { return 0 }
+	if !ok do return 0
 	pic, dok := cdp.png_decode(png, context.temp_allocator)
-	if !dok || len(pic.pixels) < 3 { return 0 }
+	if !dok || len(pic.pixels) < 3 do return 0
 	return u32(pic.pixels[0]) << 16 | u32(pic.pixels[1]) << 8 | u32(pic.pixels[2])
 }
 
@@ -331,7 +331,7 @@ wait_page_pixel_not :: proc(c: ^cdp.Client, before: u32) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if page_pixel(c) != before { return true }
+		if page_pixel(c) != before do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -344,7 +344,7 @@ select_named :: proc(l: ^Live, pid, name: string) -> bool {
 	c := &l.c
 	sleep_dur(DOUBLE_CLICK_GAP)
 	at := wait_pid_cell(c, pid)
-	if !check(l, at >= 0, "its PID cell is in view") { return false }
+	if !check(l, at >= 0, "its PID cell is in view") do return false
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{}}}`, at))
 	cdp.wait_idle(c, SESSION_WAIT)
 	got := selected_row_name(c)
@@ -360,7 +360,7 @@ wait_mark :: proc(mark: string) -> int {
 
 		for fi in fis {
 			pid, ok := strconv.parse_int(fi.name, 10)
-			if ok && has_mark(pid, mark) { return pid }
+			if ok && has_mark(pid, mark) do return pid
 		}
 
 		sleep_dur(SESSION_POLL)
@@ -371,8 +371,7 @@ wait_mark :: proc(mark: string) -> int {
 
 // Whether the process `pid` is `sleep <mark>` (its arguments exactly: a shell that starts it has the mark in its own).
 has_mark :: proc(pid: int, mark: string) -> bool {
-	data, ok := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/cmdline", pid))
-	if !ok { return false }
+	data := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/cmdline", pid)) or_return
 	args := (strings.split(strings.trim_right(string(data), "\x00"), "\x00", context.temp_allocator) or_else nil)
 	return len(args) == 2 && strings.has_suffix(args[0], "sleep") && args[1] == mark
 }
@@ -382,7 +381,7 @@ wait_gone :: proc(pid: int, mark: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if !has_mark(pid, mark) { return true }
+		if !has_mark(pid, mark) do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -397,7 +396,7 @@ wait_present :: proc(path: string, limit: time.Duration) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), limit)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if os.exists(path) { return true }
+		if os.exists(path) do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -409,7 +408,7 @@ wait_missing :: proc(path: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if !os.exists(path) { return true }
+		if !os.exists(path) do return true
 		sleep_dur(SESSION_POLL)
 	}
 
@@ -421,13 +420,13 @@ wait_missing :: proc(path: string) -> bool {
 scope_pids :: proc(pid: int, unit: string) -> []int {
 	out      := collections.array_make(int, 0, context.temp_allocator)
 	data, ok := tool_read_file(context.temp_allocator, fmt.temp("/proc/{}/cgroup", pid))
-	if !ok { return collections.to_slice(&out) }
+	if !ok do return collections.to_slice(&out)
 	line := strings.trim_space(string(data))
 	if !strings.has_prefix(line, "0::") || !strings.has_suffix(line, fmt.temp("/{}", unit)) {
 		return collections.to_slice(&out)
 	}
 	procs, pok := tool_read_file(context.temp_allocator, fmt.temp("/sys/fs/cgroup{}/cgroup.procs", line[3:]))
-	if !pok { return collections.to_slice(&out) }
+	if !pok do return collections.to_slice(&out)
 	rest := string(procs)
 
 	for word in strings.fields_iterator(&rest) {

@@ -27,7 +27,7 @@ setup :: #import "trame:setup"
 identity :: #import "identity"
 
 // The window's size at its first start, in logical pixels (then the toolkit's window.placement).
-WINDOW_SIZE :: [2]int {1100, 720}
+WINDOW_SIZE :: [1100, 720]
 
 Tab :: enum u8 { Mission_Control, Processes, Performance, Services, Startup, Connections, Information }
 
@@ -149,9 +149,9 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	app.settings = prefs_read(&app.prefs)
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	// (the language before anything is formatted for display: the first build, the window's toasts, the demo's texts)
-	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
+	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 	// (no file read here: the user's themes come at the first builds, read by a task)
-	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES[:])
+	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES)
 	demo: Demo
 	if opts.demo {
 		demo_init(&demo)
@@ -254,7 +254,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	hosts := [1]^host.Host {h}
 
 	for !platform.is_closed(win) {
-		timer := readings_wait(app, hosts[:])
+		timer := readings_wait(app, hosts)
 		if !app.paused && !app.held && time.monotonic_diff(app.next_sample, time.monotonic_now()) >= 0 { sample_ask(app) }
 		if !app.paused && !app.held {
 			services_tick(app)
@@ -263,7 +263,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 		journals_tick(app)
 		updates_follow(app)
 		// (a reading asked shows nothing yet: its frame comes with it)
-		if timer && !frame_due(app, hosts[:]) {
+		if timer && !frame_due(app, hosts) {
 			mem.free_all(context.temp_allocator)
 			continue
 		}
@@ -374,7 +374,7 @@ rows_again :: proc(app: ^App) {
 
 // Shows a section; one that reads off the window's thread is read now.
 tab_show :: proc(app: ^App, tab: Tab) {
-	if app.tab == tab { return }
+	if app.tab == tab do return
 	app.tab = tab
 	pref_set(&app.prefs, "view.section", (strings.to_lower(TAB_LABELS[tab], context.temp_allocator) or_else ""))
 	section_first_show(app)
@@ -405,13 +405,13 @@ refresh_now :: proc(app: ^App) {
 }
 
 selected_id :: proc(app: ^App) -> u64 {
-	if app.vl.sel < 0 || app.vl.sel >= app.table.ids.count { return 0 }
+	if app.vl.sel < 0 || app.vl.sel >= app.table.ids.count do return 0
 	return app.table.ids.data[app.vl.sel]
 }
 
 // The selected row, when there is one.
 selected_row :: proc(app: ^App) -> (r: Row, ok: bool) {
-	if app.vl.sel < 0 || app.vl.sel >= app.table.rows.count { return }
+	if app.vl.sel < 0 || app.vl.sel >= app.table.rows.count do return
 	return app.table.rows.data[app.vl.sel], true
 }
 
@@ -428,7 +428,7 @@ row_process :: proc(app: ^App, r: Row) -> (p: ^Proc, ok: bool) {
 // The milliseconds until the next sample (at least 1; max(int) while the refresh is paused or Ctrl is held, or while a
 // reading is under way: it wakes the window when it is in).
 until_sample :: proc(app: ^App) -> int {
-	if app.paused || app.held || app.sampling.asked { return max(int) } // (Ctrl's release wakes the window)
+	if app.paused || app.held || app.sampling.asked do return max(int) // (Ctrl's release wakes the window)
 	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.next_sample))) + 1, 1)
 }
 
@@ -443,7 +443,7 @@ poll_due_ms :: proc(app: ^App) -> int {
 @(private = "file")
 readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 	now, wake := host.hosts_due(hosts)
-	if now || ui.posts_pending(&app.main.state) { return false }
+	if now || ui.posts_pending(&app.main.state) do return false
 	due   := poll_due_ms(app)
 	timer  = due < max(int) && (wake == 0 || due < wake)
 	ms    := timer ?due: wake
@@ -461,7 +461,7 @@ readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 frame_due :: proc(app: ^App, hosts: []^host.Host) -> bool {
 	if platform.is_closed(app.main.win) || ui.view_window_due(&app.main.state) { return true }
 
-	for v in collections.to_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) { return true } }
+	for v in collections.to_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) do return true }
 
 	now, _ := host.hosts_due(hosts)
 	return now

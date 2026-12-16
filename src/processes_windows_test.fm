@@ -147,7 +147,7 @@ test_child_start :: proc(t: ^testing.T) -> (c: Test_Child, ok: bool) {
 	since := time.monotonic_now()
 
 	for avail < 5 && time.monotonic_since(since) < 10 * time.Second {
-		if !win.PeekNamedPipe(c.out, nil, 0, nil, &avail, nil) { break }
+		if !win.PeekNamedPipe(c.out, nil, 0, nil, &avail, nil) do break
 		if avail < 5 { threads.sleep(5 * time.Millisecond) }
 	}
 
@@ -173,9 +173,9 @@ test_child_end :: proc(c: ^Test_Child) {
 @(private = "file")
 dump_streams :: proc(path: string) -> (types: []u32) {
 	raw, rok := read_file_bytes(path, context.temp_allocator)
-	if !rok || len(raw) < 32 || string(raw[:4]) != "MDMP" { return nil }
+	if !rok || len(raw) < 32 || string(raw[:4]) != "MDMP" do return nil
 	n, at := int((^u32)(&raw[8])^), int((^u32)(&raw[12])^)
-	if n > 1024 || at + n * 12 > len(raw) { return nil }
+	if n > 1024 || at + n * 12 > len(raw) do return nil
 	types = (mem.make_slice(u32, n, context.temp_allocator) or_else nil)
 
 	for &v, i in types { _ = mem.bytes_copy(mem.ptr_to_bytes(&v), raw[at + i * 12:at + i * 12 + 4]) }
@@ -186,7 +186,7 @@ dump_streams :: proc(path: string) -> (types: []u32) {
 @(test)
 win_child_acts_and_minidump :: proc(t: ^testing.T) {
 	child, started := test_child_start(t)
-	if !started { return }
+	if !started do return
 	defer test_child_end(&child)
 	pi := child.pi
 
@@ -237,7 +237,7 @@ win_child_acts_and_minidump :: proc(t: ^testing.T) {
 		procs := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 		procs_read(r, &procs)
 
-		for p in collections.to_slice(&procs) { if p.pid == pid { return p.state } }
+		for p in collections.to_slice(&procs) { if p.pid == pid do return p.state }
 
 		return .Unknown
 	}
@@ -266,9 +266,9 @@ win_child_acts_and_minidump :: proc(t: ^testing.T) {
 		buf := (mem.make_slice(u8, 1 + i % 7, context.allocator) or_else nil) // (too small and misaligned: the query must replace it)
 		ok  := win_query_system_processes(&buf, &q)
 		mem.free(buf, context.allocator)
-		if !testing.expectf(t, ok, "try {}: {}", i, win_nt_query_text(q)) { break }
+		if !testing.expectf(t, ok, "try {}: {}", i, win_nt_query_text(q)) do break
 		s, raw := win_suspension(child_pid, child_start)
-		if !testing.expectf(t, s == .Runs, "try {}: {}; {}", i, int(s), raw) { break }
+		if !testing.expectf(t, s == .Runs, "try {}: {}; {}", i, int(s), raw) do break
 		procs := collections.array_make(Proc_Counters, 0, context.temp_allocator)
 		procs_read(&reader, &procs)
 		if !testing.expectf(t, procs.count > 0 && procs_read_problem(&reader) == "", "try {}: {} processes; {}", i, procs.count, procs_read_problem(&reader)) { break }

@@ -33,17 +33,17 @@ go_to_service_id :: proc(manager: Manager, name: string, allocator: Allocator = 
 
 go_to_service_parse :: proc(id: string) -> (manager: Manager, name: string, ok: bool) {
 	slash := strings.index_byte(id, '/')
-	if slash <= 0 || slash == len(id) - 1 { return }
+	if slash <= 0 || slash == len(id) - 1 do return
 
 	for key, m in MANAGER_KEYS {
-		if key == id[:slash] { return m, id[slash + 1:], true }
+		if key == id[:slash] do return m, id[slash + 1:], true
 	}
 
 	return
 }
 
 // The services of the last reading (its manager's), copied for the chore.
-go_to_services_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+go_to_services_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app      := (^App)(src.user)
 	job      := (mem.new(Go_To_Service_Job, context.allocator) or_else nil)
 	job.q     = q

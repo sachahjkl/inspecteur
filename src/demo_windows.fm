@@ -35,7 +35,7 @@ demo_services_read :: proc(d: ^Demo, filter: Win_Service_Filter, out: ^collectio
 	}
 
 	for s in DEMO_WIN_SERVICES {
-		if filter == .Shared && s.svchost_group == "" { continue }
+		if filter == .Shared && s.svchost_group == "" do continue
 		_ = collections.append(out, s)
 	}
 
@@ -46,7 +46,7 @@ demo_service_details :: proc(d: ^Demo, det: ^Win_Service_Details, a: Allocator) 
 	_ = d
 
 	for s in DEMO_WIN_SERVICES {
-		if s.name != det.name { continue }
+		if s.name != det.name do continue
 		det.binary_path   = (strings.clone(s.binary_path, a) or_else "")
 		det.account       = (strings.clone(s.account, a) or_else "")
 		det.svchost_group = (strings.clone(s.svchost_group, a) or_else "")

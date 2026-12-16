@@ -149,7 +149,7 @@ REFRESH_ARGUMENTS  := [1]config.Def {{name = "period", title = i18n.later("Refre
 
 // The values an argument may take, and their labels (English, i18n.later: the palette translates them), for the
 // palette's form (Palette_Commands_Options.choices). Temporary memory: the form reads them again at each build.
-command_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string) {
+command_choices :: proc(_: rawptr, _: int, argument: string) -> (labels, values: []string) {
 	switch argument {
 	case "signal":
 		labels = (mem.make_slice(string, len(SIGNAL_ITEMS), context.temp_allocator) or_else nil)
@@ -175,14 +175,14 @@ command_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, 
 // first, as a key is: between the choice and this build the selection may have moved.
 cmd_run_with :: proc(app: ^App, c: Cmd, arguments: []string) {
 	if len(arguments) == 0 || len(COMMANDS[c].arguments) == 0 { cmd_run(app, c); return }
-	if !cmd_can(app, c) { return }
+	if !cmd_can(app, c) do return
 	value := arguments[0]
 	#partial switch c {
 	case .Send_Signal:
 		for s in SIGNAL_ITEMS { if s.name == value { signal_selected(app, s.sig); return } }
 	case .Set_Priority:
 		p := selected_proc(app)
-		if p == nil || !selected_is_process(app) { return }
+		if p == nil || !selected_is_process(app) do return
 
 		for q in PRIORITIES { if fmt.temp("{}", q.nice) == value { set_priority(app, p, q.nice); return } }
 	case .Refresh_Speed:

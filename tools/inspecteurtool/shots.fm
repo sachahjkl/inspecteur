@@ -24,7 +24,7 @@ SHOTS_STILL :: 300 * time.Millisecond
 run_shots :: proc(args: []string) -> cli.Exit {
 	out := SHOTS_OUT
 	if len(args) == 2 && args[0] == "--out" { out = args[1] }
-	if !toolbox.program_build(build_options(), release = true) { return .Failed }
+	if !toolbox.program_build(build_options(), release = true) do return .Failed
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
 	if why := session_start(&s, SHOTS_DIR, { "--demo", "--pref", "appearance.mode=dark" }); why != "" {
@@ -218,11 +218,11 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// A keyboard command cannot replace the dark mode forced at startup.
 	light: toolbox.Program_Session
 	defer toolbox.program_session_stop(&light)
-	if why := session_start(&light, SHOTS_DIR + "-light", { "--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver" }); why != "" {
-		return toolbox.done(why)
+	if light_start_error := session_start(&light, SHOTS_DIR + "-light", { "--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver" }); light_start_error != "" {
+		return toolbox.done(light_start_error)
 	}
 	lc, light_error := toolbox.program_session_connect(&light)
-	if light_error != "" { return toolbox.done(light_error) }
+	if light_error != "" do return toolbox.done(light_error)
 	defer cdp.close(&lc)
 	need(cdp.wait_for(&lc, "Background processes", SESSION_WAIT), "no Processes section", &failed)
 	click_header(&lc, "CPU")

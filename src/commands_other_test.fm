@@ -1,7 +1,6 @@
 #+build !windows
 #module inspecteur
 
-fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"

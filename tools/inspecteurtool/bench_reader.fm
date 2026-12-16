@@ -20,7 +20,7 @@ run_bench_reader :: proc(args: []string) -> cli.Exit {
 	}
 
 	p := project()
-	if !toolbox.build_native(p, release = !fast) { return .Failed }
+	if !toolbox.build_native(p, release = !fast) do return .Failed
 	_     = os.make_directory_all(toolbox.BUILD_DIR)
 	exe  := fmt.temp("{}/bench_reader{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 8, context.temp_allocator)
@@ -36,7 +36,7 @@ run_bench_reader :: proc(args: []string) -> cli.Exit {
 		link_native = true,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) do return .Failed
 	ok := toolbox.run({exe}, {env = toolbox.env_with(nil, "INSPECTEUR_BENCH=1"), echo = true})
 	return ok ? .Done: .Failed
 }

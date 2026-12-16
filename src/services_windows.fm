@@ -141,12 +141,12 @@ win_evt :: proc() -> ^Win_Evt_Procs {
 // Package-visible SCM wrappers shared with processes windows module.
 win_scm_open :: proc(access: win.DWORD) -> win.HANDLE {
 	s := win_scm()
-	if s.OpenSCManagerW == nil { return nil }
+	if s.OpenSCManagerW == nil do return nil
 	return s.OpenSCManagerW(nil, nil, access)
 }
 
 win_scm_close :: proc(h: win.HANDLE) {
-	if h == nil { return }
+	if h == nil do return
 	if s := win_scm(); s.CloseServiceHandle != nil { s.CloseServiceHandle(h) }
 }
 
@@ -154,7 +154,7 @@ win_scm_close :: proc(h: win.HANDLE) {
 // in pages (256 KB at most each). 0, or the error.
 win_scm_list :: proc(scm: win.HANDLE, svc_type, state: win.DWORD, data: rawptr, visit: proc(data: rawptr, entry: winapi.ENUM_SERVICE_STATUS_PROCESSW64)) -> win.DWORD {
 	s := win_scm()
-	if s.EnumServicesStatusExW == nil { return ERROR_PROC_NOT_FOUND }
+	if s.EnumServicesStatusExW == nil do return ERROR_PROC_NOT_FOUND
 	buf := win_bytes(128 * 1024)
 	resume: win.DWORD
 
@@ -163,14 +163,14 @@ win_scm_list :: proc(scm: win.HANDLE, svc_type, state: win.DWORD, data: rawptr, 
 		e := win.DWORD(0)
 		if !s.EnumServicesStatusExW(scm, 0 /* SC_ENUM_PROCESS_INFO */ , svc_type, state, raw_data(buf), win.DWORD(len(buf)), &needed, &count, &resume, nil) {
 			e = win.GetLastError()
-			if e != WIN_ERROR_MORE_DATA { return e }
+			if e != WIN_ERROR_MORE_DATA do return e
 		}
 		entries := ([^]winapi.ENUM_SERVICE_STATUS_PROCESSW64)(raw_data(buf))[:min(int(count), len(buf) / size_of(winapi.ENUM_SERVICE_STATUS_PROCESSW64))]
 
 		for entry in entries { visit(data, entry) }
 
-		if e == 0 { return 0 }
-		if count == 0 { return e }
+		if e == 0 do return 0
+		if count == 0 do return e
 	}
 
 	return WIN_ERROR_MORE_DATA
@@ -387,7 +387,7 @@ EVENTLOG_MAX_ENTRIES :: 400
 EVENTLOG_MAX_SCANNED :: 600
 
 services_init :: proc(s: ^Services, app: ^App) {
-	section_table_init(&s.rows, app, WIN_SERVICE_COLUMNS[:])
+	section_table_init(&s.rows, app, WIN_SERVICE_COLUMNS)
 	section_layout_load(&s.rows, &app.prefs, "services")
 	s.demo         = app.demo
 	s.state        = &app.main.state
@@ -417,13 +417,13 @@ services_destroy :: proc(s: ^Services) {
 
 @(private = "file")
 win_service_list_free :: proc(l: ^Win_Service_List) {
-	if l == nil { return }
+	if l == nil do return
 	mem.destroy(&l.arena)
 	mem.free(l, os.heap_allocator())
 }
 
 win_service_details_free :: proc(d: ^Win_Service_Details) {
-	if d == nil { return }
+	if d == nil do return
 	mem.destroy(&d.arena)
 	mem.free(d, os.heap_allocator())
 }
@@ -496,7 +496,7 @@ win_services_work :: proc(data: rawptr) {
 
 		for name in asked {
 			why := s.demo != nil ?DEMO_REFUSED: win_service_act(name, action, startup)
-			if why == "" { continue }
+			if why == "" do continue
 			if l.failures == 0 { l.failure, _ = strings.concatenate([]string { name, ": ", why }, a) }
 			l.failures += 1
 		}
@@ -690,21 +690,21 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 			r     := (^Reading)(data)
 			sc, a := r.sc, r.a
 			stype := entry.ServiceStatusProcess.dwServiceType
-			if r.filter == .Shared && (stype & u32(WIN_SERVICE_WIN32_SHARE_PROCESS)) == 0 { return }
+			if r.filter == .Shared && (stype & WIN_SERVICE_WIN32_SHARE_PROCESS) == 0 { return }
 
 			name := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpServiceName)), 256, a)
 			disp := win_wstr_to_utf8(([^]u16)(uintptr(entry.lpDisplayName)), 256, a)
-			if name == "" { return }
+			if name == "" do return
 
 			u := Win_Service {
-				name         = name,
+				.name,
 				display_name = disp != "" ?disp: name,
 				state        = win_service_state_of(entry.ServiceStatusProcess.dwCurrentState),
 				service_type = stype,
 				pid       = i32(entry.ServiceStatusProcess.dwProcessId),
 				can_stop  = (entry.ServiceStatusProcess.dwControlsAccepted & SERVICE_ACCEPT_STOP) != 0,
 				can_pause = (entry.ServiceStatusProcess.dwControlsAccepted & SERVICE_ACCEPT_PAUSE_CONTINUE) != 0,
-				is_driver = (stype & u32(WIN_SERVICE_DRIVER)) != 0,
+				is_driver = (stype & WIN_SERVICE_DRIVER) != 0,
 			}
 
 			// Query startup type, binary path, account, svchost group, and PPL launch protection.
@@ -736,7 +736,7 @@ win_services_read :: proc(filter: Win_Service_Filter, out: ^collections.Array(Wi
 					u.protection = win_service_protection(sh)
 				}
 			}
-			if r.filter == .Shared && u.svchost_group == "" { return }
+			if r.filter == .Shared && u.svchost_group == "" do return
 			_ = collections.append(r.out, u)
 		})
 	if e != 0 { return fmt.temp(i18n.tr("Cannot list Windows services (error {})."), int(e)) }
@@ -750,10 +750,10 @@ win_service_active_dependents :: proc(name: string) -> []string {
 	sc  := win_scm()
 	if sc.OpenSCManagerW == nil || sc.OpenServiceW == nil || sc.EnumDependentServicesW == nil { return collections.to_slice(&out) }
 	scm := sc.OpenSCManagerW(nil, nil, WIN_SC_MANAGER_CONNECT)
-	if scm == nil { return collections.to_slice(&out) }
+	if scm == nil do return collections.to_slice(&out)
 	defer sc.CloseServiceHandle(scm)
 	sh := sc.OpenServiceW(scm, tk_base.utf8_to_wstring(name, context.temp_allocator), WIN_SERVICE_ENUMERATE_DEPENDENTS)
-	if sh == nil { return collections.to_slice(&out) }
+	if sh == nil do return collections.to_slice(&out)
 	defer sc.CloseServiceHandle(sh)
 	needed, count: win.DWORD
 	buf := win_bytes(16 * 1024)
@@ -793,7 +793,7 @@ win_service_active_dependents :: proc(name: string) -> []string {
 @(private = "file")
 win_service_wait :: proc(sh: win.HANDLE, want: Win_Service_State) -> string {
 	sc := win_scm()
-	if sc.QueryServiceStatusEx == nil { return "" }
+	if sc.QueryServiceStatusEx == nil do return ""
 	since := time.monotonic_now()
 
 	for {
@@ -803,7 +803,7 @@ win_service_wait :: proc(sh: win.HANDLE, want: Win_Service_State) -> string {
 			return fmt.temp(i18n.tr("error {}"), int(win.GetLastError()))
 		}
 		state := win_service_state_of(ssp.dwCurrentState)
-		if state == want { return "" }
+		if state == want do return ""
 		// (a service that was to run and stopped says why)
 		if want == .Running && state == .Stopped { return fmt.temp(i18n.tr("it stopped again (error {})"), int(ssp.dwWin32ExitCode)) }
 		if time.monotonic_since(since) >= SERVICE_WAIT { return fmt.temp(i18n.tr("it is still in this state: {}"), i18n.tr(WIN_SERVICE_STATE_LABELS[state])) }
@@ -877,7 +877,7 @@ win_service_act :: proc(name: string, action: Win_Service_Action, startup: Win_S
 			if e != ERROR_SERVICE_NOT_ACTIVE { return win_service_refused(name, i18n.tr("stop failed (error {})"), e) }
 		}
 		if why := win_service_wait(sh, .Stopped); why != "" { return why }
-		if action == .Stop { return "" }
+		if action == .Stop do return ""
 		if !sc.StartServiceW(sh, 0, nil) {
 			e := win.GetLastError()
 			// (its trigger started it first)
@@ -1026,7 +1026,7 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 			h := handles[i]
 			defer ev.EvtClose(h)
 			scanned += 1
-			if out.count >= EVENTLOG_MAX_ENTRIES { continue }
+			if out.count >= EVENTLOG_MAX_ENTRIES do continue
 			used, props: win.DWORD
 			if !ev.EvtRender(nil, h, EvtRenderEventXml, win.DWORD(len(xml_buf)), raw_data(xml_buf), &used, &props) {
 				if win.GetLastError() == WIN_ERROR_INSUFFICIENT_BUFFER && used > 0 && used < 256 * 1024 {
@@ -1088,10 +1088,10 @@ win_eventlog_read :: proc(service_name, display_name: string, out: ^collections.
 @(private = "file")
 win_event_local_time :: proc(utc: string) -> string {
 	t, ok := winapi.parse_event_time(utc)
-	if !ok { return utc }
+	if !ok do return utc
 	st := win.SYSTEMTIME {wYear = u16(t[0]), wMonth = u16(t[1]), wDay = u16(t[2]), wHour = u16(t[3]), wMinute = u16(t[4]), wSecond = u16(t[5])}
 	local: win.SYSTEMTIME
-	if !SystemTimeToTzSpecificLocalTime(nil, &st, &local) { return utc }
+	if !SystemTimeToTzSpecificLocalTime(nil, &st, &local) do return utc
 	return fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond)
 }
 
@@ -1099,7 +1099,7 @@ win_event_local_time :: proc(utc: string) -> string {
 xml_attr :: proc(xml, tag, attr: string) -> string {
 	needle := fmt.temp("<{} ", tag)
 	start  := strings.index_string(xml, needle)
-	if start < 0 { return "" }
+	if start < 0 do return ""
 	rest := xml[start:]
 	gt   := strings.index_byte(rest, '>')
 	if gt > 0 { rest = rest[:gt] }
@@ -1111,7 +1111,7 @@ xml_attr :: proc(xml, tag, attr: string) -> string {
 		quote = '"'
 		pos   = strings.index_string(rest, akey)
 	}
-	if pos < 0 { return "" }
+	if pos < 0 do return ""
 	val := rest[pos + len(akey):]
 	end := strings.index_byte(val, quote)
 	return end >= 0 ?val[:end]: val
@@ -1121,10 +1121,10 @@ xml_attr :: proc(xml, tag, attr: string) -> string {
 xml_elem :: proc(xml, tag: string) -> string {
 	open  := fmt.temp("<{}", tag)
 	start := strings.index_string(xml, open)
-	if start < 0 { return "" }
+	if start < 0 do return ""
 	rest := xml[start + len(open):]
 	gt   := strings.index_byte(rest, '>')
-	if gt < 0 { return "" }
+	if gt < 0 do return ""
 	rest   = rest[gt + 1:]
 	close := fmt.temp("</{}>", tag)
 	end   := strings.index_string(rest, close)
@@ -1138,13 +1138,13 @@ xml_event_data_summary :: proc(xml: string) -> string {
 
 	for {
 		i := strings.index_string(rest, "<Data")
-		if i < 0 { break }
+		if i < 0 do break
 		rest = rest[i + 5:]
 		gt  := strings.index_byte(rest, '>')
-		if gt < 0 { break }
+		if gt < 0 do break
 		rest = rest[gt + 1:]
 		end := strings.index_string(rest, "</Data>")
-		if end < 0 { break }
+		if end < 0 do break
 		piece := strings.trim_space(rest[:end])
 		if piece != "" {
 			if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, " · ") }
@@ -1161,7 +1161,7 @@ parse_u32_simple :: proc(s: string) -> u32 {
 	v: u32
 
 	for c in s {
-		if c < '0' || c > '9' { break }
+		if c < '0' || c > '9' do break
 		v = v * 10 + u32(c - '0')
 	}
 

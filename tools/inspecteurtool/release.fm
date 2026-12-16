@@ -30,7 +30,7 @@ release_config :: proc(p: toolbox.Project) -> release.Release_Options {
 		for i in 0..<len(DIST_FILES) { files[i] = DIST_FILES[i] }
 
 		files[len(DIST_FILES)] = {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"}
-		return {project = p, dist = "build/dist", files = files, update = inspecteur_update.PRODUCT}
+		return {project = p, dist = "build/dist", .files, update = inspecteur_update.PRODUCT}
 	} else {
 		_ = 0
 		_ = mem.is_power_of_two(1)

@@ -1,7 +1,6 @@
 #module inspecteur
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:slice"
 #import "std:strings"
@@ -92,7 +91,7 @@ Act_Probe :: struct {
 a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	app := (mem.new(App, context.allocator) or_else nil)
 	defer mem.free(app, context.allocator)
-	probe := Act_Probe {app = app}
+	probe := Act_Probe {.app}
 	s := session.start(t, { size = { 800, 200 }, user = &probe, no_renderer = true, build = proc(s: ^session.Session) {
 				pr := (^Act_Probe)(s.user)
 				// (what the last frame stated: a frame's act names are the window's at its end)
@@ -178,7 +177,7 @@ refresh_speed_takes_its_form_s_period :: proc(t: ^testing.T) {
 	defer ui.status_destroy(&app.status)
 	app.prefs = config.prefs_make()
 	defer config.prefs_destroy(&app.prefs)
-	config.register(&app.prefs, PREF_DEFS[:])
+	config.register(&app.prefs, PREF_DEFS)
 	app.settings.refresh_ms = 1000
 	app.paused = true
 	_, values := command_choices(app, 0, "period")

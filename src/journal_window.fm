@@ -14,7 +14,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
@@ -157,7 +156,7 @@ journals_tick :: proc(app: ^App) {
 
 // The milliseconds until a journal on its own is read again (max(int): none is followed).
 journals_due_ms :: proc(app: ^App) -> int {
-	if !app.settings.extra.journal_follow || app.paused { return max(int) }
+	if !app.settings.extra.journal_follow || app.paused do return max(int)
 	due := max(int)
 
 	for w in collections.to_slice(&app.services.windows) { due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), w.view.next))) + 1, 1)) }

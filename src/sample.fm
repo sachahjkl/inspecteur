@@ -11,7 +11,6 @@
 // FIRST_READING_WAIT, so that it shows the processes.
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:sync"
@@ -113,7 +112,7 @@ sampling_destroy :: proc(s: ^Sampling) {
 sample_ask :: proc(app: ^App) {
 	s := &app.sampling
 	app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
-	if s.asked { return }
+	if s.asked do return
 	sync.mutex_lock(&s.mutex)
 	// (a reading sooner than the period, after an action, gives the graphs no point: their span stays the period's)
 	s.ask = {history = !app.sample_extra, cpu_shown = app.tab == .Performance && app.device.kind == .Cpu}
@@ -132,7 +131,7 @@ sampling_attach :: proc(app: ^App, state: ^ui.State) {
 
 	for s.ready == nil && s.asked {
 		left := FIRST_READING_WAIT - time.monotonic_since(began)
-		if left <= 0 { break }
+		if left <= 0 do break
 		_ = sync.cond_wait_with_timeout(&s.cond, &s.mutex, left)
 	}
 
@@ -143,7 +142,7 @@ sampling_attach :: proc(app: ^App, state: ^ui.State) {
 // A reading was posted: the window takes it (at the start of its build). Not once the window closed: the reading waits
 // in its slot, freed with the sampling.
 @(private = "file")
-sample_posted :: proc(data: rawptr, word: u64) {
+sample_posted :: proc(_: rawptr, _: u64) {
 	if the_app != nil && !the_app.closing { sample_take(the_app) }
 }
 
@@ -154,7 +153,7 @@ sample_take :: proc(app: ^App) {
 	r      := s.ready
 	s.ready = nil
 	sync.mutex_unlock(&s.mutex)
-	if r == nil { return }
+	if r == nil do return
 	defer reading_free(r)
 	s.asked = false
 	t0     := time.monotonic_now()

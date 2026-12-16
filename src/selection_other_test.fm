@@ -12,7 +12,7 @@ an_action_on_services_takes_those_it_means_something_for :: proc(t: ^testing.T) 
 	app := (mem.new(App, context.allocator) or_else nil)
 	defer mem.free(app, context.allocator)
 	s := &app.services
-	section_table_init(&s.rows, app, SERVICE_COLUMNS[:])
+	section_table_init(&s.rows, app, SERVICE_COLUMNS)
 	defer section_table_destroy(&s.rows)
 	list := (mem.new(Service_List, context.allocator) or_else nil)
 	defer mem.free(list, context.allocator)

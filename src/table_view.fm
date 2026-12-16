@@ -69,7 +69,7 @@ FLASH_ALPHA :: 0.45
 // A row's tint at `now` (the last sample's time): green for a process that just came, red for one that ended.
 row_tint :: proc(app: ^App, r: Row, now: i64) -> (tint: Maybe(ui.Color)) {
 	p, ok := row_process(app, r)
-	if !ok { return }
+	if !ok do return
 	still := !ui.animations_on()
 	if p.ended {
 		left := 1 - f32(now - p.ended_ns) / f32(ENDED_KEEP_NS)
@@ -159,7 +159,7 @@ build_bar :: proc(app: ^App, em: f32) {
 // button that runs that very command on what the command acts on names it.
 tool_button :: proc(id, icon, tip: string, enabled: bool, em: f32, command: Maybe(Cmd) = nil) -> bool {
 	ui.next({width = ui.px(em * 2.2), height = ui.px(ui.dense(em * 2))})
-	sig := ui.button(id, icon = icon, o = {tip = tip, disabled = !enabled})
+	sig := ui.button(id, icon = icon, o = {.tip, disabled = !enabled})
 	if c, ok := command.?; ok { ui.act_command(sig.box, COMMANDS[c].id) }
 	return sig.clicked && enabled
 }
@@ -219,7 +219,7 @@ build_rows :: proc(app: ^App, em: f32) {
 	least := ui.table_min_width(&t.layout)
 	ui.next({width = ui.fill(), height = ui.fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
 	rows, ok := ui.vlist("###rows", &app.vl, collections.to_slice(&t.ids), nil, collections.to_slice(&t.selectable), ids_version = t.ids_version)
-	if !ok { return }
+	if !ok do return
 	// (the search has the keyboard, yet the selection is the window's: it shows as strong as a focused list's)
 	app.vl.focused = true
 	page := ui.color("background") // (the busy cells' tint is seen over it: their text is chosen for the mix)
@@ -384,7 +384,7 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 
 	for k in t.layout.order {
 		c := Column(k)
-		if c == .Name || !t.layout.shown[k] { continue }
+		if c == .Name || !t.layout.shown[k] do continue
 		#partial switch c {
 		case .Name:
 		case .PID: cell(t, c, fmt.temp("{}", p.pid), &tip, weak = true)
@@ -424,14 +424,14 @@ cpu_graph_cell :: proc(app: ^App, r: Row, page: ui.Color, em: f32) -> (tip: stri
 	#partial switch r.kind {
 	case .Process:
 		p := &app.sampler.procs.data[r.index]
-		if p.hist != nil { d.count = history_tail(&p.hist.cpu, d.values[:]) }
+		if p.hist != nil { d.count = history_tail(&p.hist.cpu, d.values) }
 	case .App:
 		g := app.table.groups.data[r.index]
 
 		for m in collections.to_slice(&app.table.members)[g.first:][:g.count] {
 			q := &app.sampler.procs.data[m]
-			if q.hist == nil { continue }
-			n := history_tail(&q.hist.cpu, buf[:])
+			if q.hist == nil do continue
+			n := history_tail(&q.hist.cpu, buf)
 
 			// (each process's points end at the same sample: the newest at the right)
 			for k in 0..<n { d.values[CPU_GRAPH_POINTS - n + k] += buf[k] }
@@ -482,7 +482,7 @@ cpu_graph_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	first := CPU_GRAPH_POINTS - d.count
 
 	for v, i in d.values[:d.count] {
-		if v < CPU_GRAPH_LEAST { continue }
+		if v < CPU_GRAPH_LEAST do continue
 		x0  := math.round(left + slot * f32(first + i))
 		x1  := max(x0 + px, math.round(left + slot * f32(first + i + 1)) - (slot >= 3 * px ?px: 0))
 		top := bottom - max(px, math.round(h * math.sqrt(min(v / HEAT_CPU_FULL, 1))))
@@ -492,7 +492,7 @@ cpu_graph_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 // When a process started (unix seconds): its time today, else its date and time (local time).
 started_text :: proc(app: ^App, started: i64) -> string {
-	if started <= 0 { return "" }
+	if started <= 0 do return ""
 	off_ns     := i128(app.tz_offset_min) * 60 * 1_000_000_000
 	at         := time.instant_from_unix_nanoseconds(i128(started) * 1_000_000_000 + off_ns)
 	now        := time.instant_from_unix_nanoseconds(time.instant_to_unix_nanoseconds(time.instant_now()) + off_ns)
@@ -509,7 +509,7 @@ icon_box :: proc(ic: Icon, width: f32, glyph_font: font.Font_Id = 0) {
 	d.tex, d.tile, d.tint = ic.tex, ic.glyph != "", ic.tint
 	ui.next({width = ui.px(width), height = ui.pct(1)})
 	box := ui.custom("###icon", icon_draw, d)
-	if ic.glyph == "" { return }
+	if ic.glyph == "" do return
 	if ui.parent(box) {
 		// (the glyph over the tile, white, centred: the box's own text)
 		ui.next({width = ui.pct(1), height = ui.pct(1), font = glyph_font, font_size = ui.font_size() * 0.95, text_align = .Center, fg = ui.Color {1, 1, 1, 1}})

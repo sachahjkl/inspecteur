@@ -135,7 +135,7 @@ information_destroy :: proc(inf: ^Information) {
 
 @(private = "file")
 win_info_free :: proc(s: ^Info_Static) {
-	if s == nil { return }
+	if s == nil do return
 	mem.destroy(&s.arena)
 	mem.free(s, context.allocator)
 }
@@ -246,9 +246,9 @@ win_info_read :: proc(s: ^Info_Static) {
 
 @(private = "file")
 join_pair :: proc(a, b: string) -> string {
-	if a == "" { return b }
-	if b == "" { return a }
-	if strings.has_prefix(b, a) { return b }
+	if a == "" do return b
+	if b == "" do return a
+	if strings.has_prefix(b, a) do return b
 	return fmt.temp("{} {}", a, b)
 }
 
@@ -265,7 +265,7 @@ win_info_gpus :: proc(s: ^Info_Static, a: Allocator) {
 		desc: dxgi.ADAPTER_DESC1
 		ok := win.SUCCEEDED(adapter.GetDesc1(adapter, &desc))
 		_   = adapter.Release(adapter)
-		if !ok { continue }
+		if !ok do continue
 		if .SOFTWARE in desc.Flags || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008C) { continue }
 		vendor := "GPU"
 		switch desc.VendorId {
@@ -274,8 +274,8 @@ win_info_gpus :: proc(s: ^Info_Static, a: Allocator) {
 		case 0x8086: vendor = "Intel"
 		}
 		_ = collections.append(&s.gpus, Win_Info_Gpu {
-				name       = win_utf16_to_utf8(desc.Description[:], a),
-				vendor     = vendor,
+				name = win_utf16_to_utf8(desc.Description, a),
+				.vendor,
 				ids        = fmt.to_string("{:04x}:{:04x}", desc.VendorId, desc.DeviceId, allocator = a),
 				vram_bytes = u64(desc.DedicatedVideoMemory),
 				shared_mem = u64(desc.SharedSystemMemory),
@@ -293,7 +293,7 @@ win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 	defer_mode: SetThreadErrorMode_Proc
 	defer_old: win.DWORD
 	k32 := win.GetModuleHandleW(tk_base.utf8_to_wstring("kernel32.dll"))
-	if k32 == nil { return }
+	if k32 == nil do return
 	// (a drive with no medium answers with an error, not with a dialog of the system)
 	if SetThreadErrorMode := transmute(SetThreadErrorMode_Proc)(win.GetProcAddress(k32, "SetThreadErrorMode")); SetThreadErrorMode != nil {
 		SEM_FAILCRITICALERRORS :: win.DWORD(0x0001)
@@ -304,11 +304,11 @@ win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 	GetLogicalDriveStringsW := transmute(GetLogicalDriveStringsW_Proc)(win.GetProcAddress(k32, "GetLogicalDriveStringsW"))
 	GetVolumeInformationW   := transmute(GetVolumeInformationW_Proc)(win.GetProcAddress(k32, "GetVolumeInformationW"))
 	GetDiskFreeSpaceExW     := transmute(GetDiskFreeSpaceExW_Proc)(win.GetProcAddress(k32, "GetDiskFreeSpaceExW"))
-	if GetLogicalDriveStringsW == nil || GetDiskFreeSpaceExW == nil { return }
+	if GetLogicalDriveStringsW == nil || GetDiskFreeSpaceExW == nil do return
 
 	wbuf: [512]u16
 	n := GetLogicalDriveStringsW(len(wbuf), &wbuf[0])
-	if n == 0 || int(n) >= len(wbuf) { return }
+	if n == 0 || int(n) >= len(wbuf) do return
 	i := 0
 
 	for i < int(n) && wbuf[i] != 0 {
@@ -318,7 +318,7 @@ win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 
 		drive := win_utf16_to_utf8(wbuf[start:i], context.temp_allocator)
 		i     += 1
-		if drive == "" { continue }
+		if drive == "" do continue
 		wdrive := tk_base.utf8_to_wstring(drive, context.temp_allocator)
 		avail, total, free_b: win.ULARGE_INTEGER
 		if !GetDiskFreeSpaceExW(wdrive, &avail, &total, &free_b) || u64(total) == 0 { continue }
@@ -327,8 +327,8 @@ win_info_volumes :: proc(s: ^Info_Static, a: Allocator) {
 			vb: [128]u16
 			fb: [64]u16
 			if GetVolumeInformationW(wdrive, &vb[0], len(vb), nil, nil, nil, &fb[0], len(fb)) {
-				vname = win_utf16_to_utf8(vb[:], context.temp_allocator)
-				fs    = win_utf16_to_utf8(fb[:], context.temp_allocator)
+				vname = win_utf16_to_utf8(vb, context.temp_allocator)
+				fs    = win_utf16_to_utf8(fb, context.temp_allocator)
 			}
 		}
 		_ = collections.append(&s.volumes, Win_Info_Volume {
@@ -348,16 +348,16 @@ win_info_displays :: proc(s: ^Info_Static, a: Allocator) {
 
 	for dev_idx := win.DWORD(0); dev_idx < 16; dev_idx += 1 {
 		dd := WIN_DISPLAY_DEVICEW {cb = size_of(WIN_DISPLAY_DEVICEW)}
-		if !EnumDisplayDevicesW(nil, dev_idx, &dd, 0) { break }
-		if (dd.StateFlags & DISPLAY_DEVICE_ACTIVE) == 0 { continue }
-		dev_name := win_utf16_to_utf8(dd.DeviceName[:], context.temp_allocator)
-		mon_name := win_utf16_to_utf8(dd.DeviceString[:], context.temp_allocator)
+		if !EnumDisplayDevicesW(nil, dev_idx, &dd, 0) do break
+		if (dd.StateFlags & DISPLAY_DEVICE_ACTIVE) == 0 do continue
+		dev_name := win_utf16_to_utf8(dd.DeviceName, context.temp_allocator)
+		mon_name := win_utf16_to_utf8(dd.DeviceString, context.temp_allocator)
 
 		// Query attached monitor friendly name and EDID product name if present.
 		mon := WIN_DISPLAY_DEVICEW {cb = size_of(WIN_DISPLAY_DEVICEW)}
 		if EnumDisplayDevicesW(win.LPCWSTR(&dd.DeviceName[0]), 0, &mon, 0) {
-			if mstr := win_utf16_to_utf8(mon.DeviceString[:], context.temp_allocator); mstr != "" { mon_name = mstr }
-			if edid_name := win_edid_from_device_id(win_utf16_to_utf8(mon.DeviceID[:], context.temp_allocator)); edid_name != "" {
+			if mstr := win_utf16_to_utf8(mon.DeviceString, context.temp_allocator); mstr != "" { mon_name = mstr }
+			if edid_name := win_edid_from_device_id(win_utf16_to_utf8(mon.DeviceID, context.temp_allocator)); edid_name != "" {
 				mon_name = edid_name
 			}
 		}
@@ -384,7 +384,7 @@ win_info_displays :: proc(s: ^Info_Static, a: Allocator) {
 win_edid_from_device_id :: proc(dev_id: string) -> string {
 	// DeviceID looks like "MONITOR\\DELA1C2\\{4d36e96e-...}\\0001"
 	parts := (strings.split(dev_id, "\\", context.temp_allocator) or_else nil)
-	if len(parts) < 2 || parts[1] == "" { return "" }
+	if len(parts) < 2 || parts[1] == "" do return ""
 	base := fmt.temp("SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\{}", parts[1])
 	hk: win.HKEY
 	if win.RegOpenKeyExW(win.HKEY_LOCAL_MACHINE, tk_base.utf8_to_wstring(base, context.temp_allocator), 0, win.KEY_READ, &hk) != 0 {
@@ -408,7 +408,7 @@ win_info_batteries :: proc(s: ^Info_Static, a: Allocator) {
 	BATTERY_FLAG_NO_BATTERY :: win.BYTE(0x80)
 	AC_LINE_ONLINE :: win.BYTE(1)
 	sps: WIN_SYSTEM_POWER_STATUS
-	if !GetSystemPowerStatus(&sps) { return }
+	if !GetSystemPowerStatus(&sps) do return
 	if (sps.BatteryFlag & BATTERY_FLAG_NO_BATTERY) != 0 || sps.BatteryLifePercent == 255 { return }
 
 	status := i18n.tr("discharging")
@@ -422,7 +422,7 @@ win_info_batteries :: proc(s: ^Info_Static, a: Allocator) {
 			name     = (strings.clone(i18n.tr("System battery"), a) or_else ""),
 			status   = (strings.clone(status, a) or_else ""),
 			capacity = int(sps.BatteryLifePercent),
-			health   = health,
+			.health,
 		})
 }
 
@@ -435,7 +435,7 @@ win_info_batteries :: proc(s: ^Info_Static, a: Allocator) {
 @(private = "file")
 win_query_battery_health :: proc() -> int {
 	lib := win_system_library("setupapi.dll")
-	if lib == nil { return -1 }
+	if lib == nil do return -1
 	defer _ = win.FreeLibrary(lib)
 
 	SetupDiGetClassDevsW        := transmute(SetupDiGetClassDevsW_Proc)(win.GetProcAddress(lib, "SetupDiGetClassDevsW"))
@@ -450,7 +450,7 @@ win_query_battery_health :: proc() -> int {
 	DIGCF_PRESENT :: win.DWORD(0x00000002)
 	DIGCF_DEVICEINTERFACE :: win.DWORD(0x00000010)
 	hdev := SetupDiGetClassDevsW(&GUID_DEVINTERFACE_BATTERY, nil, nil, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)
-	if hdev == nil || hdev == win.INVALID_HANDLE_VALUE { return -1 }
+	if hdev == nil || hdev == win.INVALID_HANDLE_VALUE do return -1
 	defer _ = SetupDiDestroyDeviceInfoList(hdev)
 
 	did := winapi.SP_DEVICE_INTERFACE_DATA64 {cbSize = size_of(winapi.SP_DEVICE_INTERFACE_DATA64)}
@@ -458,7 +458,7 @@ win_query_battery_health :: proc() -> int {
 
 	req: win.DWORD
 	_ = SetupDiGetDeviceInterfaceDetailW(hdev, &did, nil, 0, &req, nil)
-	if req < 8 || req > 4096 { return -1 }
+	if req < 8 || req > 4096 do return -1
 	dbuf := win_bytes(int(req) + 8)
 	// cbSize on 64-bit Windows is 8 for SP_DEVICE_INTERFACE_DETAIL_DATA_W (4-byte cbSize + 2-byte WCHAR[1] + 2 pad).
 	cb := win.DWORD(8)
@@ -467,7 +467,7 @@ win_query_battery_health :: proc() -> int {
 	dev_path := ([^]u16)(&dbuf[4])
 
 	bh := win.CreateFileW(win.LPCWSTR(dev_path), win.GENERIC_READ | win.GENERIC_WRITE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
-	if bh == win.INVALID_HANDLE_VALUE { return -1 }
+	if bh == win.INVALID_HANDLE_VALUE do return -1
 	defer _ = win.CloseHandle(bh)
 
 	IOCTL_BATTERY_QUERY_TAG :: win.DWORD(0x00294040)
@@ -501,6 +501,6 @@ win_query_battery_health :: proc() -> int {
 	if !DeviceIoControl(bh, IOCTL_BATTERY_QUERY_INFORMATION, &bqi, size_of(bqi), &bi, size_of(bi), &got, nil) {
 		return -1
 	}
-	if bi.DesignedCapacity == 0 || bi.FullChargedCapacity == 0 { return -1 }
+	if bi.DesignedCapacity == 0 || bi.FullChargedCapacity == 0 do return -1
 	return int((u64(bi.FullChargedCapacity) * 100) / u64(bi.DesignedCapacity))
 }

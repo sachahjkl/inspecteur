@@ -55,7 +55,7 @@ socket_reader_destroy :: proc(r: ^Socket_Reader) {
 
 sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 	ip := win_ip()
-	if ip.GetExtendedTcpTable == nil && ip.GetExtendedUdpTable == nil { return }
+	if ip.GetExtendedTcpTable == nil && ip.GetExtendedUdpTable == nil do return
 	if len(r.buf) < 64 * 1024 {
 		mem.free(r.buf, context.allocator)
 		r.buf = win_bytes(64 * 1024, context.allocator)
@@ -98,15 +98,15 @@ sockets_read :: proc(r: ^Socket_Reader, out: ^collections.Array(Socket)) {
 		proto := ds.udp ?Proto.UDP: Proto.TCP
 		state := ds.udp ?Socket_State.Open: win_tcp_state(ds.mib_state)
 		_ = collections.append(out, Socket {
-				proto  = proto,
+				.proto,
 				v6     = ds.v6,
 				local  = ds.local,
 				remote = ds.remote,
 				lport  = ds.lport,
 				rport  = ds.rport,
-				state  = state,
-				pid    = ds.pid,
-				start  = (collections.get(&r.starts, ds.pid) or_else {}),
+				.state,
+				pid   = ds.pid,
+				start = (collections.get(&r.starts, ds.pid) or_else {}),
 			})
 	}
 }
@@ -117,9 +117,9 @@ query_tcp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) 
 		sz := win.DWORD(len(buf^))
 		rc := ip.GetExtendedTcpTable(raw_data(buf^), &sz, win.FALSE, af, TCP_TABLE_OWNER_PID_ALL, 0)
 		if rc == 0 { return buf^[:min(int(sz), len(buf^))], true }
-		if rc != WIN_ERROR_INSUFFICIENT_BUFFER { return nil, false }
-		next, ok := winapi.next_buffer_size(len(buf^), u32(sz))
-		if !ok { return nil, false }
+		if rc != WIN_ERROR_INSUFFICIENT_BUFFER do return nil, false
+		next, ok := winapi.next_buffer_size(len(buf^), sz)
+		if !ok do return nil, false
 		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}
@@ -133,9 +133,9 @@ query_udp_table :: proc(ip: ^Win_Ip_Procs, buf: ^[]u8, af: u32) -> ([]u8, bool) 
 		sz := win.DWORD(len(buf^))
 		rc := ip.GetExtendedUdpTable(raw_data(buf^), &sz, win.FALSE, af, UDP_TABLE_OWNER_PID, 0)
 		if rc == 0 { return buf^[:min(int(sz), len(buf^))], true }
-		if rc != WIN_ERROR_INSUFFICIENT_BUFFER { return nil, false }
-		next, ok := winapi.next_buffer_size(len(buf^), u32(sz))
-		if !ok { return nil, false }
+		if rc != WIN_ERROR_INSUFFICIENT_BUFFER do return nil, false
+		next, ok := winapi.next_buffer_size(len(buf^), sz)
+		if !ok do return nil, false
 		mem.free(buf^, context.allocator)
 		buf^ = win_bytes(next, context.allocator)
 	}

@@ -6,7 +6,6 @@
 // inspecteur's by settings_changed. The loop's writer saves the file off this thread.
 
 #import "std:collections"
-#import "std:os"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"

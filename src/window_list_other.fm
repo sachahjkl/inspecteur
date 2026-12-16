@@ -4,16 +4,15 @@
 // Window enumeration and activation on Linux and macOS (trame:platform toplevels).
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 
 Reading_Windows :: struct {}
 
-reading_windows_read :: proc(w: ^Reading_Windows, demo: bool) {}
+reading_windows_read :: proc(_: ^Reading_Windows, _: bool) {}
 
-reading_windows_free :: proc(w: ^Reading_Windows) {}
+reading_windows_free :: proc(_: ^Reading_Windows) {}
 
 app_windows_apply :: proc(app: ^App, _: ^Reading_Windows) {
 	app_windows_read(app)
@@ -35,7 +34,7 @@ app_windows_read :: proc(app: ^App) {
 
 	for t in platform.toplevels(app.main.win, context.temp_allocator) {
 		e := catalog_match(&app.catalog, t.app_id, "", "")
-		if e < 0 { continue }
+		if e < 0 do continue
 		collections.append(&app.windows, App_Window {entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
 	}
 }
@@ -43,7 +42,7 @@ app_windows_read :: proc(app: ^App) {
 // Shows a window of the entry: the one that has not the focus (the next of them, when one has it). False: none.
 window_show :: proc(app: ^App, entry: int) -> bool {
 	list := windows_of(app, entry)
-	if len(list) == 0 { return false }
+	if len(list) == 0 do return false
 	pick := list[0]
 
 	for w, i in list {

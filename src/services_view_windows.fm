@@ -79,9 +79,9 @@ journals_tick :: proc(app: ^App) {
 	n := 0
 
 	for e in app.services.windows.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		k, w := e.key, e.value
-		if tasks.job_busy(ui.chores(), &w.job) { continue }
+		if tasks.job_busy(ui.chores(), &w.job) do continue
 		if !ui.view_is_open(&app.views, JOURNAL_VIEW, w.name) {
 			if n < len(closed) { closed[n] = k; n += 1 }
 			continue
@@ -94,8 +94,7 @@ journals_tick :: proc(app: ^App) {
 
 	// (a reading posted and not taken yet goes by the service's name, and is freed when the window is gone)
 	for k in closed[:n] {
-		w, ok := collections.get(&app.services.windows, k)
-		if !ok { continue }
+		w   := collections.get(&app.services.windows, k) or_continue
 		_, _ = ui.view_ended(&app.views, JOURNAL_VIEW, w.name) // (how it ended says nothing to do)
 		_    = collections.remove(&app.services.windows, k)
 		event_window_free(w)
@@ -107,10 +106,10 @@ journals_due_ms :: proc(app: ^App) -> int {
 	now := time.monotonic_now()
 
 	for e in app.services.windows.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		w := e.value
 		if !ui.view_is_open(&app.views, JOURNAL_VIEW, w.name) { due = min(due, 50); continue } // (freed at a next turn)
-		if !w.follow || app.paused { continue }
+		if !w.follow || app.paused do continue
 		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(now, w.next))) + 1, 1))
 	}
 
@@ -163,7 +162,7 @@ services_tick :: proc(app: ^App) {
 }
 
 services_due_ms :: proc(app: ^App) -> int {
-	if app.paused { return max(int) }
+	if app.paused do return max(int)
 	due := max(int)
 	now := time.monotonic_now()
 	if app.tab == .Services {
@@ -177,11 +176,11 @@ services_due_ms :: proc(app: ^App) -> int {
 
 services_search_focused :: proc(app: ^App) -> bool {
 	at := ui.focus_key()
-	if at == 0 { return false }
-	if at == app.services.event_search_key { return true }
+	if at == 0 do return false
+	if at == app.services.event_search_key do return true
 
 	for e in app.services.windows.entries {
-		if e.state == .Occupied && at == e.value.search_key { return true }
+		if e.state == .Occupied && at == e.value.search_key do return true
 	}
 
 	return false
@@ -189,7 +188,7 @@ services_search_focused :: proc(app: ^App) -> bool {
 
 services_search_escape :: proc(app: ^App) -> bool {
 	k := app.services.event_search_key
-	if k == 0 || ui.focus_key() != k || !ui.key_press(.Escape) { return false }
+	if k == 0 || ui.focus_key() != k || !ui.key_press(.Escape) do return false
 	if app.services.event_search.buf.count > 0 {
 		ui.line_edit_clear(&app.services.event_search)
 	} else {
@@ -293,7 +292,7 @@ win_eventlog_body :: proc(
 		labels := [3]string {i18n.tr(EVENTLOG_LEVEL_LABELS[.All]), i18n.tr(EVENTLOG_LEVEL_LABELS[.Warnings]), i18n.tr(EVENTLOG_LEVEL_LABELS[.Errors])}
 		sel    := int(level^)
 		ui.next({height = ui.px(ui.dense(em * 1.8))})
-		if ui.segmented("evt_lvl", labels[:], &sel) {
+		if ui.segmented("evt_lvl", labels, &sel) {
 			level^ = EventLog_Level(sel)
 			if save_prefs {
 				app.settings.extra.eventlog_level = level^
@@ -318,9 +317,7 @@ win_eventlog_body :: proc(
 		ui.space(ui.SPACE_2)
 	}
 
-	if svc_name == "" {
-		return
-	}
+	if svc_name == "" do return
 	if d == nil || d.name != svc_name {
 		ui.space(ui.SPACE_3)
 		if ui.tags("weak") {
@@ -352,7 +349,7 @@ win_eventlog_body :: proc(
 		collections.clear(shown_ids)
 
 		for ev, i in collections.to_slice(&d.events) {
-			if !eventlog_level_keeps(level^, ev.level) { continue }
+			if !eventlog_level_keeps(level^, ev.level) do continue
 			if q != "" && !strings.contains((strings.to_lower(ev.message, context.temp_allocator) or_else ""), q) &&
 			!strings.contains((strings.to_lower(ev.provider, context.temp_allocator) or_else ""), q) {continue}
 			_ = collections.append(shown, i)
@@ -363,7 +360,7 @@ win_eventlog_body :: proc(
 	rows_look(app, vl)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	rows, ok := ui.vlist("###evt_list", vl, collections.to_slice(shown_ids))
-	if !ok { return }
+	if !ok do return
 
 	for i in rows.first..<rows.last {
 		ev := d.events.data[shown.data[i]]
@@ -391,7 +388,7 @@ win_eventlog_body :: proc(
 
 @(private = "file")
 win_eventlog_copy :: proc(app: ^App, d: ^Win_Service_Details, indices: []int) {
-	if d == nil || len(indices) == 0 { return }
+	if d == nil || len(indices) == 0 do return
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for idx in indices {
@@ -464,7 +461,7 @@ win_event_window_posted :: proc(data: rawptr, _: u64) {
 win_event_window_view :: proc(v: ^ui.View, app: ^App) {
 	em    := ui.font_size()
 	w, ok := collections.get(&app.services.windows, v.instance)
-	if !ok { return }
+	if !ok do return
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = surface("well")})
 	pane := ui.build_box({.Clip, .Draw_Background}, "###evt_win_pane")
 	if ui.parent(pane) {
@@ -504,14 +501,14 @@ win_services_filter_choice :: proc(app: ^App, em: f32) {
 	}
 	sel := int(s.filter)
 	ui.next({height = ui.px(ui.dense(em * 2))})
-	if ui.segmented("svc_filter", labels[:], &sel) {
+	if ui.segmented("svc_filter", labels, &sel) {
 		services_filter_switch(app, Win_Service_Filter(sel))
 	}
 }
 
 services_filter_switch :: proc(app: ^App, f: Win_Service_Filter) {
 	s := &app.services
-	if s.filter == f { return }
+	if s.filter == f do return
 	s.filter = f
 	app.settings.extra.service_filter = f
 	pref_set(&app.prefs, "services.filter", WIN_SERVICE_FILTER_KEYS[f])
@@ -569,8 +566,7 @@ win_startup_type_menu :: proc(app: ^App) {
 }
 
 service_can :: proc(app: ^App, c: Cmd) -> bool {
-	u, ok := selected_service(app)
-	if !ok { return false }
+	u := selected_service(app) or_return
 	if app.services.pending != .None && c != .Service_Open && c != .Service_Copy && c != .Service_Open_Binary { return false }
 	#partial switch c {
 	case .Service_Start: return u.state == .Stopped && u.startup_type != .Disabled && u.protection == 0
@@ -588,20 +584,20 @@ service_can :: proc(app: ^App, c: Cmd) -> bool {
 
 service_do :: proc(app: ^App, action: Win_Service_Action) {
 	s := &app.services
-	if s.list == nil || s.list.filter != s.filter { return }
+	if s.list == nil || s.list.filter != s.filter do return
 	names  := collections.array_make(string, 0, context.temp_allocator)
 	danger := ""
 
 	for r in selected_rows(&s.rows.table) {
-		if r >= s.list.units.count { continue }
+		if r >= s.list.units.count do continue
 		u := s.list.units.data[r]
-		if u.protection != 0 { continue }
+		if u.protection != 0 do continue
 		#partial switch action {
-		case .Start: if u.state != .Stopped || u.startup_type == .Disabled { continue }
-		case .Stop: if (u.state != .Running && u.state != .Paused) || !u.can_stop { continue }
-		case .Restart: if u.state != .Running || !u.can_stop { continue }
-		case .Pause: if u.state != .Running || !u.can_pause { continue }
-		case .Continue: if u.state != .Paused || !u.can_pause { continue }
+		case .Start: if u.state != .Stopped || u.startup_type == .Disabled do continue
+		case .Stop: if (u.state != .Running && u.state != .Paused) || !u.can_stop do continue
+		case .Restart: if u.state != .Running || !u.can_stop do continue
+		case .Pause: if u.state != .Running || !u.can_pause do continue
+		case .Continue: if u.state != .Paused || !u.can_pause do continue
 		}
 		_ = collections.append(&names, u.name)
 		if danger == "" && (action == .Stop || action == .Restart) {
@@ -620,7 +616,7 @@ service_do :: proc(app: ^App, action: Win_Service_Action) {
 		}
 	}
 
-	if names.count == 0 { return }
+	if names.count == 0 do return
 	if action == .Stop || action == .Restart {
 		confirm_service(app, action, collections.to_slice(&names), danger)
 		return
@@ -629,7 +625,7 @@ service_do :: proc(app: ^App, action: Win_Service_Action) {
 }
 
 service_act_now :: proc(app: ^App, action: Win_Service_Action, names: []string) {
-	if app.services.pending != .None || len(names) == 0 { return }
+	if app.services.pending != .None || len(names) == 0 do return
 	app.services.pending = action
 	if len(names) == 1 {
 		say(app, i18n.tr(WIN_SERVICE_ACTION_DOING[action]), names[0])
@@ -641,7 +637,7 @@ service_act_now :: proc(app: ^App, action: Win_Service_Action, names: []string) 
 
 service_set_startup_selected :: proc(app: ^App, st: Win_Startup_Type) {
 	s := &app.services
-	if s.pending != .None || s.list == nil { return }
+	if s.pending != .None || s.list == nil do return
 	names := collections.array_make(string, 0, context.temp_allocator)
 
 	for r in selected_rows(&s.rows.table) {
@@ -650,7 +646,7 @@ service_set_startup_selected :: proc(app: ^App, st: Win_Startup_Type) {
 		}
 	}
 
-	if names.count == 0 { return }
+	if names.count == 0 do return
 	s.pending = .Set_Startup
 	who      := names.count == 1 ?names.data[0]: fmt.temp(i18n.tr(names.count, "{} service", "{} services"), names.count)
 	say(app, i18n.tr(WIN_SERVICE_ACTION_DOING[.Set_Startup]), who)
@@ -659,35 +655,35 @@ service_set_startup_selected :: proc(app: ^App, st: Win_Startup_Type) {
 
 service_reveal :: proc(app: ^App) {
 	u, ok := selected_service(app)
-	if !ok || u.pid <= 0 { return }
+	if !ok || u.pid <= 0 do return
 	p := find_pid(&app.sampler, u.pid)
 	if p == nil || !processes_reveal(app, p.pid, p.start) { say(app, i18n.tr("PID {} is not in the processes' last sample"), u.pid) }
 }
 
 service_open_binary :: proc(app: ^App) {
 	u, ok := selected_service(app)
-	if !ok || u.binary_path == "" { return }
+	if !ok || u.binary_path == "" do return
 	exe := win_extract_exe_path(u.binary_path)
-	if exe == "" { return }
+	if exe == "" do return
 	ui.open(exe, .Reveal)
 	say(app, i18n.tr("Opened the folder of {}"), exe)
 }
 
 service_copy :: proc(app: ^App) {
 	s := &app.services
-	if s.list == nil { return }
+	if s.list == nil do return
 	names := collections.array_make(string, 0, context.temp_allocator)
 
 	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { _ = collections.append(&names, s.list.units.data[r].name) } }
 
-	if names.count == 0 { return }
+	if names.count == 0 do return
 	text, _ := strings.join(collections.to_slice(&names), "\n", context.temp_allocator)
 	platform.set_clipboard(app.main.win, text)
 	announce(app, i18n.tr("Copied"), names.count == 1 ?text: fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
 }
 
 eventlog_can :: proc(app: ^App, c: Cmd) -> bool {
-	if !service_details_shown(app) && c != .EventLog_Window { return false }
+	if !service_details_shown(app) && c != .EventLog_Window do return false
 	_, ok := selected_service(app)
 	#partial switch c {
 	case .EventLog_Window: return ok
@@ -743,7 +739,7 @@ mission_services :: proc(app: ^App, em: f32) {
 			service_select(app, u.name)
 		}
 		k += 1
-		if k >= MISSION_TOP { break }
+		if k >= MISSION_TOP do break
 	}
 
 	if k == 0 { mission_note(i18n.tr("All automatic services are running."), em) }

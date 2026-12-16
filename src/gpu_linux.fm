@@ -113,7 +113,7 @@ nvidia_list :: proc(r: ^Gpu_Reader) {
 	r.listed = true
 
 	for slot in pci_display_slots() {
-		if r.nvidia_n >= GPU_MAX { break }
+		if r.nvidia_n >= GPU_MAX do break
 		if read_text(fmt.temp("{}/{}/vendor", PCI_DEVICES, slot)) != PCI_VENDOR_NVIDIA { continue }
 		copy(r.nvidia[r.nvidia_n][:], transmute([]u8) slot)
 		r.nvidia_n += 1
@@ -191,7 +191,7 @@ Nvml :: struct {
 nvml_load :: proc(nv: ^Nvml) {
 	lib, ok := dynlib.load_library("libnvidia-ml.so.1")
 	if !ok { lib, ok = dynlib.load_library(NIXOS_DRIVER_LIB) }
-	if !ok { return }
+	if !ok do return
 	nv.lib = lib
 	sym :: proc(lib: dynlib.Library, name: string) -> rawptr { p, _ := dynlib.symbol_address(lib, name); return p }
 	nv.init        = transmute(proc "c" () -> i32)(sym(lib, "nvmlInit_v2"))
@@ -228,11 +228,11 @@ nvml_cache_static :: proc(r: ^Gpu_Reader) {
 	r.nv_count = 0
 	r.nv_driver_n = 0
 	n: u32
-	if nv.count(&n) != NVML_SUCCESS { return }
+	if nv.count(&n) != NVML_SUCCESS do return
 	// (a GPU that gives no handle now is asked again at the next reading)
 	r.nv_cached = true
 	if nv.driver != nil && nv.driver(&r.nv_driver[0], len(r.nv_driver)) == NVML_SUCCESS {
-		r.nv_driver_n = cstring_len(r.nv_driver[:])
+		r.nv_driver_n = cstring_len(r.nv_driver)
 	}
 
 	for i in 0..<min(int(n), GPU_MAX) {
@@ -268,16 +268,16 @@ nvml_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 		if nv.temperature != nil && nv.temperature(dev, 0, &v) == NVML_SUCCESS { g.temp_c, g.has_temp = f32(v), true } // (0: the GPU's sensor)
 		if nv.power != nil && nv.power(dev, &v) == NVML_SUCCESS { g.power_w, g.has_power = f32(v) / 1000, true }
 		if nv.clock != nil && nv.clock(dev, 0, &v) == NVML_SUCCESS { g.clock_mhz, g.has_clock = f32(v), true } // (0: the graphics clock)
-		if !snap.want_procs { continue }
+		if !snap.want_procs do continue
 		// the processes: those that draw, then those that compute
 		first := snap.proc_count
 		infos: [GPU_PROCS_MAX]Nvml_Process
 		calls := [2]proc "c" (dev: Nvml_Device, n: ^u32, infos: [^]Nvml_Process) -> i32 { nv.graphics, nv.compute }
 
 		for call in calls {
-			if call == nil { continue }
+			if call == nil do continue
 			count := u32(len(infos))
-			if call(dev, &count, &infos[0]) != NVML_SUCCESS { continue }
+			if call(dev, &count, &infos[0]) != NVML_SUCCESS do continue
 
 			for p in infos[:min(int(count), len(infos))] {
 				if p.used_gpu_memory != NVML_VALUE_NOT_AVAILABLE { gpu_proc_add(snap, first, i32(p.pid), p.used_gpu_memory) }
@@ -304,7 +304,7 @@ nvml_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 
 @(private = "file")
 cstring_len :: proc(b: []u8) -> int {
-	for c, i in b { if c == 0 { return i } }
+	for c, i in b { if c == 0 do return i }
 
 	return len(b)
 }
@@ -321,10 +321,10 @@ drm_list :: proc(r: ^Gpu_Reader) {
 	r.drm_n = 0
 
 	for card in 0..<8 {
-		if r.drm_n >= GPU_MAX { return }
+		if r.drm_n >= GPU_MAX do return
 		dir    := fmt.temp("/sys/class/drm/card{}/device", card)
 		vendor := read_text(fmt.temp("{}/vendor", dir))
-		if vendor == "" { continue }
+		if vendor == "" do continue
 		vname: string
 		switch vendor {
 		case "0x1002": vname = "AMD"
@@ -347,7 +347,7 @@ drm_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot) {
 	r.drm_age = (r.drm_age + 1) % DRM_LIST_EVERY
 
 	for &c in r.drm_cards[:r.drm_n] {
-		if snap.count >= GPU_MAX { return }
+		if snap.count >= GPU_MAX do return
 		dir := fmt.temp("/sys/class/drm/card{}/device", c.card)
 		g   := Gpu_Read {vendor = c.vendor, name = c.name, name_len = c.name_len}
 		if c.vendor == "AMD" {

@@ -20,12 +20,12 @@ Ucred :: struct { pid: i32, uid, gid: u32 }
 // stopping one of them ends Inspecteur.
 own_units :: proc() -> []string {
 	data, ok := read_file_bytes("/proc/self/cgroup", context.temp_allocator)
-	if !ok { return nil }
+	if !ok do return nil
 	out  := collections.array_make(string, 0, context.allocator)
 	rest := string(data)
 
 	for line in strings.lines_iterator(&rest) {
-		if !strings.has_prefix(line, "0::") { continue }
+		if !strings.has_prefix(line, "0::") do continue
 
 		for part in (strings.split(line[3:], "/", context.temp_allocator) or_else nil) {
 			if strings.has_suffix(part, ".service") || strings.has_suffix(part, ".scope") {
@@ -40,23 +40,23 @@ own_units :: proc() -> []string {
 // The pid of the display server the window is shown by (0 when it cannot be told: X11, or no socket).
 display_server_pid :: proc() -> i32 {
 	display := os.get_env("WAYLAND_DISPLAY", context.temp_allocator)
-	if display == "" { return 0 }
+	if display == "" do return 0
 	path := display
 	if !strings.has_prefix(display, "/") {
 		// (Wayland's own rule, not a folder of a program's: the socket is under $XDG_RUNTIME_DIR alone, so
 		// platform.user_dir(.Runtime), which falls back to $TMPDIR and /tmp, is not it)
 		runtime := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
-		if runtime == "" { return 0 }
+		if runtime == "" do return 0
 		path, _ = strings.concatenate([]string {runtime, "/", display}, context.temp_allocator)
 	}
 	sa: linux.Sock_Addr_Un
-	if len(path) >= len(sa.sun_path) { return 0 }
+	if len(path) >= len(sa.sun_path) do return 0
 	sa.sun_family = .UNIX
 	copy(sa.sun_path[:], transmute([]u8) path)
 	fd, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, .HOPOPT)
-	if err != .NONE { return 0 }
+	if err != .NONE do return 0
 	defer _ = linux.close(fd)
-	if linux.connect(fd, &sa) != .NONE { return 0 }
+	if linux.connect(fd, &sa) != .NONE do return 0
 	cred: Ucred
 	size := u32(size_of(Ucred))
 	if linux.socket_get_option(fd, linux.SOL_SOCKET, SO_PEERCRED, &cred, &size) < 0 { return 0 }

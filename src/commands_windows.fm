@@ -146,7 +146,7 @@ PRIORITY_ARGUMENTS     := config.Def.[{name = "priority", title = i18n.later("Pr
 REFRESH_ARGUMENTS      := config.Def.[{name = "period", title = i18n.later("Refresh every"), kind = .String, default = {s = "1000"}}]
 STARTUP_TYPE_ARGUMENTS := config.Def.[{name = "startup_type", title = i18n.later("Startup type"), kind = .String, default = {s = "manual"}}]
 
-command_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string) {
+command_choices :: proc(_: rawptr, _: int, argument: string) -> (labels, values: []string) {
 	switch argument {
 	case "priority":
 		labels = (mem.make_slice(string, len(PRIORITIES), context.temp_allocator) or_else nil)
@@ -172,12 +172,12 @@ command_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, 
 
 cmd_run_with :: proc(app: ^App, c: Cmd, arguments: []string) {
 	if len(arguments) == 0 || len(COMMANDS[c].arguments) == 0 { cmd_run(app, c); return }
-	if !cmd_can(app, c) { return }
+	if !cmd_can(app, c) do return
 	value := arguments[0]
 	#partial switch c {
 	case .Set_Priority:
 		p := selected_proc(app)
-		if p == nil || !selected_is_process(app) { return }
+		if p == nil || !selected_is_process(app) do return
 
 		for q in PRIORITIES { if fmt.temp("{}", q.nice) == value { set_priority(app, p, q.nice); return } }
 	case .Refresh_Speed:

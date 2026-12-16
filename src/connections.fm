@@ -8,7 +8,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:slice"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -70,7 +69,7 @@ CONN_COLUMNS := [6]ui.Table_Column {
 }
 
 connections_init :: proc(c: ^Connections, app: ^App) {
-	section_table_init(&c.rows, app, CONN_COLUMNS[:])
+	section_table_init(&c.rows, app, CONN_COLUMNS)
 	section_layout_load(&c.rows, &app.prefs, "connections")
 	c.demo  = app.demo
 	c.state = &app.main.state
@@ -123,7 +122,7 @@ connections_count :: proc(c: ^Connections) {
 	for so in collections.to_slice(&c.sockets) {
 		if so.state == .Listening { c.listening += 1 } else if so.state == .Established { c.connected += 1 }
 		if socket_listens(so) { c.listening_or_open += 1 }
-		if so.pid <= 0 { continue }
+		if so.pid <= 0 do continue
 		i, seen := collections.get(&at, so.pid)
 		if !seen {
 			i = c.holders.count
@@ -148,7 +147,7 @@ connections_rows :: proc(app: ^App) {
 		pid  := ""
 		icon := Row_Icon {glyph = lucide.SQUARE_TERMINAL}
 		if s.pid > 0 {
-			pid  = (strings.clone(strconv.format_i64(buf[:], i64(s.pid), 10) or_else "", context.temp_allocator) or_else "")
+			pid  = (strings.clone(strconv.format_i64(buf, i64(s.pid), 10) or_else "", context.temp_allocator) or_else "")
 			name = pid
 			if p := find_proc(&app.sampler, s.pid, s.start); p != nil {
 				name = p.name
@@ -177,7 +176,7 @@ socket_listens :: proc(s: Socket) -> bool { return s.state == .Listening || s.st
 
 // A socket's identity across readings: the system's, else (a TCP socket in TIME_WAIT has none) its addresses.
 socket_id :: proc(s: Socket) -> u64 {
-	if s.key != 0 { return s.key | 1 << 63 }
+	if s.key != 0 do return s.key | 1 << 63
 	h: u64 = 14695981039346656037 // FNV-1a
 	mix :: proc(h: ^u64, b: u8) { h^ = (h^ ~ u64(b)) * 1099511628211 }
 
@@ -245,7 +244,7 @@ endpoint_text :: proc(addr: [16]u8, port: u16, v6: bool) -> string {
 		host = fmt.temp("{}.{}.{}.{}", a[0], a[1], a[2], a[3])
 	}
 	buf: [8]u8
-	p_str  := port == 0 ?"*": (strconv.format_u64(buf[:], u64(port), 10) or_else "")
+	p_str  := port == 0 ?"*": (strconv.format_u64(buf, u64(port), 10) or_else "")
 	out, _ := strings.concatenate([]string {host, ":", p_str}, context.temp_allocator)
 	return out
 }
@@ -256,7 +255,7 @@ remote_text :: proc(s: Socket) -> string {
 
 	for b in s.remote { if b != 0 { zero = false } }
 
-	if zero { return "" }
+	if zero do return ""
 	return endpoint_text(s.remote, s.rport, s.v6)
 }
 

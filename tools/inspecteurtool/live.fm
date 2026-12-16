@@ -48,7 +48,7 @@ fmt_ints :: proc(xs: []int) -> string {
 
 run_live :: proc(args: []string) -> cli.Exit {
 	keep := len(args) > 0 && args[0] == "--keep"
-	if !toolbox.program_build(build_options()) { return .Failed }
+	if !toolbox.program_build(build_options()) do return .Failed
 	l: Live
 	if why := session_start(&l.session, LIVE_DIR, user_bus = true, setup = true, own_cache = true, files = live_app_files()); why != "" {
 		_ = os.write_standard_error(fmt.temp("inspecteurtool live: {}\n", why))
@@ -108,7 +108,7 @@ live_window :: proc(l: ^Live) {
 	// a process of this test: found by the search, its menu, End task. A key that sends a signal is pressed only once
 	// the selected row is this child's (select_child); whatever fails, the child is reaped or killed by this test.
 	child, mark, started := start_child("1")
-	if !check(l, started, "start sleep {}, a child of this test", mark) { return }
+	if !check(l, started, "start sleep {}, a child of this test", mark) do return
 	reaped := false
 	defer if !reaped { _ = os.process_kill(&child); _, _ = os.process_wait(&child, SESSION_WAIT) }
 	pid := fmt.temp("{}", child.pid)
@@ -129,8 +129,8 @@ live_window :: proc(l: ^Live) {
 	_, mok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{},"button":"right"}}`, max(at, 0)))
 	check(l, at >= 0 && mok && cdp.wait_for(c, "Copy command line", SESSION_WAIT), "a right click on its row opens the row's menu")
 	check(l, cdp.key(c, "Escape") && cdp.wait_for(c, "Copy command line", SESSION_WAIT, gone = true), "Escape closes it")
-	if !select_child(l, pid) { return }
-	if !check(l, cdp.key(c, "Delete"), "Delete") { return }
+	if !select_child(l, pid) do return
+	if !check(l, cdp.key(c, "Delete"), "Delete") do return
 	state, err := os.process_wait(&child, SESSION_WAIT)
 	reaped      = err == .None && state.exited
 	check(l, reaped && state.exit_code == 128 + 15, "it ends by SIGTERM (exited {}, code {})", state.exited, state.exit_code)
@@ -138,7 +138,7 @@ live_window :: proc(l: ^Live) {
 
 	// another one: Shift+Delete asks, Kill kills
 	check(l, cdp.key(c, "Escape"), "Escape clears the search")
-	if !live_kill(l) { return }
+	if !live_kill(l) do return
 	live_send_signal(l)
 
 	live_marks(l)
@@ -178,10 +178,10 @@ log_problem :: proc(log: string) -> string {
 		low := (strings.to_lower(line, context.temp_allocator) or_else "")
 
 		for mark in ([4]string { "panic", "assertion", "segmentation", "runtime error" }) {
-			if strings.contains(low, mark) { return line }
+			if strings.contains(low, mark) do return line
 		}
 
-		if strings.has_prefix(line, "inspecteur: ") { return line }
+		if strings.has_prefix(line, "inspecteur: ") do return line
 	}
 
 	return ""
@@ -192,7 +192,7 @@ wait_named_contains :: proc(c: ^cdp.Client, name, text: string) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		for b in cdp.find_name(c, name) { if strings.contains(b.text, text) { return true } }
+		for b in cdp.find_name(c, name) { if strings.contains(b.text, text) do return true }
 
 		sleep_dur(SESSION_POLL)
 	}
@@ -205,16 +205,16 @@ wait_named_contains :: proc(c: ^cdp.Client, name, text: string) -> bool {
 live_kill :: proc(l: ^Live) -> bool {
 	c := &l.c
 	child, mark, started := start_child("2")
-	if !check(l, started, "start sleep {}", mark) { return false }
+	if !check(l, started, "start sleep {}", mark) do return false
 	reaped := false
 	defer if !reaped { _ = os.process_kill(&child); _, _ = os.process_wait(&child, SESSION_WAIT) }
 	pid := fmt.temp("{}", child.pid)
 	check(l, cdp.type_text(c, mark), "type its mark")
 	check(l, cdp.wait_for(c, fmt.temp("Selected: sleep, PID {}", pid), SESSION_WAIT), "the search selects it (PID {})", pid)
-	if !select_child(l, pid) { return false }
-	if !check(l, cdp.key(c, "shift+Delete"), "Shift+Delete") { return false }
+	if !select_child(l, pid) do return false
+	if !check(l, cdp.key(c, "shift+Delete"), "Shift+Delete") do return false
 	if !check(l, cdp.wait_for(c, fmt.temp("Kill sleep (PID {})?", pid), SESSION_WAIT), "the kill is asked first, of PID {}", pid) { return false }
-	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") { return false }
+	if !check(l, cdp.click_name(c, "confirm_act"), "click Kill") do return false
 	state, err := os.process_wait(&child, SESSION_WAIT)
 	reaped      = err == .None && state.exited
 	check(l, reaped && state.exit_code == 128 + 9, "it ends by SIGKILL (exited {}, code {})", state.exited, state.exit_code)
@@ -227,9 +227,9 @@ live_kill :: proc(l: ^Live) -> bool {
 select_child :: proc(l: ^Live, pid: string) -> bool {
 	c  := &l.c
 	at := wait_pid_cell(c, pid)
-	if !check(l, at >= 0, "its PID cell is in view") { return false }
+	if !check(l, at >= 0, "its PID cell is in view") do return false
 	_, ok := cdp.call(c, "Toolkit.click", fmt.temp(`{{"name":"c1","index":{}}}`, at))
-	if !check(l, ok, "click its PID cell") { return false }
+	if !check(l, ok, "click its PID cell") do return false
 	cdp.wait_idle(c, SESSION_WAIT)
 	want := fmt.temp("sleep, PID {}", pid)
 	got  := selected_row_name(c)
@@ -257,30 +257,28 @@ pid_cell :: proc(c: ^cdp.Client, pid: string) -> int {
 // The accessible name of the list's selected row ("" when none is selected), from the accessibility tree.
 selected_row_name :: proc(c: ^cdp.Client) -> string {
 	res, ok := cdp.call(c, "Accessibility.queryAXTree", `{"role":"listboxoption"}`)
-	if !ok { return "" }
+	if !ok do return ""
 	root, is_obj := res.(json.Object)
-	if !is_obj { return "" }
+	if !is_obj do return ""
 	nodes_v, has_nodes := json.object_get(&root, "nodes")
-	if !has_nodes { return "" }
+	if !has_nodes do return ""
 	nodes, is_arr := nodes_v.(json.Array)
-	if !is_arr { return "" }
+	if !is_arr do return ""
 
 	for n in json.array_slice(&nodes) {
 		node, nok := n.(json.Object)
-		if !nok { continue }
-		props_v, has_props := json.object_get(&node, "properties")
-		if !has_props { continue }
+		if !nok do continue
+		props_v        := json.object_get(&node, "properties") or_continue
 		props, pok_arr := props_v.(json.Array)
-		if !pok_arr { continue }
+		if !pok_arr do continue
 
 		for p in json.array_slice(&props) {
 			prop, pok := p.(json.Object)
 			if !pok || cdp.str(json.object_get(&prop, "name") or_else nil) != "selected" { continue }
-			v_val, has_v := json.object_get(&prop, "value")
-			if !has_v { continue }
+			v_val  := json.object_get(&prop, "value") or_continue
 			v, vok := v_val.(json.Object)
-			if !vok { continue }
-			if b, bok := (json.object_get(&v, "value") or_else nil).(json.Boolean); bok && bool(b) {
+			if !vok do continue
+			if b, bok := (json.object_get(&v, "value") or_else nil).(json.Boolean); bok && b {
 				if nv, has_n := json.object_get(&node, "name"); has_n {
 					if name_obj, name_ok := nv.(json.Object); name_ok {
 						return cdp.str(json.object_get(&name_obj, "value") or_else nil)
@@ -297,7 +295,7 @@ selected_row_name :: proc(c: ^cdp.Client) -> string {
 // titles named t too).
 click_header :: proc(c: ^cdp.Client, title: string) -> bool {
 	headers := cdp.find_name(c, "header")
-	if len(headers) != 1 { return false }
+	if len(headers) != 1 do return false
 	h := headers[0]
 
 	for b, i in cdp.find_name(c, "t") {
@@ -342,7 +340,7 @@ turns :: proc(xs: []int, ascending: bool) -> int {
 }
 
 contains_int :: proc(xs: []int, x: int) -> bool {
-	for v in xs { if v == x { return true } }
+	for v in xs { if v == x do return true }
 
 	return false
 }

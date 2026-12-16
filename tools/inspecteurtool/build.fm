@@ -19,7 +19,7 @@ CHANGELOG :: "CHANGELOG.md"
 
 // What a build on Linux needs: POSIX threads for std:threads.
 @(private = "file")
-LINUX_DEFINES := [1]string {"THREADS_PTHREAD=true"}
+LINUX_DEFINES := ["THREADS_PTHREAD=true"]
 
 // (one thread: the tests that build a window's interface each take the toolkit's one test session)
 TESTS := [2]toolbox.Test_Package {
@@ -30,7 +30,7 @@ TESTS := [2]toolbox.Test_Package {
 CHECKS := [2]toolbox.Build_Check {check_no_target_os, check_winapi_targets}
 
 // The texts' catalogues: i18n/<language>.txt, against the texts of src.
-I18N_DIRS := [1]string {"src"}
+I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 // What inspecteur's project is to this tool and to the toolkit's commands, and what Windows shows of it.
@@ -71,10 +71,9 @@ check_no_target_os :: proc(_: toolbox.Project) -> bool {
 	ok := true
 
 	for e in entries {
-		if e.type == .Directory || !strings.has_suffix(e.name, ".fm") { continue }
-		path       := fmt.temp("src/{}", e.name)
-		data, r_ok := tool_read_file(context.temp_allocator, path)
-		if !r_ok { continue }
+		if e.type == .Directory || !strings.has_suffix(e.name, ".fm") do continue
+		path    := fmt.temp("src/{}", e.name)
+		data    := tool_read_file(context.temp_allocator, path) or_continue
 		text    := string(data)
 		line_no := 0
 
@@ -92,7 +91,7 @@ check_no_target_os :: proc(_: toolbox.Project) -> bool {
 
 // Verifies src/winapi pure ABI layout #asserts across Linux and Windows targets.
 check_winapi_targets :: proc(_: toolbox.Project) -> bool {
-	targets := [2]string {"windows", "linux"}
+	targets := ["windows", "linux"]
 
 	for t in targets {
 		if !toolbox.formula_check({ pkg = "src/winapi", target = t }, { echo = true }) {

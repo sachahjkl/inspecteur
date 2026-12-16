@@ -10,7 +10,6 @@
 //   Efficiency Mode toggles EcoQoS (SetProcessInformation ProcessPowerThrottling).
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:slice"
 #import "std:strings"
@@ -108,25 +107,25 @@ win_act_terminate :: proc(pid: i32, start: u64, force_kill: bool) -> (res: proce
 	// (the rights are asked first: a process that can be asked to close but not terminated still gets its WM_CLOSE)
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, force_kill ?WIN_PROCESS_TERMINATE: WIN_PROCESS_QUERY_LIMITED_INFORMATION)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(h) // (held through the windows' walk: the PID stays this process's)
-	if force_kill { return win_terminate_handle(h) }
+	if force_kill do return win_terminate_handle(h)
 
 	st := Close_Enum_State {pid = win.DWORD(pid)}
 	_   = win.EnumWindows(close_enum_cb, win.LPARAM(uintptr(&st)))
-	if st.sent > 0 { return .Done, 0, .None, "", true }
-	if st.seen > 0 { return .Denied, 0, .None, "", false }
+	if st.sent > 0 do return .Done, 0, .None, "", true
+	if st.seen > 0 do return .Denied, 0, .None, "", false
 
 	th: win.HANDLE
 	th, res, err = win_open_verified(pid, start, WIN_PROCESS_TERMINATE)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(th)
 	return win_terminate_handle(th)
 }
 
 @(private = "file")
 win_terminate_handle :: proc(h: win.HANDLE) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string, closed_window: bool) {
-	if win.TerminateProcess(h, 1) { return .Done, 0, .None, "", false }
+	if win.TerminateProcess(h, 1) do return .Done, 0, .None, "", false
 	e := win.GetLastError()
 	// (a process that is ending already answers ERROR_ACCESS_DENIED)
 	if win.WaitForSingleObject(h, 0) == win.WAIT_OBJECT_0 { return .Gone, 0, .None, "", false }
@@ -136,13 +135,13 @@ win_terminate_handle :: proc(h: win.HANDLE) -> (res: process.Act_Result, err: in
 win_act_suspend :: proc(pid: i32, start: u64, suspend: bool) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string) {
 	d  := win_dyn()
 	fn := suspend ?d.NtSuspendProcess: d.NtResumeProcess
-	if fn == nil { return .Unsupported, 0, .None, "" }
+	if fn == nil do return .Unsupported, 0, .None, ""
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, WIN_PROCESS_SUSPEND_RESUME)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(h)
 	st := fn(h)
-	if st == winapi.STATUS_SUCCESS { return .Done, 0, .None, "" }
+	if st == winapi.STATUS_SUCCESS do return .Done, 0, .None, ""
 	return st == winapi.STATUS_ACCESS_DENIED ? .Denied: .Failed, int(st), .None, ""
 }
 
@@ -156,7 +155,7 @@ win_act_suspend_toggle :: proc(pid: i32, start: u64, guard: Guard) -> (sig: proc
 	sig = .Stop
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, WIN_PROCESS_SUSPEND_RESUME)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(h)
 	state, _ = win_suspension(pid, start)
 	if state == .Unknown || state == .Frozen { res = .Failed; return }
@@ -175,10 +174,10 @@ win_failed :: proc() -> (process.Act_Result, int) {
 
 win_act_priority :: proc(pid: i32, start: u64, nice: i8) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string) {
 	d := win_dyn()
-	if d.SetPriorityClass == nil { return .Unsupported, 0, .None, "" }
+	if d.SetPriorityClass == nil do return .Unsupported, 0, .None, ""
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, WIN_PROCESS_SET_INFORMATION)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(h)
 	if !d.SetPriorityClass(h, win.DWORD(winapi.nice_to_priority_class(nice))) { res, err = win_failed() }
 	return
@@ -189,7 +188,7 @@ win_act_efficiency :: proc(pid: i32, start: u64, enable: bool) -> (res: process.
 	if d.SetProcessInformation == nil || d.SetPriorityClass == nil { return .Unsupported, 0, .None, "" }
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, WIN_PROCESS_SET_INFORMATION)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(h)
 	// Off gives the choice back to the system (no bit under control): a bit under control and not set would ask for the
 	// highest speed for good, which the process had not before.
@@ -211,7 +210,7 @@ win_cpu_sets :: proc() -> []winapi.Decoded_Cpu_Set {
 	if d.GetSystemCpuSetInformation == nil || d.GetActiveProcessorCount == nil || d.GetActiveProcessorGroupCount == nil { return nil }
 	need: u32
 	_ = d.GetSystemCpuSetInformation(nil, 0, &need, win.GetCurrentProcess(), 0)
-	if need == 0 || need > 1 << 20 { return nil }
+	if need == 0 || need > 1 << 20 do return nil
 	buf := win_bytes(int(need))
 	if !d.GetSystemCpuSetInformation(raw_data(buf), need, &need, win.GetCurrentProcess(), 0) { return nil }
 	sizes := (mem.make_slice(int, int(d.GetActiveProcessorGroupCount()), context.temp_allocator) or_else nil)
@@ -233,15 +232,15 @@ win_groups :: proc() -> int {
 // processor).
 win_act_affinity_read :: proc(pid: i32, start: u64) -> (set: process.Cpu_Set, res: process.Act_Result, err: int) {
 	d := win_dyn()
-	if d.GetProcessAffinityMask == nil { return {}, .Unsupported, 0 }
+	if d.GetProcessAffinityMask == nil do return {}, .Unsupported, 0
 	h, hres, herr := win_open_verified(pid, start, WIN_PROCESS_QUERY_LIMITED_INFORMATION)
-	if hres != .Done { return {}, hres, herr }
+	if hres != .Done do return {}, hres, herr
 	defer _ = win.CloseHandle(h)
 
 	if win_groups() > 1 {
-		if d.GetProcessDefaultCpuSets == nil { return {}, .Unsupported, 0 }
+		if d.GetProcessDefaultCpuSets == nil do return {}, .Unsupported, 0
 		all := win_cpu_sets()
-		if len(all) == 0 { return {}, .Failed, 0 }
+		if len(all) == 0 do return {}, .Failed, 0
 		ids: []u32
 		req: u32
 		if !d.GetProcessDefaultCpuSets(h, nil, 0, &req) && req > 0 {
@@ -274,14 +273,14 @@ win_act_affinity_read :: proc(pid: i32, start: u64) -> (set: process.Cpu_Set, re
 
 win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res: process.Act_Result, err: int, refusal: Refusal_Kind, detail: string) {
 	d := win_dyn()
-	if d.SetProcessAffinityMask == nil { return .Unsupported, 0, .None, "" }
+	if d.SetProcessAffinityMask == nil do return .Unsupported, 0, .None, ""
 	h: win.HANDLE
 	h, res, err, refusal, detail = win_open_for_act(pid, start, WIN_PROCESS_SET_INFORMATION)
-	if res != .Done { return }
+	if res != .Done do return
 	defer _ = win.CloseHandle(h)
 
 	if win_groups() > 1 {
-		if d.SetProcessDefaultCpuSets == nil { return .Unsupported, 0, .None, "" }
+		if d.SetProcessDefaultCpuSets == nil do return .Unsupported, 0, .None, ""
 		ids := collections.array_make(u32, 64, context.temp_allocator)
 		all := win_cpu_sets()
 
@@ -289,7 +288,7 @@ win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res
 			if c.index < process.CPU_SET_MAX && process.cpu_set_has(set, c.index) { _ = collections.append(&ids, c.id) }
 		}
 
-		if ids.count == 0 { return .Failed, 0, .None, "" }
+		if ids.count == 0 do return .Failed, 0, .None, ""
 		// (every processor: no default set, as a process that was never limited)
 		if ids.count == len(all) { collections.clear(&ids) }
 		id_slice := collections.to_slice(&ids)
@@ -303,7 +302,7 @@ win_act_affinity_set :: proc(pid: i32, start: u64, set: process.Cpu_Set) -> (res
 		if process.cpu_set_has(set, i) { mask |= uintptr(1) << uint(i) }
 	}
 
-	if mask == 0 { return .Failed, 0, .None, "" }
+	if mask == 0 do return .Failed, 0, .None, ""
 	if !d.SetProcessAffinityMask(h, mask) { res, err = win_failed() }
 	return
 }
@@ -338,7 +337,7 @@ act_work :: proc(data: rawptr) {
 		ref: Refusal_Kind
 		det: string
 		a.sig, a.suspension, a.guarded, r, e, ref, det = win_act_suspend_toggle(t.pid, t.start, a.guard)
-		if a.guarded { return }
+		if a.guarded do return
 		if r == .Done {
 			a.sent = 1
 		} else if r != .Gone {
@@ -382,8 +381,8 @@ act_done :: proc(data: rawptr, _: u64) {
 	a := (^Act)(data)
 	defer act_free(a)
 	app := the_app
-	if app == nil { return }
-	if a.kind != .Signal && a.kind != .Suspend && refusal_said(app, a) { return }
+	if app == nil do return
+	if a.kind != .Signal && a.kind != .Suspend && refusal_said(app, a) do return
 	targets := collections.to_slice(&a.targets)
 	switch a.kind {
 	case .Signal, .Suspend: signal_said(app, a)
@@ -467,7 +466,7 @@ signal_said :: proc(app: ^App, a: ^Act) {
 	case:
 		say(app, i18n.tr("{} has ended already"), a.name)
 	}
-	if a.sent == 0 { return }
+	if a.sent == 0 do return
 	#partial switch a.sig {
 	case .Stop, .Continue:
 		for t in collections.to_slice(&a.targets) {

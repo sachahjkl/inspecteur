@@ -24,7 +24,7 @@ Go_To_Win_Service_Job :: struct {
 	answer: ui.Palette_Answer,
 }
 
-go_to_services_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+go_to_services_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app      := (^App)(src.user)
 	job      := (mem.new(Go_To_Win_Service_Job, context.allocator) or_else nil)
 	job.q     = q
@@ -57,7 +57,7 @@ go_to_win_services_work :: proc(data: rawptr) {
 			tags    = (mem.make_slice(string, 1, al) or_else nil)
 			tags[0] = l.group
 		}
-		items[i] = {id = l.name, title = l.name, detail = l.display, icon = lucide.SETTINGS, group = job.group, tags = tags}
+		items[i] = {id = l.name, title = l.name, detail = l.display, icon = lucide.SETTINGS, group = job.group, .tags}
 	}
 
 	job.answer.items = items

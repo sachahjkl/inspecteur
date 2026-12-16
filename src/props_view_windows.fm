@@ -187,7 +187,7 @@ props_history :: proc(app: ^App, p: ^Proc, em: f32) {
 		graph :: proc(id, what: string, hist: ^ui.Value_History(PROC_HISTORY_POINTS), color: ui.Color, top, floor: f32, value: proc(v: f32) -> string, period: int, em: f32) {
 			values    := ui.value_history_values(hist)
 			series    := [1]ui.Line_Series {{values, color}}
-			shown_top := ui.line_graph_top(series[:], {top = top, floor = floor})
+			shown_top := ui.line_graph_top(series, {.top, .floor})
 			ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
 			if ui.row(.Center, {}, fmt.temp("###{}_caption", id)) {
 				ui.space(ui.SPACE_4)
@@ -205,7 +205,7 @@ props_history :: proc(app: ^App, p: ^Proc, em: f32) {
 			if ui.row(id = fmt.temp("###{}_row", id)) {
 				ui.space(ui.SPACE_4)
 				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.line_graph(fmt.temp("###{}", id), series[:], {top = shown_top, points = max(hist.count, HISTORY_POINTS), grid = true})
+				ui.line_graph(fmt.temp("###{}", id), series, {top = shown_top, points = max(hist.count, HISTORY_POINTS), grid = true})
 				ui.space(ui.SPACE_4)
 			}
 			ui.space(ui.SPACE_2)
@@ -232,7 +232,7 @@ props_security :: proc(app: ^App, p: ^Proc, em: f32) {
 	ui.hline(ui.fill())
 	titles := [2]string {i18n.tr("Token privilege"), i18n.tr("State")}
 	widths := [2]f32 {0, 16}
-	props_list(app, "privileges", titles[:], widths[:], proc(d: ^Props_Data) -> int { return d.privileges.count }, proc(app: ^App, row, col: int) -> string {
+	props_list(app, "privileges", titles, widths, proc(d: ^Props_Data) -> int { return d.privileges.count }, proc(app: ^App, row, col: int) -> string {
 			pr := app.props.data.privileges.data[row]
 			return col == 0 ?pr.name: pr.state
 		}, em)
@@ -254,8 +254,8 @@ props_threads :: proc(app: ^App, em: f32) {
 	titles := [6]string {i18n.tr("TID"), i18n.tr("State"), i18n.tr("Wait reason"), i18n.tr("CPU time"), i18n.tr("Priority"), i18n.tr("Wait chain")}
 	widths := [6]f32 {7, 9, 13, 8, 6, 0}
 	props_list(app, "threads",
-		titles[:],
-		widths[:],
+		titles,
+		widths,
 		proc(d: ^Props_Data) -> int { return d.threads.count },
 		proc(app: ^App, row, col: int) -> string {
 			t := app.props.data.threads.data[row]
@@ -284,8 +284,8 @@ props_handles :: proc(app: ^App, em: f32) {
 	titles := [4]string {i18n.tr("Handle"), i18n.tr("Type"), i18n.tr("Access"), i18n.tr("Object name")}
 	widths := [4]f32 {7, 12, 9, 0}
 	props_list(app, "handles",
-		titles[:],
-		widths[:],
+		titles,
+		widths,
 		proc(d: ^Props_Data) -> int { return d.handles.count },
 		proc(app: ^App, row, col: int) -> string {
 			h := app.props.data.handles.data[row]
@@ -303,8 +303,8 @@ props_modules :: proc(app: ^App, em: f32) {
 	titles := [3]string {i18n.tr("Module path"), i18n.tr("Base address"), i18n.tr("Size")}
 	widths := [3]f32 {0, 14, 8}
 	props_list(app, "modules",
-		titles[:],
-		widths[:],
+		titles,
+		widths,
 		proc(d: ^Props_Data) -> int { return d.modules.count },
 		proc(app: ^App, row, col: int) -> string {
 			m := app.props.data.modules.data[row]
@@ -320,10 +320,10 @@ props_modules :: proc(app: ^App, em: f32) {
 props_env :: proc(app: ^App, em: f32) {
 	titles := [2]string {i18n.tr("Name"), i18n.tr("Value")}
 	widths := [2]f32 {18, 0}
-	props_list(app, "environment", titles[:], widths[:], proc(d: ^Props_Data) -> int { return d.env.count }, proc(app: ^App, row, col: int) -> string {
+	props_list(app, "environment", titles, widths, proc(d: ^Props_Data) -> int { return d.env.count }, proc(app: ^App, row, col: int) -> string {
 			v  := app.props.data.env.data[row]
 			eq := strings.index_byte(v, '=')
-			if eq < 0 { return col == 0 ?v: "" }
+			if eq < 0 do return col == 0 ?v: ""
 			return col == 0 ?v[:eq]: v[eq + 1:]
 		}, em)
 }
@@ -332,7 +332,7 @@ props_env :: proc(app: ^App, em: f32) {
 props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count: proc(d: ^Props_Data) -> int, cell: proc(app: ^App, row, col: int) -> string, em: f32) {
 	pp := &app.props
 	d  := pp.data
-	if d == nil || d.read_tab != pp.tab { return }
+	if d == nil || d.read_tab != pp.tab do return
 	switch d.list_read {
 	case .Denied:
 		props_note(i18n.tr("Access denied: run Inspecteur as an administrator (protected processes remain blocked)."), em)
@@ -381,7 +381,7 @@ props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count
 	rows_look(app, vl)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	rows, ok := ui.vlist(fmt.temp("###{}", id), vl, ids)
-	if !ok { return }
+	if !ok do return
 
 	for i in rows.first..<rows.last {
 		ui.next({height = ui.px(ui.dense(em * PROPS_ROW_EM))})
@@ -431,7 +431,7 @@ props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
 
 			if !ui.menu_any_open() { pp.nice_sel = priority_index(p.nice) }
 			ui.next({width = ui.px(em * 10), height = ui.px(ui.dense(em * 2.1))})
-			if ui.dropdown("###priority", names[:], &pp.nice_sel) { set_priority(app, p, PRIORITIES[pp.nice_sel].nice) }
+			if ui.dropdown("###priority", names, &pp.nice_sel) { set_priority(app, p, PRIORITIES[pp.nice_sel].nice) }
 			ui.space(ui.CONTROL_GAP)
 			if props_button(app, "props_affinity", lucide.MICROCHIP, i18n.tr("Affinity…"), .Props_Affinity, em) { cmd_run(app, .Props_Affinity) }
 			ui.space(ui.CONTROL_GAP)
@@ -457,8 +457,8 @@ props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
 }
 
 @(private = "file")
-props_button :: proc(app: ^App, id, icon, label: string, c: Cmd, em: f32, intent := ui.Intent.Neutral) -> bool {
-	sig := ui.button(id, label, icon, {intent = intent, height = ui.dense(em * 2.1), tip = fmt.temp("{} ({})", label, ui.command_shortcut(COMMANDS[c]))})
+props_button :: proc(_: ^App, id, icon, label: string, c: Cmd, em: f32, intent := ui.Intent.Neutral) -> bool {
+	sig := ui.button(id, label, icon, {.intent, height = ui.dense(em * 2.1), tip = fmt.temp("{} ({})", label, ui.command_shortcut(COMMANDS[c]))})
 	ui.act_command(sig.box, COMMANDS[c].id)
 	return sig.clicked
 }
@@ -469,8 +469,8 @@ props_keys :: proc(app: ^App) {
 	keeps := ui.focus_key() == pp.filter_key && pp.filter_key != 0 && pp.filter.buf.count > 0
 
 	for c in Cmd {
-		if !cmd_is_props(c) || c == .Props_Close { continue }
-		if keeps && (c == .Props_End_Task || c == .Props_Kill) { continue }
+		if !cmd_is_props(c) || c == .Props_Close do continue
+		if keeps && (c == .Props_End_Task || c == .Props_Kill) do continue
 		if ui.command_pressed(COMMANDS[c], !cmd_can(app, c)) { cmd_run(app, c) }
 	}
 }
@@ -502,7 +502,7 @@ props_suspend :: proc(app: ^App) {
 
 props_signal :: proc(app: ^App, kill: bool) {
 	p := find_proc(&app.sampler, app.props.pid, app.props.start)
-	if p == nil { return }
+	if p == nil do return
 	c := Chosen {
 		name    = fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid),
 		targets = collections.array_make(Target, 1, context.allocator),

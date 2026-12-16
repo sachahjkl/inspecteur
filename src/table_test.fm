@@ -1,7 +1,6 @@
 #module inspecteur
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 
@@ -114,7 +113,7 @@ priorities_step :: proc(t: ^testing.T) {
 @(test)
 no_key_does_two_things :: proc(t: ^testing.T) {
 	place :: proc(c: Cmd) -> int {
-		if cmd_is_props(c) { return -2 }
+		if cmd_is_props(c) do return -2
 		if tab, ok := cmd_tab(c).?; ok { return int(tab) }
 		return -1
 	}
@@ -123,10 +122,10 @@ no_key_does_two_things :: proc(t: ^testing.T) {
 		testing.expectf(t, COMMANDS[a].label != "" && COMMANDS[a].group != "", "{} has a label and a group", COMMANDS[a].id)
 
 		for b in Cmd {
-			if a >= b { continue }
+			if a >= b do continue
 			pa, pb := place(a), place(b)
-			if pa != pb && pa != -1 && pb != -1 { continue } // (two sections, or a section and the dialog)
-			if (pa == -2) != (pb == -2) { continue } // (the dialog takes the keys while it is open)
+			if pa != pb && pa != -1 && pb != -1 do continue // (two sections, or a section and the dialog)
+			if (pa == -2) != (pb == -2) do continue // (the dialog takes the keys while it is open)
 
 			for ka in COMMANDS[a].keys {
 				for kb in COMMANDS[b].keys {
