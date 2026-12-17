@@ -454,6 +454,7 @@ services_ask :: proc(app: ^App, action := Win_Service_Action.None, names: []stri
 	request^ = {services = s, filter = s.filter, .action, startup_type = startup}
 	if action != .None {
 		request.names = collections.array_make(string, len(names), heap)
+
 		for n in names { _ = collections.append(&request.names, (strings.clone(n, heap) or_else "")) }
 	}
 	_ = s.read_count.add(1, .Relaxed)
@@ -467,7 +468,7 @@ services_ask :: proc(app: ^App, action := Win_Service_Action.None, names: []stri
 @(private = "file")
 services_ask_free :: proc(data: rawptr) {
 	request := (^Win_Service_Ask)(data)
-	_ = request.services.read_count.sub(1, .Relaxed)
+	_        = request.services.read_count.sub(1, .Relaxed)
 	ask_names_free(&request.names)
 	mem.free(request, os.heap_allocator())
 }
@@ -485,10 +486,10 @@ win_details_ask :: proc(app: ^App, name: string) {
 @(private = "file")
 win_services_work :: proc(data: rawptr) {
 	request := (^Win_Service_Ask)(data)
-	s := request.services
+	s       := request.services
 	defer services_ask_free(request)
-	l := (mem.new(Win_Service_List, os.heap_allocator()) or_else nil)
-	a := arena_allocator(&l.arena)
+	l         := (mem.new(Win_Service_List, os.heap_allocator()) or_else nil)
+	a         := arena_allocator(&l.arena)
 	filter    := request.filter
 	action    := request.action
 	startup   := request.startup_type

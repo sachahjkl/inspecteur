@@ -89,8 +89,8 @@ processes_view_is_still_at_rest :: proc(t: ^testing.T) {
 	// A cold font can publish between the two samples and request its own frame.
 	session.frame(s)
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
-		return sync.wait_group_count(&s.state.font_jobs) == 0 && !ui.needs_frame(s.state)
-	}, "the initial process table and its fonts to settle")
+			return sync.wait_group_count(&s.state.font_jobs) == 0 && !ui.needs_frame(s.state)
+		}, "the initial process table and its fonts to settle")
 	testing.expect(t, !s.state.anim_busy, "no running animation at rest")
 	testing.expect(t, !ui.needs_frame(s.state), "no extra frame needed at rest")
 	testing.expectf(t, ui.wake_in_ms(s.state) <= 0, "no caret or timer wake at rest (got {} ms)", ui.wake_in_ms(s.state))

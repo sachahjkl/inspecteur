@@ -361,7 +361,7 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 		for d, i in collections.to_slice(&m.disks) { if d.name == info.name { at = i } }
 
 		if at < 0 {
-			_ = collections.append(&m.disks, Disk {name = (strings.clone(info.name, context.allocator) or_else "")})
+			_  = collections.append(&m.disks, Disk {name = (strings.clone(info.name, context.allocator) or_else "")})
 			at = m.disks.count - 1
 		}
 		d       := &m.disks.data[at]
@@ -391,7 +391,7 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 		for n, i in collections.to_slice(&m.nets) { if n.name == info.name { at = i } }
 
 		if at < 0 {
-			_ = collections.append(&m.nets, Net {name = (strings.clone(info.name, context.allocator) or_else "")})
+			_  = collections.append(&m.nets, Net {name = (strings.clone(info.name, context.allocator) or_else "")})
 			at = m.nets.count - 1
 		}
 		n       := &m.nets.data[at]

@@ -17,9 +17,9 @@ an_action_on_services_takes_those_it_means_something_for :: proc(t: ^testing.T) 
 	list := (mem.new(Service_List, context.allocator) or_else nil)
 	defer mem.free(list, context.allocator)
 	defer collections.destroy(&list.units)
-	_ = collections.append(&list.units, Service {name = "a.service", active = "active", sub = "running", load = "loaded", file = "enabled"})
-	_ = collections.append(&list.units, Service {name = "b.service", active = "inactive", sub = "dead", load = "loaded", file = "disabled"})
-	_ = collections.append(&list.units, Service {name = "c.service", active = "active", sub = "running", load = "loaded", file = "static"})
+	_      = collections.append(&list.units, Service {name = "a.service", active = "active", sub = "running", load = "loaded", file = "enabled"})
+	_      = collections.append(&list.units, Service {name = "b.service", active = "inactive", sub = "dead", load = "loaded", file = "disabled"})
+	_      = collections.append(&list.units, Service {name = "c.service", active = "active", sub = "running", load = "loaded", file = "static"})
 	s.list = list
 	defer s.list = nil
 	section_rows_reset(&s.rows, len(SERVICE_COLUMNS))

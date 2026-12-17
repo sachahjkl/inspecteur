@@ -224,7 +224,7 @@ icon_of :: proc(app: ^App, name: string) -> Icon {
 	// (the demo's apps: icons of its own, the same on every machine; no theme is read)
 	if app.demo != nil do return demo_icon(name)
 	if ic, asked := collections.get(&app.app_icons, name); asked { return ic }
-	_ = collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon {})
+	_      = collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon {})
 	r     := (mem.new(Icon_Reading, context.allocator) or_else nil)
 	r.name = (strings.clone(name, context.allocator) or_else "")
 	ui.task(&app.main.state, icon_work, icon_done, r, icon_lost)

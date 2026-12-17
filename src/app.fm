@@ -36,22 +36,22 @@ TAB_LABELS := [Tab]string {.Mission_Control = i18n.later("Mission Control"), .Pr
 TAB_ICONS  := [Tab]string {.Mission_Control = lucide.LAYOUT_GRID, .Processes = lucide.LAYOUT_LIST, .Performance = lucide.GAUGE, .Services = lucide.SETTINGS, .Startup = lucide.POWER, .Connections = lucide.GLOBE, .Information = lucide.INFO}
 
 App :: struct {
-	shared:       host.Shared,
-	main:         host.Host,
-	screen_size:  [2]int,
-	screen_rate:  f64,
+	shared:      host.Shared,
+	main:        host.Host,
+	screen_size: [2]int,
+	screen_rate: f64,
 	screen_serial: u64,
-	icons:        font.Font_Id, // Lucide
-	files:        prefs_page.Program_Files, // standard config and state file paths (borrowed from main)
-	prefs:        config.Prefs,
-	prefs_writer: config.User_Writer, // writes the user's file off the loop: each round saves what changed
-	placement:    prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
-	settings:     Settings,
-	devtools:     ^devtools.Server, // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
-	theme_shown:  ui.Theme_Shown,
-	themes_file:  prefs_page.Themes_File, // the toolkit's themes, then the user's own (themes.txt beside the preferences)
-	standard:     prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
-	licence:      prefs_page.Licence, // who supports inspecteur: the settings' Licence page
+	icons:         font.Font_Id, // Lucide
+	files:         prefs_page.Program_Files, // standard config and state file paths (borrowed from main)
+	prefs:         config.Prefs,
+	prefs_writer:  config.User_Writer, // writes the user's file off the loop: each round saves what changed
+	placement:     prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
+	settings:      Settings,
+	devtools:      ^devtools.Server, // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
+	theme_shown:   ui.Theme_Shown,
+	themes_file:   prefs_page.Themes_File, // the toolkit's themes, then the user's own (themes.txt beside the preferences)
+	standard:      prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
+	licence:       prefs_page.Licence, // who supports inspecteur: the settings' Licence page
 
 	demo:    ^Demo, // not nil: every reading is the demo's (--demo: the pictures of the documentation)
 	own_pid: i32, // Inspecteur's (the first reading's, as the two below)
@@ -362,12 +362,12 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 
 @(private = "file")
 screen_follow :: proc(app: ^App) {
-	window := app.main.win
-	stale := window.display_stale
+	window  := app.main.win
+	stale   := window.display_stale
 	display := platform.display_info(window)
 	if stale || app.screen_size.x == 0 || app.screen_serial != display.serial {
-		app.screen_size = platform.monitor_size(window)
-		app.screen_rate = display.hz
+		app.screen_size   = platform.monitor_size(window)
+		app.screen_rate   = display.hz
 		app.screen_serial = display.serial
 	}
 }

@@ -52,14 +52,14 @@ Gpu_Snapshot :: struct {
 }
 
 Gpu_Watch :: struct {
-	thread:     ^thread.Thread,
-	mutex:      sync.Mutex,
-	cond:       sync.Cond,
-	stop:       bool,
-	requested:  Atomic(u8),
-	wake_due:   bool, // the window retries if the chore queue was full
-	demo:       ^Demo, // not nil: the GPUs are the demo's
-	snap:       Gpu_Snapshot, // the last reading, under the mutex
+	thread:    ^thread.Thread,
+	mutex:     sync.Mutex,
+	cond:      sync.Cond,
+	stop:      bool,
+	requested: Atomic(u8),
+	wake_due:  bool, // the window retries if the chore queue was full
+	demo:      ^Demo, // not nil: the GPUs are the demo's
+	snap:      Gpu_Snapshot, // the last reading, under the mutex
 }
 
 // A GPU as the window has it: its last reading and its graphs.
@@ -144,7 +144,7 @@ gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any:
 		q       := (collections.get(&out, p.pid) or_else {})
 		q.bytes += p.bytes
 		q.util  += p.util
-		_ = collections.set(&out, p.pid, q)
+		_        = collections.set(&out, p.pid, q)
 	}
 
 	return out, true
@@ -155,10 +155,11 @@ gpu_run :: proc(data: rawptr) {
 	w := (^Gpu_Watch)(data)
 	r: Gpu_Reader
 	defer if w.demo == nil { gpu_reader_close(&r) }
+
 	for {
 		request := w.requested.load(.Acquire)
-		wanted := request & GPU_READ_NUMBERS != 0
-		snap := Gpu_Snapshot {want_procs = request & GPU_READ_PROCESSES != 0}
+		wanted  := request & GPU_READ_NUMBERS != 0
+		snap    := Gpu_Snapshot {want_procs = request & GPU_READ_PROCESSES != 0}
 		if w.demo != nil { demo_gpus_read(w.demo, &snap) } else { gpu_read(&r, &snap, wanted) }
 		sync.mutex_lock(&w.mutex)
 		snap.readings = w.snap.readings + 1

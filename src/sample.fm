@@ -111,7 +111,7 @@ sample_ask :: proc(app: ^App) {
 	app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	if s.asked do return
 	// (a reading sooner than the period, after an action, gives the graphs no point: their span stays the period's)
-	s.ask = {history = !app.sample_extra, cpu_shown = app.tab == .Performance && app.device.kind == .Cpu}
+	s.ask   = {history = !app.sample_extra, cpu_shown = app.tab == .Performance && app.device.kind == .Cpu}
 	s.asked = ui.chore_submit(sampling_work, s)
 	if s.asked { app.sample_extra = false }
 }
@@ -224,10 +224,10 @@ reading_keep :: proc(app: ^App, r: ^Reading) {
 // On a thread of the chores: a reading, swapped in, posted.
 @(private = "file")
 sampling_work :: proc(data: rawptr) {
-	s := (^Sampling)(data)
+	s   := (^Sampling)(data)
 	ask := s.ask
-	t0 := time.monotonic_now()
-	r  := (mem.new(Reading, context.allocator) or_else nil)
+	t0  := time.monotonic_now()
+	r   := (mem.new(Reading, context.allocator) or_else nil)
 	if !s.opened {
 		s.opened = true
 		s.ok     = s.demo != nil || proc_reader_init(&s.procs)

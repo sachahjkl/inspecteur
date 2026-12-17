@@ -393,7 +393,7 @@ journal_run_on :: proc(app: ^App, v: ^Journal_View, c: Cmd) {
 // Every journal shown: the details', then those on their own (temporary allocator).
 journal_views :: proc(app: ^App) -> []^Journal_View {
 	out := collections.array_make(^Journal_View, 1 + app.services.windows.count, context.temp_allocator)
-	_ = collections.append(&out, &app.services.pane)
+	_    = collections.append(&out, &app.services.pane)
 
 	for w in collections.to_slice(&app.services.windows) { _ = collections.append(&out, &w.view) }
 

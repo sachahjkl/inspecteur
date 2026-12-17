@@ -157,7 +157,7 @@ chosen_tree :: proc(app: ^App) -> (c: Chosen, ok: bool) {
 
 		for p in collections.to_slice(&app.sampler.procs) {
 			if collections.has(&seen, p.pid) || !collections.has(&seen, p.ppid) do continue
-			_ = collections.set(&seen, p.pid, true)
+			_       = collections.set(&seen, p.pid, true)
 			changed = true
 		}
 	}
@@ -214,7 +214,7 @@ dump_ask :: proc(app: ^App, p: ^Proc) {
 	m := &app.menu.confirm
 	confirm_free(m)
 	m.act = .Dump
-	_ = collections.append(&m.chosen.targets, Target {p.pid, p.start})
+	_     = collections.append(&m.chosen.targets, Target {p.pid, p.start})
 	m.chosen.name = fmt.to_string(i18n.tr("{} (PID {})"), p.name, p.pid, allocator = context.allocator)
 	ui.confirm_open(CONFIRM_VIEW, {
 			title = fmt.temp(i18n.tr("Create a dump file of {}?"), m.chosen.name),
@@ -313,8 +313,8 @@ suspend_selected :: proc(app: ^App) {
 // Its state is read when the act runs, not the last sample's: the process may have been resumed since.
 suspend_or_resume :: proc(app: ^App, p: ^Proc) {
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: nothing was sent")); return }
-	a := act_new(.Suspend, fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid))
-	_ = collections.append(&a.targets, Target {p.pid, p.start})
+	a      := act_new(.Suspend, fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid))
+	_       = collections.append(&a.targets, Target {p.pid, p.start})
 	a.guard = guard_of(app, p.pid)
 	act_start(app, a)
 }
@@ -370,7 +370,7 @@ confirm_ask :: proc(app: ^App, c: Chosen, sig: process.Signal, tree := false) {
 		}
 		p    := find_proc(&app.sampler, t.pid, t.start)
 		line := p != nil ?fmt.temp(i18n.tr("{}, PID {}"), p.name, p.pid): fmt.temp(i18n.tr("PID {}"), t.pid)
-		_ = collections.append(&lines, line)
+		_     = collections.append(&lines, line)
 	}
 
 	many := c.targets.count > 1
@@ -447,8 +447,8 @@ default_action :: proc(app: ^App) {
 set_priority :: proc(app: ^App, p: ^Proc, nice: i8) {
 	name := fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid)
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: {} does not run at {}"), name, priority_text(nice)); return }
-	a := act_new(.Priority, name)
-	_ = collections.append(&a.targets, Target {p.pid, p.start})
+	a     := act_new(.Priority, name)
+	_      = collections.append(&a.targets, Target {p.pid, p.start})
 	a.nice = nice
 	act_start(app, a)
 }

@@ -429,7 +429,7 @@ props_signal :: proc(app: ^App, kill: bool) {
 	p := find_proc(&app.sampler, app.props.pid, app.props.start)
 	if p == nil do return
 	c := Chosen {name = fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid)}
-	_ = collections.append(&c.targets, Target {p.pid, p.start})
+	_  = collections.append(&c.targets, Target {p.pid, p.start})
 	defer collections.destroy(&c.targets)
 	if kill { confirm_ask(app, c, .Kill) } else { signal_or_confirm(app, &c, .Terminate) }
 }

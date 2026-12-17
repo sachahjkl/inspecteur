@@ -84,19 +84,19 @@ Win_Startup_Change :: struct {
 @(private = "file")
 Win_Startup_Ask :: struct {
 	startup: ^Startup,
-	change: bool,
-	on:     bool,
-	items:  collections.Array(Win_Startup_Change),
+	change:  bool,
+	on:      bool,
+	items:   collections.Array(Win_Startup_Change),
 }
 
 Startup :: struct {
 	requests: tasks.Pool,
-	demo:    ^Demo,
-	state:   ^ui.State,
-	list:    ^Win_Startup_List,
-	rows:    Section_Table,
-	pending: bool,
-	asked:   bool,
+	demo:     ^Demo,
+	state:    ^ui.State,
+	list:     ^Win_Startup_List,
+	rows:     Section_Table,
+	pending:  bool,
+	asked:    bool,
 }
 
 WIN_STARTUP_COLUMNS := ui.Table_Column.[
@@ -134,7 +134,7 @@ win_startup_list_free :: proc(l: ^Win_Startup_List) {
 @(private = "file")
 startup_request_free :: proc(data: rawptr) {
 	request := (^Win_Startup_Ask)(data)
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 
 	for it in collections.to_slice(&request.items) {
 		mem.free(it.id, heap)
@@ -146,7 +146,7 @@ startup_request_free :: proc(data: rawptr) {
 }
 
 startup_ask :: proc(app: ^App, change := false, items: []Win_Startup_Item = nil, on := false) {
-	s      := &app.startup
+	s := &app.startup
 	if app.closing do return
 	heap := os.heap_allocator()
 	request := mem.new(Win_Startup_Ask, heap) or {
@@ -156,6 +156,7 @@ startup_ask :: proc(app: ^App, change := false, items: []Win_Startup_Item = nil,
 	request^ = {startup = s, .change, .on}
 	if change {
 		request.items = collections.array_make(Win_Startup_Change, len(items), heap)
+
 		for it in items {
 			_ = collections.append(&request.items, Win_Startup_Change {it.source, (strings.clone(it.id, heap) or_else ""), (strings.clone(it.name, heap) or_else "")})
 		}
@@ -171,7 +172,7 @@ startup_ask :: proc(app: ^App, change := false, items: []Win_Startup_Item = nil,
 @(private = "file")
 win_startup_work :: proc(data: rawptr) {
 	request := (^Win_Startup_Ask)(data)
-	s := request.startup
+	s       := request.startup
 	defer startup_request_free(request)
 	l := (mem.new(Win_Startup_List, context.allocator) or_else nil)
 	a := arena_allocator(&l.arena)

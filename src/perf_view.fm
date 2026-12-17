@@ -132,8 +132,8 @@ build_performance :: proc(app: ^App, em: f32) {
 device_step :: proc(app: ^App, dir: int) {
 	m    := &app.machine
 	list := collections.array_make(Device, 0, context.temp_allocator)
-	_ = collections.append(&list, Device {.Cpu, 0})
-	_ = collections.append(&list, Device {.Memory, 0})
+	_     = collections.append(&list, Device {.Cpu, 0})
+	_     = collections.append(&list, Device {.Memory, 0})
 
 	for i in 0..<m.disks.count { _ = collections.append(&list, Device { .Disk, i }) }
 
@@ -459,8 +459,8 @@ cpu_page :: proc(app: ^App, em: f32) {
 	if low, high, ok := core_celsius_range(m); ok { _ = collections.append(&details, Stat { i18n.tr("Core temperatures"), fmt.temp(i18n.tr("{:.0f} to {:.0f} °C"), low, high) }) }
 	if m.throttled > m.throttled_before { _ = collections.append(&details, Stat { i18n.tr("Slowed for its heat"), fmt.temp(i18n.tr(int(m.throttled - m.throttled_before), "{} time since Inspecteur started", "{} times since Inspecteur started"), m.throttled - m.throttled_before) }) }
 	big := collections.array_make(Stat, 0, context.temp_allocator)
-	_ = collections.append(&big, Stat {i18n.tr("Utilization"), percent_text(f64(m.cpu))})
-	_ = collections.append(&big, Stat {i18n.tr("Speed"), mhz_text(m.mhz)})
+	_    = collections.append(&big, Stat {i18n.tr("Utilization"), percent_text(f64(m.cpu))})
+	_    = collections.append(&big, Stat {i18n.tr("Speed"), mhz_text(m.mhz)})
 	if m.temp_count > 0 { _ = collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", m.temps[0].celsius) }) }
 	_ = collections.append(&big, Stat {i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
 	_ = collections.append(&big, Stat {i18n.tr("Processes"), fmt.temp("{}", app.sampler.procs.count)})
@@ -560,8 +560,8 @@ gpu_page :: proc(app: ^App, g: ^Gpu, em: f32) {
 	if r.has_temp { _ = collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", r.temp_c) }) }
 	if r.has_power { _ = collections.append(&big, Stat { i18n.tr("Power"), fmt.temp("{:.0f} W", r.power_w) }) }
 	details := collections.array_make(Stat, 0, context.temp_allocator)
-	_ = collections.append(&details, Stat {i18n.tr("Vendor"), r.vendor})
-	_ = collections.append(&details, Stat {i18n.tr("State"), r.asleep ?i18n.tr("asleep"): i18n.tr("awake")})
+	_        = collections.append(&details, Stat {i18n.tr("Vendor"), r.vendor})
+	_        = collections.append(&details, Stat {i18n.tr("State"), r.asleep ?i18n.tr("asleep"): i18n.tr("awake")})
 	if r.has_clock { _ = collections.append(&details, Stat { i18n.tr("Clock"), mhz_text(r.clock_mhz) }) }
 	if r.driver_len > 0 { _ = collections.append(&details, Stat { i18n.tr("Driver version"), gpu_driver(r) }) }
 	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
@@ -598,9 +598,9 @@ pressure_page :: proc(app: ^App, em: f32) {
 
 	for k in Pressure_Kind {
 		p := m.pressure[k]
-		_ = collections.append(&big, Stat {fmt.temp(i18n.tr("{}, some"), i18n.tr(PRESSURE_NAMES[k])), percent_text(f64(p.some10), 1)})
-		_ = collections.append(&details, Stat {fmt.temp(i18n.tr("{}, some task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.some10), 1), percent_text(f64(p.some60), 1))})
-		_ = collections.append(&details, Stat {fmt.temp(i18n.tr("{}, every task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.full10), 1), percent_text(f64(p.full60), 1))})
+		_  = collections.append(&big, Stat {fmt.temp(i18n.tr("{}, some"), i18n.tr(PRESSURE_NAMES[k])), percent_text(f64(p.some10), 1)})
+		_  = collections.append(&details, Stat {fmt.temp(i18n.tr("{}, some task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.some10), 1), percent_text(f64(p.some60), 1))})
+		_  = collections.append(&details, Stat {fmt.temp(i18n.tr("{}, every task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.full10), 1), percent_text(f64(p.full60), 1))})
 	}
 
 	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)

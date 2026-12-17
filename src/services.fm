@@ -66,9 +66,9 @@ Service_List :: struct {
 @(private = "file")
 Service_Ask :: struct {
 	services: ^Services,
-	manager: Manager,
-	action:  Service_Action,
-	units:   collections.Array(string), // the heap's (the worker takes them: ask_units_take)
+	manager:  Manager,
+	action:   Service_Action,
+	units:    collections.Array(string), // the heap's (the worker takes them: ask_units_take)
 }
 
 // The details of one service (the Services section's pane, Ctrl+I): its unit file, since when it is in its state, its
@@ -200,7 +200,7 @@ services_ask :: proc(app: ^App, action := Service_Action.None, units: []string =
 @(private = "file")
 services_ask_free :: proc(data: rawptr) {
 	request := (^Service_Ask)(data)
-	_ = request.services.read_count.sub(1, .Relaxed)
+	_        = request.services.read_count.sub(1, .Relaxed)
 	ask_units_free(&request.units)
 	mem.free(request, os.heap_allocator())
 }
@@ -211,6 +211,7 @@ ask_units_clone :: proc(units: []string, heap: Allocator) -> (out: collections.A
 	out = collections.array_make(string, len(units), heap)
 
 	for u in units { _ = collections.append(&out, (strings.clone(u, heap) or_else "")) }
+
 	return
 }
 
@@ -237,13 +238,13 @@ services_busy :: proc(app: ^App) -> bool { return app.services.read_count.load(.
 @(private = "file")
 services_work :: proc(data: rawptr) {
 	request := (^Service_Ask)(data)
-	s := request.services
+	s       := request.services
 	defer services_ask_free(request)
 	l := (mem.new(Service_List, context.allocator) or_else nil)
 	// (the reading's texts in its arena; the bus's connections keep the heap: they outlive the reading)
 	a := arena_allocator(&l.arena)
 	ask_manager, ask_action := request.manager, request.action
-	acted := ask_units_in_arena(&request.units, a)
+	acted    := ask_units_in_arena(&request.units, a)
 	l.units   = collections.array_make(Service, 0, a)
 	l.manager = ask_manager
 	if ask_action != .None {

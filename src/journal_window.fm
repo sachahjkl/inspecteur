@@ -118,7 +118,7 @@ journal_window_view :: proc(v: ^ui.View, w: ^Journal_Window) {
 @(private = "file")
 journal_window_info :: proc(app: ^App, w: ^Journal_Window) -> string {
 	parts := collections.array_make(string, 0, context.temp_allocator)
-	_ = collections.append(&parts, w.manager == .System ?i18n.tr("a system service"): i18n.tr("a user service"))
+	_      = collections.append(&parts, w.manager == .System ?i18n.tr("a system service"): i18n.tr("a user service"))
 	if d := w.view.details; d != nil && d.name == w.name {
 		if d.since > 0 { _ = collections.append(&parts, fmt.temp(i18n.tr("in its state since {}"), started_text(app, d.since))) }
 		if d.file != "" { _ = collections.append(&parts, d.file) }

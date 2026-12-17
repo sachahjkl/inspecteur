@@ -151,7 +151,7 @@ information_busy :: proc(inf: ^Information) -> bool { return inf.busy.load(.Acqu
 
 @(private = "file")
 win_information_work :: proc(data: rawptr) {
-	inf       := (^Information)(data)
+	inf := (^Information)(data)
 	defer inf.busy.store(false, .Release)
 	s         := (mem.new(Info_Static, context.allocator) or_else nil)
 	a         := arena_allocator(&s.arena)

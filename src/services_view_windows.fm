@@ -391,7 +391,7 @@ win_eventlog_copy :: proc(app: ^App, d: ^Win_Service_Details, indices: []int) {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for idx in indices {
-		ev := d.events.data[idx]
+		ev  := d.events.data[idx]
 		_, _ = fmt.write(&b, "{}  [#{} {}]  {}\n", ev.timestamp, ev.event_id, ev.provider, ev.message)
 	}
 

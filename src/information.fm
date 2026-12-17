@@ -71,7 +71,7 @@ information_busy :: proc(inf: ^Information) -> bool { return inf.busy.load(.Acqu
 information_work :: proc(data: rawptr) {
 	inf := (^Information)(data)
 	defer inf.busy.store(false, .Release)
-	s   := (mem.new(Info_Static, context.allocator) or_else nil)
+	s := (mem.new(Info_Static, context.allocator) or_else nil)
 	{
 		saved := context
 		_ctx  := context

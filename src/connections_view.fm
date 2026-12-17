@@ -72,7 +72,7 @@ sockets_chosen :: proc(app: ^App) -> (c: Chosen, gone: i32) {
 		if r >= app.connections.sockets.count do continue
 		s := app.connections.sockets.data[r]
 		if s.pid <= 0 || collections.has(&seen, s.pid) do continue
-		_ = collections.set(&seen, s.pid, true)
+		_  = collections.set(&seen, s.pid, true)
 		p := find_proc(&app.sampler, s.pid, s.start)
 		if p == nil { gone = s.pid; continue }
 		_ = collections.append(&c.targets, Target {p.pid, p.start})

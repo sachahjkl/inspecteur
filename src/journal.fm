@@ -56,7 +56,7 @@ Journal_Reading :: struct {
 // `state`: the window that shows the view (its build takes the readings).
 journal_view_init :: proc(v: ^Journal_View, demo: ^Demo, state: ^ui.State) {
 	v.demo, v.state = demo, state
-	v.shown_of = -1
+	v.shown_of      = -1
 }
 
 // Once no reading is under way (journal_view_busy): the window's posts were taken or dropped with it.
@@ -73,9 +73,9 @@ journal_view_destroy :: proc(v: ^Journal_View) {
 
 // Asks for the details and the journal of the service `name` of `manager` (of this boot alone when `boot`).
 journal_view_ask :: proc(v: ^Journal_View, manager: Manager, name: string, boot: bool) {
-	ask := Journal_Ask {view = v, .manager, .boot}
+	ask         := Journal_Ask {view = v, .manager, .boot}
 	ask.name_len = copy(ask.name[:], name)
-	v.waiting = ask
+	v.waiting    = ask
 	journal_view_submit(v)
 }
 
@@ -84,7 +84,7 @@ journal_view_submit :: proc(v: ^Journal_View) {
 	if journal_view_busy(v) do return
 	ask, pending := v.waiting.?
 	if !pending do return
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	request := mem.new(Journal_Ask, heap) or { return }
 	request^ = ask
 	v.busy.store(true, .Release)
@@ -103,7 +103,7 @@ journal_view_busy :: proc(v: ^Journal_View) -> bool { return v.busy.load(.Acquir
 journal_view_work :: proc(data: rawptr) {
 	ask := (^Journal_Ask)(data)
 	defer mem.free(ask, os.heap_allocator())
-	v := ask.view
+	v        := ask.view
 	d        := (mem.new(Unit_Details, context.allocator) or_else nil)
 	a        := arena_allocator(&d.arena)
 	d.journal = collections.array_make(Journal_Entry, 0, a)

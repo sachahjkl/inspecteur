@@ -56,12 +56,12 @@ summary_build :: proc(app: ^App, em: f32) {
 	temp_series := [1]Series {{&m.temp_hist, hue(app, HUE_HEAT), ""}}
 	if m.temp_count > 0 {
 		c := m.temps[0].celsius
-		_ = collections.append(&tiles, Tile {"temperature", i18n.tr("Temperature"), fmt.temp("{:.0f} °C", c), temp_series[:], TEMP_TOP, 0, (c - SUMMARY_TEMP_COOL) / (SUMMARY_TEMP_HOT - SUMMARY_TEMP_COOL), {.Cpu, 0}})
+		_  = collections.append(&tiles, Tile {"temperature", i18n.tr("Temperature"), fmt.temp("{:.0f} °C", c), temp_series[:], TEMP_TOP, 0, (c - SUMMARY_TEMP_COOL) / (SUMMARY_TEMP_HOT - SUMMARY_TEMP_COOL), {.Cpu, 0}})
 	}
 	if m.has_pressure {
 		worst := pressure_worst(m)
 		p     := m.pressure[worst].some10
-		_ = collections.append(&tiles, Tile {"pressure", fmt.temp(i18n.tr("Pressure, {}"), i18n.tr(PRESSURE_NAMES[worst])), percent_text(f64(p), 1), pressure_series(app), 0, PRESSURE_FLOOR, p / SUMMARY_PRESSURE_FULL, {.Pressure, 0}})
+		_      = collections.append(&tiles, Tile {"pressure", fmt.temp(i18n.tr("Pressure, {}"), i18n.tr(PRESSURE_NAMES[worst])), percent_text(f64(p), 1), pressure_series(app), 0, PRESSURE_FLOOR, p / SUMMARY_PRESSURE_FULL, {.Pressure, 0}})
 	}
 
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * SUMMARY_EM)), bg = surface("bar")})

@@ -132,7 +132,7 @@ startup_copy :: proc(app: ^App) {
 
 	for r in selected_rows(&s.rows.table) {
 		if r >= s.list.items.count || s.list.items.data[r].command == "" do continue
-		_ = collections.append(&lines, s.list.items.data[r].command)
+		_    = collections.append(&lines, s.list.items.data[r].command)
 		name = s.list.items.data[r].name
 	}
 

@@ -30,7 +30,7 @@ info_report :: proc(app: ^App) -> []Info_Group {
 
 	group :: proc(groups: ^collections.Array(Info_Group), lines: ^collections.Array(Info_Line), title, icon: string) {
 		if lines.count == 0 do return
-		_ = collections.append(groups, Info_Group {title, icon, collections.to_slice(lines)})
+		_      = collections.append(groups, Info_Group {title, icon, collections.to_slice(lines)})
 		lines^ = collections.array_make(Info_Line, 0, context.temp_allocator)
 	}
 	m := &app.machine
@@ -85,8 +85,8 @@ info_report :: proc(app: ^App) -> []Info_Group {
 
 	for &n in collections.to_slice(&m.nets) {
 		parts := collections.array_make(string, 0, context.temp_allocator)
-		_ = collections.append(&parts, i18n.tr(n.kind))
-		_ = collections.append(&parts, n.up ?i18n.tr("up"): i18n.tr("down"))
+		_      = collections.append(&parts, i18n.tr(n.kind))
+		_      = collections.append(&parts, n.up ?i18n.tr("up"): i18n.tr("down"))
 		if n.speed_mbps > 0 { _ = collections.append(&parts, fmt.temp("{} Mbit/s", n.speed_mbps)) }
 		if n.mac != "" { _ = collections.append(&parts, fmt.temp("MAC {}", n.mac)) }
 

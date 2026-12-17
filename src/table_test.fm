@@ -17,7 +17,7 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 		{pid = 21, ppid = 1, entry = -1, name = "cron", search = "cron", private = 50, cpu = 0},
 	}
 	s := Sampler {procs = collections.array_make(Proc, 0, context.temp_allocator)}
-	_ = collections.append_slice(&s.procs, procs)
+	_  = collections.append_slice(&s.procs, procs)
 	tb: Table
 	defer table_destroy(&tb)
 	table_columns_init(&tb)
