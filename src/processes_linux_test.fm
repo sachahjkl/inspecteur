@@ -348,6 +348,11 @@ the_properties_ask_for_the_processes_of_the_gpus :: proc(t: ^testing.T) {
 // not escape), a process that ended goes with its descriptors, and no child inherits one of them.
 @(test)
 the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, check_kept_descriptors, t)
+}
+
+check_kept_descriptors :: proc(data: rawptr) {
+	t := (^testing.T)(data)
 	r: Proc_Reader
 	if !testing.expect(t, proc_reader_init(&r)) do return
 	defer proc_reader_destroy(&r)
@@ -418,6 +423,11 @@ the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
 // the pid comes again cost too much, so the old one's descriptors are put in its place.
 @(test)
 a_kept_descriptor_of_a_process_gone_is_opened_again :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, check_reopened_descriptor, t)
+}
+
+check_reopened_descriptor :: proc(data: rawptr) {
+	t := (^testing.T)(data)
 	r: Proc_Reader
 	if !testing.expect(t, proc_reader_init(&r)) || r.fd_budget == 0 do return
 	defer proc_reader_destroy(&r)

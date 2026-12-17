@@ -60,6 +60,9 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   start its job and makes no frame: the frame comes when the reading posts. Only a wake by that time alone makes none;
   input, a post, another thread's wake, a view's own timer keep theirs. In a window the user is not in, the filter's
   caret does not blink.
+- Trame owns the pending theme read. An unchanged file produces no delivery. Watch the published serial so a
+  completed change reaches the window even when the next sample is not due.
+- Run process fixtures on workers, like the process reader. A previous window test can mark the test runner as an interface thread.
 - A window hidden or covered makes the frames the toolkit's host makes of it. A path of its own that applied the
   readings with no frame was refused: a compositor can keep its word for a window it shows (the host gives it up after
   a time), and a frame owed and not made kept the loop awake. The toolkit must tell a suspended window first.
