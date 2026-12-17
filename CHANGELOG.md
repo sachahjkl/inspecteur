@@ -3,6 +3,13 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.36.3] - 2026-12-17 22:02
+
+### Fixed
+- **Windows builds.** The project tool now links the thread wait and wake functions that Formula 0.23.0 uses.
+- **Show its window on Wayland.** Bringing a window to the front no longer closes Inspecteur.
+- **Process and service timestamps.** Opening a view that shows a start time no longer closes Inspecteur.
+
 ## [0.36.2] - 2026-12-17 21:32
 
 ### Changed
@@ -499,6 +506,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.36.3]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.3
 [0.36.2]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.2
 [0.36.1]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.1
 [0.36.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.0
