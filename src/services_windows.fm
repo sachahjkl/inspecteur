@@ -313,16 +313,18 @@ Win_Service_Ask :: struct {
 }
 
 @(private = "file")
-Win_Details_Ask :: struct {
-	name: string, // heap
+Win_Details_Read :: struct {
+	name:    string, // heap
+	demo:    bool,
+	window:  bool,
+	details: ^Win_Service_Details,
 }
 
 // Detached Event Log window instance (JOURNAL_VIEW "<service>").
 Event_Window :: struct {
 	name:       string, // owned
-	job:        tasks.Job,
-	demo:       ^Demo,
-	state:      ^ui.State,
+	task:       ui.Task_Slot,
+	retry:      bool,
 	details:    ^Win_Service_Details,
 	level:      EventLog_Level,
 	follow:     bool,
@@ -339,22 +341,20 @@ Event_Window :: struct {
 }
 
 Services :: struct {
-	requests:    tasks.Pool,
-	read_count:  Atomic(int),
-	details_job: tasks.Job,
-	demo:        ^Demo,
-	state:       ^ui.State,
-	mutex:       sync.Mutex,
-	details_ask: Win_Details_Ask,
-	filter:      Win_Service_Filter,
-	list:        ^Win_Service_List,
-	details:     ^Win_Service_Details,
-	rows:        Section_Table,
-	readings:    u64,
-	select_name: string, // owned: a service to select once a reading lists it (Go to service)
-	pending:     Win_Service_Action,
-	next:        time.Monotonic_Instant,
-	details_for: u64,
+	requests:     tasks.Pool,
+	read_count:   Atomic(int),
+	details_task: ui.Task_Slot,
+	demo:         ^Demo,
+	state:        ^ui.State,
+	filter:       Win_Service_Filter,
+	list:         ^Win_Service_List,
+	details:      ^Win_Service_Details,
+	rows:         Section_Table,
+	readings:     u64,
+	select_name:  string, // owned: a service to select once a reading lists it (Go to service)
+	pending:      Win_Service_Action,
+	next:         time.Monotonic_Instant,
+	details_for:  u64,
 	// Event log viewer inside the details pane.
 	event_level:      EventLog_Level,
 	event_follow:     bool,
@@ -384,6 +384,7 @@ WIN_SERVICE_COLUMNS := ui.Table_Column.[
 
 SERVICE_AFTER_ACTION :: 500 * time.Millisecond
 EVENTLOG_FOLLOW_MS :: 3000
+EVENTLOG_RETRY_MS :: 50
 EVENTLOG_MAX_ENTRIES :: 400
 EVENTLOG_MAX_SCANNED :: 600
 
@@ -399,7 +400,6 @@ services_init :: proc(s: ^Services, app: ^App) {
 	s.event_shown_ids = collections.array_make(u64, 0, context.allocator)
 	s.windows         = collections.map_make(string, ^Event_Window, 0, context.allocator)
 	tasks.start(&s.requests, {threads = 1, submission_capacity = ui.POST_CAPACITY_DEFAULT})
-	s.details_job = {work = win_details_work, data = s}
 }
 
 services_stop :: proc(s: ^Services) {
@@ -407,7 +407,7 @@ services_stop :: proc(s: ^Services) {
 }
 
 services_destroy :: proc(s: ^Services) {
-	mem.free(s.details_ask.name, os.heap_allocator())
+	ui.task_cancel(&s.details_task)
 	win_service_list_free(s.list)
 	win_service_details_free(s.details)
 	section_table_destroy(&s.rows)
@@ -473,14 +473,26 @@ services_ask_free :: proc(data: rawptr) {
 	mem.free(request, os.heap_allocator())
 }
 
-win_details_ask :: proc(app: ^App, name: string) {
-	s := &app.services
-	sync.mutex_lock(&s.mutex)
-	mem.free(s.details_ask.name, os.heap_allocator())
-	s.details_ask.name = (strings.clone(name, os.heap_allocator()) or_else "")
-	sync.mutex_unlock(&s.mutex)
-	tasks.job_ask(ui.chores(), &s.details_job)
-	s.event_next = time.monotonic_advance(time.monotonic_now(), EVENTLOG_FOLLOW_MS * time.Millisecond)
+win_details_ask :: proc(app: ^App, name: string) -> bool {
+	s      := &app.services
+	queued := win_details_submit(app, &s.details_task, name)
+	delay  := queued ?EVENTLOG_FOLLOW_MS: EVENTLOG_RETRY_MS
+	s.event_next = time.monotonic_advance(time.monotonic_now(), time.Duration(delay) * time.Millisecond)
+	return queued
+}
+
+win_details_submit :: proc(app: ^App, slot: ^ui.Task_Slot, name: string, window: bool = false) -> bool {
+	if app.closing do return false
+	heap    := os.heap_allocator()
+	request := mem.new(Win_Details_Read, heap) or { return false }
+	request.name = strings.clone(name, heap) or {
+		mem.free(request, heap)
+		return false
+	}
+	request.demo   = app.demo != nil
+	request.window = window
+	ui.task_latest(&app.main.state, slot, win_details_work, win_details_posted, request, win_details_discard)
+	return ui.task_pending(slot)
 }
 
 @(private = "file")
@@ -559,34 +571,50 @@ win_services_posted :: proc(data: rawptr, _: u64) {
 
 @(private = "file")
 win_details_work :: proc(data: rawptr) {
-	s := (^Services)(data)
-	d := (mem.new(Win_Service_Details, os.heap_allocator()) or_else nil)
-	a := arena_allocator(&d.arena)
-	sync.mutex_lock(&s.mutex)
-	d.name = (strings.clone(s.details_ask.name, a) or_else "")
-	sync.mutex_unlock(&s.mutex)
+	request := (^Win_Details_Read)(data)
+	d       := mem.new(Win_Service_Details, os.heap_allocator()) or { return }
+	request.details = d
+	a     := arena_allocator(&d.arena)
+	d.name = (strings.clone(request.name, a) or_else "")
 	d.dependencies = collections.array_make(string, 0, a)
 	d.dependents   = collections.array_make(string, 0, a)
 	d.events       = collections.array_make(Win_Event_Entry, 0, a)
 	if d.name != "" {
-		if s.demo != nil {
-			demo_service_details(s.demo, d, a)
+		if request.demo {
+			demo_service_details(d, a)
 		} else {
 			win_service_details_read(d, a)
 		}
 	}
-	if !ui.post(s.state, win_details_posted, d) { win_service_details_free(d) }
 }
 
 @(private = "file")
 win_details_posted :: proc(data: rawptr, _: u64) {
-	d   := (^Win_Service_Details)(data)
+	request := (^Win_Details_Read)(data)
+	defer win_details_discard(request)
+	d   := request.details
 	app := the_app
-	if app == nil { win_service_details_free(d); return }
+	if app == nil || app.closing || d == nil do return
 	s := &app.services
-	win_service_details_free(s.details)
-	s.details       = d
-	s.event_serial += 1
+	if request.window {
+		w := collections.get(&s.windows, request.name) or { return }
+		win_service_details_free(w.details)
+		w.details = d
+		w.serial += 1
+	} else {
+		win_service_details_free(s.details)
+		s.details       = d
+		s.event_serial += 1
+	}
+	request.details = nil
+}
+
+@(private = "file")
+win_details_discard :: proc(data: rawptr) {
+	request := (^Win_Details_Read)(data)
+	win_service_details_free(request.details)
+	mem.free(request.name, os.heap_allocator())
+	mem.free(request, os.heap_allocator())
 }
 
 win_services_rows :: proc(app: ^App) {

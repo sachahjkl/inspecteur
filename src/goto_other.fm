@@ -6,6 +6,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
+#import "std:os"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
@@ -44,8 +45,11 @@ go_to_service_parse :: proc(id: string) -> (manager: Manager, name: string, ok: 
 
 // The services of the last reading (its manager's), copied for the chore.
 go_to_services_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
-	app      := (^App)(src.user)
-	job      := (mem.new(Go_To_Service_Job, context.allocator) or_else nil)
+	app := (^App)(src.user)
+	job := mem.new(Go_To_Service_Job, os.heap_allocator()) or {
+		ui.palette_question_drop_here(q)
+		return
+	}
 	job.q     = q
 	al       := ui.palette_answer_allocator(&job.answer)
 	job.group = (strings.clone(i18n.tr("Services"), al) or_else "")
@@ -54,7 +58,11 @@ go_to_services_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: 
 
 		for u, i in collections.to_slice(&l.units) { job.lines[i] = { name = (strings.clone(u.name, al) or_else ""), about = (strings.clone(u.description, al) or_else ""), manager = l.manager } }
 	}
-	ui.task(&app.main.state, go_to_services_work, go_to_services_done, job, go_to_services_lost)
+	if !ui.chore_submit(go_to_services_work, job) {
+		ui.palette_question_drop_here(q)
+		ui.palette_answer_free(&job.answer)
+		mem.free(job, os.heap_allocator())
+	}
 }
 
 @(private = "file")
@@ -68,21 +76,8 @@ go_to_services_work :: proc(data: rawptr) {
 	}
 
 	job.answer.items = items
-}
-
-@(private = "file")
-go_to_services_done :: proc(data: rawptr, _: u64) {
-	job := (^Go_To_Service_Job)(data)
-	_    = ui.palette_answer(job.q, &job.answer)
-	mem.free(job, context.allocator)
-}
-
-@(private = "file")
-go_to_services_lost :: proc(data: rawptr) {
-	job := (^Go_To_Service_Job)(data)
-	ui.palette_answer_free(&job.answer)
-	ui.palette_question_drop(job.q)
-	mem.free(job, context.allocator)
+	_ = ui.palette_answer(job.q, &job.answer)
+	mem.free(job, os.heap_allocator())
 }
 
 go_to_service_chosen :: proc(app: ^App, id: string) {

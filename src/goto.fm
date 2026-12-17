@@ -14,6 +14,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
+#import "std:os"
 #import "std:strings"
 strconv :: #import "std:text/strconv"
 i18n :: #import "trame:i18n"
@@ -77,8 +78,11 @@ go_to_process_parse :: proc(id: string) -> (pid: i32, start: u64, ok: bool) {
 // The processes of the last sample but those that ended, copied for the chore.
 @(private = "file")
 go_to_processes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
-	app  := (^App)(src.user)
-	job  := (mem.new(Go_To_Proc_Job, context.allocator) or_else nil)
+	app := (^App)(src.user)
+	job := mem.new(Go_To_Proc_Job, os.heap_allocator()) or {
+		ui.palette_question_drop_here(q)
+		return
+	}
 	job.q = q
 	al   := ui.palette_answer_allocator(&job.answer)
 	job.group, job.pid_fmt = (strings.clone(i18n.tr("Processes"), al) or_else ""), (strings.clone(i18n.tr("PID {}"), al) or_else "")
@@ -95,7 +99,11 @@ go_to_processes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q:
 	}
 
 	job.lines = collections.to_slice(&lines)
-	ui.task(&app.main.state, go_to_proc_work, go_to_proc_done, job, go_to_proc_lost)
+	if !ui.chore_submit(go_to_proc_work, job) {
+		ui.palette_question_drop_here(q)
+		ui.palette_answer_free(&job.answer)
+		mem.free(job, os.heap_allocator())
+	}
 }
 
 @(private = "file")
@@ -120,21 +128,8 @@ go_to_proc_work :: proc(data: rawptr) {
 	}
 
 	job.answer.items = items
-}
-
-@(private = "file")
-go_to_proc_done :: proc(data: rawptr, _: u64) {
-	job := (^Go_To_Proc_Job)(data)
-	_    = ui.palette_answer(job.q, &job.answer)
-	mem.free(job, context.allocator)
-}
-
-@(private = "file")
-go_to_proc_lost :: proc(data: rawptr) {
-	job := (^Go_To_Proc_Job)(data)
-	ui.palette_answer_free(&job.answer)
-	ui.palette_question_drop(job.q)
-	mem.free(job, context.allocator)
+	_ = ui.palette_answer(job.q, &job.answer)
+	mem.free(job, os.heap_allocator())
 }
 
 // A choice of a Go to source: its row selected.

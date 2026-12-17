@@ -42,9 +42,7 @@ demo_services_read :: proc(d: ^Demo, filter: Win_Service_Filter, out: ^collectio
 	return ""
 }
 
-demo_service_details :: proc(d: ^Demo, det: ^Win_Service_Details, a: Allocator) {
-	_ = d
-
+demo_service_details :: proc(det: ^Win_Service_Details, a: Allocator) {
 	for s in DEMO_WIN_SERVICES {
 		if s.name != det.name do continue
 		det.binary_path   = (strings.clone(s.binary_path, a) or_else "")

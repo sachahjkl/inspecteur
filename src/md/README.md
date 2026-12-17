@@ -26,8 +26,9 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 - The sample: asked, then taken; the next one is asked only once the window took the last. The first frame waits for
   the first sample, two seconds at most.
-- The window submits the sample to the worker queue without taking the result mutex. It keeps the request stable
-  until the worker returns the reading.
+- The window submits the sample without waiting. It keeps the request stable until the worker returns the reading.
+- The window takes sample and GPU results through atomic slots. Mutexes protect the first sample wait and the GPU
+  worker's sleep, outside the build. The GPU charts and process figures use the same snapshot.
 - A section's reader: idle while the section is hidden, reading while it is shown.
 - A followed service: its details and journal read again every 2 s while it is selected.
 - NVML: closed while no GPU number is wanted or an NVIDIA GPU sleeps, open otherwise

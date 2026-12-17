@@ -8,12 +8,10 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-tasks :: #import "trame:tasks"
 #import "trame:ui"
 winapi :: #import "winapi"
 
@@ -48,8 +46,14 @@ build_services :: proc(app: ^App, em: f32) {
 	u, selected := selected_service(app)
 	id := selected ?name_id(u.name): 0
 	if service_details_shown(app) && id != s.details_for {
-		s.details_for = id
-		if selected { win_details_ask(app, u.name) }
+		if !selected {
+			s.details_for = 0
+			ui.task_cancel(&s.details_task)
+		} else if win_details_ask(app, u.name) {
+			s.details_for = id
+		} else {
+			ui.wake_within(&app.main.state, EVENTLOG_RETRY_MS)
+		}
 	}
 	win_services_menu(app, em)
 	win_startup_type_menu(app)
@@ -80,14 +84,12 @@ journals_tick :: proc(app: ^App) {
 	for e in app.services.windows.entries {
 		if e.state != .Occupied do continue
 		k, w := e.key, e.value
-		if tasks.job_busy(ui.chores(), &w.job) do continue
 		if !ui.view_is_open(&app.views, JOURNAL_VIEW, w.name) {
 			if n < len(closed) { closed[n] = k; n += 1 }
 			continue
 		}
-		if w.follow && !app.paused && time.monotonic_diff(w.next, now) >= 0 {
-			tasks.job_ask(ui.chores(), &w.job)
-			w.next = time.monotonic_advance(now, EVENTLOG_FOLLOW_MS * time.Millisecond)
+		if time.monotonic_diff(w.next, now) >= 0 && (w.retry || w.follow && !app.paused && !ui.task_pending(&w.task)) {
+			event_window_ask(app, w)
 		}
 	}
 
@@ -108,7 +110,7 @@ journals_due_ms :: proc(app: ^App) -> int {
 		if e.state != .Occupied do continue
 		w := e.value
 		if !ui.view_is_open(&app.views, JOURNAL_VIEW, w.name) { due = min(due, 50); continue } // (freed at a next turn)
-		if !w.follow || app.paused do continue
+		if !w.retry && (!w.follow || app.paused || ui.task_pending(&w.task)) do continue
 		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(now, w.next))) + 1, 1))
 	}
 
@@ -117,6 +119,7 @@ journals_due_ms :: proc(app: ^App) -> int {
 
 @(private = "file")
 event_window_free :: proc(w: ^Event_Window) {
+	ui.task_cancel(&w.task)
 	win_service_details_free(w.details)
 	ui.line_edit_destroy(&w.search)
 	ui.vlist_destroy(&w.vl)
@@ -155,8 +158,8 @@ services_tick :: proc(app: ^App) {
 	if app.tab == .Services && time.monotonic_diff(s.next, now) >= 0 && !services_busy(app) {
 		services_ask(app)
 	}
-	if service_details_shown(app) && s.event_follow && !app.paused && time.monotonic_diff(s.event_next, now) >= 0 && !tasks.job_busy(ui.chores(), &s.details_job) {
-		if u, ok := selected_service(app); ok { win_details_ask(app, u.name) }
+	if service_details_shown(app) && s.event_follow && !app.paused && time.monotonic_diff(s.event_next, now) >= 0 && !ui.task_pending(&s.details_task) {
+		if u, ok := selected_service(app); ok { _ = win_details_ask(app, u.name) }
 	}
 }
 
@@ -167,7 +170,7 @@ services_due_ms :: proc(app: ^App) -> int {
 	if app.tab == .Services {
 		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(now, app.services.next))) + 1, 1))
 	}
-	if service_details_shown(app) && app.services.event_follow {
+	if service_details_shown(app) && app.services.event_follow && !ui.task_pending(&app.services.details_task) {
 		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(now, app.services.event_next))) + 1, 1))
 	}
 	return due
@@ -413,47 +416,21 @@ eventlog_window_show :: proc(app: ^App, name: string) {
 	if !exists {
 		w        = (mem.new(Event_Window, context.allocator) or_else nil)
 		w.name   = (strings.clone(name, context.allocator) or_else "")
-		w.demo   = app.demo
-		w.state  = &app.main.state
 		w.level  = app.services.event_level
 		w.follow = app.services.event_follow
 		w.shown  = collections.array_make(int, 0, context.allocator)
 		w.shown_ids = collections.array_make(u64, 0, context.allocator)
-		w.job       = {work = win_event_window_work, data = w}
 		_ = collections.set(&app.services.windows, w.name, w)
 	}
-	tasks.job_ask(ui.chores(), &w.job)
-	w.next = time.monotonic_advance(time.monotonic_now(), EVENTLOG_FOLLOW_MS * time.Millisecond)
+	event_window_ask(app, w)
 	ui.view_open(&app.views, JOURNAL_VIEW, app, instance = w.name, owner = &app.main.state)
 }
 
 @(private = "file")
-win_event_window_work :: proc(data: rawptr) {
-	w     := (^Event_Window)(data)
-	d     := (mem.new(Win_Service_Details, os.heap_allocator()) or_else nil)
-	a     := arena_allocator(&d.arena)
-	d.name = (strings.clone(w.name, a) or_else "")
-	d.dependencies = collections.array_make(string, 0, a)
-	d.dependents   = collections.array_make(string, 0, a)
-	d.events       = collections.array_make(Win_Event_Entry, 0, a)
-	if w.demo != nil {
-		demo_service_details(w.demo, d, a)
-	} else {
-		win_service_details_read(d, a)
-	}
-	if !ui.post(w.state, win_event_window_posted, d) { win_service_details_free(d) }
-}
-
-@(private = "file")
-win_event_window_posted :: proc(data: rawptr, _: u64) {
-	d   := (^Win_Service_Details)(data)
-	app := the_app
-	if app == nil { win_service_details_free(d); return }
-	w, ok := collections.get(&app.services.windows, d.name)
-	if !ok { win_service_details_free(d); return }
-	win_service_details_free(w.details)
-	w.details = d
-	w.serial += 1
+event_window_ask :: proc(app: ^App, w: ^Event_Window) {
+	w.retry = !win_details_submit(app, &w.task, w.name, window = true)
+	delay  := w.retry ?EVENTLOG_RETRY_MS: EVENTLOG_FOLLOW_MS
+	w.next  = time.monotonic_advance(time.monotonic_now(), time.Duration(delay) * time.Millisecond)
 }
 
 @(private = "file")

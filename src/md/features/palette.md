@@ -4,6 +4,9 @@ inspecteur's palette is trame's, the one every program has (its intent: trame's
 `src/md/features/palette.md`; its API: `docs/palette.md`). inspecteur gives it sources and acts on the choices of its
 own. The code is `src/commands.fm` (the commands) and `src/go_to.fm` (Go to).
 
+Go to workers post answers through the palette's counted handle. If submission fails, the window thread drops
+the question directly. A worker can finish after the palette closes.
+
 ## The sources
 
 | Prefix | Source | Whose | What choosing does |

@@ -1,5 +1,9 @@
 # Services and Startup: systemd over D-Bus
 
+On Windows, the details pane and each Event Log view have a task slot. A request owns the service name and keeps
+SCM and Event Log calls on a worker. A new selection replaces the pane's request. Closing an Event Log view cancels
+delivery so a reopened view cannot receive an old result.
+
 ## The bus, not systemctl
 
 The services come from systemd's managers over D-Bus, through the toolkit's own client (`trame:dbus`, no libdbus, no

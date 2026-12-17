@@ -10,6 +10,7 @@
 
 #import "std:collections"
 mem :: #import "std:memory"
+#import "std:os"
 #import "std:sync"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
@@ -22,7 +23,7 @@ GPU_PROCS_MAX :: 256
 GPU_READ_NUMBERS :: u8(1)
 GPU_READ_PROCESSES :: u8(2)
 
-// One reading of a GPU. Fixed size: it is copied from the GPU thread to the window's under the lock.
+// One reading of a GPU. The snapshot owns any text that is not a literal.
 Gpu_Read :: struct {
 	name:       [96]u8,
 	name_len:   int,
@@ -59,7 +60,8 @@ Gpu_Watch :: struct {
 	requested: Atomic(u8),
 	wake_due:  bool, // the window retries if the chore queue was full
 	demo:      ^Demo, // not nil: the GPUs are the demo's
-	snap:      Gpu_Snapshot, // the last reading, under the mutex
+	pending:   Atomic(^Gpu_Snapshot), // the reader publishes; the window takes ownership
+	current:   ^Gpu_Snapshot, // the window's snapshot, shared by the charts and the process table
 }
 
 // A GPU as the window has it: its last reading and its graphs.
@@ -88,6 +90,9 @@ gpu_stop :: proc(w: ^Gpu_Watch) {
 	thread.join(w.thread)
 	thread.destroy(w.thread)
 	w.thread = nil
+	mem.free(w.pending.exchange(nil, .Acq_Rel), os.heap_allocator())
+	mem.free(w.current, os.heap_allocator())
+	w.current = nil
 }
 
 // Says whether the GPUs' numbers are wanted, and what each process uses of them; a change wakes the thread at once (a
@@ -113,10 +118,12 @@ gpu_wake :: proc(data: rawptr) {
 // gpu_procs.
 gpus_sample :: proc(m: ^Machine, history: bool) {
 	w := &m.gpu
-	sync.mutex_lock(&w.mutex)
-	snap := w.snap
-	sync.mutex_unlock(&w.mutex)
-	if snap.readings == 0 do return
+	if pending := w.pending.exchange(nil, .Acq_Rel); pending != nil {
+		mem.free(w.current, os.heap_allocator())
+		w.current = pending
+	}
+	snap := w.current
+	if snap == nil do return
 	if m.gpus.count != snap.count { _ = collections.resize(&m.gpus, snap.count) }
 	fresh         := snap.readings != m.gpu_readings
 	m.gpu_readings = snap.readings
@@ -134,13 +141,11 @@ gpus_sample :: proc(m: ^Machine, history: bool) {
 // The video memory each process holds and its use of the GPUs, by pid, over every GPU (temporary allocator; empty when
 // no GPU tells it).
 gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any: bool) {
-	w := &m.gpu
-	sync.mutex_lock(&w.mutex)
-	defer sync.mutex_unlock(&w.mutex)
-	if w.snap.proc_count == 0 do return {}, false
-	out = collections.map_make(i32, Gpu_Proc, w.snap.proc_count, context.temp_allocator)
+	snap := m.gpu.current
+	if snap == nil || snap.proc_count == 0 do return {}, false
+	out = collections.map_make(i32, Gpu_Proc, snap.proc_count, context.temp_allocator)
 
-	for p in w.snap.procs[:w.snap.proc_count] {
+	for p in snap.procs[:snap.proc_count] {
 		q       := (collections.get(&out, p.pid) or_else {})
 		q.bytes += p.bytes
 		q.util  += p.util
@@ -154,6 +159,7 @@ gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any:
 gpu_run :: proc(data: rawptr) {
 	w := (^Gpu_Watch)(data)
 	r: Gpu_Reader
+	readings := 0
 	defer if w.demo == nil { gpu_reader_close(&r) }
 
 	for {
@@ -161,9 +167,13 @@ gpu_run :: proc(data: rawptr) {
 		wanted  := request & GPU_READ_NUMBERS != 0
 		snap    := Gpu_Snapshot {want_procs = request & GPU_READ_PROCESSES != 0}
 		if w.demo != nil { demo_gpus_read(w.demo, &snap) } else { gpu_read(&r, &snap, wanted) }
+		if reading, err := mem.new(Gpu_Snapshot, os.heap_allocator()); err == .None {
+			readings     += 1
+			snap.readings = readings
+			reading^      = snap
+			mem.free(w.pending.exchange(reading, .Acq_Rel), os.heap_allocator())
+		}
 		sync.mutex_lock(&w.mutex)
-		snap.readings = w.snap.readings + 1
-		w.snap        = snap
 		if !w.stop && w.requested.load(.Acquire) == request { _ = sync.cond_wait_with_timeout(&w.cond, &w.mutex, GPU_PERIOD) }
 		stop := w.stop
 		sync.mutex_unlock(&w.mutex)

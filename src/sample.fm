@@ -80,10 +80,10 @@ Sampling :: struct {
 	seen:     collections.Map(i32, u64), // pid -> start of the last reading: their facts were read
 	readings: int,
 	info_read, catalog_read, session_read: bool,
-	// shared, under the mutex
+	// The mutex protects the startup wait and the State pointer.
 	mutex: sync.Mutex,
 	cond:  sync.Cond, // `ready` was set (the first frame waits for the first reading)
-	ready: ^Reading, // the last reading, not taken yet
+	ready: Atomic(^Reading), // the last reading, not taken yet
 	state: ^ui.State, // where a reading is posted (nil before the window)
 	// the window's
 	ask:   Sample_Ask, // stable until the reading returns
@@ -96,7 +96,7 @@ sampling_init :: proc(s: ^Sampling, demo: ^Demo) {
 
 // After the chores stopped (no reading runs).
 sampling_destroy :: proc(s: ^Sampling) {
-	if s.ready != nil { reading_free(s.ready) }
+	if ready := s.ready.load(.Acquire); ready != nil { reading_free(ready) }
 	if s.opened && s.demo == nil {
 		if s.ok { proc_reader_destroy(&s.procs) }
 		machine_reader_destroy(&s.machine)
@@ -124,7 +124,7 @@ sampling_attach :: proc(app: ^App, state: ^ui.State) {
 	sync.mutex_lock(&s.mutex)
 	s.state = state
 
-	for s.ready == nil && s.asked {
+	for s.ready.load(.Acquire) == nil && s.asked {
 		left := FIRST_READING_WAIT - time.monotonic_since(began)
 		if left <= 0 do break
 		_ = sync.cond_wait_with_timeout(&s.cond, &s.mutex, left)
@@ -144,10 +144,7 @@ sample_posted :: proc(_: rawptr, _: u64) {
 // The last reading becomes the machine's, the processes', their groups and their rows.
 sample_take :: proc(app: ^App) {
 	s := &app.sampling
-	sync.mutex_lock(&s.mutex)
-	r      := s.ready
-	s.ready = nil
-	sync.mutex_unlock(&s.mutex)
+	r := s.ready.exchange(nil, .Acq_Rel)
 	if r == nil do return
 	defer reading_free(r)
 	s.asked = false
@@ -240,9 +237,8 @@ sampling_work :: proc(data: rawptr) {
 	if s.ok { reading_make(s, r, ask, i64(time.monotonic_now())) }
 	r.took = time.monotonic_since(t0)
 	sync.mutex_lock(&s.mutex)
-	old    := s.ready
-	s.ready = r
-	state  := s.state
+	old   := s.ready.exchange(r, .Acq_Rel)
+	state := s.state
 	sync.cond_broadcast(&s.cond)
 	sync.mutex_unlock(&s.mutex)
 	// (none waits: the window asks the next reading once it took the last)
