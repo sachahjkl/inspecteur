@@ -13,7 +13,6 @@ fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
@@ -66,6 +65,7 @@ Service_List :: struct {
 // What the window asks the job (under the services' mutex).
 @(private = "file")
 Service_Ask :: struct {
+	services: ^Services,
 	manager: Manager,
 	action:  Service_Action,
 	units:   collections.Array(string), // the heap's (the worker takes them: ask_units_take)
@@ -123,12 +123,11 @@ Services :: struct {
 	pane:        Journal_View, // the details' view: the selected service's details and journal
 	select_name: string, // owned: a service to select once a reading lists it (Go to service)
 	details_for: u64, // the service the details were asked for (its name's id)
-	job:         tasks.Job,
-	bus:         Service_Bus, // the job's own
+	requests:    tasks.Pool,
+	read_count:  Atomic(int),
+	bus:         Service_Bus, // the worker's own
 	demo:        ^Demo, // not nil: the services are the demo's
 	state:       ^ui.State, // the window a reading is posted to
-	mutex:       sync.Mutex,
-	ask:         Service_Ask, // under the mutex
 	list:        ^Service_List, // the window's
 	readings:    u64, // counts the readings taken (the palette's Go to reads again)
 	rows:        Section_Table,
@@ -155,13 +154,16 @@ services_init :: proc(s: ^Services, app: ^App) {
 	s.manager = app.settings.extra.manager
 	s.demo    = app.demo
 	s.state   = &app.main.state
-	s.job     = {work = services_work, data = s}
+	tasks.start(&s.requests, {threads = 1, submission_capacity = ui.POST_CAPACITY_DEFAULT})
 	journal_view_init(&s.pane, app.demo, &app.main.state)
+}
+
+services_stop :: proc(s: ^Services) {
+	tasks.stop(&s.requests, services_ask_free)
 }
 
 // After the chores stopped (no reading runs).
 services_destroy :: proc(s: ^Services) {
-	ask_units_free(&s.ask.units)
 	service_bus_close(&s.bus)
 	journal_view_destroy(&s.pane)
 	mem.free(s.select_name, context.allocator)
@@ -179,33 +181,45 @@ service_list_free :: proc(l: ^Service_List) {
 // Asks for a reading of the manager shown, after `action` on each of `units` when there is one.
 services_ask :: proc(app: ^App, action := Service_Action.None, units: []string = nil) {
 	s := &app.services
-	sync.mutex_lock(&s.mutex)
-	s.ask.manager = s.manager
-	if action != .None {
-		s.ask.action = action
-		ask_units_set(&s.ask.units, units)
+	if app.closing do return
+	heap := os.heap_allocator()
+	request := mem.new(Service_Ask, heap) or {
+		if action != .None { s.pending = .None }
+		return
 	}
-	sync.mutex_unlock(&s.mutex)
-	tasks.job_ask(ui.chores(), &s.job)
+	request^ = {services = s, manager = s.manager, .action}
+	if action != .None { request.units = ask_units_clone(units, heap) }
+	_ = s.read_count.add(1, .Relaxed)
+	if !tasks.submit(&s.requests, services_work, request) {
+		services_ask_free(request)
+		if action != .None { s.pending = .None }
+	}
 	s.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
+}
+
+@(private = "file")
+services_ask_free :: proc(data: rawptr) {
+	request := (^Service_Ask)(data)
+	_ = request.services.read_count.sub(1, .Relaxed)
+	ask_units_free(&request.units)
+	mem.free(request, os.heap_allocator())
 }
 
 // The units of an action, the heap's copies (the window asks, the worker takes them into its reading's arena).
 @(private = "file")
-ask_units_set :: proc(to: ^collections.Array(string), units: []string) {
-	ask_units_free(to)
-	to^ = collections.array_make(string, len(units), os.heap_allocator())
+ask_units_clone :: proc(units: []string, heap: Allocator) -> (out: collections.Array(string)) {
+	out = collections.array_make(string, len(units), heap)
 
-	for u in units { collections.append(to, (strings.clone(u, os.heap_allocator()) or_else "")) }
+	for u in units { _ = collections.append(&out, (strings.clone(u, heap) or_else "")) }
+	return
 }
 
 @(private = "file")
-ask_units_take :: proc(from: ^collections.Array(string), a: Allocator) -> []string {
+ask_units_in_arena :: proc(from: ^collections.Array(string), a: Allocator) -> []string {
 	out := (mem.make_slice(string, from.count, a) or_else nil)
 
 	for u, i in collections.to_slice(from) { out[i] = (strings.clone(u, a) or_else "") }
 
-	ask_units_free(from)
 	return out
 }
 
@@ -218,19 +232,18 @@ ask_units_free :: proc(units: ^collections.Array(string)) {
 }
 
 // Whether a reading is asked or under way.
-services_busy :: proc(app: ^App) -> bool { return tasks.job_busy(ui.chores(), &app.services.job) }
+services_busy :: proc(app: ^App) -> bool { return app.services.read_count.load(.Relaxed) != 0 }
 
 @(private = "file")
 services_work :: proc(data: rawptr) {
-	s := (^Services)(data)
+	request := (^Service_Ask)(data)
+	s := request.services
+	defer services_ask_free(request)
 	l := (mem.new(Service_List, context.allocator) or_else nil)
 	// (the reading's texts in its arena; the bus's connections keep the heap: they outlive the reading)
 	a := arena_allocator(&l.arena)
-	sync.mutex_lock(&s.mutex)
-	ask_manager, ask_action := s.ask.manager, s.ask.action
-	acted       := ask_units_take(&s.ask.units, a)
-	s.ask.action = .None
-	sync.mutex_unlock(&s.mutex)
+	ask_manager, ask_action := request.manager, request.action
+	acted := ask_units_in_arena(&request.units, a)
 	l.units   = collections.array_make(Service, 0, a)
 	l.manager = ask_manager
 	if ask_action != .None {

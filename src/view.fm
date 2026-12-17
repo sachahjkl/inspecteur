@@ -48,9 +48,8 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 	// Ctrl held: the rows stand still under the pointer (a key pressed before the window had the keyboard is not held:
 	// the compositor's Ctrl+Shift+Escape that opened it)
 	app.held = ui.key_held(.Ctrl)
-	// (the user's themes file: a task reads it when it changed; app_params shows it. Each look posts its answer, a frame of
-	// its own: at rest the sample, which looks at the file's time, asks for it)
-	if app.themes_changed || app.paused || app.themes_file.due_ms == 0 || app.themes_file.busy || app.themes_file.serial != app.themes_file.seen {
+	// Trame posts only changed themes. A pending read needs no extra frame.
+	if app.themes_changed || app.paused || app.themes_file.due_ms == 0 || app.themes_file.serial != app.themes_file.seen {
 		if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
 	}
 	// (--setup: the install's view, opened in the first build: its owner is this window)
@@ -291,7 +290,7 @@ processes_reveal :: proc(app: ^App, pid: i32, start: u64) -> bool {
 	mem.free(app.table.query, context.allocator)
 	app.table.query = ""
 	if at >= 0 && at < app.table.owner.count {
-		if o := app.table.owner.data[at]; o >= 0 { collections.set(&app.table.expanded, u64(app.sampler.procs.data[o].entry) | APP_ID_MARK, true) }
+		if o := app.table.owner.data[at]; o >= 0 { _ = collections.set(&app.table.expanded, u64(app.sampler.procs.data[o].entry) | APP_ID_MARK, true) }
 	}
 
 	// (in the tree: its line of parents opened)
@@ -320,10 +319,10 @@ query_set :: proc(app: ^App, q: string) {
 group_toggle :: proc(app: ^App, r: Row) {
 	if r.kind == .App {
 		key := app.table.groups.data[r.index].key
-		if (collections.get(&app.table.expanded, key) or_else {}) { collections.remove(&app.table.expanded, key) } else { collections.set(&app.table.expanded, key, true) }
+		if (collections.get(&app.table.expanded, key) or_else {}) { collections.remove(&app.table.expanded, key) } else { _ = collections.set(&app.table.expanded, key, true) }
 	} else if r.branch {
 		key := proc_key(app.sampler.procs.data[r.index])
-		if (collections.get(&app.table.collapsed, key) or_else {}) { collections.remove(&app.table.collapsed, key) } else { collections.set(&app.table.collapsed, key, true) }
+		if (collections.get(&app.table.collapsed, key) or_else {}) { collections.remove(&app.table.collapsed, key) } else { _ = collections.set(&app.table.collapsed, key, true) }
 	}
 	rows_again(app)
 	app.vl.reveal = REVEAL_BUILDS

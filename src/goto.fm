@@ -86,7 +86,7 @@ go_to_processes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q:
 
 	for &pr in collections.to_slice(&app.sampler.procs) {
 		if pr.ended do continue
-		collections.append(&lines, Go_To_Proc_Line {
+		_ = collections.append(&lines, Go_To_Proc_Line {
 				pid = pr.pid, start = pr.start,
 				name  = (strings.clone(pr.name, al) or_else ""),
 				about = (strings.clone(pr.user, al) or_else ""),

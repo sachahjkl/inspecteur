@@ -52,7 +52,7 @@ demo_services_read :: proc(_: ^Demo, manager: Manager, out: ^collections.Array(S
 	list := manager == .System ?DEMO_SYSTEM_SERVICES[:]: DEMO_USER_SERVICES[:]
 
 	for s in list {
-		collections.append(out, Service {name = s.name, description = s.description, load = "loaded", active = s.active, sub = s.sub, file = s.file,
+		_ = collections.append(out, Service {name = s.name, description = s.description, load = "loaded", active = s.active, sub = s.sub, file = s.file,
 				pid = s.pid, memory = s.mem_mb > 0 ?s.mem_mb * 1024 * 1024: MEMORY_UNKNOWN})
 	}
 
@@ -60,7 +60,7 @@ demo_services_read :: proc(_: ^Demo, manager: Manager, out: ^collections.Array(S
 }
 
 demo_startup_read :: proc(_: ^Demo, out: ^collections.Array(Startup_Item), _: Allocator) -> string {
-	collections.append_slice(out, []Startup_Item {
+	_ = collections.append_slice(out, []Startup_Item {
 			Startup_Item {kind = .Autostart, id = "org.gnome.Software.desktop", name = "GNOME Software", command = "gnome-software --gapplication-service", icon = "demo:software", path = "/etc/xdg/autostart/org.gnome.Software.desktop", enabled = true, status = i18n.tr("Enabled"), can_toggle = true},
 			Startup_Item {kind = .Autostart, id = "nextcloud.desktop", name = "Nextcloud", command = "nextcloud --background", icon = "demo:sync", path = "~/.config/autostart/nextcloud.desktop", enabled = false, status = i18n.tr("Disabled"), can_toggle = true},
 			Startup_Item {kind = .Autostart, id = "org.gnome.Evolution-alarm-notify.desktop", name = "Evolution Alarm Notify", command = "/usr/libexec/evolution-data-server/evolution-alarm-notify", icon = "demo:alarm", path = "/etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop", enabled = true, status = i18n.tr("Enabled"), can_toggle = true},
@@ -84,13 +84,13 @@ demo_info_read :: proc(s: ^Info_Static) {
 	s.session  = "wayland"
 	s.display  = "Wayland (wayland-0)"
 	s.cpu      = demo_cpu_info()
-	collections.append(&s.gpus, Info_Gpu {name = "NVIDIA Corporation AD104 [GeForce RTX 4070]", vendor = "NVIDIA Corporation", ids = "10de:2786", driver = "nvidia", slot = "0000:01:00.0", named = true})
-	collections.append_slice(&s.fss, []Info_Fs {
+	_ = collections.append(&s.gpus, Info_Gpu {name = "NVIDIA Corporation AD104 [GeForce RTX 4070]", vendor = "NVIDIA Corporation", ids = "10de:2786", driver = "nvidia", slot = "0000:01:00.0", named = true})
+	_ = collections.append_slice(&s.fss, []Info_Fs {
 			Info_Fs {mount = "/", device = "/dev/nvme0n1p2", kind = "ext4", size = 980 * 1024 * 1024 * 1024, free = 512 * 1024 * 1024 * 1024},
 			Info_Fs {mount = "/boot", device = "/dev/nvme0n1p1", kind = "vfat", size = 1024 * 1024 * 1024, free = 820 * 1024 * 1024},
 			Info_Fs {mount = "/mnt/data", device = "/dev/sda1", kind = "btrfs", size = 3700 * 1024 * 1024 * 1024, free = 2100 * 1024 * 1024 * 1024},
 		})
-	collections.append(&s.screens, Info_Screen {connector = "DP-1", name = "DELL U2723QE", mode = "3840x2160"})
+	_ = collections.append(&s.screens, Info_Screen {connector = "DP-1", name = "DELL U2723QE", mode = "3840x2160"})
 }
 
 // (a task of the chores: the Properties of a demo process; constants alone)
@@ -106,22 +106,22 @@ demo_props_read :: proc(_: ^Demo, pid: i32, p: ^Props_Data, a: Allocator) {
 		for k in 0..<int(q.threads) {
 			name := q.name
 			if k > 0 { name = k % 3 == 1 ?"worker": k % 3 == 2 ?"IPC I/O": "timer" }
-			collections.append(&p.threads, Thread_Row {tid = q.pid + i32(k), .name, state = .Sleeping, cpu_ns = u64(1 + k * 3) * 1_000_000_000 / u64(k + 1), nice = 0})
+			_ = collections.append(&p.threads, Thread_Row {tid = q.pid + i32(k), .name, state = .Sleeping, cpu_ns = u64(1 + k * 3) * 1_000_000_000 / u64(k + 1), nice = 0})
 		}
 	case .Files:
-		collections.append_slice(&p.files, []File_Row {
+		_ = collections.append_slice(&p.files, []File_Row {
 				File_Row {0, "/dev/null"}, File_Row {1, "pipe:[48211]"}, File_Row {2, "pipe:[48211]"}, File_Row {3, "anon_inode:[eventfd]"},
 				File_Row {4, "socket:[51002]"}, File_Row {5, "/home/alex/.cache/fontconfig/cache-file"}, File_Row {6, "/home/alex/Documents/notes.txt"},
 			})
 	case .Modules:
 		sp := strings.index_byte(q.cmd, ' ')
-		collections.append_slice(&p.modules, []Module_Row {
+		_ = collections.append_slice(&p.modules, []Module_Row {
 				Module_Row {q.cmd[:sp >= 0 ?sp:len(q.cmd)], 14 * 1024 * 1024},
 				Module_Row {"/usr/lib/libc.so.6", 2 * 1024 * 1024}, Module_Row {"/usr/lib/libm.so.6", 940 * 1024}, Module_Row {"/usr/lib/libwayland-client.so.0", 64 * 1024},
 				Module_Row {"/usr/lib/locale/locale-archive", 3 * 1024 * 1024}, Module_Row {"/usr/lib/ld-linux-x86-64.so.2", 220 * 1024},
 			})
 	case .Environment:
-		collections.append_slice(&p.env, []string {
+		_ = collections.append_slice(&p.env, []string {
 				"HOME=/home/alex", "LANG=en_US.UTF-8", "PATH=/usr/local/bin:/usr/bin", "SHELL=/bin/bash", "USER=alex",
 				"WAYLAND_DISPLAY=wayland-0", "XDG_CURRENT_DESKTOP=GNOME", "XDG_SESSION_TYPE=wayland",
 			})
@@ -160,7 +160,7 @@ demo_unit_details :: proc(d: ^Demo, u: ^Unit_Details, a: Allocator) {
 
 		for l, i in lines {
 			msg := strings.count(l.text, "{}") == 2 ?fmt.to_string(l.text, base, base, allocator = a): fmt.to_string(l.text, base, allocator = a)
-			collections.append(&u.journal, Journal_Entry {
+			_ = collections.append(&u.journal, Journal_Entry {
 					usec = (u.since + i64(i) * 47) * 1_000_000, priority = l.priority, pid = i32(max(s.pid, 1)), ident = (strings.clone(base, a) or_else ""),
 					message = msg,
 				})

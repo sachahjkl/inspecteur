@@ -422,10 +422,10 @@ pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				// (the head: the beat's line cut where it is written so far)
 				t := (d.phase - prev[0]) / max(q[0] - prev[0], 1e-6)
 				y := prev[1] + (q[1] - prev[1]) * t
-				collections.append(&pts, draw.Vec2 {x0 + d.phase * beat, base - y * amp})
+				_ = collections.append(&pts, draw.Vec2 {x0 + d.phase * beat, base - y * amp})
 				break
 			}
-			collections.append(&pts, draw.Vec2 {x0 + q[0] * beat, base - q[1] * amp})
+			_ = collections.append(&pts, draw.Vec2 {x0 + q[0] * beat, base - q[1] * amp})
 			prev = q
 		}
 	}

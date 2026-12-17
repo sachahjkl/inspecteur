@@ -10,7 +10,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-#import "trame:platform"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
@@ -103,11 +102,8 @@ info_report :: proc(app: ^App) -> []Info_Group {
 			add(&lines, sc.device, joined)
 		}
 	}
-	if w := app.main.win; w != nil {
-		size := platform.monitor_size(w)
-		d    := platform.display_info(w)
-		if size.x > 0 { add(&lines, i18n.tr("This window's screen"), fmt.temp(i18n.tr("{}×{} logical pixels, {:.0f} Hz"), size.x, size.y, d.hz)) }
-	}
+	size := app.screen_size
+	if size.x > 0 { add(&lines, i18n.tr("This window's screen"), fmt.temp(i18n.tr("{}×{} logical pixels, {:.0f} Hz"), size.x, size.y, app.screen_rate)) }
 	group(&groups, &lines, i18n.tr("Displays"), lucide.MONITOR)
 
 	if s != nil {
@@ -192,7 +188,7 @@ win_info_actions :: proc(app: ^App, em: f32) {
 
 info_copy :: proc(app: ^App) {
 	text := info_text(info_report(app))
-	platform.set_clipboard(app.main.win, text)
+	ui.window_clipboard_set(text)
 	n := strings.count(text, "\n")
 	announce(app, fmt.temp(i18n.tr(n, "Copied the system's information ({} lines)", "Copied the system's information ({} lines)"), n))
 }

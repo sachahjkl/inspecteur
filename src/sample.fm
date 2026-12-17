@@ -1,7 +1,7 @@
 #module inspecteur
 
 // A sample, read off the window's thread. A reading of the machine and of every process (/proc: a file of a process stuck
-// in the kernel can make a read wait) is a tasks.Job on the toolkit's chores: its work reads into a Reading of its own,
+// in the kernel can make a read wait) runs on the toolkit's chores: its work reads into a Reading of its own,
 // swaps it in under the mutex and posts sample_posted (ui.post), which wakes the window; the window applies it to the
 // machine and the processes (machine_apply, sampler_apply) and makes its rows. One reading is asked at a time: the
 // window asks the next one once it took the last, so the readers (which keep the counters of the last reading) and the
@@ -17,7 +17,6 @@ mem :: #import "std:memory"
 time :: #import "std:temporal"
 fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
-tasks :: #import "trame:tasks"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
@@ -71,7 +70,6 @@ Reading :: struct {
 
 // The readers, which the job alone touches, and the reading handed to the window.
 Sampling :: struct {
-	job:    tasks.Job,
 	demo:   ^Demo, // not nil: every reading is the demo's
 	themes: string, // the user's themes file, whose time of change each reading takes (the window's path)
 	// the job's
@@ -85,16 +83,15 @@ Sampling :: struct {
 	// shared, under the mutex
 	mutex: sync.Mutex,
 	cond:  sync.Cond, // `ready` was set (the first frame waits for the first reading)
-	ask:   Sample_Ask,
 	ready: ^Reading, // the last reading, not taken yet
 	state: ^ui.State, // where a reading is posted (nil before the window)
 	// the window's
+	ask:   Sample_Ask, // stable until the reading returns
 	asked: bool, // a reading was asked and not taken
 }
 
 sampling_init :: proc(s: ^Sampling, demo: ^Demo) {
 	s.demo = demo
-	s.job  = {work = sampling_work, data = s}
 }
 
 // After the chores stopped (no reading runs).
@@ -113,12 +110,10 @@ sample_ask :: proc(app: ^App) {
 	s := &app.sampling
 	app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	if s.asked do return
-	sync.mutex_lock(&s.mutex)
 	// (a reading sooner than the period, after an action, gives the graphs no point: their span stays the period's)
 	s.ask = {history = !app.sample_extra, cpu_shown = app.tab == .Performance && app.device.kind == .Cpu}
-	sync.mutex_unlock(&s.mutex)
-	app.sample_extra = false
-	s.asked = tasks.job_ask(ui.chores(), &s.job)
+	s.asked = ui.chore_submit(sampling_work, s)
+	if s.asked { app.sample_extra = false }
 }
 
 // Once the window is there: the readings are posted to it. Waits for the first reading (at most FIRST_READING_WAIT) and
@@ -230,9 +225,7 @@ reading_keep :: proc(app: ^App, r: ^Reading) {
 @(private = "file")
 sampling_work :: proc(data: rawptr) {
 	s := (^Sampling)(data)
-	sync.mutex_lock(&s.mutex)
 	ask := s.ask
-	sync.mutex_unlock(&s.mutex)
 	t0 := time.monotonic_now()
 	r  := (mem.new(Reading, context.allocator) or_else nil)
 	if !s.opened {
@@ -317,7 +310,7 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 	if r.problem == "" {
 		collections.clear(&s.seen)
 
-		for c in collections.to_slice(&r.procs) { collections.set(&s.seen, c.pid, c.start) }
+		for c in collections.to_slice(&r.procs) { _ = collections.set(&s.seen, c.pid, c.start) }
 	}
 	reading_windows_read(&r.windows, s.demo != nil)
 }

@@ -65,6 +65,7 @@ HANDLES_MAX_SHOW :: 1024
 
 Priority :: struct { name: string, nice: i8 }
 
+@(error)
 Read_State :: enum u8 { Read, Denied, Gone }
 
 Win_Privilege_Row :: struct {
@@ -340,7 +341,7 @@ win_read_peb_params :: proc(h: win.HANDLE) -> (params: winapi.Decoded_Peb_Params
 		if !win.ReadProcessMemory(h, rawptr(uintptr(peb32.ProcessParameters)), &raw_params[0], len(raw_params), &got) || got < len(raw_params) {
 			return {}, .Denied
 		}
-		if p, ok := winapi.decode_peb_params_32(raw_params); ok { return p, .Read }
+		if p, ok := winapi.decode_peb_params_32(raw_params); ok { return p }
 		return {}, .Denied
 	}
 
@@ -357,7 +358,7 @@ win_read_peb_params :: proc(h: win.HANDLE) -> (params: winapi.Decoded_Peb_Params
 	if !win.ReadProcessMemory(h, rawptr(uintptr(peb64.ProcessParameters)), &raw_params[0], len(raw_params), &got) || got < len(raw_params) {
 		return {}, .Denied
 	}
-	if p, ok := winapi.decode_peb_params_64(raw_params); ok { return p, .Read }
+	if p, ok := winapi.decode_peb_params_64(raw_params); ok { return p }
 	return {}, .Denied
 }
 
@@ -377,7 +378,7 @@ win_proc_cwd :: proc(pid: i32, start: u64, a: Allocator) -> (string, Read_State)
 	if !win.ReadProcessMemory(h, rawptr(uintptr(params.cwd_addr)), raw_data(buf), win.SIZE_T(len(buf)), &got) || got == 0 {
 		return "", .Denied
 	}
-	return winapi.decode_utf16le(buf[:min(int(got), len(buf))], a), .Read
+	return winapi.decode_utf16le(buf[:min(int(got), len(buf))], a)
 }
 
 // Reads environment variables from the target process's PEB (supports both 64-bit and WOW64 32-bit).

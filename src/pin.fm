@@ -36,7 +36,7 @@ pins_load :: proc(t: ^Table, list: string) {
 	for name in strings.split_iterator(&rest, ",") {
 		n := strings.trim_space(name)
 		if n != "" && !collections.has(&t.pinned, n) {
-			collections.set(&t.pinned, (strings.clone(n, context.allocator) or_else ""), true)
+			_ = collections.set(&t.pinned, (strings.clone(n, context.allocator) or_else ""), true)
 		}
 	}
 }
@@ -57,7 +57,7 @@ pin_switch :: proc(app: ^App) {
 	t      := &app.table
 	pinned := !(collections.get(&t.pinned, name) or_else {})
 	if pinned {
-		collections.set(&t.pinned, (strings.clone(name, context.allocator) or_else ""), true)
+		_ = collections.set(&t.pinned, (strings.clone(name, context.allocator) or_else ""), true)
 	} else if collections.has(&t.pinned, name) {
 		key, _, _ := collections.remove_kv(&t.pinned, name)
 		mem.free(key, context.allocator)
@@ -66,7 +66,7 @@ pin_switch :: proc(app: ^App) {
 
 	for e in t.pinned.entries {
 		if e.state != .Occupied do continue
-		collections.append(&names, e.key)
+		_ = collections.append(&names, e.key)
 	}
 
 	joined, _ := strings.join(collections.to_slice(&names), ",", context.temp_allocator)

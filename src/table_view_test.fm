@@ -3,6 +3,7 @@
 #import "std:collections"
 #import "std:math"
 mem :: #import "std:memory"
+#import "std:sync"
 #import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
@@ -19,9 +20,9 @@ a_name_is_whole_when_its_column_has_room :: proc(t: ^testing.T) {
 	defer collections.destroy(&app.sampler.procs)
 	defer collections.destroy(&app.windows)
 	catalog_add_entry(&app.catalog, "chat", "Messagerie instantanée", "", "chat", "")
-	collections.append(&app.sampler.procs, Proc {pid = 10, ppid = 1, entry = 0, name = "chat", search = "chat"})
-	collections.append(&app.sampler.procs, Proc {pid = 11, ppid = 10, entry = -1, name = "chat-helper", search = "chat-helper"})
-	collections.append(&app.windows, App_Window {entry = 0})
+	_ = collections.append(&app.sampler.procs, Proc {pid = 10, ppid = 1, entry = 0, name = "chat", search = "chat"})
+	_ = collections.append(&app.sampler.procs, Proc {pid = 11, ppid = 10, entry = -1, name = "chat-helper", search = "chat-helper"})
+	_ = collections.append(&app.windows, App_Window {entry = 0})
 	table_columns_init(&app.table)
 	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	testing.expect_value(t, app.table.groups.data[0].count, 2)
@@ -85,7 +86,11 @@ processes_view_is_still_at_rest :: proc(t: ^testing.T) {
 				app.shared.font = s.state.base_style.font
 				build_processes(app, ui.font_size())
 			}})
-	session.frames(s, 3)
+	// A cold font can publish between the two samples and request its own frame.
+	session.frame(s)
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+		return sync.wait_group_count(&s.state.font_jobs) == 0 && !ui.needs_frame(s.state)
+	}, "the initial process table and its fonts to settle")
 	testing.expect(t, !s.state.anim_busy, "no running animation at rest")
 	testing.expect(t, !ui.needs_frame(s.state), "no extra frame needed at rest")
 	testing.expectf(t, ui.wake_in_ms(s.state) <= 0, "no caret or timer wake at rest (got {} ms)", ui.wake_in_ms(s.state))

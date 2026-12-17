@@ -26,7 +26,7 @@ app_windows_read :: proc(app: ^App) {
 		entries := collections.to_slice(&app.catalog.entries)
 
 		for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
-			collections.append(&app.windows, App_Window {entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
+			_ = collections.append(&app.windows, App_Window {entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
 		}
 
 		return
@@ -35,7 +35,7 @@ app_windows_read :: proc(app: ^App) {
 	for t in platform.toplevels(app.main.win, context.temp_allocator) {
 		e := catalog_match(&app.catalog, t.app_id, "", "")
 		if e < 0 do continue
-		collections.append(&app.windows, App_Window {entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
+		_ = collections.append(&app.windows, App_Window {entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
 	}
 }
 

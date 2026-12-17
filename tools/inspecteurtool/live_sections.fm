@@ -325,7 +325,7 @@ named_texts :: proc(c: ^cdp.Client, name: string, most: int) -> string {
 
 	for box, i in cdp.find_name(c, name) {
 		if i == most do break
-		fmt.write(&b, "{}{:q}", i > 0 ?", ": "", box.text)
+		_, _ = fmt.write(&b, "{}{:q}", i > 0 ?", ": "", box.text)
 	}
 
 	return strings.to_string(&b)

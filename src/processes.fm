@@ -154,7 +154,7 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 	n := len(procs)
 	collections.clear(&t.at)
 
-	for p, i in procs { collections.set(&t.at, p.pid, i) }
+	for p, i in procs { _ = collections.set(&t.at, p.pid, i) }
 
 	// Prune dead keys from collapsed so long-running sessions with process churn stay bounded in memory.
 	// Clearing and re-inserting live keys drops open-addressing tombstones so the bucket array never grows under churn.
@@ -196,7 +196,7 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 
 		for q >= 0 && t.path.count <= n {
 			if t.owner.data[q] != -2 { found = t.owner.data[q]; break }
-			collections.append(&t.path, q)
+			_ = collections.append(&t.path, q)
 			if procs[q].entry >= 0 {
 				// the highest process of the same app above it
 				root := q
@@ -216,13 +216,13 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 	counts := collections.array_make(int, 64, context.temp_allocator)
 
 	for o, i in collections.to_slice(&t.owner) {
-		if o < 0 { collections.append(&t.background, i); continue }
+		if o < 0 { _ = collections.append(&t.background, i); continue }
 		e := procs[o].entry
 		if !collections.has(&t.group_of, e) {
 			// (the first app process met stands for the group in the PID and User columns)
-			collections.set(&t.group_of, e, t.groups.count)
-			collections.append(&t.groups, Group {root = o, entry = e, key = u64(e) | APP_ID_MARK})
-			collections.append(&counts, 0)
+			_ = collections.set(&t.group_of, e, t.groups.count)
+			_ = collections.append(&t.groups, Group {root = o, entry = e, key = u64(e) | APP_ID_MARK})
+			_ = collections.append(&counts, 0)
 		}
 		counts.data[(collections.get(&t.group_of, e) or_else {})] += 1
 	}
@@ -261,7 +261,7 @@ table_group :: proc(t: ^Table, procs: []Proc) {
 group_roots :: proc(t: ^Table, g: Group, allocator: Allocator = context.temp_allocator) -> []int {
 	out := collections.array_make(int, 0, allocator)
 
-	for m in collections.to_slice(&t.members)[g.first:][:g.count] { if t.owner.data[m] == m { collections.append(&out, m) } }
+	for m in collections.to_slice(&t.members)[g.first:][:g.count] { if t.owner.data[m] == m { _ = collections.append(&out, m) } }
 
 	return collections.to_slice(&out)
 }
@@ -276,9 +276,9 @@ proc_matches :: proc(p: Proc, query: string) -> bool {
 
 @(private = "file")
 add_row :: proc(t: ^Table, r: Row, id: u64, selectable: bool) {
-	collections.append(&t.rows, r)
-	collections.append(&t.ids, id)
-	collections.append(&t.selectable, selectable)
+	_ = collections.append(&t.rows, r)
+	_ = collections.append(&t.ids, id)
+	_ = collections.append(&t.selectable, selectable)
 }
 
 // The deepest a tree's row is drawn (deeper processes are drawn at this depth: the name keeps some room).
@@ -293,7 +293,7 @@ table_rows_tree :: proc(t: ^Table, s: ^Sampler) {
 	n     := len(procs)
 	collections.clear(&t.at)
 
-	for p, i in procs { collections.set(&t.at, p.pid, i) }
+	for p, i in procs { _ = collections.set(&t.at, p.pid, i) }
 
 	parent_idx := (mem.make_slice(int, n, context.temp_allocator) or_else nil)
 
@@ -437,7 +437,7 @@ groups_passing :: proc(t: ^Table, s: ^Sampler, c: ^Catalog, pinned: bool) -> []S
 		member_hit := false
 		if !name_hit { for m in collections.to_slice(&t.members)[g.first:][:g.count] { if proc_matches(procs[m], q) { member_hit = true; break } } }
 		if !name_hit && !member_hit do continue
-		collections.append(&order, sort_item_group(t, s, g, k, e.name))
+		_ = collections.append(&order, sort_item_group(t, s, g, k, e.name))
 	}
 
 	if order.count > 1 { sort_items(collections.to_slice(&order), t.layout.descending) }
@@ -453,7 +453,7 @@ background_passing :: proc(t: ^Table, s: ^Sampler, pinned: bool) -> []Sort_Item 
 	for i in collections.to_slice(&t.background) {
 		p := s.procs.data[i]
 		if (has_pinned && (collections.get(&t.pinned, p.name) or_else {})) != pinned || !proc_matches(p, t.query) { continue }
-		collections.append(&order, sort_item_proc(t, s, i))
+		_ = collections.append(&order, sort_item_proc(t, s, i))
 	}
 
 	if order.count > 1 { sort_items(collections.to_slice(&order), t.layout.descending) }
@@ -474,7 +474,7 @@ add_groups :: proc(t: ^Table, s: ^Sampler, groups: []Sort_Item) {
 		collections.clear(&members)
 
 		for m in collections.to_slice(&t.members)[g.first:][:g.count] {
-			if q == "" || proc_matches(procs[m], q) { collections.append(&members, sort_item_proc(t, s, m)) }
+			if q == "" || proc_matches(procs[m], q) { _ = collections.append(&members, sort_item_proc(t, s, m)) }
 		}
 
 		sort_items(collections.to_slice(&members), t.layout.descending)

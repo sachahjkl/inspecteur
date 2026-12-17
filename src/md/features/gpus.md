@@ -3,6 +3,9 @@
 NVML (NVIDIA's library) for NVIDIA, amdgpu's files for AMD, the name for Intel. The GPUs are read on a thread of their
 own, every 2 s.
 
+The window publishes the requested counters as one atomic value. A chore wakes the GPU thread when the request
+changes.
+
 ## Cost and power
 
 A GPU that the kernel puts to sleep (runtime power management, a laptop's second GPU) must not be woken to be watched:

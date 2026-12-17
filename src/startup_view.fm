@@ -11,7 +11,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-#import "trame:platform"
 #import "trame:ui"
 
 build_startup :: proc(app: ^App, em: f32) {
@@ -101,7 +100,7 @@ startup_targets :: proc(app: ^App, on: bool) -> []Startup_Item {
 	for r in selected_rows(&s.rows.table) {
 		if r >= s.list.items.count do continue
 		it := s.list.items.data[r]
-		if it.can_toggle && it.enabled != on { collections.append(&out, it) }
+		if it.can_toggle && it.enabled != on { _ = collections.append(&out, it) }
 	}
 
 	return collections.to_slice(&out)
@@ -133,13 +132,13 @@ startup_copy :: proc(app: ^App) {
 
 	for r in selected_rows(&s.rows.table) {
 		if r >= s.list.items.count || s.list.items.data[r].command == "" do continue
-		collections.append(&lines, s.list.items.data[r].command)
+		_ = collections.append(&lines, s.list.items.data[r].command)
 		name = s.list.items.data[r].name
 	}
 
 	if lines.count == 0 do return
 	joined, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
-	platform.set_clipboard(app.main.win, joined)
+	ui.window_clipboard_set(joined)
 	if lines.count == 1 {
 		announce(app, fmt.temp(i18n.tr("Copied the command of {}"), name))
 	} else {

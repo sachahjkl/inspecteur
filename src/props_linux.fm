@@ -37,7 +37,7 @@ proc_dir_open :: proc(pid: i32, start: u64) -> (dir: i32, state: Read_State) {
 		_ = linux.close(d)
 		return -1, .Gone
 	}
-	return d, .Read
+	return d
 }
 
 @(private = "file")
@@ -55,7 +55,7 @@ proc_cwd :: proc(pid: i32, start: u64, allocator: Allocator = context.allocator)
 	link: [4096]u8
 	n, err := linux_readlinkat(dir, "cwd", link)
 	if err != .NONE do return "", state_of(err)
-	return (strings.clone(string(link[:n]), allocator) or_else ""), .Read
+	return (strings.clone(string(link[:n]), allocator) or_else "")
 }
 
 proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Thread_Row), allocator: Allocator = context.allocator) -> Read_State {
@@ -135,7 +135,7 @@ read_whole :: proc(pid: i32, start: u64, name: string) -> (text: string, state: 
 	}
 
 	if data.count == 0 do return "", .Denied
-	return string(collections.to_slice(&data)), .Read
+	return string(collections.to_slice(&data))
 }
 
 // The names of an open folder (temporary allocator).

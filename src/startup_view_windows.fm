@@ -8,7 +8,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-#import "trame:platform"
 #import "trame:ui"
 
 STARTUP_MENU :: "inspecteur_win_startup_menu"
@@ -133,7 +132,7 @@ startup_copy :: proc(app: ^App) {
 
 	if lines.count == 0 do return
 	joined, _ := strings.join(collections.to_slice(&lines), "\n", context.temp_allocator)
-	platform.set_clipboard(app.main.win, joined)
+	ui.window_clipboard_set(joined)
 	if lines.count == 1 {
 		announce(app, fmt.temp(i18n.tr("Copied the command of {}"), name))
 	} else {
@@ -144,7 +143,7 @@ startup_copy :: proc(app: ^App) {
 startup_copy_location :: proc(app: ^App) {
 	it, ok := selected_startup(app)
 	if !ok || it.location == "" do return
-	platform.set_clipboard(app.main.win, it.location)
+	ui.window_clipboard_set(it.location)
 	announce(app, i18n.tr("Copied location"), it.location)
 }
 

@@ -214,7 +214,7 @@ metrics_read :: proc(s: ^toolbox.Program_Session) -> (build: int, summary: strin
 						if fo, f_ok := item.(json.Object); f_ok {
 							fms = cdp.number(json.object_get(&fo, "frameMs") or_else nil)
 						}
-						fmt.write(&sb, "{}{:.0f}", idx == 0 ?"": ",", fms)
+						_, _ = fmt.write(&sb, "{}{:.0f}", idx == 0 ?"": ",", fms)
 					}
 
 					summary = fmt.temp("{} frameMs=[{}]", summary, strings.to_string(&sb))

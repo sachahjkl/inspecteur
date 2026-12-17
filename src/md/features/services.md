@@ -7,6 +7,9 @@ The services come from systemd's managers over D-Bus, through the toolkit's own 
 asked before any answer is read. Start, Stop and Restart are `StartUnit`, `StopUnit` and `RestartUnit`; Enable and
 Disable are `EnableUnitFiles` and `DisableUnitFiles`, then `Reload`, as `systemctl` does.
 
+The window submits copies of reads and actions to one worker. That worker owns the connection and applies requests
+in order. The window reads the request count without taking a lock.
+
 ## Authorization
 
 A system service's change is the manager's to allow: it asks polkit. The call allows interactive authorization
@@ -14,6 +17,8 @@ A system service's change is the manager's to allow: it asks polkit. The call al
 Inspecteur never runs `sudo`.
 
 ## Startup
+
+Startup sends reads and changes to a separate worker in request order. The window does not wait for that worker.
 
 The Startup section reads the XDG autostart entries itself (the Desktop Application Autostart Specification) and asks
 the user's manager which services the session's targets want (their `Wants` property). An autostart entry of the system
@@ -30,6 +35,7 @@ when nothing else changed in it.
 - A `Journal_View` (journal.fm) holds one service's reading, its list and its search. The details have one; each
   journal on its own (journal_window.fm: the view `journal`, an instance per service) has its own. Their readings are
   posted to the main window; the views' windows are built right after each of its frames, so they show what came.
+- Each journal submits one reading at a time. While that reading runs, the window keeps the latest request.
 
 ## Stop and Restart are asked first
 

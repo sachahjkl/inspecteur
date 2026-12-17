@@ -332,7 +332,7 @@ the_properties_ask_for_the_processes_of_the_gpus :: proc(t: ^testing.T) {
 	defer table_destroy(&app.table)
 	table_columns_init(&app.table)
 	gpus_want(app)
-	testing.expect(t, !app.machine.gpu.want_procs)
+	testing.expect(t, app.machine.gpu.requested.load(.Acquire) & GPU_READ_PROCESSES == 0)
 	s := session.start(t, { size = { 400, 300 }, user = app, no_renderer = true, build = proc(s: ^session.Session) {} })
 	defer ui.views_destroy(&app.views)
 	ui.views_init(&app.views, {})
@@ -340,14 +340,19 @@ the_properties_ask_for_the_processes_of_the_gpus :: proc(t: ^testing.T) {
 	ui.view_register(&app.views, PROPS_VIEW, proc(v: ^ui.View, app: ^App) {}, ui.View_Options { title = "Properties" })
 	ui.view_open(&app.views, PROPS_VIEW, app, owner = s.state)
 	gpus_want(app)
-	testing.expect(t, app.machine.gpu.want_procs)
-	testing.expect(t, !app.machine.gpu.wanted, "a GPU that sleeps is not woken for them")
+	testing.expect(t, app.machine.gpu.requested.load(.Acquire) & GPU_READ_PROCESSES != 0)
+	testing.expect(t, app.machine.gpu.requested.load(.Acquire) & GPU_READ_NUMBERS == 0, "a GPU that sleeps is not woken for them")
 }
 
 // On the real /proc: what moves in a process whose descriptors are kept is read anew (its name, with the bytes stat does
 // not escape), a process that ended goes with its descriptors, and no child inherits one of them.
 @(test)
 the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, check_kept_descriptors, t)
+}
+
+check_kept_descriptors :: proc(data: rawptr) {
+	t := (^testing.T)(data)
 	r: Proc_Reader
 	if !testing.expect(t, proc_reader_init(&r)) do return
 	defer proc_reader_destroy(&r)
@@ -418,6 +423,11 @@ the_real_proc_is_read_through_kept_descriptors :: proc(t: ^testing.T) {
 // the pid comes again cost too much, so the old one's descriptors are put in its place.
 @(test)
 a_kept_descriptor_of_a_process_gone_is_opened_again :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, check_reopened_descriptor, t)
+}
+
+check_reopened_descriptor :: proc(data: rawptr) {
+	t := (^testing.T)(data)
 	r: Proc_Reader
 	if !testing.expect(t, proc_reader_init(&r)) || r.fd_budget == 0 do return
 	defer proc_reader_destroy(&r)

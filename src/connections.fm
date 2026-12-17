@@ -2,7 +2,7 @@
 
 // The Connections section's model: the TCP and UDP sockets of the machine, IPv4 and IPv6, each with the process that
 // holds it when the user may know it. The reading is the system's (sockets_read); it runs in a
-// tasks.Job on the toolkit's chores, whose reading comes back to the window by ui.post, and only while the section is
+// task on the toolkit's chores, whose reading comes back to the window by ui.post, and only while the section is
 // shown: telling each socket's process costs some milliseconds.
 
 #import "std:collections"
@@ -14,7 +14,6 @@ time :: #import "std:temporal"
 strconv :: #import "std:text/strconv"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 Proto :: enum u8 { TCP, UDP }
@@ -46,7 +45,7 @@ Socket :: struct {
 }
 
 Connections :: struct {
-	job:     tasks.Job,
+	busy:    Atomic(bool),
 	reader:  Socket_Reader, // the job's own
 	demo:    ^Demo, // not nil: the sockets are the demo's
 	state:   ^ui.State, // the window a reading is posted to
@@ -73,7 +72,6 @@ connections_init :: proc(c: ^Connections, app: ^App) {
 	section_layout_load(&c.rows, &app.prefs, "connections")
 	c.demo  = app.demo
 	c.state = &app.main.state
-	c.job   = {work = connections_work, data = c}
 }
 
 // After the chores stopped (no reading runs).
@@ -87,6 +85,7 @@ connections_destroy :: proc(c: ^Connections) {
 @(private = "file")
 connections_work :: proc(data: rawptr) {
 	c    := (^Connections)(data)
+	defer c.busy.store(false, .Release)
 	list := (mem.new(collections.Array(Socket), context.allocator) or_else nil)
 	if c.demo != nil { demo_sockets_read(c.demo, list) } else { sockets_read(&c.reader, list) }
 	if !ui.post(c.state, connections_posted, list) {
@@ -126,8 +125,8 @@ connections_count :: proc(c: ^Connections) {
 		i, seen := collections.get(&at, so.pid)
 		if !seen {
 			i = c.holders.count
-			collections.set(&at, so.pid, i)
-			collections.append(&c.holders, Socket_Holder {pid = so.pid, start = so.start})
+			_ = collections.set(&at, so.pid, i)
+			_ = collections.append(&c.holders, Socket_Holder {pid = so.pid, start = so.start})
 		}
 		c.holders.data[i].n += 1
 	}
@@ -215,12 +214,12 @@ ipv6_text :: proc(a: [16]u8) -> string {
 
 	for i := 0; i < 8; {
 		if i == best_start {
-			strings.builder_write_string(&b, "::")
+			_, _ = strings.builder_write_string(&b, "::")
 			i += best_len
 			continue
 		}
-		if i > 0 && !(best_start >= 0 && i == best_start + best_len) { strings.builder_write_byte(&b, ':') }
-		fmt.write(&b, "{:x}", g[i])
+		if i > 0 && !(best_start >= 0 && i == best_start + best_len) { _ = strings.builder_write_byte(&b, ':') }
+		_, _ = fmt.write(&b, "{:x}", g[i])
 		i += 1
 	}
 
@@ -268,18 +267,21 @@ connections_shown :: proc(app: ^App) -> bool {
 
 // A reading now (the section shown, F5), the next one a period later.
 connections_ask :: proc(app: ^App) {
-	tasks.job_ask(ui.chores(), &app.connections.job)
-	app.connections.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.connections_ms) * time.Millisecond)
+	c := &app.connections
+	if !c.busy.exchange(true, .Acq_Rel) && !ui.chore_submit(connections_work, c) {
+		c.busy.store(false, .Release)
+	}
+	c.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.connections_ms) * time.Millisecond)
 }
 
 // Each turn of the loop (not while the refresh is paused): a reading when one is due and they are shown.
 connections_tick :: proc(app: ^App) {
-	if !connections_shown(app) || tasks.job_busy(ui.chores(), &app.connections.job) { return }
+	if !connections_shown(app) || app.connections.busy.load(.Acquire) do return
 	if time.monotonic_diff(app.connections.next, time.monotonic_now()) >= 0 { connections_ask(app) }
 }
 
 // The milliseconds until the next reading is due, while they are shown (the window wakes for it); max(int) otherwise.
 connections_due_ms :: proc(app: ^App) -> int {
-	if !connections_shown(app) || app.paused || app.held || tasks.job_busy(ui.chores(), &app.connections.job) { return max(int) }
+	if !connections_shown(app) || app.paused || app.held || app.connections.busy.load(.Acquire) { return max(int) }
 	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.connections.next))) + 1, 1)
 }

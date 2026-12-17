@@ -14,7 +14,6 @@ mem :: #import "std:memory"
 #import "std:os"
 #import "std:slice"
 #import "std:strings"
-#import "std:sync"
 win :: #import "std:sys/windows"
 tk_base :: #import "trame:base"
 i18n :: #import "trame:i18n"
@@ -84,17 +83,16 @@ Win_Startup_Change :: struct {
 
 @(private = "file")
 Win_Startup_Ask :: struct {
+	startup: ^Startup,
 	change: bool,
 	on:     bool,
 	items:  collections.Array(Win_Startup_Change),
 }
 
 Startup :: struct {
-	job:     tasks.Job,
+	requests: tasks.Pool,
 	demo:    ^Demo,
 	state:   ^ui.State,
-	mutex:   sync.Mutex,
-	ask:     Win_Startup_Ask,
 	list:    ^Win_Startup_List,
 	rows:    Section_Table,
 	pending: bool,
@@ -114,11 +112,14 @@ startup_init :: proc(s: ^Startup, app: ^App) {
 	section_layout_load(&s.rows, &app.prefs, "startup")
 	s.demo  = app.demo
 	s.state = &app.main.state
-	s.job   = {work = win_startup_work, data = s}
+	tasks.start(&s.requests, {threads = 1, submission_capacity = ui.POST_CAPACITY_DEFAULT})
+}
+
+startup_stop :: proc(s: ^Startup) {
+	tasks.stop(&s.requests, startup_request_free)
 }
 
 startup_destroy :: proc(s: ^Startup) {
-	win_startup_ask_free(&s.ask.items)
 	win_startup_list_free(s.list)
 	section_table_destroy(&s.rows)
 }
@@ -131,53 +132,56 @@ win_startup_list_free :: proc(l: ^Win_Startup_List) {
 }
 
 @(private = "file")
-win_startup_ask_free :: proc(items: ^collections.Array(Win_Startup_Change)) {
+startup_request_free :: proc(data: rawptr) {
+	request := (^Win_Startup_Ask)(data)
 	heap := os.heap_allocator()
 
-	for it in collections.to_slice(items) {
+	for it in collections.to_slice(&request.items) {
 		mem.free(it.id, heap)
 		mem.free(it.name, heap)
 	}
 
-	collections.destroy(items)
-	items^ = {}
+	collections.destroy(&request.items)
+	mem.free(request, heap)
 }
 
 startup_ask :: proc(app: ^App, change := false, items: []Win_Startup_Item = nil, on := false) {
 	s      := &app.startup
-	s.asked = true
-	sync.mutex_lock(&s.mutex)
+	if app.closing do return
+	heap := os.heap_allocator()
+	request := mem.new(Win_Startup_Ask, heap) or {
+		if change { s.pending = false }
+		return
+	}
+	request^ = {startup = s, .change, .on}
 	if change {
-		s.ask.change, s.ask.on = true, on
-		win_startup_ask_free(&s.ask.items)
-		heap       := os.heap_allocator()
-		s.ask.items = collections.array_make(Win_Startup_Change, len(items), heap)
-
+		request.items = collections.array_make(Win_Startup_Change, len(items), heap)
 		for it in items {
-			_ = collections.append(&s.ask.items, Win_Startup_Change {it.source, (strings.clone(it.id, heap) or_else ""), (strings.clone(it.name, heap) or_else "")})
+			_ = collections.append(&request.items, Win_Startup_Change {it.source, (strings.clone(it.id, heap) or_else ""), (strings.clone(it.name, heap) or_else "")})
 		}
 	}
-	sync.mutex_unlock(&s.mutex)
-	tasks.job_ask(ui.chores(), &s.job)
+	if tasks.submit(&s.requests, win_startup_work, request) {
+		s.asked = true
+	} else {
+		startup_request_free(request)
+		if change { s.pending = false }
+	}
 }
 
 @(private = "file")
 win_startup_work :: proc(data: rawptr) {
-	s := (^Startup)(data)
+	request := (^Win_Startup_Ask)(data)
+	s := request.startup
+	defer startup_request_free(request)
 	l := (mem.new(Win_Startup_List, context.allocator) or_else nil)
 	a := arena_allocator(&l.arena)
-	sync.mutex_lock(&s.mutex)
-	change, on := s.ask.change, s.ask.on
-	ask_slice  := collections.to_slice(&s.ask.items)
+	change, on := request.change, request.on
+	ask_slice  := collections.to_slice(&request.items)
 	asked      := (mem.make_slice(Win_Startup_Change, len(ask_slice), a) or_else nil)
 
 	for it, i in ask_slice {
 		asked[i] = {it.source, (strings.clone(it.id, a) or_else ""), (strings.clone(it.name, a) or_else "")}
 	}
-
-	win_startup_ask_free(&s.ask.items)
-	s.ask.change = false
-	sync.mutex_unlock(&s.mutex)
 
 	l.items = collections.array_make(Win_Startup_Item, 32, a)
 	if change {

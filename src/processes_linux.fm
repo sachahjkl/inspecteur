@@ -72,7 +72,7 @@ linux_errno :: proc "contextless" (raw: int) -> linux.Errno {
 linux_pread :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> (int, linux.Errno) {
 	if len(buf) == 0 do return 0, .NONE
 	status := linux.read_bytes_at(fd, buf, offset)
-	linux_errno(int(status)) or_return
+	if err := linux_errno(int(status)); err != .NONE do return 0, err
 	return int(status), .NONE
 }
 
@@ -80,7 +80,7 @@ linux_pread :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> (int, lin
 linux_readlinkat :: proc "contextless" (dirfd: i32, path: cstring, buf: []u8) -> (int, linux.Errno) {
 	if len(buf) == 0 do return 0, .EINVAL
 	status := linux.syscall(SYS_READLINKAT, i64(dirfd), path, raw_data(buf), len(buf))
-	linux_errno(status) or_return
+	if err := linux_errno(status); err != .NONE do return 0, err
 	return status, .NONE
 }
 
@@ -110,7 +110,7 @@ linux_epoll_ctl :: proc "contextless" (epfd: i32, op: i32, fd: i32, event: ^Linu
 @(private = "file")
 linux_epoll_wait :: proc "contextless" (epfd: i32, events: [^]Linux_Epoll_Event, maxevents: i32, timeout: i32) -> (i32, linux.Errno) {
 	status := linux.syscall(SYS_EPOLL_WAIT, i64(epfd), events, i64(maxevents), i64(timeout))
-	linux_errno(status) or_return
+	if err := linux_errno(status); err != .NONE do return 0, err
 	return i32(status), .NONE
 }
 
