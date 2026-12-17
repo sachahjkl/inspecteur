@@ -103,14 +103,16 @@ App :: struct {
 	start:         ^host.Program_Start, // its executable and restart_after_exit
 	closing:       bool, // the window closed: what the chores posted is freed, not shown
 	windows:       collections.Array(App_Window), // the apps' windows, read at each sample
+	window_activation: Maybe(u64),
 	one_copy:      host.Instance_Service, // the name of the one Inspecteur that runs, served
 	tz_offset_min: int, // local time offset from UTC in minutes, for processes' start and journal
 	tz_set:        bool,
-	search:        ui.Line_Edit,
-	search_key:    ui.Key,
-	vl:       ui.Virtual_List, // the rows (vl.sel: the selected row)
-	sel_rect: ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
-	menu:     Row_Menu, // the row's menu, the confirmation of a kill
+	local_sample_day: Maybe(int),
+	search:     ui.Line_Edit,
+	search_key: ui.Key,
+	vl:         ui.Virtual_List, // the rows (vl.sel: the selected row)
+	sel_rect:   ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
+	menu:       Row_Menu, // the row's menu, the confirmation of a kill
 	sample_extra: bool, // the next sample comes sooner than the period (after an action): no point of the graphs
 	props:        Props, // the Properties dialog
 	affinity:     Affinity, // the affinity dialog
@@ -216,6 +218,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	h.params       = app_params
 	app.devtools   = devtools.start_from_env(win, "inspecteur")
 	h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
+	window_activation_attach(h)
 	connections_init(&app.connections, app)
 	information_init(&app.information, app)
 	services_init(&app.services, app)

@@ -8,12 +8,16 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## Overview
 
-- One window's thread that makes no system call. It sleeps in the toolkit's wait until input, the next sample, or a
-  reading posted to it.
+- The window thread builds frames without system calls. It sleeps in the toolkit's wait until input, the next sample,
+  or a reading posted to it.
 - Every reader is a `tasks.Job` on the toolkit's chores; its reading is new memory of its own, posted with `ui.post` and
   taken at the next build. The GPUs have a thread of their own (every 2 s).
 - Each section has a model, an OS reader (`*_linux.fm` or `*_windows.fm`), and a view. Platform-divergent sections (Services, Startup, Properties, Information, process commands and columns) use dedicated per-OS model and view files rather than forcing one system into the shape of another ([infrastructure/porting.md](infrastructure/porting.md)). The demo (`--demo`) is a third source behind the same procedures.
 - The Information view and its copy command use the last monitor size and refresh rate read before a frame.
+- Process and service views share the local day saved when Inspecteur takes a sample.
+  Trame's time watcher supplies the wall clock, so the views can format timestamps without reading it.
+- On Wayland, a command records the target window ID during the frame. The host sends the request to the compositor after the frame.
+  The window thread owns the Wayland connection, and the target can close before the request is sent.
 - Every action is a command of `COMMANDS` (`src/commands.fm`); every dialog and panel is a toolkit view
   (`src/views.fm`). A command that asks one value takes it in the palette's form; a button names the command it runs
   ([features/palette.md](features/palette.md)).

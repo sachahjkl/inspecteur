@@ -490,16 +490,16 @@ cpu_graph_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	}
 }
 
-// When a process started (unix seconds): its time today, else its date and time (local time).
+// Use the last sample's local day so a frame does not read the wall clock.
 started_text :: proc(app: ^App, started: i64) -> string {
 	if started <= 0 do return ""
-	off_ns     := i128(app.tz_offset_min) * 60 * 1_000_000_000
-	at         := time.instant_from_unix_nanoseconds(i128(started) * 1_000_000_000 + off_ns)
-	now        := time.instant_from_unix_nanoseconds(time.instant_to_unix_nanoseconds(time.instant_now()) + off_ns)
-	wy, wm, wd := time.date(at)
-	ny, nm, nd := time.date(now)
+	off_ns := i128(app.tz_offset_min) * 60 * 1_000_000_000
+	at     := time.instant_from_unix_nanoseconds(i128(started) * 1_000_000_000 + off_ns)
 	wh, wmin, ws := time.clock(at)
-	if wy == ny && wm == nm && wd == nd { return fmt.temp("{:02d}:{:02d}:{:02d}", wh, wmin, ws) }
+	if day, sampled := app.local_sample_day.?; sampled && day == timefmt.local_day(f64(started) * timefmt.MS_PER_S, app.tz_offset_min) {
+		return fmt.temp("{:02d}:{:02d}:{:02d}", wh, wmin, ws)
+	}
+	wy, wm, wd := time.date(at)
 	return fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}", wy, wm, wd, wh, wmin)
 }
 

@@ -5,6 +5,7 @@
 
 #import "std:collections"
 #import "std:strings"
+#import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 
@@ -39,7 +40,7 @@ app_windows_read :: proc(app: ^App) {
 	}
 }
 
-// Shows a window of the entry: the one that has not the focus (the next of them, when one has it). False: none.
+// Requests the window without focus, or the next window after the focused one. False: none.
 window_show :: proc(app: ^App, entry: int) -> bool {
 	list := windows_of(app, entry)
 	if len(list) == 0 do return false
@@ -53,6 +54,19 @@ window_show :: proc(app: ^App, entry: int) -> bool {
 		say(app, i18n.tr("The window of {} comes to the front"), pick.title)
 		return true
 	}
-	if !platform.toplevel_activate(app.main.win, pick.id) { say(app, i18n.tr("That window has closed")); return false }
+	app.window_activation = pick.id
 	return true
+}
+
+window_activation_attach :: proc(h: ^host.Host) {
+	h.after_frame = proc(h: ^host.Host) {
+		app := (^App)(h.user)
+		id, requested := app.window_activation.?
+		if !requested do return
+		app.window_activation = {}
+		if !platform.toplevel_activate(h.win, id) {
+			say(app, i18n.tr("That window has closed"))
+			host.host_settle(h)
+		}
+	}
 }
