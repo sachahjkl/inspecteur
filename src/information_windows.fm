@@ -17,7 +17,6 @@ tk_base :: #import "trame:base"
 strconv :: #import "std:text/strconv"
 dxgi :: #import "vendor:directx/dxgi"
 i18n :: #import "trame:i18n"
-tasks :: #import "trame:tasks"
 #import "trame:ui"
 winapi :: #import "winapi"
 
@@ -116,7 +115,7 @@ Info_Static :: struct {
 }
 
 Information :: struct {
-	job:   tasks.Job,
+	busy:  Atomic(bool),
 	demo:  ^Demo,
 	state: ^ui.State,
 	data:  ^Info_Static,
@@ -126,7 +125,6 @@ Information :: struct {
 information_init :: proc(inf: ^Information, app: ^App) {
 	inf.demo  = app.demo
 	inf.state = &app.main.state
-	inf.job   = {work = win_information_work, data = inf}
 }
 
 information_destroy :: proc(inf: ^Information) {
@@ -141,15 +139,20 @@ win_info_free :: proc(s: ^Info_Static) {
 }
 
 information_ask :: proc(inf: ^Information) {
-	inf.asked = true
-	tasks.job_ask(ui.chores(), &inf.job)
+	if inf.busy.exchange(true, .Acq_Rel) do return
+	if ui.chore_submit(win_information_work, inf) {
+		inf.asked = true
+	} else {
+		inf.busy.store(false, .Release)
+	}
 }
 
-information_busy :: proc(inf: ^Information) -> bool { return tasks.job_busy(ui.chores(), &inf.job) }
+information_busy :: proc(inf: ^Information) -> bool { return inf.busy.load(.Acquire) }
 
 @(private = "file")
 win_information_work :: proc(data: rawptr) {
 	inf       := (^Information)(data)
+	defer inf.busy.store(false, .Release)
 	s         := (mem.new(Info_Static, context.allocator) or_else nil)
 	a         := arena_allocator(&s.arena)
 	s.gpus     = collections.array_make(Win_Info_Gpu, 0, a)

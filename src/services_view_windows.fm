@@ -13,7 +13,6 @@ mem :: #import "std:memory"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-#import "trame:platform"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 winapi :: #import "winapi"
@@ -393,10 +392,10 @@ win_eventlog_copy :: proc(app: ^App, d: ^Win_Service_Details, indices: []int) {
 
 	for idx in indices {
 		ev := d.events.data[idx]
-		fmt.write(&b, "{}  [#{} {}]  {}\n", ev.timestamp, ev.event_id, ev.provider, ev.message)
+		_, _ = fmt.write(&b, "{}  [#{} {}]  {}\n", ev.timestamp, ev.event_id, ev.provider, ev.message)
 	}
 
-	platform.set_clipboard(app.main.win, strings.to_string(&b))
+	ui.window_clipboard_set(strings.to_string(&b))
 	announce(app, i18n.tr("Copied Event Log"), fmt.temp(i18n.tr(len(indices), "{} entry", "{} entries"), len(indices)))
 }
 
@@ -678,7 +677,7 @@ service_copy :: proc(app: ^App) {
 
 	if names.count == 0 do return
 	text, _ := strings.join(collections.to_slice(&names), "\n", context.temp_allocator)
-	platform.set_clipboard(app.main.win, text)
+	ui.window_clipboard_set(text)
 	announce(app, i18n.tr("Copied"), names.count == 1 ?text: fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
 }
 

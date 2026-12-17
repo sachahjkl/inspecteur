@@ -115,8 +115,8 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 demo_rows :: proc() -> ^App {
 	app     := (mem.new(App, context.allocator) or_else nil)
 	app.demo = (mem.new(Demo, context.allocator) or_else nil)
-	collections.append(&app.sampler.procs, Proc {pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
-	collections.append(&app.sampler.procs, Proc {pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
+	_ = collections.append(&app.sampler.procs, Proc {pid = 20, ppid = 1, entry = -1, name = "a", search = "a", start = 1})
+	_ = collections.append(&app.sampler.procs, Proc {pid = 21, ppid = 1, entry = -1, name = "b", search = "b", start = 1})
 	table_columns_init(&app.table)
 	table_group(&app.table, collections.to_slice(&app.sampler.procs))
 	table_rows(&app.table, &app.sampler, &app.catalog)

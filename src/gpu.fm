@@ -19,6 +19,8 @@ GPU_PERIOD :: 2 * time.Second
 GPU_MAX :: 4
 // The processes whose video memory is kept, at most.
 GPU_PROCS_MAX :: 256
+GPU_READ_NUMBERS :: u8(1)
+GPU_READ_PROCESSES :: u8(2)
 
 // One reading of a GPU. Fixed size: it is copied from the GPU thread to the window's under the lock.
 Gpu_Read :: struct {
@@ -54,8 +56,8 @@ Gpu_Watch :: struct {
 	mutex:      sync.Mutex,
 	cond:       sync.Cond,
 	stop:       bool,
-	wanted:     bool, // under the mutex: the window shows the GPUs' numbers
-	want_procs: bool, // under the mutex: it shows what each process uses of them
+	requested:  Atomic(u8),
+	wake_due:   bool, // the window retries if the chore queue was full
 	demo:       ^Demo, // not nil: the GPUs are the demo's
 	snap:       Gpu_Snapshot, // the last reading, under the mutex
 }
@@ -91,10 +93,19 @@ gpu_stop :: proc(w: ^Gpu_Watch) {
 // Says whether the GPUs' numbers are wanted, and what each process uses of them; a change wakes the thread at once (a
 // page opened reads now).
 gpu_want :: proc(w: ^Gpu_Watch, wanted, procs: bool) {
+	request: u8
+	if wanted { request |= GPU_READ_NUMBERS }
+	if procs { request |= GPU_READ_PROCESSES }
+	previous := w.requested.exchange(request, .Acq_Rel)
+	if previous != request { w.wake_due = true }
+	if w.wake_due && w.thread != nil { w.wake_due = !ui.chore_submit(gpu_wake, w) }
+}
+
+@(private = "file")
+gpu_wake :: proc(data: rawptr) {
+	w := (^Gpu_Watch)(data)
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
-	if w.wanted == wanted && w.want_procs == procs do return
-	w.wanted, w.want_procs = wanted, procs
 	sync.cond_signal(&w.cond)
 }
 
@@ -133,7 +144,7 @@ gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any:
 		q       := (collections.get(&out, p.pid) or_else {})
 		q.bytes += p.bytes
 		q.util  += p.util
-		collections.set(&out, p.pid, q)
+		_ = collections.set(&out, p.pid, q)
 	}
 
 	return out, true
@@ -144,19 +155,16 @@ gpu_run :: proc(data: rawptr) {
 	w := (^Gpu_Watch)(data)
 	r: Gpu_Reader
 	defer if w.demo == nil { gpu_reader_close(&r) }
-	sync.mutex_lock(&w.mutex)
-	wanted, want_procs := w.wanted, w.want_procs
-	sync.mutex_unlock(&w.mutex)
-
 	for {
-		snap := Gpu_Snapshot {.want_procs}
+		request := w.requested.load(.Acquire)
+		wanted := request & GPU_READ_NUMBERS != 0
+		snap := Gpu_Snapshot {want_procs = request & GPU_READ_PROCESSES != 0}
 		if w.demo != nil { demo_gpus_read(w.demo, &snap) } else { gpu_read(&r, &snap, wanted) }
 		sync.mutex_lock(&w.mutex)
 		snap.readings = w.snap.readings + 1
 		w.snap        = snap
-		if !w.stop && w.wanted == wanted && w.want_procs == want_procs { _ = sync.cond_wait_with_timeout(&w.cond, &w.mutex, GPU_PERIOD) }
+		if !w.stop && w.requested.load(.Acquire) == request { _ = sync.cond_wait_with_timeout(&w.cond, &w.mutex, GPU_PERIOD) }
 		stop := w.stop
-		wanted, want_procs = w.wanted, w.want_procs
 		sync.mutex_unlock(&w.mutex)
 		mem.free_all(context.temp_allocator)
 		if stop do return

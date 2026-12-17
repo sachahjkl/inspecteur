@@ -17,7 +17,7 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 		{pid = 21, ppid = 1, entry = -1, name = "cron", search = "cron", private = 50, cpu = 0},
 	}
 	s := Sampler {procs = collections.array_make(Proc, 0, context.temp_allocator)}
-	collections.append_slice(&s.procs, procs)
+	_ = collections.append_slice(&s.procs, procs)
 	tb: Table
 	defer table_destroy(&tb)
 	table_columns_init(&tb)
@@ -31,15 +31,15 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 	pids  := collections.array_make(i32, 0, context.temp_allocator)
 
 	for r in collections.to_slice(&tb.rows) {
-		collections.append(&kinds, r.kind)
-		if r.kind == .Process { collections.append(&pids, s.procs.data[r.index].pid) }
+		_ = collections.append(&kinds, r.kind)
+		if r.kind == .Process { _ = collections.append(&pids, s.procs.data[r.index].pid) }
 	}
 
 	testing.expect_value(t, tb.rows.count, 5) // Apps, the group (closed: helper is in it), Background, two processes
 	testing.expect_value(t, kinds.data[1], Row_Kind.App)
 	testing.expect(t, pids.count == 2 && pids.data[0] == 20 && pids.data[1] == 21, "the background by memory: 20, 21")
 	// the group open: its processes under it, by memory too
-	collections.set(&tb.expanded, tb.groups.data[0].key, true)
+	_ = collections.set(&tb.expanded, tb.groups.data[0].key, true)
 	table_rows(&tb, &s, &c)
 	testing.expect_value(t, tb.rows.count, 7)
 	testing.expect_value(t, s.procs.data[tb.rows.data[2].index].pid, i32(11))

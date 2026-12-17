@@ -35,7 +35,7 @@ catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: st
 	// a desktop file id names one entry: the first folder's (the user's) wins
 	if collections.has(&c.keys, key_of(id)) do return
 	at := c.entries.count
-	collections.append(&c.entries, App_Entry {
+	_ = collections.append(&c.entries, App_Entry {
 			id         = (strings.clone(id, context.allocator) or_else ""),
 			name       = (strings.clone(name, context.allocator) or_else ""),
 			name_lower = (strings.to_lower(name, context.allocator) or_else ""),
@@ -44,7 +44,7 @@ catalog_add_entry :: proc(c: ^Catalog, id, name, icon, program, window_class: st
 	add :: proc(c: ^Catalog, key: string, at: int) {
 		k := unwrapped(key_of(key))
 		if k == "" || collections.has(&c.keys, k) do return
-		collections.set(&c.keys, (strings.clone(k, context.allocator) or_else ""), at)
+		_ = collections.set(&c.keys, (strings.clone(k, context.allocator) or_else ""), at)
 	}
 	add(c, id, at)
 	// (the last part of a reverse-domain id: org.chromium.Chromium is also chromium)
@@ -224,7 +224,7 @@ icon_of :: proc(app: ^App, name: string) -> Icon {
 	// (the demo's apps: icons of its own, the same on every machine; no theme is read)
 	if app.demo != nil do return demo_icon(name)
 	if ic, asked := collections.get(&app.app_icons, name); asked { return ic }
-	collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon {})
+	_ = collections.set(&app.app_icons, (strings.clone(name, context.allocator) or_else ""), Icon {})
 	r     := (mem.new(Icon_Reading, context.allocator) or_else nil)
 	r.name = (strings.clone(name, context.allocator) or_else "")
 	ui.task(&app.main.state, icon_work, icon_done, r, icon_lost)
@@ -254,7 +254,7 @@ icon_done :: proc(data: rawptr, _: u64) {
 	ic := Icon {tex = render.create_texture_rgba(&app.shared.r, r.pic.size.x, r.pic.size.y), ok = true}
 	render.update_texture_rgba(&app.shared.r, ic.tex, 0, 0, r.pic.size.x, r.pic.size.y, r.pic.rgba)
 	if collections.has(&app.app_icons, r.name) {
-		collections.set(&app.app_icons, r.name, ic)
+		_ = collections.set(&app.app_icons, r.name, ic)
 	} else {
 		render.destroy_texture(&app.shared.r, ic.tex)
 	}

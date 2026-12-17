@@ -10,7 +10,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-#import "trame:platform"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
@@ -27,11 +26,11 @@ info_report :: proc(app: ^App) -> []Info_Group {
 	s      := app.information.data
 	groups := collections.array_make(Info_Group, 0, context.temp_allocator)
 	lines  := collections.array_make(Info_Line, 0, context.temp_allocator)
-	add :: proc(lines: ^collections.Array(Info_Line), key, value: string) { if value != "" { collections.append(lines, Info_Line { key, value }) } }
+	add :: proc(lines: ^collections.Array(Info_Line), key, value: string) { if value != "" { _ = collections.append(lines, Info_Line { key, value }) } }
 
 	group :: proc(groups: ^collections.Array(Info_Group), lines: ^collections.Array(Info_Line), title, icon: string) {
 		if lines.count == 0 do return
-		collections.append(groups, Info_Group {title, icon, collections.to_slice(lines)})
+		_ = collections.append(groups, Info_Group {title, icon, collections.to_slice(lines)})
 		lines^ = collections.array_make(Info_Line, 0, context.temp_allocator)
 	}
 	m := &app.machine
@@ -86,12 +85,12 @@ info_report :: proc(app: ^App) -> []Info_Group {
 
 	for &n in collections.to_slice(&m.nets) {
 		parts := collections.array_make(string, 0, context.temp_allocator)
-		collections.append(&parts, i18n.tr(n.kind))
-		collections.append(&parts, n.up ?i18n.tr("up"): i18n.tr("down"))
-		if n.speed_mbps > 0 { collections.append(&parts, fmt.temp("{} Mbit/s", n.speed_mbps)) }
-		if n.mac != "" { collections.append(&parts, fmt.temp("MAC {}", n.mac)) }
+		_ = collections.append(&parts, i18n.tr(n.kind))
+		_ = collections.append(&parts, n.up ?i18n.tr("up"): i18n.tr("down"))
+		if n.speed_mbps > 0 { _ = collections.append(&parts, fmt.temp("{} Mbit/s", n.speed_mbps)) }
+		if n.mac != "" { _ = collections.append(&parts, fmt.temp("MAC {}", n.mac)) }
 
-		for a in collections.to_slice(&n.addrs) { collections.append(&parts, a) }
+		for a in collections.to_slice(&n.addrs) { _ = collections.append(&parts, a) }
 
 		joined, _ := strings.join(collections.to_slice(&parts), ", ", context.temp_allocator)
 		add(&lines, n.name, joined)
@@ -105,11 +104,8 @@ info_report :: proc(app: ^App) -> []Info_Group {
 			add(&lines, sc.connector, joined)
 		}
 	}
-	if win := app.main.win; win != nil {
-		size := platform.monitor_size(win)
-		d    := platform.display_info(win)
-		if size.x > 0 { add(&lines, i18n.tr("This window's screen"), fmt.temp(i18n.tr("{}×{} logical pixels, {:.0f} Hz"), size.x, size.y, d.hz)) }
-	}
+	size := app.screen_size
+	if size.x > 0 { add(&lines, i18n.tr("This window's screen"), fmt.temp(i18n.tr("{}×{} logical pixels, {:.0f} Hz"), size.x, size.y, app.screen_rate)) }
 	group(&groups, &lines, i18n.tr("Displays"), lucide.MONITOR)
 
 	if s != nil {
@@ -150,10 +146,10 @@ info_text :: proc(groups: []Info_Group) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for g, i in groups {
-		if i > 0 { strings.builder_write_byte(&b, '\n') }
-		fmt.write(&b, "{}\n", g.title)
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = fmt.write(&b, "{}\n", g.title)
 
-		for l in g.lines { fmt.write(&b, "  {}: {}\n", l.key, l.value) }
+		for l in g.lines { _, _ = fmt.write(&b, "  {}: {}\n", l.key, l.value) }
 	}
 
 	return strings.to_string(&b)
@@ -213,7 +209,7 @@ info_actions :: proc(app: ^App, em: f32) {
 
 info_copy :: proc(app: ^App) {
 	text := info_text(info_report(app))
-	platform.set_clipboard(app.main.win, text)
+	ui.window_clipboard_set(text)
 	n := strings.count(text, "\n")
 	announce(app, fmt.temp(i18n.tr(n, "Copied the system's information ({} lines)", "Copied the system's information ({} lines)"), n))
 }

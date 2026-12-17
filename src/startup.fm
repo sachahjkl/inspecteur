@@ -11,7 +11,6 @@
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 lucide :: #import "trame:lucide"
 tasks :: #import "trame:tasks"
 i18n :: #import "trame:i18n"
@@ -56,18 +55,17 @@ Startup_Change :: struct {
 // What the window asks the job (under the startup's mutex).
 @(private = "file")
 Startup_Ask :: struct {
+	startup: ^Startup,
 	change: bool,
 	on:     bool,
 	items:  collections.Array(Startup_Change), // the heap's
 }
 
 Startup :: struct {
-	job:     tasks.Job,
-	bus:     Startup_Bus, // the job's own
+	requests: tasks.Pool,
+	bus:     Startup_Bus, // the worker's own
 	demo:    ^Demo, // not nil: the items are the demo's
 	state:   ^ui.State, // the window a reading is posted to
-	mutex:   sync.Mutex,
-	ask:     Startup_Ask, // under the mutex
 	list:    ^Startup_List, // the window's
 	rows:    Section_Table,
 	pending: bool, // a change asked and not answered yet
@@ -87,12 +85,15 @@ startup_init :: proc(s: ^Startup, app: ^App) {
 	section_layout_load(&s.rows, &app.prefs, "startup")
 	s.demo  = app.demo
 	s.state = &app.main.state
-	s.job   = {work = startup_work, data = s}
+	tasks.start(&s.requests, {threads = 1, submission_capacity = ui.POST_CAPACITY_DEFAULT})
+}
+
+startup_stop :: proc(s: ^Startup) {
+	tasks.stop(&s.requests, startup_request_free)
 }
 
 // After the chores stopped (no reading runs).
 startup_destroy :: proc(s: ^Startup) {
-	ask_changes_free(&s.ask.items)
 	startup_bus_close(&s.bus)
 	startup_list_free(s.list)
 	section_table_destroy(&s.rows)
@@ -108,48 +109,54 @@ startup_list_free :: proc(l: ^Startup_List) {
 // Asks for a reading, after turning each of `items` on or off when `change` is set.
 startup_ask :: proc(app: ^App, change := false, items: []Startup_Item = nil, on := false) {
 	s      := &app.startup
-	s.asked = true
-	sync.mutex_lock(&s.mutex)
-	if change {
-		s.ask.change, s.ask.on = true, on
-		ask_changes_free(&s.ask.items)
-		heap       := os.heap_allocator()
-		s.ask.items = collections.array_make(Startup_Change, len(items), heap)
-
-		for it in items { collections.append(&s.ask.items, Startup_Change { it.kind, (strings.clone(it.id, heap) or_else ""), (strings.clone(it.name, heap) or_else "") }) }
+	if app.closing do return
+	heap := os.heap_allocator()
+	request := mem.new(Startup_Ask, heap) or {
+		if change { s.pending = false }
+		return
 	}
-	sync.mutex_unlock(&s.mutex)
-	tasks.job_ask(ui.chores(), &s.job)
+	request^ = {startup = s, .change, .on}
+	if change {
+		request.items = collections.array_make(Startup_Change, len(items), heap)
+		for it in items {
+			_ = collections.append(&request.items, Startup_Change {it.kind, strings.clone(it.id, heap) or_else "", strings.clone(it.name, heap) or_else ""})
+		}
+	}
+	if tasks.submit(&s.requests, startup_work, request) {
+		s.asked = true
+	} else {
+		startup_request_free(request)
+		if change { s.pending = false }
+	}
 }
 
 @(private = "file")
-ask_changes_free :: proc(items: ^collections.Array(Startup_Change)) {
+startup_request_free :: proc(data: rawptr) {
+	request := (^Startup_Ask)(data)
 	heap := os.heap_allocator()
 
-	for it in collections.to_slice(items) {
+	for it in collections.to_slice(&request.items) {
 		mem.free(it.id, heap)
 		mem.free(it.name, heap)
 	}
 
-	collections.destroy(items)
-	items^ = {}
+	collections.destroy(&request.items)
+	mem.free(request, heap)
 }
 
 @(private = "file")
 startup_work :: proc(data: rawptr) {
-	s := (^Startup)(data)
+	request := (^Startup_Ask)(data)
+	s := request.startup
+	defer startup_request_free(request)
 	l := (mem.new(Startup_List, context.allocator) or_else nil)
 	// (the reading's texts in its arena; the bus's connection keeps the heap: it outlives the reading)
 	a := arena_allocator(&l.arena)
-	sync.mutex_lock(&s.mutex)
-	change, on := s.ask.change, s.ask.on
-	asked      := (mem.make_slice(Startup_Change, s.ask.items.count, a) or_else nil)
+	change, on := request.change, request.on
+	asked      := (mem.make_slice(Startup_Change, request.items.count, a) or_else nil)
 
-	for it, i in collections.to_slice(&s.ask.items) { asked[i] = { it.kind, (strings.clone(it.id, a) or_else ""), (strings.clone(it.name, a) or_else "") } }
+	for it, i in collections.to_slice(&request.items) { asked[i] = { it.kind, (strings.clone(it.id, a) or_else ""), (strings.clone(it.name, a) or_else "") } }
 
-	ask_changes_free(&s.ask.items)
-	s.ask.change = false
-	sync.mutex_unlock(&s.mutex)
 	l.items = collections.array_make(Startup_Item, 0, a)
 	if change {
 		l.changed, l.on = true, on

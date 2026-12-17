@@ -17,7 +17,6 @@ mem :: #import "std:memory"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-#import "trame:platform"
 #import "trame:ui"
 
 // The details' height under the table at first, in ems (then the views' memory).
@@ -99,11 +98,11 @@ service_details_body :: proc(app: ^App, v: ^ui.View, em: f32) {
 			info := ""
 			if selected && d != nil && d.name == u.name && d.manager == s.manager {
 				parts := collections.array_make(string, 0, context.temp_allocator)
-				if d.since > 0 { collections.append(&parts, fmt.temp(i18n.tr("{} since {}"), unit_word(u.active), started_text(app, d.since))) }
-				if d.tasks != DETAIL_UNKNOWN { collections.append(&parts, fmt.temp(i18n.tr(int(d.tasks), "{} task", "{} tasks"), d.tasks)) }
-				if d.cpu_ns != DETAIL_UNKNOWN { collections.append(&parts, fmt.temp(i18n.tr("CPU time {}"), cpu_time_text(d.cpu_ns))) }
-				if d.restarts > 0 { collections.append(&parts, fmt.temp(i18n.tr(int(d.restarts), "restarted {} time", "restarted {} times"), d.restarts)) }
-				if d.file != "" { collections.append(&parts, d.file) }
+				if d.since > 0 { _ = collections.append(&parts, fmt.temp(i18n.tr("{} since {}"), unit_word(u.active), started_text(app, d.since))) }
+				if d.tasks != DETAIL_UNKNOWN { _ = collections.append(&parts, fmt.temp(i18n.tr(int(d.tasks), "{} task", "{} tasks"), d.tasks)) }
+				if d.cpu_ns != DETAIL_UNKNOWN { _ = collections.append(&parts, fmt.temp(i18n.tr("CPU time {}"), cpu_time_text(d.cpu_ns))) }
+				if d.restarts > 0 { _ = collections.append(&parts, fmt.temp(i18n.tr(int(d.restarts), "restarted {} time", "restarted {} times"), d.restarts)) }
+				if d.file != "" { _ = collections.append(&parts, d.file) }
 				joined, _ := strings.join(collections.to_slice(&parts), "  ·  ", context.temp_allocator)
 				info       = joined
 			}
@@ -275,7 +274,7 @@ service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
 	if s.list == nil || s.list.manager != s.manager { return collections.to_slice(&out) }
 
 	for r in selected_rows(&s.rows.table) {
-		if r < s.list.units.count && service_takes(s.list.units.data[r], action) { collections.append(&out, s.list.units.data[r]) }
+		if r < s.list.units.count && service_takes(s.list.units.data[r], action) { _ = collections.append(&out, s.list.units.data[r]) }
 	}
 
 	return collections.to_slice(&out)
@@ -342,11 +341,11 @@ service_copy :: proc(app: ^App) {
 	if s.list == nil do return
 	names := collections.array_make(string, 0, context.temp_allocator)
 
-	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { collections.append(&names, s.list.units.data[r].name) } }
+	for r in selected_rows(&s.rows.table) { if r < s.list.units.count { _ = collections.append(&names, s.list.units.data[r].name) } }
 
 	if names.count == 0 do return
 	text, _ := strings.join(collections.to_slice(&names), "\n", context.temp_allocator)
-	platform.set_clipboard(app.main.win, text)
+	ui.window_clipboard_set(text)
 	announce(app, i18n.tr("Copied"), names.count == 1 ?text: fmt.temp(i18n.tr(names.count, "{} name", "{} names"), names.count))
 }
 

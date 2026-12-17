@@ -41,7 +41,7 @@ affinity_open :: proc(app: ^App, p: ^Proc) {
 		return
 	}
 	act := act_new(.Affinity_Read, p.name)
-	collections.append(&act.targets, Target {p.pid, p.start})
+	_ = collections.append(&act.targets, Target {p.pid, p.start})
 	act_start(app, act)
 }
 
@@ -86,7 +86,7 @@ affinity_apply :: proc(app: ^App) -> bool {
 	if n == 0 { say(app, i18n.tr("Choose at least one processor")); return false }
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: nothing was changed")); return true }
 	act := act_new(.Affinity_Set, name)
-	collections.append(&act.targets, a.target)
+	_ = collections.append(&act.targets, a.target)
 	act.set = set
 	act_start(app, act)
 	return true

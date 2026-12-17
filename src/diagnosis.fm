@@ -41,7 +41,7 @@ diagnose :: proc(app: ^App) -> []Finding {
 	m   := &app.machine
 	out := collections.array_make(Finding, 0, context.temp_allocator)
 	add :: proc(out: ^collections.Array(Finding), level: Finding_Level, format: string, args: ..any) {
-		collections.append(out, Finding {level, fmt.temp(format, ..args)})
+		_ = collections.append(out, Finding {level, fmt.temp(format, ..args)})
 	}
 
 	if m.cpu >= DIAG_CPU_WARN {
@@ -157,7 +157,7 @@ ranking_make :: proc(app: ^App) {
 
 	for by in Busy_By {
 		collections.clear(&r.busiest[by])
-		collections.append_slice(&r.busiest[by], top_idx[by][:top_len[by]])
+		_ = collections.append_slice(&r.busiest[by], top_idx[by][:top_len[by]])
 	}
 }
 
@@ -179,7 +179,7 @@ busiest :: proc(app: ^App, by: Busy_By) -> string {
 		case .Memory: shown = timefmt.size(i64(p.private))
 		case .Disk: shown = timefmt.rate(f64(p.read_rate + p.write_rate))
 		}
-		collections.append(&parts, fmt.temp("{} ({})", p.name, shown))
+		_ = collections.append(&parts, fmt.temp("{} ({})", p.name, shown))
 	}
 
 	if parts.count == 0 do return i18n.tr("none")

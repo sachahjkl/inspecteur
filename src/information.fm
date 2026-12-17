@@ -9,7 +9,6 @@
 
 #import "std:collections"
 mem :: #import "std:memory"
-tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 Info_Gpu :: struct { name, vendor, ids, driver, slot: string, named: bool } // named: the device's own name is known
@@ -31,7 +30,7 @@ Info_Static :: struct {
 }
 
 Information :: struct {
-	job:   tasks.Job,
+	busy:  Atomic(bool),
 	demo:  ^Demo, // not nil: the system is the demo's
 	state: ^ui.State, // the window a reading is posted to
 	data:  ^Info_Static, // the window's
@@ -41,7 +40,6 @@ Information :: struct {
 information_init :: proc(inf: ^Information, app: ^App) {
 	inf.demo  = app.demo
 	inf.state = &app.main.state
-	inf.job   = {work = information_work, data = inf}
 }
 
 // After the chores stopped (no reading runs).
@@ -58,16 +56,21 @@ info_free :: proc(s: ^Info_Static) {
 
 // Asks for a reading (the first time the section is shown, and on F5).
 information_ask :: proc(inf: ^Information) {
-	inf.asked = true
-	tasks.job_ask(ui.chores(), &inf.job)
+	if inf.busy.exchange(true, .Acq_Rel) do return
+	if ui.chore_submit(information_work, inf) {
+		inf.asked = true
+	} else {
+		inf.busy.store(false, .Release)
+	}
 }
 
 // Whether a reading is asked or under way.
-information_busy :: proc(inf: ^Information) -> bool { return tasks.job_busy(ui.chores(), &inf.job) }
+information_busy :: proc(inf: ^Information) -> bool { return inf.busy.load(.Acquire) }
 
 @(private = "file")
 information_work :: proc(data: rawptr) {
 	inf := (^Information)(data)
+	defer inf.busy.store(false, .Release)
 	s   := (mem.new(Info_Static, context.allocator) or_else nil)
 	{
 		saved := context

@@ -65,6 +65,7 @@ HANDLES_MAX_SHOW :: 1024
 
 Priority :: struct { name: string, nice: i8 }
 
+@(error)
 Read_State :: enum u8 { Read, Denied, Gone }
 
 Win_Privilege_Row :: struct {

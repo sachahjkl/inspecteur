@@ -132,16 +132,16 @@ build_performance :: proc(app: ^App, em: f32) {
 device_step :: proc(app: ^App, dir: int) {
 	m    := &app.machine
 	list := collections.array_make(Device, 0, context.temp_allocator)
-	collections.append(&list, Device {.Cpu, 0})
-	collections.append(&list, Device {.Memory, 0})
+	_ = collections.append(&list, Device {.Cpu, 0})
+	_ = collections.append(&list, Device {.Memory, 0})
 
-	for i in 0..<m.disks.count { collections.append(&list, Device { .Disk, i }) }
+	for i in 0..<m.disks.count { _ = collections.append(&list, Device { .Disk, i }) }
 
-	for i in 0..<m.nets.count { collections.append(&list, Device { .Network, i }) }
+	for i in 0..<m.nets.count { _ = collections.append(&list, Device { .Network, i }) }
 
-	for i in 0..<m.gpus.count { collections.append(&list, Device { .Gpu, i }) }
+	for i in 0..<m.gpus.count { _ = collections.append(&list, Device { .Gpu, i }) }
 
-	if m.has_pressure { collections.append(&list, Device { .Pressure, 0 }) }
+	if m.has_pressure { _ = collections.append(&list, Device { .Pressure, 0 }) }
 	at := 0
 
 	for d, i in collections.to_slice(&list) { if d == app.device { at = i } }
@@ -440,32 +440,32 @@ cpu_page :: proc(app: ^App, em: f32) {
 	caches  := collections.array_make(Stat, 0, context.temp_allocator)
 
 	for size, level in m.info.cache {
-		if size > 0 { collections.append(&caches, Stat { fmt.temp(i18n.tr("L{} cache"), level + 1), timefmt.size(i64(size)) }) }
+		if size > 0 { _ = collections.append(&caches, Stat { fmt.temp(i18n.tr("L{} cache"), level + 1), timefmt.size(i64(size)) }) }
 	}
 
 	details := collections.array_make(Stat, 0, context.temp_allocator)
-	if m.info.base_mhz > 0 { collections.append(&details, Stat { i18n.tr("Base speed"), mhz_text(m.info.base_mhz) }) }
-	if m.info.max_mhz > 0 { collections.append(&details, Stat { i18n.tr("Maximum speed"), mhz_text(m.info.max_mhz) }) }
-	collections.append(&details, Stat {i18n.tr("Sockets"), fmt.temp("{}", m.info.sockets)})
-	collections.append(&details, Stat {i18n.tr("Cores"), fmt.temp("{}", m.info.cores)})
-	collections.append(&details, Stat {i18n.tr("Logical processors"), fmt.temp("{}", m.core_total.count)})
-	collections.append_slice(&details, collections.to_slice(&caches))
+	if m.info.base_mhz > 0 { _ = collections.append(&details, Stat { i18n.tr("Base speed"), mhz_text(m.info.base_mhz) }) }
+	if m.info.max_mhz > 0 { _ = collections.append(&details, Stat { i18n.tr("Maximum speed"), mhz_text(m.info.max_mhz) }) }
+	_ = collections.append(&details, Stat {i18n.tr("Sockets"), fmt.temp("{}", m.info.sockets)})
+	_ = collections.append(&details, Stat {i18n.tr("Cores"), fmt.temp("{}", m.info.cores)})
+	_ = collections.append(&details, Stat {i18n.tr("Logical processors"), fmt.temp("{}", m.core_total.count)})
+	_ = collections.append_slice(&details, collections.to_slice(&caches))
 	if m.has_load {
-		collections.append(&details, Stat {i18n.tr("Load average"), fmt.temp("{}  {}  {}", i18n.decimal(f64(m.load[0]), 2), i18n.decimal(f64(m.load[1]), 2), i18n.decimal(f64(m.load[2]), 2))})
+		_ = collections.append(&details, Stat {i18n.tr("Load average"), fmt.temp("{}  {}  {}", i18n.decimal(f64(m.load[0]), 2), i18n.decimal(f64(m.load[1]), 2), i18n.decimal(f64(m.load[2]), 2))})
 	}
 	// (the first sensor is the big Temperature; a machine with none, a CI runner's, has no others)
-	if m.temp_count > 1 { for &t in m.temps[1:m.temp_count] { collections.append(&details, Stat { temp_label(&t), fmt.temp("{:.0f} °C", t.celsius) }) } }
+	if m.temp_count > 1 { for &t in m.temps[1:m.temp_count] { _ = collections.append(&details, Stat { temp_label(&t), fmt.temp("{:.0f} °C", t.celsius) }) } }
 	// (each core's is in the logical processors' view)
-	if low, high, ok := core_celsius_range(m); ok { collections.append(&details, Stat { i18n.tr("Core temperatures"), fmt.temp(i18n.tr("{:.0f} to {:.0f} °C"), low, high) }) }
-	if m.throttled > m.throttled_before { collections.append(&details, Stat { i18n.tr("Slowed for its heat"), fmt.temp(i18n.tr(int(m.throttled - m.throttled_before), "{} time since Inspecteur started", "{} times since Inspecteur started"), m.throttled - m.throttled_before) }) }
+	if low, high, ok := core_celsius_range(m); ok { _ = collections.append(&details, Stat { i18n.tr("Core temperatures"), fmt.temp(i18n.tr("{:.0f} to {:.0f} °C"), low, high) }) }
+	if m.throttled > m.throttled_before { _ = collections.append(&details, Stat { i18n.tr("Slowed for its heat"), fmt.temp(i18n.tr(int(m.throttled - m.throttled_before), "{} time since Inspecteur started", "{} times since Inspecteur started"), m.throttled - m.throttled_before) }) }
 	big := collections.array_make(Stat, 0, context.temp_allocator)
-	collections.append(&big, Stat {i18n.tr("Utilization"), percent_text(f64(m.cpu))})
-	collections.append(&big, Stat {i18n.tr("Speed"), mhz_text(m.mhz)})
-	if m.temp_count > 0 { collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", m.temps[0].celsius) }) }
-	collections.append(&big, Stat {i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
-	collections.append(&big, Stat {i18n.tr("Processes"), fmt.temp("{}", app.sampler.procs.count)})
-	collections.append(&big, Stat {i18n.tr("Threads"), fmt.temp("{}", threads)})
-	collections.append(&big, Stat {i18n.tr(HANDLES_LABEL), fmt.temp("{}", m.handles)})
+	_ = collections.append(&big, Stat {i18n.tr("Utilization"), percent_text(f64(m.cpu))})
+	_ = collections.append(&big, Stat {i18n.tr("Speed"), mhz_text(m.mhz)})
+	if m.temp_count > 0 { _ = collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", m.temps[0].celsius) }) }
+	_ = collections.append(&big, Stat {i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
+	_ = collections.append(&big, Stat {i18n.tr("Processes"), fmt.temp("{}", app.sampler.procs.count)})
+	_ = collections.append(&big, Stat {i18n.tr("Threads"), fmt.temp("{}", threads)})
+	_ = collections.append(&big, Stat {i18n.tr(HANDLES_LABEL), fmt.temp("{}", m.handles)})
 	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
 }
 
@@ -510,7 +510,7 @@ net_page :: proc(app: ^App, n: ^Net, em: f32) {
 	v4 := collections.array_make(string, 0, context.temp_allocator)
 	v6 := collections.array_make(string, 0, context.temp_allocator)
 
-	for a in collections.to_slice(&n.addrs) { if strings.contains(a, ":") { collections.append(&v6, a) } else { collections.append(&v4, a) } }
+	for a in collections.to_slice(&n.addrs) { if strings.contains(a, ":") { _ = collections.append(&v6, a) } else { _ = collections.append(&v4, a) } }
 
 	// (the first ones: an interface may have many temporary IPv6 addresses)
 	join :: proc(list: []string) -> string {
@@ -555,15 +555,15 @@ gpu_page :: proc(app: ^App, g: ^Gpu, em: f32) {
 		ui.spacer(ui.fill())
 	}
 	big := collections.array_make(Stat, 0, context.temp_allocator)
-	if r.has_util { collections.append(&big, Stat { i18n.tr("Utilization"), percent_text(f64(r.util)) }) }
-	if r.has_mem { collections.append(&big, Stat { i18n.tr("Dedicated memory"), fmt.temp("{} / {}", timefmt.size(i64(r.mem_used)), timefmt.size(i64(r.mem_total))) }) }
-	if r.has_temp { collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", r.temp_c) }) }
-	if r.has_power { collections.append(&big, Stat { i18n.tr("Power"), fmt.temp("{:.0f} W", r.power_w) }) }
+	if r.has_util { _ = collections.append(&big, Stat { i18n.tr("Utilization"), percent_text(f64(r.util)) }) }
+	if r.has_mem { _ = collections.append(&big, Stat { i18n.tr("Dedicated memory"), fmt.temp("{} / {}", timefmt.size(i64(r.mem_used)), timefmt.size(i64(r.mem_total))) }) }
+	if r.has_temp { _ = collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", r.temp_c) }) }
+	if r.has_power { _ = collections.append(&big, Stat { i18n.tr("Power"), fmt.temp("{:.0f} W", r.power_w) }) }
 	details := collections.array_make(Stat, 0, context.temp_allocator)
-	collections.append(&details, Stat {i18n.tr("Vendor"), r.vendor})
-	collections.append(&details, Stat {i18n.tr("State"), r.asleep ?i18n.tr("asleep"): i18n.tr("awake")})
-	if r.has_clock { collections.append(&details, Stat { i18n.tr("Clock"), mhz_text(r.clock_mhz) }) }
-	if r.driver_len > 0 { collections.append(&details, Stat { i18n.tr("Driver version"), gpu_driver(r) }) }
+	_ = collections.append(&details, Stat {i18n.tr("Vendor"), r.vendor})
+	_ = collections.append(&details, Stat {i18n.tr("State"), r.asleep ?i18n.tr("asleep"): i18n.tr("awake")})
+	if r.has_clock { _ = collections.append(&details, Stat { i18n.tr("Clock"), mhz_text(r.clock_mhz) }) }
+	if r.driver_len > 0 { _ = collections.append(&details, Stat { i18n.tr("Driver version"), gpu_driver(r) }) }
 	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
 }
 
@@ -598,9 +598,9 @@ pressure_page :: proc(app: ^App, em: f32) {
 
 	for k in Pressure_Kind {
 		p := m.pressure[k]
-		collections.append(&big, Stat {fmt.temp(i18n.tr("{}, some"), i18n.tr(PRESSURE_NAMES[k])), percent_text(f64(p.some10), 1)})
-		collections.append(&details, Stat {fmt.temp(i18n.tr("{}, some task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.some10), 1), percent_text(f64(p.some60), 1))})
-		collections.append(&details, Stat {fmt.temp(i18n.tr("{}, every task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.full10), 1), percent_text(f64(p.full60), 1))})
+		_ = collections.append(&big, Stat {fmt.temp(i18n.tr("{}, some"), i18n.tr(PRESSURE_NAMES[k])), percent_text(f64(p.some10), 1)})
+		_ = collections.append(&details, Stat {fmt.temp(i18n.tr("{}, some task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.some10), 1), percent_text(f64(p.some60), 1))})
+		_ = collections.append(&details, Stat {fmt.temp(i18n.tr("{}, every task"), i18n.tr(PRESSURE_NAMES[k])), fmt.temp(i18n.tr("{} over 10 s, {} over 60 s"), percent_text(f64(p.full10), 1), percent_text(f64(p.full60), 1))})
 	}
 
 	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)

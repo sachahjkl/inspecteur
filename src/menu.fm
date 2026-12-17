@@ -25,7 +25,6 @@ mem :: #import "std:memory"
 #import "std:strings"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
-#import "trame:platform"
 process :: #import "trame:process"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
@@ -97,18 +96,18 @@ chosen_of_selection :: proc(app: ^App, whole: bool) -> (c: Chosen, ok: bool) {
 		// (by the ids of the rows now: a sample since the last build made the rows again)
 		for r, i in collections.to_slice(&app.table.rows) {
 			if r.kind != .Section && collections.has(&app.vl.selected, app.table.ids.data[i]) {
-				collections.append(&rows, r)
+				_ = collections.append(&rows, r)
 			}
 		}
 	}
 	if rows.count == 0 {
-		if r, has := selected_row(app); has && r.kind != .Section { collections.append(&rows, r) }
+		if r, has := selected_row(app); has && r.kind != .Section { _ = collections.append(&rows, r) }
 	}
 	seen := collections.map_make(i32, bool, 16, context.temp_allocator)
 	add :: proc(c: ^Chosen, seen: ^collections.Map(i32, bool), p: Proc) {
 		if collections.has(seen, p.pid) do return
-		collections.set(seen, p.pid, true)
-		collections.append(&c.targets, Target {p.pid, p.start})
+		_ = collections.set(seen, p.pid, true)
+		_ = collections.append(&c.targets, Target {p.pid, p.start})
 	}
 
 	for r in collections.to_slice(&rows) {
@@ -150,7 +149,7 @@ chosen_tree :: proc(app: ^App) -> (c: Chosen, ok: bool) {
 	if !has do return
 	seen := collections.map_make(i32, bool, 64, context.temp_allocator)
 
-	for t in collections.to_slice(&roots.targets) { collections.set(&seen, t.pid, true) }
+	for t in collections.to_slice(&roots.targets) { _ = collections.set(&seen, t.pid, true) }
 
 	// (each process whose line of parents meets a chosen one; the samples are sorted by pid, so a parent may come after)
 	for changed := true; changed; {
@@ -158,13 +157,13 @@ chosen_tree :: proc(app: ^App) -> (c: Chosen, ok: bool) {
 
 		for p in collections.to_slice(&app.sampler.procs) {
 			if collections.has(&seen, p.pid) || !collections.has(&seen, p.ppid) do continue
-			collections.set(&seen, p.pid, true)
+			_ = collections.set(&seen, p.pid, true)
 			changed = true
 		}
 	}
 
 	for p in collections.to_slice(&app.sampler.procs) {
-		if collections.has(&seen, p.pid) { collections.append(&c.targets, Target { p.pid, p.start }) }
+		if collections.has(&seen, p.pid) { _ = collections.append(&c.targets, Target { p.pid, p.start }) }
 	}
 
 	// (the children first: a parent that ends first may take its children with it or let them be adopted)
@@ -201,9 +200,9 @@ url_query :: proc(text: string) -> string {
 
 	for c in transmute([]u8) text {
 		switch c {
-		case 'a'..='z', 'A'..='Z', '0'..='9', '-', '.', '_', '~': strings.builder_write_byte(&b, c)
-		case ' ': strings.builder_write_byte(&b, '+')
-		case: fmt.write(&b, "%{:02X}", c)
+		case 'a'..='z', 'A'..='Z', '0'..='9', '-', '.', '_', '~': _ = strings.builder_write_byte(&b, c)
+		case ' ': _ = strings.builder_write_byte(&b, '+')
+		case: _, _ = fmt.write(&b, "%{:02X}", c)
 		}
 	}
 
@@ -215,7 +214,7 @@ dump_ask :: proc(app: ^App, p: ^Proc) {
 	m := &app.menu.confirm
 	confirm_free(m)
 	m.act = .Dump
-	collections.append(&m.chosen.targets, Target {p.pid, p.start})
+	_ = collections.append(&m.chosen.targets, Target {p.pid, p.start})
 	m.chosen.name = fmt.to_string(i18n.tr("{} (PID {})"), p.name, p.pid, allocator = context.allocator)
 	ui.confirm_open(CONFIRM_VIEW, {
 			title = fmt.temp(i18n.tr("Create a dump file of {}?"), m.chosen.name),
@@ -277,7 +276,7 @@ open_location :: proc(app: ^App, p: ^Proc) {
 
 copy_command :: proc(app: ^App, p: ^Proc) {
 	if p.cmdline == "" do return
-	platform.set_clipboard(app.main.win, p.cmdline)
+	ui.window_clipboard_set(p.cmdline)
 	announce(app, fmt.temp(i18n.tr("Copied the command line of {}"), p.name))
 }
 
@@ -315,7 +314,7 @@ suspend_selected :: proc(app: ^App) {
 suspend_or_resume :: proc(app: ^App, p: ^Proc) {
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: nothing was sent")); return }
 	a := act_new(.Suspend, fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid))
-	collections.append(&a.targets, Target {p.pid, p.start})
+	_ = collections.append(&a.targets, Target {p.pid, p.start})
 	a.guard = guard_of(app, p.pid)
 	act_start(app, a)
 }
@@ -356,7 +355,7 @@ confirm_ask :: proc(app: ^App, c: Chosen, sig: process.Signal, tree := false) {
 	m.act, m.sig   = .Signal, sig
 	targets_slice := c.targets.data[:c.targets.count]
 
-	for t in targets_slice { collections.append(&m.chosen.targets, t) }
+	for t in targets_slice { _ = collections.append(&m.chosen.targets, t) }
 
 	m.chosen.name       = (strings.clone(c.name, context.allocator) or_else "")
 	server, inspecteur := false, false
@@ -371,20 +370,20 @@ confirm_ask :: proc(app: ^App, c: Chosen, sig: process.Signal, tree := false) {
 		}
 		p    := find_proc(&app.sampler, t.pid, t.start)
 		line := p != nil ?fmt.temp(i18n.tr("{}, PID {}"), p.name, p.pid): fmt.temp(i18n.tr("PID {}"), t.pid)
-		collections.append(&lines, line)
+		_ = collections.append(&lines, line)
 	}
 
 	many := c.targets.count > 1
 	note := strings.builder_make(0, context.temp_allocator)
 	switch {
-	case server: strings.builder_write_string(&note, i18n.tr("It draws the desktop: the session ends with it, and every program of the session with it. "))
-	case inspecteur: strings.builder_write_string(&note, i18n.tr("Inspecteur ends with it: it runs under it. "))
+	case server: _, _ = strings.builder_write_string(&note, i18n.tr("It draws the desktop: the session ends with it, and every program of the session with it. "))
+	case inspecteur: _, _ = strings.builder_write_string(&note, i18n.tr("Inspecteur ends with it: it runs under it. "))
 	}
 	switch {
-	case sig == .Kill && many: strings.builder_write_string(&note, i18n.tr("They end at once, without the chance to save their work. End task asks them to end on their own."))
-	case sig == .Kill: strings.builder_write_string(&note, i18n.tr("It ends at once, without the chance to save its work. End task asks it to end on its own."))
-	case many: strings.builder_write_string(&note, i18n.tr("Each is asked to end."))
-	case: strings.builder_write_string(&note, i18n.tr("It is asked to end."))
+	case sig == .Kill && many: _, _ = strings.builder_write_string(&note, i18n.tr("They end at once, without the chance to save their work. End task asks them to end on their own."))
+	case sig == .Kill: _, _ = strings.builder_write_string(&note, i18n.tr("It ends at once, without the chance to save its work. End task asks it to end on its own."))
+	case many: _, _ = strings.builder_write_string(&note, i18n.tr("Each is asked to end."))
+	case: _, _ = strings.builder_write_string(&note, i18n.tr("It is asked to end."))
 	}
 	ui.confirm_open(CONFIRM_VIEW, {
 			title = fmt.temp(sig == .Kill ?i18n.tr("Kill {}?"): i18n.tr("End {}?"), c.name),
@@ -416,8 +415,8 @@ send_signal :: proc(app: ^App, c: ^Chosen, sig: process.Signal) {
 	for t in collections.to_slice(&c.targets) {
 		p := find_proc(&app.sampler, t.pid, t.start)
 		if p == nil do continue
-		collections.append(&a.targets, t)
-		collections.append(&a.owners, p.user)
+		_ = collections.append(&a.targets, t)
+		_ = collections.append(&a.owners, p.user)
 	}
 
 	act_start(app, a)
@@ -449,7 +448,7 @@ set_priority :: proc(app: ^App, p: ^Proc, nice: i8) {
 	name := fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid)
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: {} does not run at {}"), name, priority_text(nice)); return }
 	a := act_new(.Priority, name)
-	collections.append(&a.targets, Target {p.pid, p.start})
+	_ = collections.append(&a.targets, Target {p.pid, p.start})
 	a.nice = nice
 	act_start(app, a)
 }

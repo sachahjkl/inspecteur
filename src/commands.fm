@@ -108,8 +108,8 @@ palette_list_keep :: proc(app: ^App) {
 			// (the Properties' commands act in their view)
 			if cmd_is_props(c) do continue
 			if t, ok := cmd_tab(c).?; ok && t != app.tab { continue }
-			collections.append(&l.cmds, c)
-			collections.append(&l.table, COMMANDS[c])
+			_ = collections.append(&l.cmds, c)
+			_ = collections.append(&l.table, COMMANDS[c])
 		}
 
 		_     = collections.resize(&l.disabled, l.cmds.count)
@@ -161,11 +161,11 @@ palette_settings_add :: proc(app: ^App) {
 // does not change, and the sheet translates the labels itself. Its address stays, so the sheet needs no version.
 shortcuts_open :: proc(app: ^App) {
 	if app.sheet_commands.count == 0 {
-		for c in Cmd { if cmd_tab(c) == nil && !cmd_is_props(c) { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_tab(c) == nil && !cmd_is_props(c) { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
 
-		for c in Cmd { if _, ok := cmd_tab(c).?; ok { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if _, ok := cmd_tab(c).?; ok { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
 
-		for c in Cmd { if cmd_is_props(c) { collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_is_props(c) { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
 	}
 	ui.shortcuts_sheet_open(&app.sheet, collections.to_slice(&app.sheet_commands))
 }

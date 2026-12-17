@@ -70,8 +70,8 @@ cpu_list_text :: proc(cpus: []bool) -> string {
 
 		for j + 1 < len(cpus) && cpus[j + 1] { j += 1 }
 
-		if b.length > 0 { strings.builder_write_string(&b, ", ") }
-		if j > i { fmt.write(&b, "{}-{}", i, j) } else { fmt.write(&b, "{}", i) }
+		if b.length > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+		if j > i { _, _ = fmt.write(&b, "{}-{}", i, j) } else { _, _ = fmt.write(&b, "{}", i) }
 		i = j + 1
 	}
 

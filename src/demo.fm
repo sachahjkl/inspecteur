@@ -213,7 +213,7 @@ demo_procs_read :: proc(d: ^Demo, now_ns: i64, out: ^collections.Array(Proc_Coun
 		d.io[i][0]  += u64(f64(p.io_kb) * 1024 * dt * swing(t, 5 + f64(i % 3), f64(i) * 0.7))
 		d.io[i][1]  += d.io[i][0] / 2 - min(d.io[i][1], d.io[i][0] / 2)
 		mem_bytes   := p.mem_mb * 1024 * 1024
-		collections.append(out, Proc_Counters {
+		_ = collections.append(out, Proc_Counters {
 				pid = p.pid, ppid = p.ppid, start = u64(p.pid) * 7, comm = p.name, cpu_ns = d.cpu_ns[i], threads = p.threads,
 				state = load > 0.2 ? .Running: .Sleeping, resident = mem_bytes + mem_bytes / 3, private = mem_bytes,
 				io_read = d.io[i][0], io_write = d.io[i][1], io_known = p.user == DEMO_USER,
@@ -252,8 +252,8 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 		busy := clamp(0.06 + 0.22 * swing(t, 9 + f64(i), f64(i) * 1.3, 0.9) + (i < 3 ?0.35: 0), 0, 1)
 		d.core_total[i] += step
 		d.core_idle[i]  += u64((1 - busy) * f64(step))
-		collections.append(&c.core_total_ns, d.core_total[i])
-		collections.append(&c.core_idle_ns, d.core_idle[i])
+		_ = collections.append(&c.core_total_ns, d.core_total[i])
+		_ = collections.append(&c.core_idle_ns, d.core_idle[i])
 	}
 
 	d.total_ns, d.idle_ns = 0, 0
@@ -282,7 +282,7 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 		d.disk[k][0] += u64(rate * dt)
 		d.disk[k][1] += u64(rate * 0.6 * dt)
 		d.disk[k][2] += u64(min(1000, rate / (k == 0 ?120_000: 40_000)) * dt)
-		collections.append(&c.disks, Disk_Counters {k == 0 ?"nvme0n1": "sda", d.disk[k][0], d.disk[k][1], d.disk[k][2]})
+		_ = collections.append(&c.disks, Disk_Counters {k == 0 ?"nvme0n1": "sda", d.disk[k][0], d.disk[k][1], d.disk[k][2]})
 	}
 
 	// the sensors: the package (k10temp's Tctl) and its two dies, warmer with the compilers; what waits on the CPU and
@@ -312,11 +312,11 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 	c.nets = collections.array_make(Net_Counters, 2, context.temp_allocator)
 
 	for k in 0..<2 {
-		if k == 1 { collections.append(&c.nets, Net_Counters { "wlp4s0", 0, 0 }); continue }
+		if k == 1 { _ = collections.append(&c.nets, Net_Counters { "wlp4s0", 0, 0 }); continue }
 		rx := 2.4e6 * swing(t, 13, 0.5, 0.9)
 		d.net[k][0] += u64(rx * dt)
 		d.net[k][1] += u64(rx * 0.12 * dt)
-		collections.append(&c.nets, Net_Counters {"enp5s0", d.net[k][0], d.net[k][1]})
+		_ = collections.append(&c.nets, Net_Counters {"enp5s0", d.net[k][0], d.net[k][1]})
 	}
 }
 
@@ -340,10 +340,10 @@ demo_cpu_mhz :: proc(d: ^Demo, cores: []f32) -> f32 {
 }
 
 demo_devices :: proc(_: ^Demo, disks: ^collections.Array(Disk_Info), nets: ^collections.Array(Net_Info)) {
-	collections.append(disks, Disk_Info {name = "nvme0n1", model = "Samsung SSD 980 PRO 1TB", kind = "NVMe SSD", capacity = 1_000_204_886_016, mounts = DEMO_ROOT_MOUNTS[:]})
-	collections.append(disks, Disk_Info {name = "sda", model = "WDC WD40EFRX-68N32N0", kind = "HDD", capacity = 4_000_787_030_016, mounts = DEMO_DATA_MOUNTS[:]})
-	collections.append(nets, Net_Info {name = "enp5s0", kind = "Ethernet", mac = "00:00:5e:00:53:01", up = true, speed_mbps = 1000, addrs = DEMO_WIRED_ADDRS[:]})
-	collections.append(nets, Net_Info {name = "wlp4s0", kind = "Wi-Fi", mac = "00:00:5e:00:53:02", up = false})
+	_ = collections.append(disks, Disk_Info {name = "nvme0n1", model = "Samsung SSD 980 PRO 1TB", kind = "NVMe SSD", capacity = 1_000_204_886_016, mounts = DEMO_ROOT_MOUNTS[:]})
+	_ = collections.append(disks, Disk_Info {name = "sda", model = "WDC WD40EFRX-68N32N0", kind = "HDD", capacity = 4_000_787_030_016, mounts = DEMO_DATA_MOUNTS[:]})
+	_ = collections.append(nets, Net_Info {name = "enp5s0", kind = "Ethernet", mac = "00:00:5e:00:53:01", up = true, speed_mbps = 1000, addrs = DEMO_WIRED_ADDRS[:]})
+	_ = collections.append(nets, Net_Info {name = "wlp4s0", kind = "Wi-Fi", mac = "00:00:5e:00:53:02", up = false})
 }
 
 // (the GPU thread's: constants and the clock only)
@@ -375,7 +375,7 @@ demo_sockets_read :: proc(_: ^Demo, out: ^collections.Array(Socket)) {
 
 	start :: proc(pid: i32) -> u64 { return u64(pid) * 7 }
 	host := v4(192, 0, 2, 10)
-	collections.append_slice(out, []Socket {
+	_ = collections.append_slice(out, []Socket {
 			Socket {proto = .TCP, local = v4(127, 0, 0, 1), lport = 631, state = .Listening, key = 9001, pid = 702, start = start(702)},
 			Socket {proto = .TCP, lport = 22, state = .Listening, key = 9002, pid = 690, start = start(690)},
 			Socket {proto = .TCP, v6 = true, lport = 22, state = .Listening, key = 9003, pid = 690, start = start(690)},

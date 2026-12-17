@@ -155,7 +155,7 @@ table_layout_values :: proc(t: ^Table) -> (v: Layout_Values) {
 	shown := collections.array_make(string, 0, context.temp_allocator)
 
 	for c in Column {
-		if c != .Name && t.layout.shown[int(c)] { collections.append(&shown, COLUMN_KEYS[c]) }
+		if c != .Name && t.layout.shown[int(c)] { _ = collections.append(&shown, COLUMN_KEYS[c]) }
 	}
 
 	sort := "none"

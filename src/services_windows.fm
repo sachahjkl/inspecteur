@@ -305,6 +305,7 @@ Win_Service_Details :: struct {
 
 @(private = "file")
 Win_Service_Ask :: struct {
+	services:     ^Services,
 	filter:       Win_Service_Filter,
 	action:       Win_Service_Action,
 	startup_type: Win_Startup_Type,
@@ -338,12 +339,12 @@ Event_Window :: struct {
 }
 
 Services :: struct {
-	job:         tasks.Job,
+	requests:    tasks.Pool,
+	read_count:  Atomic(int),
 	details_job: tasks.Job,
 	demo:        ^Demo,
 	state:       ^ui.State,
 	mutex:       sync.Mutex,
-	ask:         Win_Service_Ask,
 	details_ask: Win_Details_Ask,
 	filter:      Win_Service_Filter,
 	list:        ^Win_Service_List,
@@ -397,12 +398,15 @@ services_init :: proc(s: ^Services, app: ^App) {
 	s.event_shown  = collections.array_make(int, 0, context.allocator)
 	s.event_shown_ids = collections.array_make(u64, 0, context.allocator)
 	s.windows         = collections.map_make(string, ^Event_Window, 0, context.allocator)
-	s.job         = {work = win_services_work, data = s}
+	tasks.start(&s.requests, {threads = 1, submission_capacity = ui.POST_CAPACITY_DEFAULT})
 	s.details_job = {work = win_details_work, data = s}
 }
 
+services_stop :: proc(s: ^Services) {
+	tasks.stop(&s.requests, services_ask_free)
+}
+
 services_destroy :: proc(s: ^Services) {
-	ask_names_free(&s.ask.names)
 	mem.free(s.details_ask.name, os.heap_allocator())
 	win_service_list_free(s.list)
 	win_service_details_free(s.details)
@@ -436,26 +440,36 @@ ask_names_free :: proc(names: ^collections.Array(string)) {
 }
 
 services_busy :: proc(app: ^App) -> bool {
-	return tasks.job_busy(ui.chores(), &app.services.job)
+	return app.services.read_count.load(.Relaxed) != 0
 }
 
 services_ask :: proc(app: ^App, action := Win_Service_Action.None, names: []string = nil, startup := Win_Startup_Type.Manual) {
 	s := &app.services
-	sync.mutex_lock(&s.mutex)
-	s.ask.filter = s.filter
-	if action != .None {
-		s.ask.action       = action
-		s.ask.startup_type = startup
-		ask_names_free(&s.ask.names)
-		heap       := os.heap_allocator()
-		s.ask.names = collections.array_make(string, 0, heap)
-		_ = collections.reserve(&s.ask.names, len(names))
-
-		for n in names { _ = collections.append(&s.ask.names, (strings.clone(n, heap) or_else "")) }
+	if app.closing do return
+	heap := os.heap_allocator()
+	request := mem.new(Win_Service_Ask, heap) or {
+		if action != .None { s.pending = .None }
+		return
 	}
-	sync.mutex_unlock(&s.mutex)
-	tasks.job_ask(ui.chores(), &s.job)
+	request^ = {services = s, filter = s.filter, .action, startup_type = startup}
+	if action != .None {
+		request.names = collections.array_make(string, len(names), heap)
+		for n in names { _ = collections.append(&request.names, (strings.clone(n, heap) or_else "")) }
+	}
+	_ = s.read_count.add(1, .Relaxed)
+	if !tasks.submit(&s.requests, win_services_work, request) {
+		services_ask_free(request)
+		if action != .None { s.pending = .None }
+	}
 	s.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
+}
+
+@(private = "file")
+services_ask_free :: proc(data: rawptr) {
+	request := (^Win_Service_Ask)(data)
+	_ = request.services.read_count.sub(1, .Relaxed)
+	ask_names_free(&request.names)
+	mem.free(request, os.heap_allocator())
 }
 
 win_details_ask :: proc(app: ^App, name: string) {
@@ -470,21 +484,18 @@ win_details_ask :: proc(app: ^App, name: string) {
 
 @(private = "file")
 win_services_work :: proc(data: rawptr) {
-	s := (^Services)(data)
+	request := (^Win_Service_Ask)(data)
+	s := request.services
+	defer services_ask_free(request)
 	l := (mem.new(Win_Service_List, os.heap_allocator()) or_else nil)
 	a := arena_allocator(&l.arena)
-	sync.mutex_lock(&s.mutex)
-	filter    := s.ask.filter
-	action    := s.ask.action
-	startup   := s.ask.startup_type
-	ask_names := collections.to_slice(&s.ask.names)
+	filter    := request.filter
+	action    := request.action
+	startup   := request.startup_type
+	ask_names := collections.to_slice(&request.names)
 	asked     := (mem.make_slice(string, len(ask_names), a) or_else nil)
 
 	for n, i in ask_names { asked[i] = (strings.clone(n, a) or_else "") }
-
-	ask_names_free(&s.ask.names)
-	s.ask.action = .None
-	sync.mutex_unlock(&s.mutex)
 
 	l.filter = filter
 	l.units  = collections.array_make(Win_Service, 0, a)

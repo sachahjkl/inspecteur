@@ -32,7 +32,7 @@ windows_of :: proc(app: ^App, entry: int) -> []App_Window {
 	out := collections.array_make(App_Window, 0, context.temp_allocator)
 	if entry < 0 do return collections.to_slice(&out)
 
-	for w in collections.to_slice(&app.windows) { if w.entry == entry { collections.append(&out, w) } }
+	for w in collections.to_slice(&app.windows) { if w.entry == entry { _ = collections.append(&out, w) } }
 
 	return collections.to_slice(&out)
 }

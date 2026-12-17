@@ -291,7 +291,7 @@ processes_reveal :: proc(app: ^App, pid: i32, start: u64) -> bool {
 	mem.free(app.table.query, context.allocator)
 	app.table.query = ""
 	if at >= 0 && at < app.table.owner.count {
-		if o := app.table.owner.data[at]; o >= 0 { collections.set(&app.table.expanded, u64(app.sampler.procs.data[o].entry) | APP_ID_MARK, true) }
+		if o := app.table.owner.data[at]; o >= 0 { _ = collections.set(&app.table.expanded, u64(app.sampler.procs.data[o].entry) | APP_ID_MARK, true) }
 	}
 
 	// (in the tree: its line of parents opened)
@@ -320,10 +320,10 @@ query_set :: proc(app: ^App, q: string) {
 group_toggle :: proc(app: ^App, r: Row) {
 	if r.kind == .App {
 		key := app.table.groups.data[r.index].key
-		if (collections.get(&app.table.expanded, key) or_else {}) { collections.remove(&app.table.expanded, key) } else { collections.set(&app.table.expanded, key, true) }
+		if (collections.get(&app.table.expanded, key) or_else {}) { collections.remove(&app.table.expanded, key) } else { _ = collections.set(&app.table.expanded, key, true) }
 	} else if r.branch {
 		key := proc_key(app.sampler.procs.data[r.index])
-		if (collections.get(&app.table.collapsed, key) or_else {}) { collections.remove(&app.table.collapsed, key) } else { collections.set(&app.table.collapsed, key, true) }
+		if (collections.get(&app.table.collapsed, key) or_else {}) { collections.remove(&app.table.collapsed, key) } else { _ = collections.set(&app.table.collapsed, key, true) }
 	}
 	rows_again(app)
 	app.vl.reveal = REVEAL_BUILDS

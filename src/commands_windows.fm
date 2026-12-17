@@ -9,8 +9,8 @@ mem :: #import "std:memory"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
+prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-update :: #import "trame:update"
 
 Cmd :: enum u8 {
 	// Window
@@ -305,7 +305,8 @@ cmd_run :: proc(app: ^App, c: Cmd) {
 	case .Zoom_Reset: ui.set_zoom(&app.main.state, 1)
 	case .Light_Dark: light_dark_switch(app)
 	case .Settings: settings_toggle(app)
-	case .Check_Updates: update.check_now(app.updates.updater); say(app, i18n.tr("Checking for updates…"))
+	case .Check_Updates:
+		if prefs_page.update_check(app.updates.updater) { say(app, i18n.tr("Checking for updates…")) }
 	case .Diagnose: diagnosis_open(app)
 	case .Show_Mission_Control: tab_show(app, .Mission_Control)
 	case .Show_Processes: tab_show(app, .Processes)

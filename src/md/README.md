@@ -13,6 +13,7 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - Every reader is a `tasks.Job` on the toolkit's chores; its reading is new memory of its own, posted with `ui.post` and
   taken at the next build. The GPUs have a thread of their own (every 2 s).
 - Each section has a model, an OS reader (`*_linux.fm` or `*_windows.fm`), and a view. Platform-divergent sections (Services, Startup, Properties, Information, process commands and columns) use dedicated per-OS model and view files rather than forcing one system into the shape of another ([infrastructure/porting.md](infrastructure/porting.md)). The demo (`--demo`) is a third source behind the same procedures.
+- The Information view and its copy command use the last monitor size and refresh rate read before a frame.
 - Every action is a command of `COMMANDS` (`src/commands.fm`); every dialog and panel is a toolkit view
   (`src/views.fm`). A command that asks one value takes it in the palette's form; a button names the command it runs
   ([features/palette.md](features/palette.md)).
@@ -21,6 +22,8 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 - The sample: asked, then taken; the next one is asked only once the window took the last. The first frame waits for
   the first sample, two seconds at most.
+- The window submits the sample to the worker queue without taking the result mutex. It keeps the request stable
+  until the worker returns the reading.
 - A section's reader: idle while the section is hidden, reading while it is shown.
 - A followed service: its details and journal read again every 2 s while it is selected.
 - NVML: closed while no GPU number is wanted or an NVIDIA GPU sleeps, open otherwise

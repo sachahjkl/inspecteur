@@ -38,6 +38,9 @@ TAB_ICONS  := [Tab]string {.Mission_Control = lucide.LAYOUT_GRID, .Processes = l
 App :: struct {
 	shared:       host.Shared,
 	main:         host.Host,
+	screen_size:  [2]int,
+	screen_rate:  f64,
+	screen_serial: u64,
 	icons:        font.Font_Id, // Lucide
 	files:        prefs_page.Program_Files, // standard config and state file paths (borrowed from main)
 	prefs:        config.Prefs,
@@ -171,6 +174,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	app.vl.multi = true // (Ctrl and Shift clicks, Shift and the moves, Ctrl+A: End task and Kill act on every row selected)
 	app.tab      = opts.tab
 	app.cpu_grid = config.string_of(&app.prefs, "performance.cpu_view") == "logical"
+	_ = ui.chores()
 	sample_ask(app)
 
 	t_read := time.monotonic_now()
@@ -243,6 +247,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// (the window as it was left: its size, maximized or not; its place too where the system lets a program set it)
 	prefs_page.placement_restore(&app.placement, &app.prefs, win)
 	platform.show_window(win)
+	screen_follow(app)
 	host.host_frame(h)
 	if opts.first_frame {
 		// (a tool reads it: the end of the first frame, then where the time went since main)
@@ -269,6 +274,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 		}
 
 		t_frame := time.monotonic_now()
+		screen_follow(app)
 		host.host_frame(h)
 		zoom_follow(app)
 		app.frame_time += time.monotonic_since(t_frame)
@@ -293,6 +299,8 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	// (what the chores still run ends first: their work reads and writes what is freed below; what they posted is taken,
 	// so that it is freed with the rest)
 	app.closing = true
+	services_stop(&app.services)
+	startup_stop(&app.startup)
 	ui.chores_stop()
 	ui.drain_posts(&h.state)
 	devtools.stop(app.devtools)
@@ -350,6 +358,18 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 	config.prefs_destroy(&app.prefs)
 	prefs_page.install_launch(&app.install) // (the installed copy the install's dialog opened, once the instance is free)
 	return true
+}
+
+@(private = "file")
+screen_follow :: proc(app: ^App) {
+	window := app.main.win
+	stale := window.display_stale
+	display := platform.display_info(window)
+	if stale || app.screen_size.x == 0 || app.screen_serial != display.serial {
+		app.screen_size = platform.monitor_size(window)
+		app.screen_rate = display.hz
+		app.screen_serial = display.serial
+	}
 }
 
 // The rows again (a sample, a sort, the filter, a group opened), the cursor on the same process when it is still shown

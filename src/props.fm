@@ -42,6 +42,7 @@ Module_Row :: struct {
 }
 
 // What came of reading a list: read, refused (another user's process), or the process is gone.
+@(error)
 Read_State :: enum u8 { Read, Denied, Gone }
 
 // A reading of one tab: its texts and its lists in its arena.
@@ -160,7 +161,7 @@ props_work :: proc(data: rawptr) {
 		if set, res, _ := process.affinity(r.pid, r.start); res == .Done {
 			cpus := collections.array_make(bool, process.CPU_SET_MAX, context.temp_allocator)
 
-			for i in 0..<process.CPU_SET_MAX { collections.append(&cpus, process.cpu_set_has(set, i)) }
+			for i in 0..<process.CPU_SET_MAX { _ = collections.append(&cpus, process.cpu_set_has(set, i)) }
 
 			d.cpus = (strings.clone(cpu_list_text(collections.to_slice(&cpus)), a) or_else "")
 		}
