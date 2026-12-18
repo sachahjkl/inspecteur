@@ -3,6 +3,12 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.37.0] - 2026-12-18 14:41
+
+### Changed
+- **Read process activity at a glance.** Each measurement has a full-width graph. Settings opens on process sampling and display.
+On narrow windows, the process name keeps more space. Scroll sideways to see the last columns.
+
 ## [0.36.4] - 2026-12-17 22:18
 
 ### Fixed
@@ -511,6 +517,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.37.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.37.0
 [0.36.4]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.4
 [0.36.3]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.3
 [0.36.2]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.2
