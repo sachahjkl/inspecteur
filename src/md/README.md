@@ -45,6 +45,16 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   messages live in `ui.Status_Line`; second-start hand-over encodes the requested section in `instance.Launch` and
   serves it through `host.instance_serve`.
 
+## Reading the monitor
+
+Keep one column per device. Put the reading above its history so a long value cannot squeeze out the graph.
+Use a dot only near saturation. The reading stays in the theme's text colour.
+Use Trame's inset row face for navigation, including devices. Keep the entire row clickable.
+On small windows protect the process name before the last measurements. Scroll the header and rows together.
+An explicit column width always wins over this default.
+Keep process rows compact and start settings with sampling and process display. Show the real summary there
+so changes are visible without leaving settings. A device still opens Performance. The palette and density remain user choices.
+
 ## Subtleties
 
 - Pause freezes the overall CPU graph for inspection. A cursor on a running history can point to a different

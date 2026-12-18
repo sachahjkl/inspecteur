@@ -84,7 +84,7 @@ processes_view_is_still_at_rest :: proc(t: ^testing.T) {
 	s := session.start(t, { size = { 1100, 720 }, user = app, no_renderer = true, build = proc(s: ^session.Session) {
 				app := (^App)(s.user)
 				app.shared.font = s.state.base_style.font
-				build_processes(app, ui.font_size())
+				build_processes(app, ui.font_size(), 1100)
 			}})
 	// A cold font can publish between the two samples and request its own frame.
 	session.frame(s)

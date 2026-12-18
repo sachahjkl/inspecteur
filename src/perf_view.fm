@@ -199,19 +199,21 @@ hue :: proc(app: ^App, i: int) -> ui.Color {
 @(private = "file")
 device_row :: proc(app: ^App, d: Device, title, sub: string, series: []Series, top, floor: f32, em: f32) {
 	on    := app.device == d
-	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within}
-	if on { flags += { .Draw_Background } }
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * DEVICE_ROW_EM)), bg = on ?ui.color("border"): nil})
+	flags := ui.Box_Flags {.Row, .Clickable, .Draw_Hot_Effects, .Hot_Within}
+	if on {
+		flags += {.Chosen, .Draw_Background}
+		ui.push_tags("list_row", "nav", "selected")
+	} else {
+		ui.push_tags("list_row", "nav")
+	}
+	defer ui.pop_tags()
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * DEVICE_ROW_EM)), radius = em * ui.shape_of(.Row)})
 	sig: ui.Signal
 	if ui.row(.Center, flags, fmt.temp("###dev_{}_{}", int(d.kind), d.index)) {
 		sig = ui.signal(ui.parent_box())
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.px(em * SPARK_W_EM), height = ui.px(em * SPARK_H_EM)})
-		frame := ui.build_box({.Draw_Border}, "###spark_frame")
-		if ui.parent(frame) {
-			ui.next({width = ui.fill(), height = ui.fill()})
-			ui.sparkline("###spark", line_series(series), top, HISTORY_POINTS, floor)
-		}
+		ui.sparkline("###spark", line_series(series), top, HISTORY_POINTS, floor)
 		ui.space(ui.ICON_GAP)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
 		if ui.column() {

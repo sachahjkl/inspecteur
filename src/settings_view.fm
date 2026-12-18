@@ -25,22 +25,18 @@ settings_keys :: proc(app: ^App) {
 	if prefs_page.escape_leaves(&app.settings_page) { app.settings_open = false }
 }
 
-// The General page shows where inspecteur says what it did and its language (the licence has the toolkit's page):
-// general.menu and general.autostart are the installation's (the install puts the menu entry in place, and inspecteur has
-// no reason to start with the session), so no page shows them: the Installation page says where it is.
-@(private = "file")
-GENERAL_NAMES := [2]string {prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF}
-
+// The General page leaves installation options to the installer.
 // The pages, their order and their icons: each a group of the registry (the first segment of a name). The view.*
 // preferences are hidden: no page (the tables' rows are the toolkit's appearance.rows, on Appearance).
 @(private = "file")
 SETTINGS_PAGES := [12]prefs_page.Page_Info {
-	{category = "general", title = i18n.later("General"), icon = lucide.SLIDERS_HORIZONTAL},
-	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
-	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
 	{category = "processes", title = i18n.later("Processes"), icon = lucide.LAYOUT_LIST},
 	{category = "services", title = i18n.later("Services"), icon = lucide.SETTINGS},
 	{category = "connections", title = i18n.later("Connections"), icon = lucide.GLOBE},
+	{category = "general", title = i18n.later("General"), icon = lucide.SLIDERS_HORIZONTAL,
+		names = []string {prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF}},
+	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
+	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
 	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
 	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
 	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
@@ -55,11 +51,20 @@ settings_build :: proc(app: ^App) {
 	prefs_page.build(&app.settings_page, &app.prefs, settings_options(app))
 }
 
+@(private = "file")
+settings_summary :: proc(user: rawptr, category: string, em: f32) {
+	app := (^App)(user)
+	if category == "processes" && app.settings.summary {
+		summary_build(app, em)
+		ui.space(ui.look_space(.Group))
+	}
+}
+
 // What the page is given: its pages, the themes (the toolkit's and the user's), the updater, the file; the palette lists
 // the settings by the same (palette_settings_add).
 settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
-	if len(SETTINGS_PAGES[0].names) == 0 { SETTINGS_PAGES[0].names = GENERAL_NAMES[:] }
 	return {
+		page_lead = settings_summary, title_scale = 1.22, page_margin = 1.1, row_pad = 0.48, nav_height = 2.05, value_width = 19,
 		user = app, changed = settings_changed, preview = settings_preview, problem = settings_problem,
 		updater = app.updates.updater, restart = proc(user: rawptr) { updates_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,

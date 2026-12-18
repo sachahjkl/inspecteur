@@ -186,6 +186,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
 		log.error("no window")
 		return false
 	}
+	ui.set_app_look(&app.shared.theme, MONITOR_LOOK)
 	// (from here the program ends through the loop's end, which stops the writer)
 	config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs)
 	h   := &app.main
@@ -488,6 +489,17 @@ frame_due :: proc(app: ^App, hosts: []^host.Host) -> bool {
 
 	now, _ := host.hosts_due(hosts)
 	return now
+}
+
+MONITOR_LOOK := ui.App_Look {
+	form = {
+		shape = ui.Theme_Shape {.Control = 0.18, .Row = 0.48, .Card = 0.2, .Dialog = 0.4, .Menu = 0.25, .Tooltip = 0.2, .Scroll_Thumb = 1},
+		focus = {style = .Ring}, caption = {bold = true}, toggle = .Check,
+	},
+	type = {.Note = {0.86, .Regular}, .Heading = {1.08, .Bold}, .Display = {1.18, .Bold}},
+	spacing = {.Page = 1, .Card = 0.8, .Row = 0.42, .Group = 1, .Item = 0.48, .Line = 0.2, .Icon = 0.4, .Control = 0.4},
+	control_height = 1.85, button_inset = 0.58, icon_size = 1.12, slider_track = 0.22,
+	selection = {.Nav = 0.17, .List = 0.22}, state_ms = f32(65),
 }
 
 // What each build of the window is given: the theme, the base style of the preferences. (The views' windows follow the

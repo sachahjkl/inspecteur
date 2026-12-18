@@ -99,7 +99,10 @@ heat_colors :: proc(heat: f32, page: ui.Color) -> (bg, border: ui.Color) {
 	return
 }
 
-build_processes :: proc(app: ^App, em: f32) {
+// Leave room for the disclosure icon, the process name and the group count before scrolling.
+PROCESS_NAME_MIN_EM :: 20
+
+build_processes :: proc(app: ^App, em, width: f32) {
 	if app.table.query != app.query {
 		mem.free(app.table.query, context.allocator)
 		app.table.query = (strings.clone(app.query, context.allocator) or_else "")
@@ -114,6 +117,14 @@ build_processes :: proc(app: ^App, em: f32) {
 	build_bar(app, em)
 	// (the cells light what the filter finds)
 	app.table.layout.highlight = app.table.query
+	// Keep the default and its current value together: sorting must never save a window size as a user width.
+	layout := &app.table.layout
+	name := int(Column.Name)
+	if layout.width[name] == layout.columns[name].width {
+		layout.width[name] = PROCESS_NAME_MIN_EM
+		if ui.table_min_width(layout) + layout.bar_room <= width { layout.width[name] = 0 }
+		layout.columns[name].width = layout.width[name]
+	}
 	header := build_header(app, em)
 	build_rows(app, em)
 	// (the titles scroll sideways with the rows, in the same build)

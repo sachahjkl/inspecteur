@@ -33,8 +33,8 @@ timefmt :: #import "trame:timefmt"
 TITLE_EM :: 2.6
 BAR_EM :: 2.6
 HEADER_EM :: 2.2
-ROW_EM :: 1.9
-SIDE_ROW_EM :: 2.2
+ROW_EM :: 1.72
+SIDE_ROW_EM :: 2.05
 FOOTER_EM :: 2.1
 SIDEBAR_EM :: 15 // the sidebar's width
 // Builds a selected row is pulled into view for (as the list's own keys do).
@@ -42,7 +42,7 @@ REVEAL_BUILDS :: 3
 // A meter's bar is drawn in the theme's red past this share.
 METER_FULL :: 0.9
 
-view_build :: proc(h: ^host.Host, _: host.Vec2) {
+view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	em  := ui.font_size()
 	// Ctrl held: the rows stand still under the pointer (a key pressed before the window had the keyboard is not held:
@@ -92,7 +92,7 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 					if ui.column(id = "###section") {
 						switch app.tab {
 						case .Mission_Control: build_mission(app, em)
-						case .Processes: build_processes(app, em)
+						case .Processes: build_processes(app, em, size.x - em * SIDEBAR_EM)
 						case .Performance: build_performance(app, em)
 						case .Services: build_services(app, em)
 						case .Startup: build_startup(app, em)
@@ -401,24 +401,16 @@ build_sidebar :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_1)
 
 		for tab in Tab {
-			on    := app.tab == tab
-			flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within}
-			if on { flags += { .Draw_Background } }
-			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * SIDE_ROW_EM)), bg = on ?ui.color("border"): nil})
-			sig: ui.Signal
-			if ui.row(.Center, flags, fmt.temp("###side_{}", int(tab))) {
-				sig = ui.signal(ui.parent_box())
-				ui.act_command(ui.parent_box(), COMMANDS[Cmd(int(Cmd.Show_Mission_Control) + int(tab))].id)
-				ui.space(ui.SPACE_2)
-				if !on { ui.push_tags("weak") }
-				ui.icon(TAB_ICONS[tab], em * 1.6, on ?ui.color("accent"): nil)
-				ui.space(ui.ICON_GAP)
-				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.label(fmt.temp("{}###t", i18n.tr(TAB_LABELS[tab])))
-				if !on { ui.pop_tags() }
+			command := Cmd(int(Cmd.Show_Mission_Control) + int(tab))
+			sig := ui.button(fmt.temp("side_{}", int(tab)), i18n.tr(TAB_LABELS[tab]), TAB_ICONS[tab], {
+				face = .Row, selected = app.tab == tab, left = true, width = ui.fill(),
+				height = ui.dense(em * SIDE_ROW_EM), tip = cmd_tip(command),
+			})
+			ui.act_command(sig.box, COMMANDS[command].id)
+			if sig.clicked {
+				ui.set_focus(0)
+				tab_show(app, tab)
 			}
-			if sig.clicked { tab_show(app, tab) }
-			tip_after(sig, cmd_tip(Cmd(int(Cmd.Show_Mission_Control) + int(tab))))
 		}
 
 		ui.spacer(ui.fill())
