@@ -403,9 +403,9 @@ build_sidebar :: proc(app: ^App, em: f32) {
 		for tab in Tab {
 			command := Cmd(int(Cmd.Show_Mission_Control) + int(tab))
 			sig := ui.button(fmt.temp("side_{}", int(tab)), i18n.tr(TAB_LABELS[tab]), TAB_ICONS[tab], {
-				face = .Row, selected = app.tab == tab, left = true, width = ui.fill(),
-				height = ui.dense(em * SIDE_ROW_EM), tip = cmd_tip(command),
-			})
+					face = .Row, selected = app.tab == tab, left = true, width = ui.fill(),
+					height = ui.dense(em * SIDE_ROW_EM), tip = cmd_tip(command),
+				})
 			ui.act_command(sig.box, COMMANDS[command].id)
 			if sig.clicked {
 				ui.set_focus(0)

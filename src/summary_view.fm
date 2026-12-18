@@ -67,7 +67,7 @@ summary_build :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(em * SUMMARY_EM)})
 	if ui.strip("###summary") {
 		for t in collections.to_slice(&tiles) {
-			width := ui.pct(1 / f32(tiles.count), 1)
+			width      := ui.pct(1 / f32(tiles.count), 1)
 			width.least = em * 8.5
 			ui.next({.width, height = ui.pct(1), bg = surface("bar")})
 			summary_tile(app, t, em)
@@ -78,7 +78,7 @@ summary_build :: proc(app: ^App, em: f32) {
 @(private = "file")
 summary_tile :: proc(app: ^App, t: Tile, em: f32) {
 	sig: ui.Signal
-	if ui.row(.Center, {.Draw_Background, .Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###sum_{}", t.id)) {
+	if ui.row(.Center, { .Draw_Background, .Clickable, .Draw_Hot_Effects, .Hot_Within }, fmt.temp("###sum_{}", t.id)) {
 		sig = ui.signal(ui.parent_box())
 		ui.space(0.55)
 		ui.next({width = ui.fill(), height = ui.pct(1)})

@@ -496,7 +496,7 @@ MONITOR_LOOK := ui.App_Look {
 		shape = ui.Theme_Shape {.Control = 0.18, .Row = 0.48, .Card = 0.2, .Dialog = 0.4, .Menu = 0.25, .Tooltip = 0.2, .Scroll_Thumb = 1},
 		focus = {style = .Ring}, caption = {bold = true}, toggle = .Check,
 	},
-	type = {.Note = {0.86, .Regular}, .Heading = {1.08, .Bold}, .Display = {1.18, .Bold}},
+	type    = {.Note = {0.86, .Regular}, .Heading = {1.08, .Bold}, .Display = {1.18, .Bold}},
 	spacing = {.Page = 1, .Card = 0.8, .Row = 0.42, .Group = 1, .Item = 0.48, .Line = 0.2, .Icon = 0.4, .Control = 0.4},
 	control_height = 1.85, button_inset = 0.58, icon_size = 1.12, slider_track = 0.22,
 	selection = {.Nav = 0.17, .List = 0.22}, state_ms = f32(65),
