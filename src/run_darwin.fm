@@ -3,29 +3,67 @@
 fmt :: #import "std:format"
 #import "std:os"
 cli :: #import "trame:cli"
+#import "trame:i18n"
+process :: #import "trame:process"
+setup :: #import "trame:setup"
+#import "trame:tasks"
 
 DARWIN_USAGE :: `inspecteur: read-only process monitor for Apple Silicon macOS 13 or later
 
   inspecteur                    open Processes
   inspecteur --section processes
+  inspecteur --status           report whether this copy answers (exit 0 if it answers, 1 otherwise)
+  inspecteur --quit             ask this copy to quit (exit 0 stopped or not running, 1 failed)
   inspecteur --version          print the version
   inspecteur --help             show this help
 `
 
-run :: proc(args: []string) -> cli.Exit {
-	if len(args) == 0 || (len(args) == 2 && args[0] == "--section" && args[1] == "processes") {
-		return darwin_monitor_run() ? .Done: .Failed
-	}
+Darwin_Command :: enum { Invalid, Open, Processes, Status, Quit, Version, Help }
+
+darwin_command :: proc(arguments: []string) -> Darwin_Command {
+	args := cli.launch_arguments(arguments)
+	if len(args) == 0 do return .Open
+	if len(args) == 2 && args[0] == "--section" && args[1] == "processes" do return .Processes
 	if len(args) == 1 {
 		switch args[0] {
-		case "version", "--version":
-			_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
-			return .Done
-		case "help", "-h", "--help":
-			_ = os.write_standard_output(DARWIN_USAGE)
-			return .Done
+		case "--status": return .Status
+		case "--quit": return .Quit
+		case "version", "--version": return .Version
+		case "help", "-h", "--help": return .Help
 		}
 	}
-	_ = os.write_standard_error(DARWIN_USAGE)
+	return .Invalid
+}
+
+run :: proc(args: []string) -> cli.Exit {
+	command := darwin_command(args)
+	switch command {
+	case .Open, .Processes:
+		startup := Darwin_Startup {section_requested = command == .Processes}
+		// If startup or window creation fails, any remaining endpoint has no wake target.
+		defer if startup.service.server != nil do darwin_instance_stop(&startup.service, nil)
+		if !tasks.run_startup(darwin_startup_work, &startup) {
+			_ = os.write_standard_error("inspecteur: cannot start the startup worker\n")
+			return .Failed
+		}
+		if startup.forwarded do return .Done
+		i18n.use(startup.language)
+		return darwin_monitor_run(&startup.service) ? .Done: .Failed
+	case .Status:
+		running := one_copy_running()
+		process.console_write(fmt.temp("running: {}\n", running ?"yes": "no"))
+		return running ? .Done: .Failed
+	case .Quit:
+		return setup.command_run(.Quit, setup_options(), process.console_write)
+	case .Version:
+		_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
+		return .Done
+	case .Help:
+		_ = os.write_standard_output(DARWIN_USAGE)
+		return .Done
+	case .Invalid:
+		_ = os.write_standard_error(DARWIN_USAGE)
+		return .Usage
+	}
 	return .Usage
 }

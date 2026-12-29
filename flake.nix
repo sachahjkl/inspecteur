@@ -12,7 +12,7 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so inspecteur reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     trame = {
-      url = "github:sachahjkl/trame/895ac91ef50dff24ccf88910817062c2e0371f62";
+      url = "github:sachahjkl/trame/553aed5675488716c139f37f08cd560f68e7fa86";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };

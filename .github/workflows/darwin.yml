@@ -45,7 +45,7 @@ jobs:
         id: app
         with:
           program: inspecteur
-      - name: Check the macOS process collector, model, view commands and layout
+      - name: Check the macOS process collector, model, view commands, layout and lifecycle
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -56,6 +56,8 @@ jobs:
           grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/model.log"
           FORMULA_TEST_FILTER=process_view_ ./build/test_some | tee "$RUNNER_TEMP/view-commands.log"
           grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/view-commands.log"
+          FORMULA_TEST_FILTER=installed_app_ ./build/test_some | tee "$RUNNER_TEMP/installed-app.log"
+          grep -Fx 'PASS 6 FAIL 0 TOTAL 6' "$RUNNER_TEMP/installed-app.log"
       - name: Check the Inspecteur tool's macOS build plan
         timeout-minutes: 10
         run: |

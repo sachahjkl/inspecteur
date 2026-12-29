@@ -10,8 +10,8 @@ time :: #import "std:temporal"
 
 // Match Inspecteur's normal sampling cadence so rate changes are readable without continuous redraw.
 DARWIN_REFRESH_MS :: int(time.Second / time.Millisecond)
-// Take the result within one twentieth of the sample period without waking an idle window.
-DARWIN_RESULT_POLL_MS :: DARWIN_REFRESH_MS / 20
+// Check worker results and stop completion within one twentieth of the sample period.
+DARWIN_WORKER_POLL_MILLISECONDS :: DARWIN_REFRESH_MS / 20
 
 Darwin_Monitor_Request :: struct { refresh: bool, sort: Monitor_Sort }
 Darwin_Monitor_Result :: enum u32 { Idle, Running, Complete, Buffer_Error, Closed }
@@ -34,10 +34,9 @@ Darwin_Monitor :: struct {
 	ticks:     Maybe(Monitor_Cpu_Ticks),
 }
 
-darwin_monitor_run :: proc() -> bool {
+darwin_monitor_run :: proc(service: ^Darwin_Instance) -> bool {
 	app := mem.new(Darwin_Monitor, os.heap_allocator()) or { return false }
 	darwin_monitor_view_init(&app.view)
-	_ = ui.chores()
 	platform.set_app_id(APP_NAME)
 	window := &app.window
 	if !host.host_open(window, &app.shared, { title = APP_TITLE, size = WINDOW_SIZE, integrated_title = true }, darwin_monitor_view, app) {
@@ -48,6 +47,7 @@ darwin_monitor_run :: proc() -> bool {
 	}
 	window.input       = darwin_monitor_menu_input
 	window.after_frame = darwin_monitor_menu_after_frame
+	service.wake.store(platform.wake_handle(window.win), .Release)
 	darwin_monitor_menu_publish(app)
 	app.view.controls.refresh = true
 	platform.show_window(window.win)
@@ -55,15 +55,14 @@ darwin_monitor_run :: proc() -> bool {
 	windows := [1]^host.Host {window}
 
 	for !platform.is_closed(window.win) {
+		darwin_instance_after_poll(service, window)
 		darwin_monitor_take(app)
 		darwin_monitor_request(app)
 		now, wait_milliseconds := host.hosts_due(windows)
 		if !now {
-			// Include a result that arrived between taking the slot and reaching this wait.
-			if app.result.load(.Acquire) != .Idle &&
-			(wait_milliseconds == 0 || wait_milliseconds > DARWIN_RESULT_POLL_MS) {
-				wait_milliseconds = DARWIN_RESULT_POLL_MS
-			}
+			// Recheck even without a paint or deadline, sooner if a result can arrive during the wait.
+			limit := app.result.load(.Acquire) == .Idle ?DARWIN_REFRESH_MS: DARWIN_WORKER_POLL_MILLISECONDS
+			if wait_milliseconds == 0 || wait_milliseconds > limit do wait_milliseconds = limit
 			platform.wait_event(window.win, wait_milliseconds)
 			if platform.is_closed(window.win) do break
 			window.slept = !window.word_due
@@ -76,6 +75,8 @@ darwin_monitor_run :: proc() -> bool {
 
 	app.stopping.store(true, .Release)
 	platform.wait_deadline_clear(&app.view.controls.automatic_refresh)
+	window.input, window.after_frame = nil, nil
+	darwin_instance_stop(service, window.win)
 	host.host_close(window)
 	darwin_monitor_view_destroy(&app.view)
 	// When a kernel query still owns the buffers, that worker releases them. The program can exit at once.

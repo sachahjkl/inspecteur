@@ -1,0 +1,112 @@
+#module inspecteur
+
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:threads"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:instance"
+#import "trame:platform"
+#import "trame:ui"
+
+Darwin_Instance_Action :: enum u32 { None, Raise, Quit, Closing }
+
+Darwin_Instance :: struct {
+	server: ^instance.Server,
+	action: Atomic(Darwin_Instance_Action),
+	wake:   Atomic(rawptr),
+}
+
+Darwin_Startup :: struct {
+	section_requested: bool,
+	forwarded:         bool,
+	language: ^i18n.Language,
+	service:  Darwin_Instance,
+}
+
+darwin_startup_language :: proc(system_tag: string) -> ^i18n.Language {
+	language, _ := i18n.load(system_tag, PROGRAM_CATALOGUES, allocator = os.heap_allocator())
+	return language
+}
+
+darwin_startup_work :: proc(data: rawptr) {
+	startup := (^Darwin_Startup)(data)
+	// The startup helper supplies the heap allocator because the endpoint outlives this worker.
+	forwarded, owner, owns := one_copy_acquire(.Processes, startup.section_requested)
+	startup.forwarded       = forwarded
+	if forwarded do return
+	if owns {
+		startup.service.server = instance.serve_start(owner, darwin_instance_message, &startup.service)
+		if startup.service.server == nil {
+			_ = os.write_standard_error("inspecteur: cannot serve the single-instance endpoint\n")
+		}
+	}
+	startup.language = darwin_startup_language(platform.system_language(context.temp_allocator))
+	_ = ui.chores()
+}
+
+darwin_instance_message :: proc(data: rawptr, message: []byte) {
+	service := (^Darwin_Instance)(data)
+	if service.action.load(.Acquire) == .Closing do return
+	action := Darwin_Instance_Action.Raise
+	switch string(message) {
+	case instance.MESSAGE_PING:
+		return
+	case instance.MESSAGE_QUIT:
+		action = .Quit
+	case:
+		if _, ok := instance.launch_decode(message); !ok do return
+	}
+
+	// A quit supersedes a launch. Neither can reopen a sealed mailbox.
+	pending := service.action.load(.Acquire)
+
+	for pending == .None || (pending == .Raise && action == .Quit) {
+		previous, published := service.action.compare_exchange(pending, action, .Acq_Rel, .Acquire)
+		if published {
+			if wake := service.wake.load(.Acquire); wake != nil { platform.wake_signal(wake) }
+			return
+		}
+		pending = previous
+	}
+}
+
+darwin_instance_after_poll :: proc(service: ^Darwin_Instance, window: ^host.Host) {
+	if service.action.load(.Acquire) == .Closing do return
+	switch service.action.exchange(.None, .Acq_Rel) {
+	case .None, .Closing:
+	case .Raise:
+		platform.raise_window(window.win)
+		host.host_settle(window)
+	case .Quit:
+		platform.request_close(window.win)
+	}
+}
+
+darwin_instance_stop_begin :: proc(service: ^Darwin_Instance, stop: ^instance.Stop) {
+	service.action.store(.Closing, .Release)
+	server        := service.server
+	service.server = nil
+	instance.serve_stop_begin(server, stop)
+}
+
+darwin_instance_stop_done :: proc(service: ^Darwin_Instance, stop: ^instance.Stop) -> bool {
+	if !instance.serve_stop_done(stop) do return false
+	service.wake.store(nil, .Release)
+	return true
+}
+
+darwin_instance_stop :: proc(service: ^Darwin_Instance, window: ^platform.Window) {
+	stop: instance.Stop
+	darwin_instance_stop_begin(service, &stop)
+
+	for !darwin_instance_stop_done(service, &stop) {
+		if window != nil {
+			// A closed window no longer frames. Drain its events and check completion between waits.
+			_ = platform.poll_events(window, true, DARWIN_WORKER_POLL_MILLISECONDS)
+		} else {
+			// There is no native event pump before opening the window.
+			threads.sleep(time.Millisecond)
+		}
+	}
+}
