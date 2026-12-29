@@ -45,7 +45,7 @@ jobs:
         id: app
         with:
           program: inspecteur
-      - name: Check the macOS process collector, model and view commands
+      - name: Check the macOS process collector, model, view commands and layout
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -53,9 +53,9 @@ jobs:
           FORMULA_TEST_FILTER=darwin_ ./build/inspecteurtool test darwin_ | tee "$RUNNER_TEMP/collector.log"
           grep -Fx 'PASS 7 FAIL 0 TOTAL 7' "$RUNNER_TEMP/collector.log"
           FORMULA_TEST_FILTER=monitor_ ./build/test_some | tee "$RUNNER_TEMP/model.log"
-          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/model.log"
+          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/model.log"
           FORMULA_TEST_FILTER=process_view_ ./build/test_some | tee "$RUNNER_TEMP/view-commands.log"
-          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/view-commands.log"
+          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/view-commands.log"
       - name: Check the Inspecteur tool's macOS build plan
         timeout-minutes: 10
         run: |

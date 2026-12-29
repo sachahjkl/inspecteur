@@ -73,6 +73,44 @@ monitor_sort_keeps_unavailable_values_last :: proc(t: ^testing.T) {
 }
 
 @(test)
+monitor_name_sort_keeps_pid_only_rows_and_breaks_ties_by_pid :: proc(t: ^testing.T) {
+	// Unnamed processes have the lowest PIDs. Two named processes share a name.
+	UNNAMED_FIRST :: i32(1)
+	UNNAMED_SECOND :: i32(2)
+	NAME_TWO_FIRST :: i32(3)
+	NAME_TWO_SECOND :: i32(4)
+	NAME_TEN :: i32(5)
+	TWO :: Process_Name {'j', 'o', 'b', '2'}
+	TEN :: Process_Name {'j', 'o', 'b', '1', '0'}
+	rows := Process_Monitor_Row.[
+		{reading = {pid = UNNAMED_SECOND}},
+		{reading = {pid = NAME_TWO_SECOND, name = TWO}},
+		{reading = {pid = NAME_TEN, name = TEN}},
+		{reading = {pid = UNNAMED_FIRST}},
+		{reading = {pid = NAME_TWO_FIRST, name = TWO}},
+	]
+
+	// The default compares the numbers in names, not the digits as text.
+	process_monitor_sort(rows, PROCESS_MONITOR_DEFAULT_SORT)
+
+	for expected, index in [NAME_TWO_FIRST, NAME_TWO_SECOND, NAME_TEN, UNNAMED_FIRST, UNNAMED_SECOND] {
+		testing.expect_value(t, rows[index].reading.pid, expected)
+	}
+
+	process_monitor_sort(rows, {.Name, true})
+
+	for expected, index in [NAME_TEN, NAME_TWO_FIRST, NAME_TWO_SECOND, UNNAMED_FIRST, UNNAMED_SECOND] {
+		testing.expect_value(t, rows[index].reading.pid, expected)
+	}
+
+	process_monitor_sort(rows, {.PID, false})
+
+	for expected, index in [UNNAMED_FIRST, UNNAMED_SECOND, NAME_TWO_FIRST, NAME_TWO_SECOND, NAME_TEN] {
+		testing.expect_value(t, rows[index].reading.pid, expected)
+	}
+}
+
+@(test)
 monitor_host_cpu_uses_all_mach_tick_states :: proc(t: ^testing.T) {
 	// Eight ticks total: two idle and six split across the three busy states.
 	before     := Monitor_Cpu_Ticks {.User = 6, .System = 3, .Idle = 10, .Nice = 1}

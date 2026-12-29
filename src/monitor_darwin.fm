@@ -5,7 +5,6 @@ mem :: #import "std:memory"
 #import "std:os"
 time :: #import "std:temporal"
 #import "trame:host"
-#import "trame:i18n"
 #import "trame:platform"
 #import "trame:ui"
 
@@ -14,27 +13,14 @@ DARWIN_REFRESH_MS :: int(time.Second / time.Millisecond)
 // Take the result within one twentieth of the sample period without waking an idle window.
 DARWIN_RESULT_POLL_MS :: DARWIN_REFRESH_MS / 20
 
-Darwin_Monitor_Frame :: struct {
-	rows: collections.Array(Process_Monitor_Row),
-	ids:  collections.Array(u64),
-	cpu:  Maybe(f32),
-	load: Maybe(Darwin_Load),
-	read, failed: bool,
-}
-
 Darwin_Monitor_Request :: struct { refresh: bool, sort: Monitor_Sort }
 Darwin_Monitor_Result :: enum u32 { Idle, Running, Complete, Buffer_Error, Closed }
 
 Darwin_Monitor :: struct {
 	window:       host.Host,
 	shared:       host.Shared,
-	list:         ui.Virtual_List,
-	layout:       ui.Table_Layout,
-	controls:     Process_View_Controls,
-	list_page:    int,
-	list_version: u64,
+	view:         Darwin_Monitor_View,
 	menu_actions: Maybe(Process_View_Actions),
-	display:      Darwin_Monitor_Frame,
 	next_sample_milliseconds: f64,
 	sent_sort: Monitor_Sort,
 	result:    Atomic(Darwin_Monitor_Result),
@@ -49,18 +35,13 @@ Darwin_Monitor :: struct {
 }
 
 darwin_monitor_run :: proc() -> bool {
-	app     := mem.new(Darwin_Monitor, os.heap_allocator()) or { return false }
-	columns := DARWIN_MONITOR_COLUMNS
-
-	for &column in columns { column.title = i18n.tr(column.title) }
-
-	ui.table_layout_init(&app.layout, columns[:], int(Monitor_Column.PID))
-	app.list.sel = -1
+	app := mem.new(Darwin_Monitor, os.heap_allocator()) or { return false }
+	darwin_monitor_view_init(&app.view)
 	_ = ui.chores()
 	platform.set_app_id(APP_NAME)
 	window := &app.window
 	if !host.host_open(window, &app.shared, { title = APP_TITLE, size = WINDOW_SIZE, integrated_title = true }, darwin_monitor_view, app) {
-		ui.table_layout_destroy(&app.layout)
+		darwin_monitor_view_destroy(&app.view)
 		mem.free(app, os.heap_allocator())
 		_ = os.write_standard_error("inspecteur: cannot open the monitor window\n")
 		return false
@@ -68,7 +49,7 @@ darwin_monitor_run :: proc() -> bool {
 	window.input       = darwin_monitor_menu_input
 	window.after_frame = darwin_monitor_menu_after_frame
 	darwin_monitor_menu_publish(app)
-	app.controls.refresh = true
+	app.view.controls.refresh = true
 	platform.show_window(window.win)
 	host.host_frame(window)
 	windows := [1]^host.Host {window}
@@ -94,10 +75,9 @@ darwin_monitor_run :: proc() -> bool {
 	}
 
 	app.stopping.store(true, .Release)
-	platform.wait_deadline_clear(&app.controls.automatic_refresh)
+	platform.wait_deadline_clear(&app.view.controls.automatic_refresh)
 	host.host_close(window)
-	ui.table_layout_destroy(&app.layout)
-	ui.vlist_destroy(&app.list)
+	darwin_monitor_view_destroy(&app.view)
 	// When a kernel query still owns the buffers, that worker releases them. The program can exit at once.
 	if app.result.exchange(.Closed, .Acq_Rel) != .Running { darwin_monitor_destroy(app) }
 	return true
@@ -105,15 +85,15 @@ darwin_monitor_run :: proc() -> bool {
 
 @(private = "file")
 darwin_monitor_request :: proc(app: ^Darwin_Monitor) {
-	controls := &app.controls
+	controls := &app.view.controls
 	if controls.paused && app.next_sample_milliseconds != 0 {
 		platform.wait_deadline_clear(&controls.automatic_refresh)
 		controls.automatic_refresh   = false
 		app.next_sample_milliseconds = 0
 	}
 	if app.result.load(.Acquire) != .Idle do return
-	order := Monitor_Sort {.PID, false}
-	if app.layout.sort >= 0 { order = { Monitor_Column(app.layout.sort), app.layout.descending } }
+	order := PROCESS_MONITOR_DEFAULT_SORT
+	if app.view.layout.sort >= 0 { order = { Monitor_Column(app.view.layout.sort), app.view.layout.descending } }
 	refresh := process_view_wants_refresh(controls^)
 	if !refresh && order == app.sent_sort do return
 	app.request      = {.refresh, sort = order}
@@ -129,7 +109,7 @@ darwin_monitor_request :: proc(app: ^Darwin_Monitor) {
 	app.result.store(.Running, .Release)
 	if !ui.chore_submit(darwin_monitor_work, app) {
 		app.result.store(.Idle, .Release)
-		app.display.failed = true
+		app.view.display.failed = true
 		host.host_settle(&app.window)
 		return
 	}
@@ -154,7 +134,7 @@ darwin_monitor_work :: proc(data: rawptr) {
 	pending := &app.pending
 	if request.refresh {
 		// The displayed summary is only involved here while the window has one request pending.
-		pending.read   = app.display.read
+		pending.read   = app.view.display.read
 		pending.failed = !darwin_monitor_read(app)
 		if app.stopping.load(.Acquire) do return
 		if !pending.failed { pending.read = true }
@@ -166,8 +146,8 @@ darwin_monitor_work :: proc(data: rawptr) {
 		}
 		app.ticks = next
 	} else {
-		app.pending.cpu, app.pending.load    = app.display.cpu, app.display.load
-		app.pending.read, app.pending.failed = app.display.read, app.display.failed
+		app.pending.cpu, app.pending.load    = app.view.display.cpu, app.view.display.load
+		app.pending.read, app.pending.failed = app.view.display.read, app.view.display.failed
 	}
 	if app.stopping.load(.Acquire) do return
 	count := app.current.count
@@ -211,12 +191,12 @@ darwin_monitor_read :: proc(app: ^Darwin_Monitor) -> bool {
 darwin_monitor_take :: proc(app: ^Darwin_Monitor) {
 	switch app.result.load(.Acquire) {
 	case .Complete:
-		app.display, app.pending = app.pending, app.display
-		app.list_version        += 1
-		process_view_take_count(&app.controls, app.display.rows.count)
+		app.view.display, app.pending = app.pending, app.view.display
+		app.view.list_version        += 1
+		process_view_take_count(&app.view.controls, app.view.display.rows.count)
 		darwin_monitor_menu_publish(app)
 	case .Buffer_Error:
-		app.display.failed = true
+		app.view.display.failed = true
 	case .Idle, .Running, .Closed:
 		return
 	}
@@ -226,8 +206,8 @@ darwin_monitor_take :: proc(app: ^Darwin_Monitor) {
 
 @(private = "file")
 darwin_monitor_destroy :: proc(app: ^Darwin_Monitor) {
-	collections.destroy(&app.display.rows)
-	collections.destroy(&app.display.ids)
+	collections.destroy(&app.view.display.rows)
+	collections.destroy(&app.view.display.ids)
 	collections.destroy(&app.pending.rows)
 	collections.destroy(&app.pending.ids)
 	collections.destroy(&app.reader.pids)

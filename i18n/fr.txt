@@ -1280,15 +1280,6 @@ fr Afficher ses connexions
 en Show in Startup
 fr Afficher dans Démarrage
 
-en Refresh now
-fr Actualiser
-
-en Previous page
-fr Page précédente
-
-en Next page
-fr Page suivante
-
 en CPU % (1 core)
 fr CPU % (1 cœur)
 
@@ -1300,6 +1291,15 @@ fr Temps CPU
 
 en Elapsed
 fr Temps écoulé
+
+en Refresh now
+fr Actualiser
+
+en Previous page
+fr Page précédente
+
+en Next page
+fr Page suivante
 
 en System CPU: {}
 fr CPU du système : {}
@@ -1315,6 +1315,9 @@ fr Liste des processus indisponible.
 
 en {}–{} of {} processes
 fr {} à {} sur {} processus
+
+en {}: unavailable
+fr {} : indisponible
 
 en No processes in this reading
 fr Aucun processus dans ce relevé

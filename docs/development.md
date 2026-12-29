@@ -26,7 +26,7 @@ FORMULA_TEST_FILTER=darwin_ ./build/inspecteurtool test darwin_
 
 The tool uses Trame's AppKit and Metal build plan and generates the Lucide subset. The version command does not open a window or start a reader. The native tests enumerate PIDs, collect metrics only for the test process and read aggregate host statistics.
 
-The macOS executable opens a read-only Processes view. It sorts across all pages, samples once per second and supports pause and manual refresh. The dash marks a refused or unavailable reading. CPU use is relative to one logical CPU. Resident memory can include shared pages. Elapsed time is wall time since creation. The header shows aggregate CPU use and the 1-, 5- and 15-minute load averages.
+The macOS executable opens a read-only Processes view. It starts with named processes in natural name order, followed by unnamed processes. Select a column header to sort across all pages. The view samples once per second and supports pause and manual refresh. The dash marks an unavailable name or measurement. CPU use is relative to one logical CPU. Resident memory can include shared pages. Elapsed time is wall time since creation. The summary shows aggregate CPU use and the 1-, 5- and 15-minute load averages.
 
 macOS does not provide the other Inspecteur views, process actions, app grouping, setup or updates. The headless sway commands are Linux-only. See [the macOS intent](../src/md/features/darwin_processes.md) for the sampling and list boundaries.
 

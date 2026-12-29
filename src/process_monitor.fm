@@ -76,6 +76,7 @@ process_monitor_name :: proc(name: ^Process_Name) -> string {
 }
 
 Monitor_Sort :: struct { column: Monitor_Column, descending: bool }
+PROCESS_MONITOR_DEFAULT_SORT :: Monitor_Sort {.Name, false}
 
 @(private = "file")
 monitor_compare_optional :: proc(left, right: Maybe($Value), descending: bool) -> int {
@@ -97,7 +98,10 @@ process_monitor_sort :: proc(rows: []Process_Monitor_Row, order: Monitor_Sort) {
 			comparison: int
 			switch order.column {
 			case .Name:
-				comparison = ascii.compare_natural(process_monitor_name(&left.reading.name), process_monitor_name(&right.reading.name))
+				left\  _name := process_monitor_name(&left.reading.name)
+				right\ _name := process_monitor_name(&right.reading.name)
+				if (left_name == "") != (right_name == "") do return left_name != ""
+				comparison = ascii.compare_natural(left_name, right_name)
 				if order.descending { comparison = -comparison }
 			case .PID:
 				if left.reading.pid != right.reading.pid { return (left.reading.pid < right.reading.pid) != order.descending }

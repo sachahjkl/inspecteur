@@ -5,14 +5,6 @@
 #import "trame:platform"
 #import "trame:ui"
 
-DARWIN_MONITOR_COMMANDS := [Process_View_Action]ui.Command {
-	.Refresh = {id = "refresh", label = i18n.later("Refresh now"), keys = {{.R, {.Ctrl}}, {.F5, {}}}, scope = .Window},
-	.Pause = {id = "pause", label = i18n.later("Pause")},
-	.Resume = {id = "resume", label = i18n.later("Resume")},
-	.Previous = {id = "previous_page", label = i18n.later("Previous page")},
-	.Next = {id = "next_page", label = i18n.later("Next page")},
-}
-
 // One slot for each menu action. Pause and Resume share a slot but keep distinct command IDs.
 Darwin_Monitor_Menu_Slot :: enum { Refresh, Sampling, Previous, Next }
 
@@ -44,7 +36,7 @@ darwin_monitor_menu_model :: proc(actions: Process_View_Actions) -> [Darwin_Moni
 darwin_monitor_menu_publish :: proc(app: ^Darwin_Monitor) {
 	window := app.window.win
 	if window.offscreen || platform.is_closed(window) do return
-	actions := process_view_actions(app.controls, app.display.rows.count)
+	actions := process_view_actions(app.view.controls, app.view.display.rows.count)
 	if previous, known := app.menu_actions.?; known && actions == previous do return
 	menu := darwin_monitor_menu_model(actions)
 	if platform.set_menu_commands(window, menu[:]) { app.menu_actions = actions }
@@ -60,7 +52,7 @@ darwin_monitor_menu_input :: proc(window: ^host.Host, events: []platform.Event) 
 
 		for action in Process_View_Action {
 			if id != DARWIN_MONITOR_COMMANDS[action].id do continue
-			if process_view_apply(&app.controls, app.display.rows.count, action) { host.host_settle(window) }
+			if process_view_apply(&app.view.controls, app.view.display.rows.count, action) { host.host_settle(window) }
 			break
 		}
 	}

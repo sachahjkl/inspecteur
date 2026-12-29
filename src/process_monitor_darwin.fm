@@ -64,9 +64,6 @@ HOST_CPU_LOAD_INFO :: i32(3) // mach/host_info.h: aggregate CPU tick counters.
 MACH_PORT_NULL :: u32(0) // mach/port.h: no right is present.
 MACH_PORT_DEAD :: max(u32) // mach/port.h: the right is dead.
 
-// The three public load averages are ordered by the last 1, 5 and 15 minutes.
-Darwin_Load :: [3]f64
-
 // libSystem exports both the libproc entry points and the Mach interfaces.
 darwin_system :: #foreign "/usr/lib/libSystem.B.dylib"
 #foreign darwin_system {

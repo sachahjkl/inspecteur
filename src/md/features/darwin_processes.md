@@ -6,7 +6,11 @@ Libproc enumerates PIDs and reads the name, creation timestamp, resident bytes a
 
 A worker owns enumeration, collection, identity tracking and ordering. Treat a full PID buffer as possibly truncated. Retry with more space up to a fixed limit. A failed enumeration retains the last complete rows and reports the failure. Sorting while paused uses the last counters.
 
-The unified title bar leaves the caption inset to Trame. Keep sampling controls apart from the statistics and page count so long readings cannot push the controls out of a narrow window. Offscreen windows keep the controls without native chrome.
+Start with natural name order. In either name direction, keep unnamed PIDs after named processes and use ascending PID to break ties. Selecting PID gives numeric order across all rows. Missing names and metrics keep the same unavailable mark; the summary explains it.
+
+The public [proc_name implementation](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.c) calls the same BSD query. The [short BSD record](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h) provides only a truncated command, and an executable path does not identify a process name. Keep the PID when the name query fails.
+
+The unified title bar leaves the caption inset to Trame. Give sampling controls their own measured widths. The summary and pagination use separate rows that grow when text wraps. The table owns the remaining height and keeps the header and rows together when scrolling sideways. Offscreen tests use the same controls and table with simulated readings and no native chrome.
 
 The toolbar and the native View and Go menus use the same commands and limits. Publish the initial menu before showing the window. Publish again only when a command changes its title or availability. Read queued commands after the event poll. Pause and Resume have separate identities so a late command cannot reverse a newer choice. Check page limits again when executing a command and clamp the page when a new sample removes it.
 
