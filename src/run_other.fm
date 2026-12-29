@@ -1,0 +1,128 @@
+#+build !darwin
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+config :: #import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+process :: #import "trame:process"
+setup :: #import "trame:setup"
+
+USAGE :: `inspecteur: what runs on this computer
+
+  inspecteur                  the window
+  inspecteur --section name   the window, on a section: processes, performance, services, startup, connections,
+                              information (the desktop entry's actions)
+  inspecteur --first-frame    the window; prints when its first frame was drawn (unix time, ns) and where the
+                              time went, then at the end what a sample and a frame cost (for inspecteurtool bench)
+  inspecteur --demo           the window, with made-up processes, devices, services and sockets in place of the
+                              system's (the pictures of the documentation: inspecteurtool shots); it acts on nothing
+  inspecteur --setup          the window, the install's dialog open
+  inspecteur --install        installs this copy for the user: the program, its menu entry and icons
+  inspecteur --uninstall      takes the install away (the preferences stay)
+  inspecteur --status         what is installed, and whether Inspecteur runs (exit 0 installed, 2 to repair,
+                              1 not installed)
+  inspecteur <taskmgr path>   Windows, in place of Task Manager: the window (taskmgr's options are ignored)
+  inspecteur prefs            every preference, its value and what it does
+  inspecteur version
+  --pref name=value           a preference for this run only
+`
+
+run :: proc(given_args: []string) -> cli.Exit {
+	// (Windows starts Inspecteur in place of Task Manager with taskmgr's path and options: the plain start of the
+	// install for everyone, which Task Manager's Debugger runs; src/md/features/install.md)
+	all_args := setup.task_manager_start(given_args)
+	_, from_task_manager := setup.task_manager_arguments(given_args)
+	// (once, before anything reads the folders: the preferences just below, the log, the licence, the views' memory;
+	// no log is open yet, so a problem goes to stderr)
+	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" {
+		_ = os.write_standard_error(fmt.temp("inspecteur: the folders were not all moved to {}: {}\n", APP_FOLDER, why))
+	}
+	files := prefs_page.program_files(APP_FOLDER)
+	defer prefs_page.program_files_destroy(&files)
+	defs := [3][]config.Def {PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
+	prefs: config.Prefs
+	given_arr, problems_arr := prefs_page.prefs_open(&prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, all_args)
+	defer config.prefs_destroy(&prefs)
+
+	for p in collections.to_slice(&problems_arr) {
+		_ = os.write_standard_error(fmt.temp("inspecteur: {}\n", p))
+	}
+
+	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
+	cmd, rest := setup.command_of(collections.to_slice(&given_arr))
+	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
+	args := collections.to_slice(&rest)
+	verb := len(args) > 0 ?args[0]: ""
+	switch verb {
+	case "", "--first-frame", "--section", "--demo":
+		// (the section shown last; --section another)
+		opts := Run_Options {tab = .Processes, setup = cmd == .Setup, .from_task_manager, .files}
+		if tab, ok := tab_of(config.string_of(&prefs, "view.section")); ok { opts.tab = tab }
+
+		for i := 0; i < len(args); i += 1 {
+			switch args[i] {
+			case "--first-frame": opts.first_frame = true
+			case "--demo": opts.demo = true
+			case "--section":
+				if i + 1 >= len(args) { _ = os.write_standard_error(USAGE); return .Usage }
+				i       += 1
+				tab, ok := tab_of(args[i])
+				if !ok {
+					_ = os.write_standard_error(fmt.temp("inspecteur: no section {}\n", args[i]))
+					return .Usage
+				}
+				opts.tab = tab
+			case:
+				_ = os.write_standard_error(USAGE)
+				return .Usage
+			}
+		}
+
+		// (one Inspecteur at a time: a second start hands its section to the first, and ends)
+		asked := false
+
+		for a in args { if a == "--section" { asked = true } }
+
+		if !opts.demo && !opts.first_frame {
+			forwarded: bool
+			forwarded, opts.owner, opts.owns = one_copy_acquire(opts.tab, asked)
+			if forwarded do return .Done
+		}
+		return app_run_kept(&prefs, opts) ? .Done: .Failed
+	case "prefs":
+		for name in config.sorted_names(&prefs) {
+			r := config.ref_of(&prefs, name)
+			e := config.entry(&prefs, r)
+			_  = os.write_standard_output(fmt.temp("{} = {}{}\n    {}\n", name, config.value_string(&prefs, r), config.is_default(&prefs, r) ?"": "   (changed)", e.def.description))
+		}
+
+		return .Done
+	case "version", "--version":
+		_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
+		return .Done
+	case "help", "-h", "--help":
+		_ = os.write_standard_output(USAGE)
+		return .Done
+	}
+	_ = os.write_standard_error(USAGE)
+	return .Usage
+}
+
+// The window's run, with its log (trame:log, in the state folder) and its crash reports (trame:crash), started by the
+// toolkit's host.program_start: a crash leaves a report, which the next start says (Run_Options.start.last_crash), and
+// an update's restart runs at program_end once the session has closed. Nothing is sent anywhere.
+app_run_kept :: proc(prefs: ^config.Prefs, opts: Run_Options) -> (ok: bool) {
+	// (the files keep the technical name; their folders are the vendor's)
+	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	defer host.program_end(&p)
+	push_context (logger = p.logger) {
+		o      := opts
+		o.start = &p
+		return app_run(prefs, o)
+	}
+}

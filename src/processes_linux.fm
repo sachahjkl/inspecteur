@@ -159,12 +159,12 @@ Comm_Span :: struct { off, len: int }
 
 @(private = "file")
 Kept_Proc :: struct {
-	stat_fd:  i32,
-	statm_fd: i32,
-	io_fd:    i32,
-	start:    u64,
-	dir_ino:  u64,
-	seen:     int,
+	stat\  _fd: i32,
+	statm\ _fd: i32,
+	io\    _fd: i32,
+	start:      u64,
+	dir_ino:    u64,
+	seen:       int,
 }
 
 @(private = "file")

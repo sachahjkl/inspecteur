@@ -1,0 +1,134 @@
+#module inspecteur
+
+#import "std:bytes"
+#import "std:collections"
+#import "std:slice"
+ascii :: #import "std:text/ascii"
+time :: #import "std:temporal"
+
+// libproc's registered name occupies 2 * MAXCOMLEN in the public macOS ABI.
+PROCESS_NAME_BYTES :: 2 * 16
+Process_Name :: [PROCESS_NAME_BYTES]u8
+
+Process_Measurement :: struct {
+	pid:        i32,
+	name:       Process_Name,
+	start\ _ns: u64,
+	sampled_ns: u64,
+	cpu\   _ns: Maybe(u64),
+	resident:   Maybe(u64),
+}
+
+Monitor_Column :: enum { Name, PID, CPU, Resident, CPU_Time, Elapsed }
+
+Process_Monitor_Row :: struct {
+	id:      u64,
+	reading: Process_Measurement,
+	cpu:     Maybe(f64),
+	elapsed: Maybe(u64),
+}
+
+Process_Baseline :: struct {
+	id, start_ns, sampled_ns: u64,
+	cpu_ns: Maybe(u64),
+}
+
+Process_Monitor :: struct {
+	last, next: collections.Map(i32, Process_Baseline),
+	serial:     u64,
+}
+
+process_monitor_destroy :: proc(monitor: ^Process_Monitor) {
+	collections.destroy(&monitor.last)
+	collections.destroy(&monitor.next)
+}
+
+process_monitor_finish :: proc(monitor: ^Process_Monitor) {
+	monitor.last, monitor.next = monitor.next, monitor.last
+	collections.clear(&monitor.next)
+}
+
+// A PID without a start time never inherits an identity or counters.
+process_monitor_row :: proc(monitor: ^Process_Monitor, reading: Process_Measurement, wall_ns: u64) -> Process_Monitor_Row {
+	row := Process_Monitor_Row {.reading}
+	previous, known := collections.get(&monitor.last, reading.pid)
+	if reading.start_ns != 0 && known && previous.start_ns == reading.start_ns {
+		row.id = previous.id
+		if before, has_before := previous.cpu_ns.?; has_before {
+			if after, has_after := reading.cpu_ns.?; has_after && after >= before && reading.sampled_ns > previous.sampled_ns {
+				seconds := time.duration_seconds(time.Duration(reading.sampled_ns - previous.sampled_ns))
+				row.cpu  = rate_of(before, after, seconds) / f64(time.Second) * 100
+			}
+		}
+	} else {
+		monitor.serial += 1
+		row.id = monitor.serial
+	}
+	if reading.start_ns != 0 {
+		_ = collections.set(&monitor.next, reading.pid, {row.id, reading.start_ns, reading.sampled_ns, reading.cpu_ns})
+		if wall_ns >= reading.start_ns { row.elapsed = wall_ns - reading.start_ns }
+	}
+	return row
+}
+
+process_monitor_name :: proc(name: ^Process_Name) -> string {
+	return bytes.cstring_at(name[:], 0) or_else ""
+}
+
+Monitor_Sort :: struct { column: Monitor_Column, descending: bool }
+
+@(private = "file")
+monitor_compare_optional :: proc(left, right: Maybe($Value), descending: bool) -> int {
+	a, has_left  := left.?
+	b, has_right := right.?
+	// Refused readings follow measured values in either direction.
+	if has_left != has_right { return has_left ? - 1: 1 }
+	if !has_left || a == b do return 0
+	return (a < b) != descending ? - 1: 1
+}
+
+process_monitor_sort :: proc(rows: []Process_Monitor_Row, order: Monitor_Sort) {
+	settings      := order
+	local         := context
+	local.user_ptr = &settings
+	context        = local
+	slice.sort_by(rows, proc(left, right: Process_Monitor_Row) -> bool {
+			order := (^Monitor_Sort)(context.user_ptr)^
+			comparison: int
+			switch order.column {
+			case .Name:
+				comparison = ascii.compare_natural(process_monitor_name(&left.reading.name), process_monitor_name(&right.reading.name))
+				if order.descending { comparison = -comparison }
+			case .PID:
+				if left.reading.pid != right.reading.pid { return (left.reading.pid < right.reading.pid) != order.descending }
+			case .CPU:
+				comparison = monitor_compare_optional(left.cpu, right.cpu, order.descending)
+			case .Resident:
+				comparison = monitor_compare_optional(left.reading.resident, right.reading.resident, order.descending)
+			case .CPU_Time:
+				comparison = monitor_compare_optional(left.reading.cpu_ns, right.reading.cpu_ns, order.descending)
+			case .Elapsed:
+				comparison = monitor_compare_optional(left.elapsed, right.elapsed, order.descending)
+			}
+			if comparison != 0 do return comparison < 0
+			return left.reading.pid < right.reading.pid
+		})
+}
+
+// Index order from mach/machine.h. A smaller counter ends the interval; the next pair supplies a new rate.
+Monitor_Cpu_State :: enum { User, System, Idle, Nice }
+Monitor_Cpu_Ticks :: [Monitor_Cpu_State]u32
+
+process_monitor_cpu :: proc(before, after: Monitor_Cpu_Ticks) -> Maybe(f32) {
+	total, idle: u64
+
+	for state in Monitor_Cpu_State {
+		if after[state] < before[state] do return nil
+		delta := u64(after[state] - before[state])
+		total += delta
+		if state == .Idle { idle = delta }
+	}
+
+	if total == 0 do return nil
+	return busy_percent(0, 0, total, idle)
+}

@@ -11,6 +11,25 @@ nix develop        # the pinned Formula compiler, clang/lld, sway for live, shot
 Without Nix: Formula (`ext/trame`), clang and lld, fontconfig; sway for the tests
 that run the window.
 
+## macOS
+
+Use an Apple Silicon Mac with macOS 13 or later. Install the Xcode command line tools, the pinned Formula compiler and Rust with Cargo for Trame's text library.
+
+```sh
+mkdir -p build
+formula build tools/inspecteurtool --target darwin --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor -o build/inspecteurtool.o
+clang -arch arm64 -mmacosx-version-min=13.0 build/inspecteurtool.o -o build/inspecteurtool
+./build/inspecteurtool build
+./build/inspecteur --version
+FORMULA_TEST_FILTER=darwin_ ./build/inspecteurtool test darwin_
+```
+
+The tool uses Trame's AppKit and Metal build plan and generates the Lucide subset. The version command does not open a window or start a reader. The native tests enumerate PIDs, collect metrics only for the test process and read aggregate host statistics.
+
+The macOS executable opens a read-only Processes view. It sorts across all pages, samples once per second and supports pause and manual refresh. The dash marks a refused or unavailable reading. CPU use is relative to one logical CPU. Resident memory can include shared pages. Elapsed time is wall time since creation. The header shows aggregate CPU use and the 1-, 5- and 15-minute load averages.
+
+macOS does not provide the other Inspecteur views, process actions, app grouping, setup or updates. The headless sway commands are Linux-only. See [the macOS intent](../src/md/features/darwin_processes.md) for the sampling and list boundaries.
+
 ## inspecteurtool
 
 Every step is a command of `tools/inspecteurtool`. `./build.sh` is its shortcut for `build`.
@@ -24,8 +43,8 @@ cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && 
 | Command | What it does |
 |---|---|
 | `build [release]` | the toolkit's text library (when its sources changed), then `build/inspecteur` (a debug build, unoptimised; `release`: optimised) |
-| `test [names]` | the unit tests of `src`; `names` (`inspecteur.test_a,inspecteur.test_b`): those tests alone |
-| `check` | the changelog's fragments and the roadmap, the ui scopes (`toolbox.check_scopes`), the French catalogue, THIRD-PARTY-NOTICES up to date, `formula check` of the program for Linux and Windows and of the tool, the tests, a release build |
+| `test [names]` | without an argument, test all configured packages; with an argument, test only `src`. Set `FORMULA_TEST_FILTER` to a substring of the test name. |
+| `check` | the changelog's fragments and the roadmap, the UI scopes (`toolbox.check_scopes`), the French catalogue, THIRD-PARTY-NOTICES up to date, Formula checks for the host, Windows and macOS where applicable, the tests, a release build |
 | `live [--keep]` | the real program in a headless sway, driven over the DevTools protocol (310 checks); its pictures stay in `build/live` |
 | `shots [--out folder]` | the pictures of the documentation, the program's own frames, of the demo's made-up machine |
 | `bench [--software] [--no-build] [seconds]` | a release build in a headless sway (`--software` selects pixman software rendering; `--no-build` skips rebuilding): cold start time, CPU use at rest, build counts, damage, then Services and Connections shown |

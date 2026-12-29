@@ -93,7 +93,7 @@ MISSION_ORDER := [8]Mission_Panel {.Machine, .Health, .Cpu, .Memory, .Services, 
 MISSION_TOP :: 8
 
 // The panels' menu, and a line's menu (a right click).
-MISSION_MENU :: "inspecteur_mission_panels"
+MISSION\    _MENU :: "inspecteur_mission_panels"
 MISSION_LINE_MENU :: "inspecteur_mission_line"
 
 Mission_Control :: struct {

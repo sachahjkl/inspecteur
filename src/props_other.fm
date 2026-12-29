@@ -6,12 +6,12 @@
 
 #import "std:collections"
 
-proc_cwd :: proc(pid: i32, start: u64, allocator: Allocator = context.allocator) -> (cwd: string, state: Read_State) { return "", .Gone }
+proc_cwd :: proc(_: i32, _: u64, _: Allocator = context.allocator) -> (cwd: string, state: Read_State) { return "", .Gone }
 
-proc_threads :: proc(pid: i32, start: u64, out: ^collections.Array(Thread_Row), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+proc_threads :: proc(_: i32, _: u64, _: ^collections.Array(Thread_Row), _: Allocator = context.allocator) -> Read_State { return .Gone }
 
-proc_files :: proc(pid: i32, start: u64, out: ^collections.Array(File_Row), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+proc_files :: proc(_: i32, _: u64, _: ^collections.Array(File_Row), _: Allocator = context.allocator) -> Read_State { return .Gone }
 
-proc_modules :: proc(pid: i32, start: u64, out: ^collections.Array(Module_Row), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+proc_modules :: proc(_: i32, _: u64, _: ^collections.Array(Module_Row), _: Allocator = context.allocator) -> Read_State { return .Gone }
 
-proc_environment :: proc(pid: i32, start: u64, out: ^collections.Array(string), allocator: Allocator = context.allocator) -> Read_State { return .Gone }
+proc_environment :: proc(_: i32, _: u64, _: ^collections.Array(string), _: Allocator = context.allocator) -> Read_State { return .Gone }

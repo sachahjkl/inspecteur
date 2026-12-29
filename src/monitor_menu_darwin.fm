@@ -1,0 +1,73 @@
+#module inspecteur
+
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+DARWIN_MONITOR_COMMANDS := [Process_View_Action]ui.Command {
+	.Refresh = {id = "refresh", label = i18n.later("Refresh now"), keys = {{.R, {.Ctrl}}, {.F5, {}}}, scope = .Window},
+	.Pause = {id = "pause", label = i18n.later("Pause")},
+	.Resume = {id = "resume", label = i18n.later("Resume")},
+	.Previous = {id = "previous_page", label = i18n.later("Previous page")},
+	.Next = {id = "next_page", label = i18n.later("Next page")},
+}
+
+// One slot for each menu action. Pause and Resume share a slot but keep distinct command IDs.
+Darwin_Monitor_Menu_Slot :: enum { Refresh, Sampling, Previous, Next }
+
+darwin_monitor_menu_model :: proc(actions: Process_View_Actions) -> [Darwin_Monitor_Menu_Slot]platform.Menu_Command {
+	sampling: Process_View_Action = .Resume if .Resume in actions else .Pause
+	menu := [Darwin_Monitor_Menu_Slot]platform.Menu_Command {
+		.Refresh = {menu = .View},
+		.Sampling = {menu = .View},
+		.Previous = {menu = .Go},
+		.Next = {menu = .Go},
+	}
+	commands := [Darwin_Monitor_Menu_Slot]Process_View_Action {
+		.Refresh = .Refresh, .Sampling = sampling, .Previous = .Previous, .Next = .Next,
+	}
+
+	for slot in Darwin_Monitor_Menu_Slot {
+		action       := commands[slot]
+		command      := DARWIN_MONITOR_COMMANDS[action]
+		item         := &menu[slot]
+		item.command  = command.id
+		item.title    = i18n.tr(command.label)
+		item.disabled = action not_in actions
+		item.key, item.mods = ui.command_menu_key(command)
+	}
+
+	return menu
+}
+
+darwin_monitor_menu_publish :: proc(app: ^Darwin_Monitor) {
+	window := app.window.win
+	if window.offscreen || platform.is_closed(window) do return
+	actions := process_view_actions(app.controls, app.display.rows.count)
+	if previous, known := app.menu_actions.?; known && actions == previous do return
+	menu := darwin_monitor_menu_model(actions)
+	if platform.set_menu_commands(window, menu[:]) { app.menu_actions = actions }
+}
+
+darwin_monitor_menu_input :: proc(window: ^host.Host, events: []platform.Event) -> []platform.Event {
+	if window.win.offscreen || platform.is_closed(window.win) do return events
+	app := (^Darwin_Monitor)(window.user)
+
+	for {
+		id := platform.take_menu_command(window.win, context.temp_allocator)
+		if id == "" do break
+
+		for action in Process_View_Action {
+			if id != DARWIN_MONITOR_COMMANDS[action].id do continue
+			if process_view_apply(&app.controls, app.display.rows.count, action) { host.host_settle(window) }
+			break
+		}
+	}
+
+	return events
+}
+
+darwin_monitor_menu_after_frame :: proc(window: ^host.Host) {
+	darwin_monitor_menu_publish((^Darwin_Monitor)(window.user))
+}

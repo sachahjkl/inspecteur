@@ -8,6 +8,7 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## Overview
 
+- The [macOS entry point](features/darwin_processes.md) uses a read-only process view with its own sampling loop.
 - The window thread builds frames without system calls. It sleeps in the toolkit's wait until input, the next sample,
   or a reading posted to it.
 - Every reader is a `tasks.Job` on the toolkit's chores; its reading is new memory of its own, posted with `ui.post` and
@@ -92,6 +93,7 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 
 ## File Index
 
+- [features/darwin_processes.md](features/darwin_processes.md): the read-only macOS process view and sample handoff
 - [infrastructure/porting.md](infrastructure/porting.md): the readers behind neutral structs, counters not rates, the
   demo as a third source, what a Windows port writes
   double-buffered async `/proc` snapshots, O(N) tree builder, and headless benchmarking

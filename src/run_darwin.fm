@@ -1,0 +1,31 @@
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+
+DARWIN_USAGE :: `inspecteur: read-only process monitor for Apple Silicon macOS 13 or later
+
+  inspecteur                    open Processes
+  inspecteur --section processes
+  inspecteur --version          print the version
+  inspecteur --help             show this help
+`
+
+run :: proc(args: []string) -> cli.Exit {
+	if len(args) == 0 || (len(args) == 2 && args[0] == "--section" && args[1] == "processes") {
+		return darwin_monitor_run() ? .Done: .Failed
+	}
+	if len(args) == 1 {
+		switch args[0] {
+		case "version", "--version":
+			_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
+			return .Done
+		case "help", "-h", "--help":
+			_ = os.write_standard_output(DARWIN_USAGE)
+			return .Done
+		}
+	}
+	_ = os.write_standard_error(DARWIN_USAGE)
+	return .Usage
+}

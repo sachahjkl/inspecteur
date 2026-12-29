@@ -22,13 +22,13 @@ Device :: struct {
 	index: int, // the disk's, the interface's, the GPU's
 }
 
-DEVICE_LIST_EM :: 17 // the list's width
-DEVICE_ROW_EM :: 3.6 // a device's line
-SPARK_W_EM :: 4.6 // its sparkline
-SPARK_H_EM :: 2.6
-GRAPH_MIN_EM :: 8 // a graph's least height
-STAT_W_EM :: 9.5 // a number of the page's
-KEYS_W_EM :: 26 // the page's table of details
+DEVICE_LIST\ _EM :: 17 // the list's width
+DEVICE_ROW\  _EM :: 3.6 // a device's line
+SPARK_W\     _EM :: 4.6 // its sparkline
+SPARK_H\     _EM :: 2.6
+GRAPH_MIN\   _EM :: 8 // a graph's least height
+STAT_W\      _EM :: 9.5 // a number of the page's
+KEYS_W\      _EM :: 26 // the page's table of details
 ADDRESSES_SHOWN :: 3 // an interface's addresses of each kind shown
 
 // The hues of the devices (hue).
@@ -44,8 +44,8 @@ HUE_HEAT :: 5
 TEMP_TOP :: 100
 SMALL_GRAPH_EM :: 6
 // The least top of a rate's graph: a disk at rest, or an interface, does not fill its graph with its noise.
-DISK_FLOOR :: 1024 * 1024 // 1 MB/s
-NET_FLOOR :: 1_000_000 / 8 // 1 Mbit/s, in bytes per second
+DISK\ _FLOOR :: 1024 * 1024 // 1 MB/s
+NET\  _FLOOR :: 1_000_000 / 8 // 1 Mbit/s, in bytes per second
 
 build_performance :: proc(app: ^App, em: f32) {
 	m := &app.machine

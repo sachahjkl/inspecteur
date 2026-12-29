@@ -388,8 +388,8 @@ live_restart :: proc(l: ^Live) {
 	check(l, file_has(prefs, "processes.sort\tnone"), "a third click: unsorted, kept")
 	up := column_numbers(c, "c1")
 	check(l, turns(up, ascending = true) <= 2, "unsorted, the rows go by PID ({} turns)", turns(up, true))
-	pid_before  := cdp.find_name(c, "hd_1")
-	name_before := cdp.find_name(c, "hd_0")
+	pid\  _before := cdp.find_name(c, "hd_1")
+	name\ _before := cdp.find_name(c, "hd_0")
 	check(l, cdp.key(c, "ctrl+3") && cdp.key(c, "ctrl+g") && cdp.wait_name(c, "core_box0", SESSION_WAIT), "Performance, a graph per logical processor")
 	check(l, file_has(prefs, "view.section\tperformance") && file_has(prefs, "performance.cpu_view\tlogical"), "the section and the CPU's view are kept")
 	if !check(l, len(pid_before) == 1 && len(name_before) == 1, "the Name and PID titles were there") { return }

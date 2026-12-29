@@ -66,10 +66,10 @@ Gpu_Watch :: struct {
 
 // A GPU as the window has it: its last reading and its graphs.
 Gpu :: struct {
-	read:      Gpu_Read,
-	util_hist: History,
-	mem_hist:  History, // percent of its memory in use
-	temp_hist: History, // degrees Celsius (when it tells them)
+	read:        Gpu_Read,
+	util\ _hist: History,
+	mem\  _hist: History, // percent of its memory in use
+	temp\ _hist: History, // degrees Celsius (when it tells them)
 }
 
 gpu_name :: proc(g: ^Gpu_Read) -> string { return string(g.name[:g.name_len]) }

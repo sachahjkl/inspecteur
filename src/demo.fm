@@ -32,8 +32,8 @@ Demo :: struct {
 	start:      time.Instant, // when the demo started: its clock
 	shift:      f64, // seconds added to its clock (demo_preroll: the minute before the start)
 	machine_ns: i64, // the machine's last reading
-	last_ns:    i64,
-	cpu_ns:     [DEMO_PROCS_COUNT]u64, // each process's CPU time so far
+	last\  _ns: i64,
+	cpu\   _ns: [DEMO_PROCS_COUNT]u64, // each process's CPU time so far
 	io:         [DEMO_PROCS_COUNT][2]u64,
 	total_ns, idle_ns:     u64,
 	core_total, core_idle: [DEMO_LOGICAL]u64,

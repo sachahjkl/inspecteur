@@ -8,4 +8,4 @@ i18n :: #import "trame:i18n"
 
 DUMP_HOW: string = i18n.later("No dump can be written on this system.")
 
-process_dump :: proc(pid: i32, start: u64, name: string) -> (path: string, why: string) { return "", i18n.tr(NOT_AVAILABLE) }
+process_dump :: proc(_: i32, _: u64, _: string) -> (path: string, why: string) { return "", i18n.tr(NOT_AVAILABLE) }

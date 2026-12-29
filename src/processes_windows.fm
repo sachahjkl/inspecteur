@@ -20,7 +20,7 @@ Proc_Counters_Extra :: struct {
 	commit:      u64,
 	page_faults: u32,
 	peak_working_set: u64,
-	paged_pool:       u64,
+	paged\  _pool:    u64,
 	nonpaged_pool:    u64,
 }
 
@@ -44,7 +44,7 @@ Proc_Extra :: struct {
 	commit:      u64,
 	page_faults: u32,
 	peak_working_set: u64,
-	paged_pool:       u64,
+	paged\  _pool:    u64,
 	nonpaged_pool:    u64,
 	integrity:        winapi.Integrity_Level,
 	protection:       u8,
@@ -333,10 +333,10 @@ win_sid_lookup_cached :: proc(r: ^Proc_Reader, sid: win.PSID) -> string {
 	key     := string(raw[:sid_len])
 	if cached, ok := collections.get(&r.sid_cache, key); ok { return cached }
 
-	name_buf: [256]u16
-	dom_buf: [256]u16
-	name_len := win.DWORD(len(name_buf))
-	dom_len  := win.DWORD(len(dom_buf))
+	name\ _buf: [256]u16
+	dom\  _buf: [256]u16
+	name\ _len := win.DWORD(len(name_buf))
+	dom\  _len := win.DWORD(len(dom_buf))
 	use: Win_Sid_Name_Use
 	resolved := ""
 	if LookupAccountSidW(nil, sid, win.wstring(&name_buf[0]), &name_len, win.wstring(&dom_buf[0]), &dom_len, &use) {

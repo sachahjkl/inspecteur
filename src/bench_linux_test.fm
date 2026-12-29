@@ -454,7 +454,7 @@ bench_synthetic_5000 :: proc(t: ^testing.T) {
 	if os.get_env("INSPECTEUR_BENCH", context.temp_allocator) == "" do return
 
 	RUNS :: 7
-	USER_N :: 4000
+	USER\  _N :: 4000
 	KTHREAD_N :: 1000
 	SYNTH_FDS :: 4 * USER_N
 	root := fmt.to_string("{}/inspecteur-bench-5000-{}", synth_dir(), os.pid(), allocator = context.allocator)

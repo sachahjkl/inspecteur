@@ -18,7 +18,7 @@ i18n :: #import "trame:i18n"
 // The points of a process's history (its graphs in Properties: 5 minutes at the default period), and the last of them
 // its CPU cell's graph shows (30 s).
 PROC_HISTORY_POINTS :: 300
-CPU_GRAPH_POINTS :: 30
+CPU_GRAPH\  _POINTS :: 30
 
 // A process's history since Inspecteur saw it start, bounded: it goes with the process (proc_free).
 Proc_History :: struct {

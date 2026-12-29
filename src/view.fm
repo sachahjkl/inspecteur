@@ -30,13 +30,13 @@ timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
 // Heights in ems: the title bar, a section's bar, the header, a row, a line of the sidebar, the footer.
-TITLE_EM :: 2.6
-BAR_EM :: 2.6
-HEADER_EM :: 2.2
-ROW_EM :: 1.72
-SIDE_ROW_EM :: 2.05
-FOOTER_EM :: 2.1
-SIDEBAR_EM :: 15 // the sidebar's width
+TITLE\    _EM :: 2.6
+BAR\      _EM :: 2.6
+HEADER\   _EM :: 2.2
+ROW\      _EM :: 1.72
+SIDE_ROW\ _EM :: 2.05
+FOOTER\   _EM :: 2.1
+SIDEBAR\  _EM :: 15 // the sidebar's width
 // Builds a selected row is pulled into view for (as the list's own keys do).
 REVEAL_BUILDS :: 3
 // A meter's bar is drawn in the theme's red past this share.

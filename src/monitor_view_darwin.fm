@@ -1,0 +1,161 @@
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+time :: #import "std:temporal"
+#import "trame:host"
+#import "trame:i18n"
+timefmt :: #import "trame:timefmt"
+#import "trame:ui"
+
+// Widths leave room for a PID, a percentage over 100, a size with units and compact time spans.
+DARWIN_MONITOR_COLUMNS := [Monitor_Column]ui.Table_Column {
+	.Name = {title = i18n.later("Name"), width = PROCESS_NAME_MIN_EM, low_first = true},
+	.PID = {title = i18n.later("PID"), width = 6, number = true, low_first = true},
+	.CPU = {title = i18n.later("CPU % (1 core)"), width = 9, number = true},
+	.Resident = {title = i18n.later("Resident memory"), width = 10, number = true},
+	.CPU_Time = {title = i18n.later("CPU time"), width = 8, number = true},
+	.Elapsed = {title = i18n.later("Elapsed"), width = 8, number = true},
+}
+
+DARWIN_UNAVAILABLE :: "—"
+// Leave space above and below the sampling controls, as in Trame's unified title bar example.
+DARWIN_TITLE_HEIGHT_EM :: 2.5
+// Keep the CPU rate readable on a narrow window.
+DARWIN_CPU_DECIMALS :: 1
+
+darwin_monitor_view :: proc(window: ^host.Host, _: host.Vec2) {
+	app := (^Darwin_Monitor)(window.user)
+	// Input and animation can keep the event loop from reaching its timed wait.
+	if !app.controls.paused && window.state.time_ms >= app.next_sample_milliseconds { app.controls.automatic_refresh = true }
+	ui.next({width = ui.fill(), height = ui.fill(), flags = {.Draw_Background}})
+	if ui.column(id = "###mac_processes") {
+		if window.win.offscreen {
+			if ui.row(.Center, id = "###controls") { darwin_monitor_sampling_controls(app) }
+		} else {
+			ui.next({width = ui.fill(), height = ui.px(DARWIN_TITLE_HEIGHT_EM * ui.font_size()), flags = {.Draw_Side_Bottom}})
+			if ui.title_bar("###caption") {
+				ui.space(ui.SPACE_2)
+				ui.next({width = ui.fill()})
+				ui.label_tip(APP_TITLE)
+				darwin_monitor_sampling_controls(app)
+				ui.space(ui.SPACE_2)
+				_, _ = ui.window_buttons()
+			}
+		}
+		darwin_monitor_summary(app)
+		darwin_monitor_table(app)
+	}
+}
+
+@(private = "file")
+darwin_monitor_sampling_controls :: proc(app: ^Darwin_Monitor) {
+	darwin_monitor_button(app, .Refresh, "###refresh")
+	sampling: Process_View_Action = .Resume if app.controls.paused else .Pause
+	darwin_monitor_button(app, sampling, "###sampling")
+}
+
+@(private = "file")
+darwin_monitor_button :: proc(app: ^Darwin_Monitor, action: Process_View_Action, id: string) {
+	count    := app.display.rows.count
+	command  := DARWIN_MONITOR_COMMANDS[action]
+	disabled := action not_in process_view_actions(app.controls, count)
+	label    := i18n.tr(command.label)
+	if ui.button(id, label, o = { .disabled, shortcut = ui.command_shortcut(command) }).clicked ||
+	ui.command_pressed(command, disabled) {
+		_ = process_view_apply(&app.controls, count, action)
+	}
+}
+
+@(private = "file")
+darwin_monitor_summary :: proc(app: ^Darwin_Monitor) {
+	ui.next({width = ui.fill(), height = ui.text_size(), flags = {.Draw_Side_Bottom}})
+	if ui.row(.Center, id = "###statistics") {
+		ui.space(ui.SPACE_2)
+		cpu := DARWIN_UNAVAILABLE
+		if value, ok := app.display.cpu.?; ok { cpu = percent_text(f64(value), DARWIN_CPU_DECIMALS) }
+		load := DARWIN_UNAVAILABLE
+		// Show two decimal places for the 1-, 5- and 15-minute averages in getloadavg's order.
+		if value, ok := app.display.load.?; ok { load = fmt.temp("{:.2f} / {:.2f} / {:.2f}", value[0], value[1], value[2]) }
+		ui.label(fmt.temp("{}###cpu", fmt.temp(i18n.tr("System CPU: {}"), cpu)))
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.fill()})
+		ui.label_tip(fmt.temp("{}###load", fmt.temp(i18n.tr("Load (1 / 5 / 15 min): {}"), load)))
+	}
+	if app.display.failed {
+		message := i18n.tr("Process list unavailable. Showing the last reading.") if app.display.read else
+		i18n.tr("Process list unavailable.")
+		ui.label(message)
+	}
+	count := app.display.rows.count
+	if count == 0 do return
+	if ui.row(.Center, id = "###pages") {
+		darwin_monitor_button(app, .Previous, "###previous")
+		darwin_monitor_button(app, .Next, "###next")
+		ui.space(ui.SPACE_2)
+		first := app.controls.page * PROCESS_VIEW_PAGE_SIZE
+		ui.next({width = ui.fill()})
+		range := fmt.temp(i18n.tr("{}–{} of {} processes"), first + 1, min(first + PROCESS_VIEW_PAGE_SIZE, count), count)
+		ui.label_tip(fmt.temp("{}###page_count", range))
+	}
+}
+
+@(private = "file")
+darwin_monitor_table :: proc(app: ^Darwin_Monitor) {
+	header := ui.table_header("###process_columns", &app.layout)
+	if header.sorted { app.controls.page = 0 }
+	height := ui.tree_row_height()
+	least  := ui.table_min_width(&app.layout)
+	first  := app.controls.page * PROCESS_VIEW_PAGE_SIZE
+	last   := min(first + PROCESS_VIEW_PAGE_SIZE, app.display.ids.count)
+	if header.sorted || app.controls.page != app.list_page { ui.vlist_scroll_to(&app.list, 0) }
+	if app.controls.page != app.list_page {
+		app.list_page     = app.controls.page
+		app.list_version += 1
+	}
+	ui.next({width = ui.fill(), height = ui.fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
+	if rows, ok := ui.vlist("###process_rows", &app.list, collections.to_slice(&app.display.ids)[first:last],
+		ids_version = app.list_version); ok {
+		if app.display.rows.count == 0 && !app.display.failed {
+			ui.label(i18n.tr("No processes in this reading") if app.display.read else i18n.tr("Reading processes…"))
+		}
+
+		for index in rows.first..<rows.last {
+			row  := &app.display.rows.data[first + index]
+			name := process_monitor_name(&row.reading.name)
+			if name == "" { name = DARWIN_UNAVAILABLE }
+			label := fmt.temp("{}, PID {}", ui.text_shown(name), row.reading.pid)
+			ui.next({width = ui.fill_least(least), height = ui.px(height)})
+			entry := ui.list_row(&app.list, index, label)
+			tip   := ""
+			if ui.parent(entry.box) {
+				for column in app.layout.order {
+					if !app.layout.shown[column] do continue
+					text := darwin_monitor_cell(row, Monitor_Column(column), name)
+					if ui.table_cell(&app.layout, column, text) { tip = text }
+				}
+
+				ui.table_row_end()
+			}
+			ui.table_cell_tip(entry, tip)
+		}
+	}
+	ui.table_scroll_sync(&app.layout, header.view, &app.list)
+}
+
+@(private = "file")
+darwin_monitor_cell :: proc(row: ^Process_Monitor_Row, column: Monitor_Column, name: string) -> string {
+	switch column {
+	case .Name: return ui.text_shown(name)
+	case .PID: return fmt.temp("{}", row.reading.pid)
+	case .CPU:
+		if value, ok := row.cpu.?; ok { return percent_text(value, DARWIN_CPU_DECIMALS) }
+	case .Resident:
+		if value, ok := row.reading.resident.?; ok { return timefmt.size(i64(value)) }
+	case .CPU_Time:
+		if value, ok := row.reading.cpu_ns.?; ok { return cpu_time_text(value) }
+	case .Elapsed:
+		if value, ok := row.elapsed.?; ok { return timefmt.duration(f64(value) / f64(time.Millisecond)) }
+	}
+	return DARWIN_UNAVAILABLE
+}

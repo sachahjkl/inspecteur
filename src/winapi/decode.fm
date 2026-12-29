@@ -212,7 +212,7 @@ Decoded_Process :: struct {
 	private_ws:    u64,
 	commit:        u64,
 	peak_working_set: u64,
-	paged_pool:       u64,
+	paged\  _pool:    u64,
 	nonpaged_pool:    u64,
 	io_read:       u64,
 	io_write:      u64,
@@ -382,8 +382,8 @@ decode_cpu_sets :: proc(buf: []u8, group_sizes: []int, out: ^collections.Array(D
 // SystemProcessorPerformanceInformation
 
 Decoded_Cpu_Time :: struct {
-	total_ns: u64,
-	idle_ns:  u64,
+	total\ _ns: u64,
+	idle\  _ns: u64,
 }
 
 // The length to give the query for a buffer of `n` bytes: whole entries (any other length is refused).

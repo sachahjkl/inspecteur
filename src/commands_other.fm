@@ -143,9 +143,9 @@ COMMANDS := [Cmd]ui.Command {
 // its tables (SIGNAL_ITEMS, PRIORITIES, REFRESH_SPEEDS) stay the one place of their values, shared with the menus. A
 // default is one of the list's values. Their names are unique among the commands: command_choices goes by the name.
 // (Without a form, a key the person gave one of them, the command runs as before: its menu or its dialog.)
-SIGNAL_ARGUMENTS   := [1]config.Def {{name = "signal", title = i18n.later("Signal"), kind = .String, default = {s = "SIGHUP"}}}
-PRIORITY_ARGUMENTS := [1]config.Def {{name = "priority", title = i18n.later("Priority"), kind = .String, default = {s = "0"}}}
-REFRESH_ARGUMENTS  := [1]config.Def {{name = "period", title = i18n.later("Refresh every"), kind = .String, default = {s = "1000"}}}
+SIGNAL\   _ARGUMENTS := [1]config.Def {{name = "signal", title = i18n.later("Signal"), kind = .String, default = {s = "SIGHUP"}}}
+PRIORITY\ _ARGUMENTS := [1]config.Def {{name = "priority", title = i18n.later("Priority"), kind = .String, default = {s = "0"}}}
+REFRESH\  _ARGUMENTS := [1]config.Def {{name = "period", title = i18n.later("Refresh every"), kind = .String, default = {s = "1000"}}}
 
 // The values an argument may take, and their labels (English, i18n.later: the palette translates them), for the
 // palette's form (Palette_Commands_Options.choices). Temporary memory: the form reads them again at each build.

@@ -4,7 +4,7 @@
 // Non-Windows processes keep no extra per-process fields beyond Proc_Counters, Proc_Facts, and Proc.
 
 Proc_Counters_Extra :: struct {}
-Proc_Facts_Extra :: struct {}
+Proc_Facts\  _Extra :: struct {}
 Proc_Extra :: struct {}
 
 proc_learn_extra :: proc(_: ^Proc, _: Proc_Counters, _: Proc_Facts) {}

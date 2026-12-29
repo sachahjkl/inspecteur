@@ -160,11 +160,11 @@ fr Connexions
 en Information
 fr Informations
 
-en The preferences cannot be written
-fr Les réglages ne peuvent pas être écrits
-
 en Read again
 fr Actualiser
+
+en The preferences cannot be written
+fr Les réglages ne peuvent pas être écrits
 
 en Name
 fr Nom
@@ -1280,6 +1280,48 @@ fr Afficher ses connexions
 en Show in Startup
 fr Afficher dans Démarrage
 
+en Refresh now
+fr Actualiser
+
+en Previous page
+fr Page précédente
+
+en Next page
+fr Page suivante
+
+en CPU % (1 core)
+fr CPU % (1 cœur)
+
+en Resident memory
+fr Mémoire résidente
+
+en CPU time
+fr Temps CPU
+
+en Elapsed
+fr Temps écoulé
+
+en System CPU: {}
+fr CPU du système : {}
+
+en Load (1 / 5 / 15 min): {}
+fr Charge (1 / 5 / 15 min) : {}
+
+en Process list unavailable. Showing the last reading.
+fr Liste des processus indisponible. Le dernier relevé reste affiché.
+
+en Process list unavailable.
+fr Liste des processus indisponible.
+
+en {}–{} of {} processes
+fr {} à {} sur {} processus
+
+en No processes in this reading
+fr Aucun processus dans ce relevé
+
+en Reading processes…
+fr Lecture des processus…
+
 en Overall
 fr Global
 
@@ -1542,9 +1584,6 @@ fr Rien ne correspond à « {} ».
 
 en TID
 fr TID
-
-en CPU time
-fr Temps CPU
 
 en FD
 fr FD

@@ -4,4 +4,4 @@
 
 // What the system is, on a system not supported yet: nothing told.
 
-info_read :: proc(s: ^Info_Static) {}
+info_read :: proc(_: ^Info_Static) {}

@@ -9,8 +9,8 @@ i18n :: #import "trame:i18n"
 
 Startup_Bus :: struct {}
 
-startup_bus_close :: proc(b: ^Startup_Bus) {}
+startup_bus_close :: proc(_: ^Startup_Bus) {}
 
-startup_read :: proc(b: ^Startup_Bus, out: ^collections.Array(Startup_Item), a: Allocator) -> (problem: string) { return i18n.tr(NOT_AVAILABLE) }
+startup_read :: proc(_: ^Startup_Bus, _: ^collections.Array(Startup_Item), _: Allocator) -> (problem: string) { return i18n.tr(NOT_AVAILABLE) }
 
-startup_set_enabled :: proc(b: ^Startup_Bus, kind: Startup_Kind, id: string, on: bool) -> (failure: string) { return i18n.tr(NOT_AVAILABLE) }
+startup_set_enabled :: proc(_: ^Startup_Bus, _: Startup_Kind, _: string, _: bool) -> (failure: string) { return i18n.tr(NOT_AVAILABLE) }

@@ -51,10 +51,10 @@ A dump of a process that has not finished starting, or that changes while it is 
 - `CallNtPowerInformation` gives the nominal frequency on most recent processors.
 - Task Scheduler's folder and the files of other users' processes are an administrator's.
 
-## Systems without a port
+## The macOS process view
 
-macOS (`darwin`) keeps `*_other.fm` stubs (`#+build !linux` and `#+build !windows`) so cross-target checks catch missing symbols and broken portable code.
-The stubs return empty lists, `proc_reader_init` returns false, and actions return `NOT_AVAILABLE`.
+The macOS entry point runs [a separate read-only process view](../features/darwin_processes.md).
+The existing fallback readers do not feed that view.
 
 ## Why platform-specific views exist
 

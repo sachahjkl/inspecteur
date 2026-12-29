@@ -15,12 +15,12 @@ timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 winapi :: #import "winapi"
 
-PROPS_W_EM :: 62
-PROPS_H_EM :: 42
+PROPS_W\   _EM :: 62
+PROPS_H\   _EM :: 42
 PROPS_MIN_W_EM :: 38
 PROPS_MIN_H_EM :: 26
-PROPS_ROW_EM :: 1.8
-PROPS_KEY_EM :: 13
+PROPS_ROW\ _EM :: 1.8
+PROPS_KEY\ _EM :: 13
 
 props_register :: proc(app: ^App) {
 	ui.view_register(&app.views, PROPS_VIEW, props_view, ui.View_Options {title = i18n.later("Properties"), icon = lucide.INFO,

@@ -433,7 +433,7 @@ groups_passing :: proc(t: ^Table, s: ^Sampler, c: ^Catalog, pinned: bool) -> []S
 	for g, k in collections.to_slice(&t.groups) {
 		e := c.entries.data[g.entry]
 		if (t.pinned.count > 0 && (collections.get(&t.pinned, e.name) or_else {})) != pinned { continue }
-		name_hit   := q == "" || strings.contains(e.name_lower, q)
+		name\ _hit := q == "" || strings.contains(e.name_lower, q)
 		member_hit := false
 		if !name_hit { for m in collections.to_slice(&t.members)[g.first:][:g.count] { if proc_matches(procs[m], q) { member_hit = true; break } } }
 		if !name_hit && !member_hit do continue

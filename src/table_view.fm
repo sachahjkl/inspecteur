@@ -20,9 +20,9 @@ timefmt :: #import "trame:timefmt"
 // The name cell's inset before its chevron (the header's lead room counts it too), in ems.
 NAME_LEAD_EM :: ui.SPACE_1
 // The indent of a group's process, the chevron's and the icon's width, in ems.
-INDENT_EM :: 1.6
-CHEVRON_EM :: 1.4
-ICON_EM :: 1.5
+INDENT\  _EM :: 1.6
+CHEVRON\ _EM :: 1.4
+ICON\    _EM :: 1.5
 // The colour of a busy cell, from green through yellow and orange to red as the load grows: the CPU % (of the machine)
 // and the share of the memory at which it is red, the least it shows for (a quiet cell stays plain).
 HEAT_CPU_FULL :: 25.0

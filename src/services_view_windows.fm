@@ -17,7 +17,7 @@ winapi :: #import "winapi"
 
 DETAILS_EM :: 16
 
-SERVICES_MENU :: "inspecteur_win_service_menu"
+SERVICES\   _MENU :: "inspecteur_win_service_menu"
 STARTUP_TYPE_MENU :: "inspecteur_win_startup_type_menu"
 
 build_services :: proc(app: ^App, em: f32) {

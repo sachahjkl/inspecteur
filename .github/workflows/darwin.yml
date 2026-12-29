@@ -1,0 +1,93 @@
+name: Apple Silicon
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: darwin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compiler:
+    name: Cross-compile Formula
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@942e4fcca1f1b13e99c3338903e95fa75ddec9b1 # v6.2.0
+      - uses: ./ext/trame/.github/actions/build-formula-darwin
+        with:
+          trame: ext/trame
+
+  mac:
+    name: Build, test and install Inspecteur
+    needs: compiler
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./ext/trame/.github/actions/setup-formula-darwin
+      - uses: ./ext/trame/.github/actions/build-app-darwin
+        id: app
+        with:
+          program: inspecteur
+      - name: Check the macOS process collector, model and view commands
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # The positional argument selects the application package. Formula reads the filter from the environment.
+          FORMULA_TEST_FILTER=darwin_ ./build/inspecteurtool test darwin_ | tee "$RUNNER_TEMP/collector.log"
+          grep -Fx 'PASS 7 FAIL 0 TOTAL 7' "$RUNNER_TEMP/collector.log"
+          FORMULA_TEST_FILTER=monitor_ ./build/test_some | tee "$RUNNER_TEMP/model.log"
+          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/model.log"
+          FORMULA_TEST_FILTER=process_view_ ./build/test_some | tee "$RUNNER_TEMP/view-commands.log"
+          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/view-commands.log"
+      - name: Check the Inspecteur tool's macOS build plan
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          formula --threads 2 build tools/inspecteurtool --test --target darwin --emit obj \
+            --collection trame=ext/trame/src --collection vendor=ext/trame/vendor -o build/test_inspecteurtool.o
+          clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/test_inspecteurtool.o \
+            -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework QuartzCore \
+            -lobjc -o build/test_inspecteurtool
+          FORMULA_TEST_FILTER=inspecteur_darwin_build_uses_the_macos_sdk \
+            ./build/test_inspecteurtool | tee "$RUNNER_TEMP/build-plan.log"
+          grep -Fx 'PASS 1 FAIL 0 TOTAL 1' "$RUNNER_TEMP/build-plan.log"
+      - uses: ./ext/trame/.github/actions/package-darwin
+        timeout-minutes: 20
+        with:
+          executable: build/inspecteur
+          name: Inspecteur
+          id: software.froment.inspecteur
+          version: ${{ steps.app.outputs.version }}
+          icon: assets/logo.png
+          launch-test: --version
+          window-test: "true"
+          window-screenshot: "true"
+      - name: Keep the installed window with its AppKit frame
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: inspecteur-window
+          path: build/macos/window.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: inspecteur-darwin-arm64
+          path: build/macos/Inspecteur.dmg
+          if-no-files-found: error

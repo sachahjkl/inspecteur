@@ -6,6 +6,6 @@
 
 Gpu_Reader :: struct {}
 
-gpu_reader_close :: proc(r: ^Gpu_Reader) {}
+gpu_reader_close :: proc(_: ^Gpu_Reader) {}
 
-gpu_read :: proc(r: ^Gpu_Reader, snap: ^Gpu_Snapshot, wanted: bool) {}
+gpu_read :: proc(_: ^Gpu_Reader, _: ^Gpu_Snapshot, _: bool) {}

@@ -31,17 +31,17 @@ CPU_HWMON      := ["k10temp", "zenpower", "coretemp", "cpu_thermal", "soc_therma
 PACKAGE_LABELS := ["Tdie", "Tctl", "Package id 0"]
 
 Machine_Reader :: struct {
-	buf:        []u8,
-	fds_init:   bool,
-	stat_fd:    i32,
-	meminfo_fd: i32,
-	loadavg_fd: i32,
-	uptime_fd:  i32,
-	filenr_fd:  i32,
+	buf:      []u8,
+	fds_init: bool,
+	stat\    _fd: i32,
+	meminfo\ _fd: i32,
+	loadavg\ _fd: i32,
+	uptime\  _fd: i32,
+	filenr\  _fd: i32,
 	diskstats_fd: i32,
-	netdev_fd:    i32,
+	netdev\  _fd: i32,
 	pressure_fds: [Pressure_Kind]i32,
-	pm_fd:        i32,
+	pm\     _fd:  i32,
 	throttle_fd:  i32,
 	temps_listed: bool,
 	temp_files:   [TEMPS_MAX]Temp_File, // the package's first

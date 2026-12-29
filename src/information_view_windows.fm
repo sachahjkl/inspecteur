@@ -13,9 +13,9 @@ lucide :: #import "trame:lucide"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
-INFO_KEY_EM :: 14
-INFO_WIDTH_EM :: 60
-INFO_ICON_EM :: 1.6
+INFO_KEY\   _EM :: 14
+INFO_WIDTH\ _EM :: 60
+INFO_ICON\  _EM :: 1.6
 
 Info_Line :: struct { key, value: string }
 Info_Group :: struct { title, icon: string, lines: []Info_Line }

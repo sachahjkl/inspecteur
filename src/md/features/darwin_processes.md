@@ -1,0 +1,23 @@
+# The first macOS process view
+
+The Apple Silicon build opens a read-only process view on Trame's AppKit host and Metal renderer. A separate entry point keeps Linux and Windows pages, commands, preferences and setup out of the macOS window. The macOS window does not infer a process's application, user or permissions.
+
+Libproc enumerates PIDs and reads the name, creation timestamp, resident bytes and total CPU counters in one task query. If the combined query fails, try the BSD query for name and creation time. If both fail, keep the PID without persistent identity or measurements. Reuse an identity only if the PID and creation timestamp agree. Show CPU use as a percentage of one logical CPU from two counters and a monotonic interval. Show elapsed wall time since creation separately from accumulated CPU time.
+
+A worker owns enumeration, collection, identity tracking and ordering. Treat a full PID buffer as possibly truncated. Retry with more space up to a fixed limit. A failed enumeration retains the last complete rows and reports the failure. Sorting while paused uses the last counters.
+
+The unified title bar leaves the caption inset to Trame. Keep sampling controls apart from the statistics and page count so long readings cannot push the controls out of a narrow window. Offscreen windows keep the controls without native chrome.
+
+The toolbar and the native View and Go menus use the same commands and limits. Publish the initial menu before showing the window. Publish again only when a command changes its title or availability. Read queued commands after the event poll. Pause and Resume have separate identities so a late command cannot reverse a newer choice. Check page limits again when executing a command and clamp the page when a new sample removes it.
+
+Pause stops automatic requests, including a deadline already due. A sample already on the worker can finish. Refresh still takes one sample while paused. Resume asks for a fresh sample and starts the next automatic deadline from that request.
+
+Apple Silicon CI requires exact collector, model, view command and build-plan test totals. It checks the version command and a visible window after installation.
+
+The window takes a completed frame through one atomic slot and draws only visible rows. While a request runs, cap the event wait so an idle window also takes the result. The sample deadline wakes a covered window. Frames also check the deadline against their cached clock because a busy window can skip the event wait. The worker does not hold a native window handle or publish to the window's post queue. Closing therefore does not depend on a kernel query returning. The worker checks for cancellation between process reads and frees the buffers if it owns the slot when the window closes.
+
+The public Trame list rebuilds its index when row IDs change. Pages bound that work. To remove pages, Trame needs a public fixed-height list scope that accepts worker-owned row IDs and an ID-to-position map. Its current `vlist_open` and `vlist_end` are private.
+
+The Formula pin has no libproc or Mach statistics declarations for these queries. The collector uses the public macOS ABI through `libSystem`. The Ventura [libproc declarations](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h#L92-L96) and [record layouts](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h#L63-L86) fix the field widths and signedness. The [kernel task reader](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/kern/bsd_kern.c#L1022-L1073) returns resident bytes from the physical memory ledger and CPU totals in Mach absolute time units. Convert the sum once with the numerator and denominator from [Mach timebase info](https://developer.apple.com/library/archive/qa/qa1398/_index.html). The standard monotonic clock already gives nanoseconds.
+
+Use [the kernel's aggregate CPU ticks](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/host_info.h#L255-L262) for the machine's busy fraction and the system load averages for the 1-, 5- and 15-minute load. Count the host output in `integer_t` slots. Release the host send right after each query, including on failure. A missing reading is unavailable, including the first CPU rate. Do not equate resident bytes with private memory or physical footprint. Device metrics, process actions, services, startup, connections, installation and the Linux and Windows diagnostic pages are outside this view's scope.
