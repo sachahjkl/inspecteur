@@ -63,8 +63,9 @@ shell_instance_attach :: proc(service: ^Shell_Instance, state: ^ui.State) -> boo
 	return true
 }
 
-shell_instance_take :: proc(app: ^App) {
-	if app.closing || platform.is_closed(app.main.win) do return
+// True when the owner must enter normal shutdown without polling a window command.
+shell_instance_take :: proc(app: ^App) -> bool {
+	if app.closing || platform.is_closed(app.main.win) do return false
 	service := &app.darwin_instance
 	action  := service.pending.load(.Acquire)
 
@@ -72,10 +73,7 @@ shell_instance_take :: proc(app: ^App) {
 		next: Darwin_Shell_Activation = action == .Quit ? .Closing: .Idle
 		previous, taken := service.pending.compare_exchange(action, next, .Acq_Rel, .Acquire)
 		if taken {
-			if action == .Quit {
-				platform.request_close(app.main.win)
-				return
-			}
+			if action == .Quit do return true
 			arguments: []string
 			if action >= .First_Section {
 				tab      := Tab(u32(action) - u32(Darwin_Shell_Activation.First_Section))
@@ -85,10 +83,12 @@ shell_instance_take :: proc(app: ^App) {
 				platform.raise_window(app.main.win)
 				host.host_settle(&app.main)
 			}
-			return
+			return false
 		}
 		action = previous
 	}
+
+	return false
 }
 
 shell_instance_detach :: proc(service: ^Shell_Instance) {

@@ -2,7 +2,10 @@
 
 mem :: #import "std:memory"
 #import "std:testing"
+time :: #import "std:temporal"
 config :: #import "trame:config"
+#import "trame:host"
+#import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit"
 #import "trame:testkit/session"
@@ -14,6 +17,40 @@ Shell_Fixture :: struct {
 	demo: Demo,
 	test: ^testing.T,
 	chores_started, chores_drained: bool,
+}
+
+@(test)
+shell_shared_close_during_wait_skips_work_and_frame :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	win := platform.open_window_offscreen("Close during the wait", WINDOW_SIZE)
+	if !testing.expect(t, win != nil) do return
+	defer platform.destroy_window(win)
+	app.main.win    = win
+	app.main.shared = &app.shared
+	app.tab         = .Processes
+	// A past deadline makes a sampler tick observable even on a coarse clock.
+	overdue :: time.Second
+	app.next_sample    = time.monotonic_advance(time.monotonic_now(), -overdue)
+	app.sampling.asked = true // An in-flight reading prevents the fixture from starting a real reader.
+	next_sample       := app.next_sample
+	_ = platform.poll_events(win, false)
+	_ = platform.take_paint_request(win)
+	_ = platform.take_wake(win)
+
+	// Mark the real window closed before wait_event returns, without AppKit or a race with a worker.
+	platform.wait_deadline_set(0, proc(user: rawptr) {
+			window := (^platform.Window)(user)
+			platform.inject_event(window, {kind = .Close})
+			_ = platform.poll_events(window, false)
+		}, win)
+	defer platform.wait_deadline_clear(win)
+	hosts := [1]^host.Host {&app.main}
+	turn  := app_turn_due(app, hosts)
+	testing.expect(t, platform.is_closed(win), "the wait delivered the close")
+	testing.expect_value(t, turn, App_Turn.Close)
+	testing.expect(t, app.next_sample == next_sample, "the closed window does not tick the sampler")
+	testing.expect(t, app.sampling.asked, "the in-flight reading still belongs to shutdown")
 }
 
 @(test)

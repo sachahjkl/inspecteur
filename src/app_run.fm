@@ -167,32 +167,27 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	t_window := time.monotonic_now()
 	// (the window as it was left: its size, maximized or not; its place too where the system lets a program set it)
 	prefs_page.placement_restore(&app.placement, &app.prefs, win)
-	platform.show_window(win)
-	screen_follow(app)
-	host.host_frame(h)
-	shell_window_take(app)
-	if opts.first_frame {
-		// (a tool reads it: the end of the first frame, then where the time went since main)
-		ms :: proc(a, b: time.Monotonic_Instant) -> f64 { return time.duration_milliseconds(time.monotonic_diff(a, b)) }
-		_ = os.write_standard_output(fmt.temp("first-frame {} read {:.1f} window {:.1f} frame {:.1f} (draw {:.1f}, present {:.1f})\n", time.instant_to_unix_nanoseconds(time.instant_now()), ms(t_main, t_read), ms(t_read, t_window), ms(t_window, time.monotonic_now()), time.duration_milliseconds(h.times.draw), time.duration_milliseconds(h.times.present)))
+	quit := shell_window_take(app)
+	if !quit && !platform.is_closed(win) {
+		platform.show_window(win)
+		if !platform.is_closed(win) {
+			screen_follow(app)
+			host.host_frame(h)
+			if opts.first_frame {
+				// (a tool reads it: the end of the first frame, then where the time went since main)
+				ms :: proc(a, b: time.Monotonic_Instant) -> f64 { return time.duration_milliseconds(time.monotonic_diff(a, b)) }
+				_ = os.write_standard_output(fmt.temp("first-frame {} read {:.1f} window {:.1f} frame {:.1f} (draw {:.1f}, present {:.1f})\n", time.instant_to_unix_nanoseconds(time.instant_now()), ms(t_main, t_read), ms(t_read, t_window), ms(t_window, time.monotonic_now()), time.duration_milliseconds(h.times.draw), time.duration_milliseconds(h.times.present)))
+			}
+		}
 	}
 	// (the views' windows are the main window's: host_frame builds them right after each of its frames, so they show
 	// what that frame took; hosts_wait counts them)
 	hosts := [1]^host.Host {h}
 
-	for !platform.is_closed(win) {
-		process_view_tick(app)
-		timer := readings_wait(app, hosts)
-		shell_window_take(app)
-		if !app.paused && !app.held && time.monotonic_diff(app.next_sample, time.monotonic_now()) >= 0 { sample_ask(app) }
-		if !app.paused && !app.held {
-			services_tick(app)
-			connections_tick(app)
-		}
-		journals_tick(app)
-		updates_follow(app)
-		// (a reading asked shows nothing yet: its frame comes with it)
-		if timer && !frame_due(app, hosts) {
+	for !quit && !platform.is_closed(win) {
+		turn := app_turn_due(app, hosts)
+		if turn == .Close do break
+		if turn == .Wait {
 			mem.free_all(context.temp_allocator)
 			continue
 		}
@@ -266,6 +261,27 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	return true
 }
 
+@(private)
+App_Turn :: enum { Close, Wait, Frame }
+
+@(private)
+app_turn_due :: proc(app: ^App, hosts: []^host.Host) -> App_Turn {
+	// A frame can consume the wake without taking the instance request.
+	if shell_window_take(app) || platform.is_closed(app.main.win) do return .Close
+	timer := readings_wait(app, hosts)
+	if shell_window_take(app) || platform.is_closed(app.main.win) do return .Close
+	process_view_tick(app)
+	if !app.paused && !app.held && time.monotonic_diff(app.next_sample, time.monotonic_now()) >= 0 { sample_ask(app) }
+	if !app.paused && !app.held {
+		services_tick(app)
+		connections_tick(app)
+	}
+	journals_tick(app)
+	updates_follow(app)
+	// A request only needs a frame once its reading arrives.
+	return !timer || frame_due(app, hosts) ? .Frame: .Wait
+}
+
 @(private = "file")
 screen_follow :: proc(app: ^App) {
 	window  := app.main.win
@@ -311,7 +327,7 @@ readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 // the interface that is due (a view's own too: the soonest wake counts them all).
 @(private = "file")
 frame_due :: proc(app: ^App, hosts: []^host.Host) -> bool {
-	if platform.is_closed(app.main.win) || ui.view_window_due(&app.main.state) { return true }
+	if ui.view_window_due(&app.main.state) do return true
 
 	for v in collections.to_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) do return true }
 

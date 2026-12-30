@@ -25,7 +25,7 @@ shell_window_build :: proc(h: ^host.Host, size: host.Vec2) { view_build(h, size)
 
 shell_window_attach :: proc(_: ^App) -> bool { return true }
 
-shell_window_take :: proc(_: ^App) {}
+shell_window_take :: proc(_: ^App) -> bool { return false }
 
 shell_window_detach :: proc(_: ^App) {}
 

@@ -24,6 +24,10 @@ Confirm a launch only after validating the section and publishing the request. A
 explicit section across plain activations. Quit supersedes pending launches. Reject requests after quit.
 A retained Trame task link wakes the window and remains valid after the window closes. The stop worker releases
 the link after the endpoint ends. Close admission before flushing preferences. Hold the name until shutdown finishes.
+After the event wait, check for a native close and take any instance request before admitting another reader or frame.
+Check the mailbox before waiting too. A build can consume the wake-only post without taking its request.
+An instance Quit enters normal shutdown directly. A queued window command needs a frame to take effect.
+The cleanup phases still finish or discard work admitted before Quit.
 Refuse a second copy with a different executable identity when it uses the same profile.
 If the shutdown worker cannot start, report the refusal and exit with an error. Other publishers can still borrow storage.
 

@@ -4,7 +4,9 @@
 fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:testing"
+time :: #import "std:temporal"
 #import "trame:cli"
+#import "trame:host"
 #import "trame:instance"
 #import "trame:platform"
 #import "trame:ui"
@@ -46,6 +48,7 @@ shell_darwin_pending_launch_and_quit_use_the_shared_app :: proc(t: ^testing.T) {
 	app.tab = .Startup
 	app.settings_open = true
 	app.main.user     = app
+	app.main.shared   = &app.shared
 	app.main.win      = platform.open_window_offscreen("Inspecteur activation test", WINDOW_SIZE)
 	if !testing.expect(t, app.main.win != nil) do return
 	defer platform.destroy_window(app.main.win)
@@ -68,7 +71,7 @@ shell_darwin_pending_launch_and_quit_use_the_shared_app :: proc(t: ^testing.T) {
 	testing.expect(t, shell_instance_message(service, section))
 	testing.expect(t, ui.posts_pending(&app.main.state), "a launch before the next wait owes the owner a frame")
 	testing.expect(t, shell_instance_message(service, instance.launch_encode({})))
-	shell_instance_take(app)
+	testing.expect(t, !shell_window_take(app), "a launch keeps the window open")
 	testing.expect_value(t, app.tab, Tab.Processes)
 	testing.expect(t, !app.settings_open)
 	testing.expect_value(t, config.string_of(&app.prefs, "view.section"), "processes")
@@ -76,12 +79,25 @@ shell_darwin_pending_launch_and_quit_use_the_shared_app :: proc(t: ^testing.T) {
 	quit := transmute([]byte) string(instance.MESSAGE_QUIT)
 	testing.expect(t, shell_instance_message(service, quit))
 	testing.expect(t, !shell_instance_message(service, instance.launch_encode({args = {"Startup"}})))
-	shell_instance_take(app)
-	_ = platform.poll_events(app.main.win, false)
-	testing.expect(t, platform.is_closed(app.main.win))
+	// A build can drain the wake-only post before the outer loop takes Quit.
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect(t, !ui.posts_pending(&app.main.state))
+	// A past deadline makes a sampler tick observable even on a coarse clock.
+	overdue :: time.Second
+	app.next_sample    = time.monotonic_advance(time.monotonic_now(), -overdue)
+	app.sampling.asked = true
+	next_sample       := app.next_sample
+	waited := false
+	platform.wait_deadline_set(0, proc(user: rawptr) { (^bool)(user)^ = true }, &waited)
+	defer platform.wait_deadline_clear(&waited)
+	hosts := [1]^host.Host {&app.main}
+	testing.expect_value(t, app_turn_due(app, hosts), App_Turn.Close)
+	testing.expect(t, !waited, "a pending Quit does not need another wake")
+	testing.expect(t, app.next_sample == next_sample, "instance Quit leaves the in-flight sampler alone")
+	testing.expect(t, !shell_instance_message(service, ping))
 	testing.expect_value(t, app.tab, Tab.Processes)
 	shell_instance_detach(service)
 	testing.expect(t, !shell_instance_message(service, instance.launch_encode({args = {"Startup"}})))
-	shell_instance_take(app)
+	testing.expect(t, !shell_window_take(app))
 	testing.expect_value(t, app.tab, Tab.Processes)
 }
