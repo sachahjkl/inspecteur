@@ -8,14 +8,14 @@ shell_demo_preroll :: proc(_: ^App) {}
 shell_sample_before_open :: proc(_: ^App) {}
 
 shell_open_failed :: proc(app: ^App, opened: bool, _: ^instance.Owner) {
-	darwin_shell_quiesce(app, started = false)
-	darwin_shell_detach_storage(app)
+	shell_quiesce(app, started = false)
+	shell_detach_storage(app)
 	if opened { host.host_close(&app.main) }
 }
 
 shell_close_readers :: proc(app: ^App) {
-	darwin_shell_quiesce(app, started = true)
-	darwin_shell_detach_storage(app)
+	shell_quiesce(app, started = true)
+	shell_detach_storage(app)
 }
 
 shell_destroy_views :: proc(_: ^App) {}

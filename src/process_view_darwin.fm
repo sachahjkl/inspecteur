@@ -150,7 +150,7 @@ process_view_stop :: proc(app: ^App) {
 	process_view_retire(view, view.reproject)
 	view.reproject = nil
 	if view.pending != nil {
-		darwin_reading_retire(&app.sampling.display, view.pending)
+		reading_retire(&app.sampling.display, view.pending)
 		view.pending = nil
 	}
 	if view.current != nil {
@@ -178,7 +178,7 @@ process_view_resample :: proc(app: ^App, reading: ^Reading) -> bool {
 	if process_view_busy(app) || app.closing do return false
 	view := &app.process_view
 	if view.pending != nil {
-		darwin_reading_retire(&app.sampling.display, view.pending)
+		reading_retire(&app.sampling.display, view.pending)
 	}
 	view.pending = reading
 	view.failed, view.failures, view.retry_at = false, 0, {}
@@ -606,7 +606,7 @@ process_view_done :: proc(job: ^Process_View_Job, now: time.Monotonic_Instant) {
 		if !job.preserve_selection { view.intent_version = app.vl.version }
 		if view.pending != nil {
 			view.pending = nil
-			if job.reading != nil { darwin_reading_retire(&app.sampling.display, job.reading) }
+			if job.reading != nil { reading_retire(&app.sampling.display, job.reading) }
 			job.reading = nil
 		}
 		if reveal, pending := job.reveal.?; pending {
@@ -637,7 +637,7 @@ process_view_publish :: proc(job: ^Process_View_Job) -> bool {
 		}
 	}
 	installed := job.reading
-	if installed != nil { job.reading = darwin_sample_install(app, installed) }
+	if installed != nil { job.reading = sample_install(app, installed) }
 	if job.before == nil {
 		// The demo's startup preroll can have made legacy rows before the window opened.
 		job.legacy = table^
@@ -748,7 +748,7 @@ process_table_name :: proc(name: string) -> string {
 	return "—" if name == "" else name
 }
 
-process_column_known :: proc(p: ^Proc, column: Column, group: ^Group) -> bool { return darwin_process_column_known(p^, column, group) }
+process_column_known :: proc(p: ^Proc, column: Column, group: ^Group) -> bool { return process_value_known(p^, column, group) }
 
 process_view_group_graph :: proc(app: ^App, index: i32, graph: ^Cpu_Graph_Draw) {
 	if projection := app.process_view.current; projection != nil {

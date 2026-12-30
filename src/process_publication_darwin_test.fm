@@ -85,15 +85,15 @@ publication_wait :: proc(t: ^testing.T, app: ^App, pool: ^tasks.Pool) -> bool {
 darwin_installed_window_waits_for_the_current_processes :: proc(t: ^testing.T) {
 	publication_fixture(t, proc(test: ^testing.T, app: ^App, _: ^tasks.Pool) {
 			app.tab = .Processes
-			testing.expect(test, darwin_processes_visible(app), "the first real projection is visible")
+			testing.expect(test, processes_visible(app), "the first real projection is visible")
 			app.settings_open = true
-			testing.expect(test, !darwin_processes_visible(app), "settings cover the rows")
+			testing.expect(test, !processes_visible(app), "settings cover the rows")
 			app.settings_open = false
 			app.tab = .Performance
-			testing.expect(test, !darwin_processes_visible(app), "another section is visible")
+			testing.expect(test, !processes_visible(app), "another section is visible")
 			app.tab = .Processes
 			process_view_filter(app, "match")
-			testing.expect(test, !darwin_processes_visible(app), "previous rows cannot prove a pending filter")
+			testing.expect(test, !processes_visible(app), "previous rows cannot prove a pending filter")
 		})
 }
 

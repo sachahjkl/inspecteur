@@ -36,7 +36,7 @@ generation_read :: proc(s: ^Sampling, interval: int, name: string, storage: u64,
 		r.problem = "incomplete process list"
 	}
 	s.display.machine.gpu_readings = 1 // The static inventory is already complete.
-	darwin_sample_prepare(s, r)
+	sample_prepare(s, r)
 	return r
 }
 
@@ -81,14 +81,14 @@ darwin_generation_keeps_the_display_until_matching_rows_arrive :: proc(t: ^testi
 			// The worker can merge another reading while the row job owns the pending display.
 			discard := generation_read(s, 3, "recovered", 3 * BLOCK)
 			if !testing.expect(test, discard != nil) do return
-			darwin_reading_retire(&s.display, discard)
+			reading_retire(&s.display, discard)
 			testing.expect_value(test, frozen.hist.cpu.count, 1)
 			testing.expect_value(test, s.display.sampler.procs.data[0].hist.cpu.count, 2)
 			before := process_projection_hold(app.process_view.current)
 			defer process_projection_release(before)
 			job := Process_View_Job {.app, reading = next, sampler = &next.display.sampler, catalog = &next.display.catalog, .before}
 			defer process_projection_release(job.after)
-			defer if job.reading != nil { darwin_reading_retire(&s.display, job.reading) }
+			defer if job.reading != nil { reading_retire(&s.display, job.reading) }
 			process_view_work(&job)
 			if !testing.expect(test, job.ready && process_view_publish(&job)) do return
 			testing.expect(test, job.reading == original && s.display.current == next)
@@ -119,19 +119,19 @@ darwin_generation_publishes_machine_data_during_process_refusal :: proc(t: ^test
 
 			cold := generation_read(s, 1, "", 0, listed = false)
 			if !testing.expect(test, cold != nil) do return
-			darwin_sample_take(app, cold)
+			sample_read(app, cold)
 			testing.expect(test, s.display.processes_stale && s.display.current == nil, "cold refusal has no process generation")
 			testing.expect_value(test, app.machine.samples, 1)
 			testing.expect_value(test, app.machine.uptime, f64(1))
 			testing.expect(test, app.main.settle > 0, "the machine-only reading requests a frame")
-			darwin_readings_reclaim(&s.display)
+			readings_reclaim(&s.display)
 
 			disks := []Disk_Info {{name = "disk0"}, {name = "disk1"}, {name = "disk2"}}
 			devices_merge(&s.display.machine, disks, nil)
 			first := generation_read(s, 2, "worker", BLOCK)
 			if !testing.expect(test, first != nil) do return
 			base := Process_View_Job {.app, reading = first, sampler = &first.display.sampler, catalog = &first.display.catalog, tree = true}
-			defer if base.reading != nil { darwin_reading_retire(&s.display, base.reading) }
+			defer if base.reading != nil { reading_retire(&s.display, base.reading) }
 			defer process_projection_release(base.after)
 			defer table_destroy(&base.legacy)
 			process_view_work(&base)
@@ -146,8 +146,8 @@ darwin_generation_publishes_machine_data_during_process_refusal :: proc(t: ^test
 			devices_merge(&s.display.machine, disks[1:], nil)
 			refused := generation_read(s, 3, "", 0, listed = false)
 			if !testing.expect(test, refused != nil) do return
-			darwin_sample_take(app, refused)
-			darwin_readings_reclaim(&s.display)
+			sample_read(app, refused)
+			readings_reclaim(&s.display)
 			testing.expect(test, s.display.processes_stale && s.display.current == first, "refusal keeps the last process generation")
 			testing.expect(test, app.process_view.current == projection && app.vl.sel == selection, "refusal leaves the rows and selection in place")
 			testing.expect_value(test, app.sampler.samples, 1)
@@ -161,7 +161,7 @@ darwin_generation_publishes_machine_data_during_process_refusal :: proc(t: ^test
 			before := process_projection_hold(projection)
 			defer process_projection_release(before)
 			next := Process_View_Job {.app, reading = recovered, sampler = &recovered.display.sampler, catalog = &recovered.display.catalog, tree = true, .before}
-			defer if next.reading != nil { darwin_reading_retire(&s.display, next.reading) }
+			defer if next.reading != nil { reading_retire(&s.display, next.reading) }
 			defer process_projection_release(next.after)
 			defer ui.item_selection_projection_destroy(&next.projected)
 			process_view_work(&next)

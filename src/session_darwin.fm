@@ -7,7 +7,7 @@
 
 #foreign darwin_info_security {
 	@(link_name = "SessionGetInfo")
-	darwin_info_session_get :: proc "c" (session: u32, identifier, attributes: ^u32) -> i32 ---
+	info_session_get :: proc "c" (session: u32, identifier, attributes: ^u32) -> i32 ---
 }
 
 @(private = "file") DARWIN_INFO_CALLER_SESSION :: max(u32) // callerSecuritySession
@@ -18,15 +18,15 @@
 @(private = "file") DARWIN_INFO_SESSION_TERMINAL :: u32(0x0020) // sessionHasTTY
 @(private = "file") DARWIN_INFO_SESSION_REMOTE :: u32(0x1000) // sessionIsRemote
 
-Darwin_Info_Session :: struct {
-	access: Darwin_Info_Access,
+Info_Session :: struct {
+	access: Info_Access,
 	graphics, terminal, remote: bool,
 }
 
 @(private = "file")
 Darwin_Info_Session_Query :: proc "c" (session: u32, identifier, attributes: ^u32) -> i32
 
-darwin_info_session_read :: proc(query: Darwin_Info_Session_Query = darwin_info_session_get) -> Darwin_Info_Session {
+info_session_read :: proc(query: Darwin_Info_Session_Query = info_session_get) -> Info_Session {
 	attributes: u32
 	result := query(DARWIN_INFO_CALLER_SESSION, nil, &attributes)
 	switch result {

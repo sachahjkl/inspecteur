@@ -11,20 +11,20 @@
 @(private = "file")
 Darwin_Shell_Activation :: enum u32 { Starting, Idle, Raise, Quit, Closing, First_Section }
 
-Darwin_Shell_Instance :: struct {
+Shell_Instance :: struct {
 	server:  ^instance.Server,
 	pending: Atomic(Darwin_Shell_Activation),
 	link:    ^ui.Task_Box, // Published by the transition from Starting to Idle. Released after the server stops.
 }
 
-darwin_shell_instance_start :: proc(service: ^Darwin_Shell_Instance, owner: instance.Owner) -> bool {
-	service.server = instance.serve_start_checked(owner, darwin_shell_instance_message, service)
+shell_instance_start :: proc(service: ^Shell_Instance, owner: instance.Owner) -> bool {
+	service.server = instance.serve_start_checked(owner, shell_instance_message, service)
 	return service.server != nil
 }
 
 // An explicit section survives a later plain activation. A quit supersedes both.
-darwin_shell_instance_message :: proc(data: rawptr, message: []byte) -> bool {
-	service := (^Darwin_Shell_Instance)(data)
+shell_instance_message :: proc(data: rawptr, message: []byte) -> bool {
+	service := (^Shell_Instance)(data)
 	if string(message) == instance.MESSAGE_PING {
 		pending := service.pending.load(.Acquire)
 		return pending != .Starting && pending != .Closing && pending != .Quit
@@ -55,7 +55,7 @@ darwin_shell_instance_message :: proc(data: rawptr, message: []byte) -> bool {
 	return false
 }
 
-darwin_shell_instance_attach :: proc(service: ^Darwin_Shell_Instance, state: ^ui.State) -> bool {
+shell_instance_attach :: proc(service: ^Shell_Instance, state: ^ui.State) -> bool {
 	link := ui.task_link(state)
 	if link == nil do return false
 	service.link = link
@@ -63,7 +63,7 @@ darwin_shell_instance_attach :: proc(service: ^Darwin_Shell_Instance, state: ^ui
 	return true
 }
 
-darwin_shell_instance_take :: proc(app: ^App) {
+shell_instance_take :: proc(app: ^App) {
 	if app.closing || platform.is_closed(app.main.win) do return
 	service := &app.darwin_instance
 	action  := service.pending.load(.Acquire)
@@ -91,12 +91,12 @@ darwin_shell_instance_take :: proc(app: ^App) {
 	}
 }
 
-darwin_shell_instance_detach :: proc(service: ^Darwin_Shell_Instance) {
+shell_instance_detach :: proc(service: ^Shell_Instance) {
 	service.pending.store(.Closing, .Release)
 }
 
 // The shutdown watchdog bounds the wait. Keep the name while the application writes its final state.
-darwin_shell_instance_quiesce :: proc(service: ^Darwin_Shell_Instance) {
+shell_instance_quiesce :: proc(service: ^Shell_Instance) {
 	instance.serve_closing_begin(service.server)
 
 	for !instance.serve_closing_done(service.server) {
@@ -105,7 +105,7 @@ darwin_shell_instance_quiesce :: proc(service: ^Darwin_Shell_Instance) {
 }
 
 // The cleanup worker releases its link only after the endpoint has stopped publishing.
-darwin_shell_instance_stop :: proc(service: ^Darwin_Shell_Instance) {
+shell_instance_stop :: proc(service: ^Shell_Instance) {
 	if service.server != nil { instance.serve_stop(service.server) }
 	service.server = nil
 	ui.task_link_release(service.link)

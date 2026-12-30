@@ -4,11 +4,11 @@
 mem :: #import "std:memory"
 #import "trame:ui"
 
-Darwin_Info_Access :: enum u8 { Unavailable, Read, Denied }
+Info_Access :: enum u8 { Unavailable, Read, Denied }
 
-Darwin_Info_Snapshot :: struct {
+Info_Snapshot :: struct {
 	arena: mem.Growing_Arena,
-	facts: Darwin_Info_Facts,
+	facts: Info_Facts,
 }
 
 Information :: struct {
@@ -16,8 +16,8 @@ Information :: struct {
 	demo:        bool,
 	state:       ^ui.State,
 	asked:       bool,
-	data:        ^Darwin_Info_Snapshot,
-	slots:       [2]Darwin_Info_Snapshot, // One slot belongs to the window and one to the worker.
+	data:        ^Info_Snapshot,
+	slots:       [2]Info_Snapshot, // One slot belongs to the window and one to the worker.
 	next_second: bool,
 }
 
@@ -49,7 +49,7 @@ darwin_info_work :: proc(data: rawptr) {
 	mem.destroy(&slot.arena)
 	slot^ = {}
 	push_context (allocator = arena_allocator(&slot.arena)) {
-		slot.facts = darwin_info_read(info.demo)
+		slot.facts = info_facts_read(info.demo)
 	}
 }
 

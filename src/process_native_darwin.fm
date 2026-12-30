@@ -13,7 +13,7 @@ PROCESS_NAME_BYTES :: 2 * 16
 Process_Name :: [PROCESS_NAME_BYTES]u8
 
 // The process table, properties, sockets and launchd must agree on pbi_start_tvsec and pbi_start_tvusec.
-Darwin_Process_Bsd :: struct {
+Process_Bsd :: struct {
 	flags, status, exit_status, pid, parent: u32,
 	uid, gid, real_uid, real_gid, saved_uid, saved_gid, reserved: u32,
 	command: [PROCESS_NAME_BYTES / 2]u8,
@@ -23,7 +23,7 @@ Darwin_Process_Bsd :: struct {
 	start_seconds, start_microseconds: u64,
 }
 
-Darwin_Process_Task :: struct {
+Process_Task :: struct {
 	virtual_bytes, resident_bytes: u64,
 	user_ticks, system_ticks:      u64,
 	live_user_ticks, live_system_ticks: u64,
@@ -32,7 +32,7 @@ Darwin_Process_Task :: struct {
 	context_switches, thread_count, running_threads, priority: i32,
 }
 
-Darwin_Process_All :: struct { bsd: Darwin_Process_Bsd, task: Darwin_Process_Task }
+Process_All :: struct { bsd: Process_Bsd, task: Process_Task }
 
 // Lock the LP64 sizes and offsets to the Ventura SDK's sys/proc_info.h.
 @(private = "file") BSD_BYTES :: 136
@@ -48,28 +48,28 @@ Darwin_Bsd_Offset :: enum int {
 	Status = 4, Parent = 16, User = 20, Group = 24, Real_User = 28, Real_Group = 32, Nice = 116,
 }
 @(private = "file") TASK_THREAD_COUNT_OFFSET :: 84
-#assert(size_of(Darwin_Process_Bsd) == BSD_BYTES)
-#assert(size_of(Darwin_Process_Task) == TASK_BYTES)
-#assert(size_of(Darwin_Process_All) == BSD_BYTES + TASK_BYTES)
-#assert(offset_of(Darwin_Process_All, task) == BSD_BYTES)
-#assert(offset_of(Darwin_Process_Bsd, pid) == BSD_PID_OFFSET)
-#assert(offset_of(Darwin_Process_Bsd, status) == int(Darwin_Bsd_Offset.Status))
-#assert(offset_of(Darwin_Process_Bsd, parent) == int(Darwin_Bsd_Offset.Parent))
-#assert(offset_of(Darwin_Process_Bsd, uid) == int(Darwin_Bsd_Offset.User))
-#assert(offset_of(Darwin_Process_Bsd, gid) == int(Darwin_Bsd_Offset.Group))
-#assert(offset_of(Darwin_Process_Bsd, real_uid) == int(Darwin_Bsd_Offset.Real_User))
-#assert(offset_of(Darwin_Process_Bsd, real_gid) == int(Darwin_Bsd_Offset.Real_Group))
-#assert(offset_of(Darwin_Process_Bsd, nice) == int(Darwin_Bsd_Offset.Nice))
-#assert(offset_of(Darwin_Process_Bsd, command) == BSD_COMMAND_OFFSET)
-#assert(offset_of(Darwin_Process_Bsd, name) == BSD_NAME_OFFSET)
-#assert(offset_of(Darwin_Process_Bsd, start_seconds) == BSD_START_OFFSET)
-#assert(offset_of(Darwin_Process_Bsd, start_microseconds) == BSD_START_OFFSET + size_of(u64))
-#assert(offset_of(Darwin_Process_Task, resident_bytes) == TASK_RESIDENT_OFFSET)
-#assert(offset_of(Darwin_Process_Task, user_ticks) == TASK_USER_OFFSET)
-#assert(offset_of(Darwin_Process_Task, system_ticks) == TASK_USER_OFFSET + size_of(u64))
-#assert(offset_of(Darwin_Process_Task, thread_count) == TASK_THREAD_COUNT_OFFSET)
+#assert(size_of(Process_Bsd) == BSD_BYTES)
+#assert(size_of(Process_Task) == TASK_BYTES)
+#assert(size_of(Process_All) == BSD_BYTES + TASK_BYTES)
+#assert(offset_of(Process_All, task) == BSD_BYTES)
+#assert(offset_of(Process_Bsd, pid) == BSD_PID_OFFSET)
+#assert(offset_of(Process_Bsd, status) == int(Darwin_Bsd_Offset.Status))
+#assert(offset_of(Process_Bsd, parent) == int(Darwin_Bsd_Offset.Parent))
+#assert(offset_of(Process_Bsd, uid) == int(Darwin_Bsd_Offset.User))
+#assert(offset_of(Process_Bsd, gid) == int(Darwin_Bsd_Offset.Group))
+#assert(offset_of(Process_Bsd, real_uid) == int(Darwin_Bsd_Offset.Real_User))
+#assert(offset_of(Process_Bsd, real_gid) == int(Darwin_Bsd_Offset.Real_Group))
+#assert(offset_of(Process_Bsd, nice) == int(Darwin_Bsd_Offset.Nice))
+#assert(offset_of(Process_Bsd, command) == BSD_COMMAND_OFFSET)
+#assert(offset_of(Process_Bsd, name) == BSD_NAME_OFFSET)
+#assert(offset_of(Process_Bsd, start_seconds) == BSD_START_OFFSET)
+#assert(offset_of(Process_Bsd, start_microseconds) == BSD_START_OFFSET + size_of(u64))
+#assert(offset_of(Process_Task, resident_bytes) == TASK_RESIDENT_OFFSET)
+#assert(offset_of(Process_Task, user_ticks) == TASK_USER_OFFSET)
+#assert(offset_of(Process_Task, system_ticks) == TASK_USER_OFFSET + size_of(u64))
+#assert(offset_of(Process_Task, thread_count) == TASK_THREAD_COUNT_OFFSET)
 
-Darwin_Timebase :: struct { numerator, denominator: u32 }
+Timebase :: struct { numerator, denominator: u32 }
 
 KERN_SUCCESS :: i32(0)
 MACH_PORT_NULL :: u32(0) // mach/port.h: no right is present.
@@ -80,20 +80,20 @@ Monitor_Cpu_State :: enum { User, System, Idle, Nice }
 Monitor_Cpu_Ticks :: [Monitor_Cpu_State]u32
 
 // libSystem exports both the libproc entry points and the Mach interfaces.
-darwin_system :: #foreign "/usr/lib/libSystem.B.dylib"
-#foreign darwin_system {
+libsystem :: #foreign "/usr/lib/libSystem.B.dylib"
+#foreign libsystem {
 	proc_listpids :: proc "c" (kind, filter: u32, buffer: rawptr, bytes: i32) -> i32 ---
 	proc_pidinfo :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, bytes: i32) -> i32 ---
-	mach_timebase_info :: proc "c" (info: ^Darwin_Timebase) -> i32 ---
+	mach_timebase_info :: proc "c" (info: ^Timebase) -> i32 ---
 	mach_task_self_: u32
 	mach_host_self :: proc "c" () -> u32 ---
 	mach_port_deallocate :: proc "c" (task, name: u32) -> i32 ---
 	getloadavg :: proc "c" (values: [^]f64, count: i32) -> i32 ---
 }
 
-Darwin_Process_Reader :: struct {
+Process_Reader :: struct {
 	pids:     collections.Array(i32),
-	timebase: Darwin_Timebase,
+	timebase: Timebase,
 }
 
 // Allow a busy system to outgrow the sizing result twice, without an unbounded retry on shutdown.
@@ -101,9 +101,9 @@ PROCESS_LIST_ATTEMPTS :: 3
 PROCESS_PID_BYTES :: i32(size_of(i32))
 // A doubling leaves room for growth and avoids another sizing call.
 PROCESS_LIST_GROWTH :: 2
-Darwin_List_Pids :: proc "c" (kind, filter: u32, buffer: rawptr, bytes: i32) -> i32
+List_Pids :: proc "c" (kind, filter: u32, buffer: rawptr, bytes: i32) -> i32
 
-darwin_process_ids :: proc(reader: ^Darwin_Process_Reader, list: Darwin_List_Pids = proc_listpids) -> ([]i32, bool) {
+process_ids :: proc(reader: ^Process_Reader, list: List_Pids = proc_listpids) -> ([]i32, bool) {
 	size := list(PROC_ALL_PIDS, 0, nil, 0)
 	if size <= 0 || size % PROCESS_PID_BYTES != 0 do return nil, false
 
@@ -120,16 +120,16 @@ darwin_process_ids :: proc(reader: ^Darwin_Process_Reader, list: Darwin_List_Pid
 	return nil, false
 }
 
-darwin_process_timebase :: proc() -> (base: Darwin_Timebase) {
+process_timebase :: proc() -> (base: Timebase) {
 	if mach_timebase_info(&base) != KERN_SUCCESS || base.numerator == 0 || base.denominator == 0 do return {}
 	return base
 }
 
 // getloadavg returns the averages of the last 1, 5 and 15 minutes.
-Darwin_Load :: [3]f64
+Load_Averages :: [3]f64
 
-darwin_host_load :: proc() -> Maybe(Darwin_Load) {
-	load: Darwin_Load
+host_load :: proc() -> Maybe(Load_Averages) {
+	load: Load_Averages
 	if getloadavg(&load[0], i32(len(load))) != i32(len(load)) do return nil
 	return load
 }

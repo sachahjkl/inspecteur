@@ -11,7 +11,7 @@ time :: #import "std:temporal"
 
 @(test)
 darwin_gpu_inventory_keeps_vendor_and_leaves_counters_absent :: proc(test: ^testing.T) {
-	facts  := darwin_info_read(true)
+	facts  := info_facts_read(true)
 	reader := Gpu_Reader {devices = facts.metal, enumerated = true}
 	snapshot: Gpu_Snapshot
 

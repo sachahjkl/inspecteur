@@ -31,5 +31,5 @@ shell_window_detach :: proc(_: ^App) {}
 
 shell_title_has_name :: proc(_: ^App) -> bool { return true }
 
-Darwin_Shell_Instance :: struct {}
-Darwin_Shell_Menu_Context :: struct {}
+Shell_Instance :: struct {}
+Shell_Menu_Context :: struct {}

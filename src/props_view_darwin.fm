@@ -22,11 +22,11 @@ props_platform_exit_note :: proc(data: ^Props_Data) -> string {
 props_platform_title :: proc(p: ^Props, process: ^Proc) -> (string, string) {
 	if data := p.data; !p.checking_exit && data != nil && data.native.identity == .Read {
 		bsd  := &data.native.bsd
-		name := darwin_reader_name(bsd)
+		name := reader_name(bsd)
 		if name == "" {
 			name = process != nil ?process.name: i18n.tr("Unknown process")
 		}
-		return name, fmt.temp("  ·  {}", darwin_props_process_state(bsd.status))
+		return name, fmt.temp("  ·  {}", props_process_state(bsd.status))
 	}
 	if process != nil do return process.name, fmt.temp("  ·  {}", state_text(process.state))
 	return i18n.tr("Unknown process"), ""
@@ -60,7 +60,7 @@ props_platform_view :: proc(app: ^App, process: ^Proc, em: f32) {
 	case .History:
 		if process != nil { props_history(app, process, em) }
 		else { props_note(i18n.tr("No history is available for this process."), em) }
-	case DARWIN_PROPS_PERMISSIONS_TAB: darwin_props_permissions(app, em)
+	case PROPS_PERMISSIONS_TAB: darwin_props_permissions(app, em)
 	case .Threads:
 		darwin_props_list_page(app)
 		props_list(app, "threads", []string {i18n.tr("Thread ID"), i18n.tr("Name"), i18n.tr("State"), i18n.tr("CPU time"), i18n.tr("Priority")},
@@ -133,10 +133,10 @@ darwin_props_status :: proc(state: Read_State) -> string {
 
 // xnu-8792.81.2/bsd/sys/proc.h defines p_stat.
 // https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc.h
-Darwin_Props_Process_State :: enum u32 { Creating = 1, Runnable = 2, Sleeping = 3, Stopped = 4, Zombie = 5 }
+Props_Process_State :: enum u32 { Creating = 1, Runnable = 2, Sleeping = 3, Stopped = 4, Zombie = 5 }
 
-darwin_props_process_state :: proc(state: u32) -> string {
-	#partial switch Darwin_Props_Process_State(state) {
+props_process_state :: proc(state: u32) -> string {
+	#partial switch Props_Process_State(state) {
 	case .Creating: return i18n.tr("Starting")
 	case .Runnable: return i18n.tr("Runnable")
 	case .Sleeping: return i18n.tr("Sleeping")
@@ -155,7 +155,7 @@ darwin_props_general :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_3)
 		parent := bsd.parent == 0 ?i18n.tr("None"): fmt.temp(i18n.tr("PID {}"), bsd.parent)
 		props_line(i18n.tr("Parent"), parent, em)
-		props_line(i18n.tr("State"), darwin_props_process_state(bsd.status), em)
+		props_line(i18n.tr("State"), props_process_state(bsd.status), em)
 		props_line(i18n.tr("Priority"), fmt.temp(i18n.tr("nice {}"), bsd.nice), em)
 		props_line(i18n.tr("Started"), started_text(app, i64(bsd.start_seconds)), em)
 		path := d.path_state == .Read ?d.path: darwin_props_status(d.path_state)
@@ -167,7 +167,7 @@ darwin_props_general :: proc(app: ^App, em: f32) {
 
 @(private = "file")
 darwin_props_limit_value :: proc(value: u64) -> string {
-	if value == DARWIN_PROPS_LIMIT_UNLIMITED do return i18n.tr("Unlimited")
+	if value == PROPS_LIMIT_UNLIMITED do return i18n.tr("Unlimited")
 	return fmt.temp("{}", value)
 }
 
@@ -183,13 +183,13 @@ darwin_props_permissions :: proc(app: ^App, em: f32) {
 			props_line(i18n.tr("Resource limits"), i18n.tr("macOS reports resource limits only for Inspecteur itself."), em)
 		} else {
 			props_line(i18n.tr("Resource limits"), i18n.tr("Soft limit / hard limit"), em)
-			labels := [Darwin_Props_Resource]string {
+			labels := [Props_Resource]string {
 				.CPU = i18n.tr("CPU time (seconds)"),
 				.File_Size = i18n.tr("File size (bytes)"),
 				.Open_Files = i18n.tr("Open files"),
 			}
 
-			for resource in Darwin_Props_Resource {
+			for resource in Props_Resource {
 				value := i18n.tr("Unavailable")
 				if limit, ok := d.limits[resource].?; ok {
 					value = fmt.temp("{} / {}", darwin_props_limit_value(limit.soft), darwin_props_limit_value(limit.hard))

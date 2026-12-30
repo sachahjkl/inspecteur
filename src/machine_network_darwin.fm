@@ -128,7 +128,7 @@ darwin_machine_route_copy :: proc(data: []u8, value: ^$T) -> bool {
 	return true
 }
 
-darwin_machine_network :: proc(out: ^collections.Array(Net_Info), counters: ^collections.Array(Net_Counters), reader: ^Machine_Reader) {
+machine_network :: proc(out: ^collections.Array(Net_Info), counters: ^collections.Array(Net_Counters), reader: ^Machine_Reader) {
 	raw      := darwin_machine_route_read()
 	complete := false
 	defer if reader != nil {
@@ -171,7 +171,7 @@ Darwin_Machine_Network_Reading :: struct {
 	change_seconds, change_microseconds: i32,
 }
 
-Darwin_Machine_Link_Counts :: struct {
+Machine_Link_Counts :: struct {
 	name:   [IF_NAMESIZE]u8,
 	length: int,
 	change_seconds, change_microseconds: i32,
@@ -189,7 +189,7 @@ darwin_machine_network_advance :: proc(before, after, extended: u64) -> u64 {
 
 @(private = "file")
 darwin_machine_network_widen :: proc(reader: ^Machine_Reader, reading: ^Darwin_Machine_Network_Reading) {
-	next := Darwin_Machine_Link_Counts {
+	next := Machine_Link_Counts {
 		raw_rx = reading.counters.rx, raw_tx = reading.counters.tx, rx = reading.counters.rx, tx = reading.counters.tx,
 		change_seconds = reading.change_seconds, change_microseconds = reading.change_microseconds,
 	}
@@ -337,7 +337,7 @@ darwin_machine_network_reads_live_loopback :: proc(t: ^testing.T) {
 			reader: Machine_Reader
 			defer machine_reader_destroy(&reader)
 			nets_list(&interfaces)
-			darwin_machine_network(nil, &counters, &reader)
+			machine_network(nil, &counters, &reader)
 
 			found_loopback, found_counters := false, false
 

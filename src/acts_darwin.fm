@@ -14,7 +14,7 @@ act_priority_allowed :: proc(pid: i32) -> bool {
 
 act_suspend_state :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
 	if !act_priority_allowed(target.pid) do return .Unknown, .Denied, int(posix.Errno.EPERM)
-	return darwin_action_state(target)
+	return action_state(target)
 }
 
 act_priority_applied :: proc(_: ^App, _: ^Act) {}

@@ -3,6 +3,8 @@
 
 mem :: #import "std:memory"
 #import "std:testing"
+#import "trame:host"
+#import "trame:platform"
 #import "trame:ui"
 config :: #import "trame:config"
 
@@ -14,8 +16,8 @@ shell_darwin_menu_tracks_the_shared_commands_and_keymap :: proc(t: ^testing.T) {
 	app.tab    = .Processes
 	app.paused = true
 	ui.keymap_known(&app.keymap, (COMMANDS)[:])
-	scope    := Darwin_Shell_Menu_Context {tab = app.tab}
-	items    := darwin_shell_menu_model(app, scope)
+	scope    := Shell_Menu_Context {tab = app.tab}
+	items    := shell_menu_model(app, scope)
 	go_count := 0
 	found_settings, found_pause, found_palette := false, false, false
 
@@ -37,7 +39,7 @@ shell_darwin_menu_tracks_the_shared_commands_and_keymap :: proc(t: ^testing.T) {
 
 	ui.keymap_read(&app.keymap, "settings=Ctrl+Shift+G;filter=Ctrl+C", "")
 
-	for item in darwin_shell_menu_model(app, scope) {
+	for item in shell_menu_model(app, scope) {
 		if item.command == COMMANDS[.Settings].id { testing.expect(t, item.key == "g" && item.mods == { .Ctrl, .Shift }) }
 		if item.command == COMMANDS[.Filter].id { testing.expect(t, item.key == "", "AppKit retains its copy shortcut") }
 	}
@@ -53,20 +55,80 @@ shell_darwin_menu_revalidates_current_context :: proc(t: ^testing.T) {
 	defer ui.status_destroy(&app.status)
 	app.tab = .Performance
 	app.settings_open = true
-	old     := Darwin_Shell_Menu_Context {tab = .Processes}
-	current := Darwin_Shell_Menu_Context {tab = app.tab, settings = true, editing = true}
-	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Next_Section].id, old, current))
-	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Clear_Filter].id, current, current))
-	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Kill].id, current, current))
-	testing.expect(t, darwin_shell_menu_choose(app, COMMANDS[.Show_Processes].id, current, current))
+	old     := Shell_Menu_Context {tab = .Processes}
+	current := Shell_Menu_Context {tab = app.tab, settings = true, editing = true}
+	testing.expect(t, !shell_menu_choose(app, COMMANDS[.Next_Section].id, old, current))
+	testing.expect(t, !shell_menu_choose(app, COMMANDS[.Clear_Filter].id, current, current))
+	testing.expect(t, !shell_menu_choose(app, COMMANDS[.Kill].id, current, current))
+	testing.expect(t, shell_menu_choose(app, COMMANDS[.Show_Processes].id, current, current))
 	testing.expect_value(t, app.tab, Tab.Processes)
 	testing.expect(t, !app.settings_open)
 
 	current = {tab = app.tab, modal = true}
-	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Pause_Refresh].id, current, current))
+	testing.expect(t, !shell_menu_choose(app, COMMANDS[.Pause_Refresh].id, current, current))
 	current.modal = false
-	testing.expect(t, darwin_shell_menu_choose(app, COMMANDS[.Pause_Refresh].id, current, current))
+	testing.expect(t, shell_menu_choose(app, COMMANDS[.Pause_Refresh].id, current, current))
 	testing.expect(t, app.paused)
 	app.closing = true
-	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Settings].id, current, current))
+	testing.expect(t, !shell_menu_choose(app, COMMANDS[.Settings].id, current, current))
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	shell_darwin_menu_runs_between_input_builds :: proc(t: ^testing.T) {
+		app, _ := mem.new(App, context.allocator)
+		if !testing.expect(t, app != nil) do return
+		defer mem.free(app, context.allocator)
+		app.tab = .Processes
+		app.darwin_menu_scope = {tab = app.tab}
+		defer ui.status_destroy(&app.status)
+
+		// Both Hosts are private offscreen windows. The first runs the production shortcut and menu dispatch.
+		options := host.Open_Options {title = "Inspecteur menu test", size = WINDOW_SIZE, headless = true}
+		if !testing.expect(t, host.host_open(&app.main, &app.shared, options, proc(h: ^host.Host, _: host.Vec2) {
+					app := (^App)(h.user)
+					window_keys(app)
+					// Let one suffix key record whether the native Pause command has already taken effect.
+					if ui.key_press(.F8) { app.settings_open = !app.paused }
+				}, app)) do return
+		defer host.host_close(&app.main)
+		if !testing.expect(t, shell_window_attach(app)) do return
+		defer shell_window_detach(app)
+
+		other, _ := mem.new(App, context.allocator)
+		if !testing.expect(t, other != nil) do return
+		defer mem.free(other, context.allocator)
+		if !testing.expect(t, host.host_open(&other.main, &app.shared, options, proc(_: ^host.Host, _: host.Vec2) {}, other)) do return
+		defer host.host_close(&other.main)
+		if !testing.expect(t, shell_window_attach(other)) do return
+		defer shell_window_detach(other)
+		win := app.main.win
+		platform.set_offscreen_active(win, true)
+		host.host_frame(&app.main)
+
+		// Settings opens first. That invalidates the queued relative navigation, but not Pause.
+		settings := COMMANDS[.Settings]
+		chord    := settings.keys[0]
+		platform.inject_event(win, {kind = .Key_Press, key = chord.key, mods = chord.mods})
+		platform.inject_event(win, {kind = .Key_Press, key = .F8})
+		after_settings :: 1 // Only the Settings shortcut precedes the first commands.
+		after_suffix :: 2 // The final command follows both key presses, at the end of the poll.
+		if !testing.expect(t, platform.inject_menu_command(win, COMMANDS[.Next_Section].id, after_settings)) do return
+		if !testing.expect(t, platform.inject_menu_command(win, "unknown-command", after_settings)) do return
+		if !testing.expect(t, platform.inject_menu_command(win, COMMANDS[.Pause_Refresh].id, after_settings)) do return
+		if !testing.expect(t, platform.inject_menu_command(win, settings.id, after_suffix)) do return
+		host.host_frame(&app.main)
+		testing.expect_value(t, app.tab, Tab.Processes)
+		testing.expect(t, app.paused && app.settings_open, "Pause must precede the suffix; Settings must follow it")
+
+		before_input :: 0 // Neither window has any preceding input in this poll.
+		if !testing.expect(t, platform.inject_menu_command(win, settings.id, before_input)) do return
+		if !testing.expect(t, platform.inject_menu_command(other.main.win, settings.id, before_input)) do return
+		if !testing.expect(t, platform.request_close(win)) do return
+		host.host_frame(&app.main)
+		testing.expect(t, platform.is_closed(win) && app.settings_open, "close must retire the first window's command")
+		testing.expect(t, app.main.win == win && !other.settings_open, "the loop still owns the closing Host")
+		host.host_frame(&other.main)
+		testing.expect(t, !platform.is_closed(other.main.win) && other.settings_open, "the second window keeps its own command")
+	}
 }

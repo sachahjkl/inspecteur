@@ -10,31 +10,31 @@ timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
 @(private = "file")
-darwin_info_access_text :: proc(access: Darwin_Info_Access) -> string {
+darwin_info_access_text :: proc(access: Info_Access) -> string {
 	if access == .Denied do return i18n.tr("Access denied")
 	return i18n.tr("Unavailable")
 }
 
 @(private = "file")
-darwin_info_string_text :: proc(text: Darwin_Info_String) -> string {
+darwin_info_string_text :: proc(text: Info_String) -> string {
 	if text.access == .Read do return text.value
 	return darwin_info_access_text(text.access)
 }
 
 @(private = "file")
-darwin_info_version_text :: proc(version: Darwin_Info_String) -> string {
+darwin_info_version_text :: proc(version: Info_String) -> string {
 	if version.access == .Read do return fmt.temp("macOS {}", version.value)
 	return darwin_info_access_text(version.access)
 }
 
 @(private = "file")
-darwin_info_digits :: proc(number: Darwin_Info_Number) -> string {
+darwin_info_digits :: proc(number: Info_Number) -> string {
 	if number.access == .Read do return fmt.temp("{}", number.value)
 	return darwin_info_access_text(number.access)
 }
 
 @(private = "file")
-darwin_info_size :: proc(number: Darwin_Info_Number) -> string {
+darwin_info_size :: proc(number: Info_Number) -> string {
 	if number.access == .Read && number.value <= u64(max(i64)) do return timefmt.size(i64(number.value))
 	return darwin_info_access_text(number.access)
 }
@@ -44,7 +44,7 @@ darwin_info_yes_no :: proc(value: bool) -> string {
 	return value ?i18n.tr("Yes"): i18n.tr("No")
 }
 
-darwin_info_groups :: proc(facts: ^Darwin_Info_Facts) -> []Info_Group {
+info_groups :: proc(facts: ^Info_Facts) -> []Info_Group {
 	system := collections.array_make(Info_Line, 0, context.temp_allocator)
 	_ = collections.append_slice(&system, []Info_Line {
 			{i18n.tr("Version"), darwin_info_version_text(facts.version)},
@@ -80,7 +80,7 @@ darwin_info_groups :: proc(facts: ^Darwin_Info_Facts) -> []Info_Group {
 }
 
 @(private = "file")
-darwin_info_graphics_lines :: proc(capabilities: ^Darwin_Info_Metal) -> []Info_Line {
+darwin_info_graphics_lines :: proc(capabilities: ^Info_Metal) -> []Info_Line {
 	lines := collections.array_make(Info_Line, 0, context.temp_allocator)
 	if !capabilities.complete {
 		_ = collections.append(&lines, {i18n.tr("Metal devices"), i18n.tr("Some device information is unavailable.")})
@@ -112,7 +112,7 @@ darwin_info_graphics_lines :: proc(capabilities: ^Darwin_Info_Metal) -> []Info_L
 }
 
 @(private = "file")
-darwin_info_display_lines :: proc(displays: ^Darwin_Info_Displays) -> []Info_Line {
+darwin_info_display_lines :: proc(displays: ^Info_Displays) -> []Info_Line {
 	lines := collections.array_make(Info_Line, 0, context.temp_allocator)
 	if displays.count == 0 {
 		status := i18n.tr("No online displays reported.")
@@ -149,7 +149,7 @@ darwin_info_display_lines :: proc(displays: ^Darwin_Info_Displays) -> []Info_Lin
 }
 
 info_report :: proc(app: ^App) -> []Info_Group {
-	if data := app.information.data; data != nil do return darwin_info_groups(&data.facts)
+	if data := app.information.data; data != nil do return info_groups(&data.facts)
 	return nil
 }
 
@@ -174,7 +174,7 @@ info_window_display :: proc(app: ^App) -> Maybe(Info_Line) {
 	return Info_Line {i18n.tr("This window's screen"), value}
 }
 
-darwin_info_copy_text :: proc(app: ^App) -> string {
+info_copy_text :: proc(app: ^App) -> string {
 	text := info_text(info_report(app))
 	if screen := info_window_display(app); screen != nil {
 		return fmt.temp("{}  {}: {}\n", text, screen.?.key, screen.?.value)
@@ -187,7 +187,7 @@ info_copy :: proc(app: ^App) {
 		say(app, i18n.tr("No information to copy yet."))
 		return
 	}
-	if platform.clipboard_set_later(app.main.win, { text = darwin_info_copy_text(app) }) {
+	if platform.clipboard_set_later(app.main.win, { text = info_copy_text(app) }) {
 		say(app, i18n.tr("Copy requested"))
 	} else {
 		say(app, i18n.tr("Could not queue the clipboard copy."))

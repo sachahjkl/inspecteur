@@ -76,7 +76,7 @@ machine_snapshot_swap :: proc(window, incoming: ^Machine) {
 	window.data, incoming.data = incoming.data, window.data
 }
 
-darwin_machine_install :: proc(app: ^App, r: ^Reading) {
+machine_install :: proc(app: ^App, r: ^Reading) {
 	if !r.display.machine_ready do return
 	app.device = device_rebase(app.device, &app.machine, &r.display.machine)
 	machine_snapshot_swap(&app.machine, &r.display.machine)

@@ -31,10 +31,10 @@ darwin_connections_read_self_loopback :: proc(t: ^testing.T) {
 		(^i32)(buffer)^ = posix.getpid()
 		return PROCESS_PID_BYTES
 	}
-	status := darwin_connections_read(&reader, &rows, &cancelled, list = list_self)
+	status := socket_rows_read(&reader, &rows, &cancelled, list = list_self)
 	testing.expect(t, status.observed, "libproc returned the test process's descriptor table")
 	pid := posix.getpid()
-	bsd, expected_start := darwin_reader_bsd(pid, proc_pidinfo)
+	bsd, expected_start := reader_bsd(pid, proc_pidinfo)
 
 	for row in collections.to_slice(&rows) {
 		if row.proto != .TCP || row.v6 || row.lport != address.port do continue
@@ -43,7 +43,7 @@ darwin_connections_read_self_loopback :: proc(t: ^testing.T) {
 		testing.expect_value(t, row.pid, pid)
 		testing.expect(t, row.start != 0, "the owner has a verified start time")
 		testing.expect_value(t, row.start, expected_start)
-		testing.expect_value(t, binary.cstring_at(row.owner_name, 0) or_else "", darwin_reader_name(&bsd))
+		testing.expect_value(t, binary.cstring_at(row.owner_name, 0) or_else "", reader_name(&bsd))
 		return
 	}
 
@@ -75,10 +75,10 @@ connection_fixture_info :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, b
 		return 0
 	}
 	if flavor == PROC_PIDTBSDINFO {
-		if bytes != size_of(Darwin_Process_Bsd) do return 0
+		if bytes != size_of(Process_Bsd) do return 0
 		fraction := CONNECTION_FIXTURE_FRACTION
 		if pid == CONNECTION_FIXTURE_REUSED && connection_fixture_replaced { fraction += 1 }
-		owner := (^Darwin_Process_Bsd)(buffer)
+		owner := (^Process_Bsd)(buffer)
 		owner^ = {pid = u32(pid), start_seconds = CONNECTION_FIXTURE_EPOCH, start_microseconds = fraction}
 		copy(owner.name[:], transmute([]u8) string("Café"))
 		return bytes
@@ -116,7 +116,7 @@ darwin_connections_read_retains_verified_rows_only :: proc(t: ^testing.T) {
 	rows: collections.Array(Socket)
 	defer collections.destroy(&rows)
 	cancelled: Atomic(bool)
-	status := darwin_connections_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
+	status := socket_rows_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
 	testing.expect(t, status.observed && .Denied in status.issues && .Stale in status.issues, "access refusal and PID reuse both reduce coverage")
 	if !testing.expect_value(t, rows.count, 1) do return
 	testing.expect_value(t, rows.data[0].pid, CONNECTION_FIXTURE_READABLE)
@@ -127,7 +127,7 @@ darwin_connections_read_retains_verified_rows_only :: proc(t: ^testing.T) {
 	connection_fixture_replaced = false
 	connection_fixture_cancel   = &cancelled
 	defer connection_fixture_cancel = nil
-	stopped := darwin_connections_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
+	stopped := socket_rows_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
 	testing.expect(t, cancelled.load(.Acquire) && !stopped.observed, "cancellation prevents publishing the snapshot")
 	testing.expect_value(t, rows.count, 0)
 }
@@ -135,8 +135,8 @@ darwin_connections_read_retains_verified_rows_only :: proc(t: ^testing.T) {
 @(test)
 darwin_connections_refuse_invalid_owner_names :: proc(t: ^testing.T) {
 	invalid :: proc "c" (pid: i32, _: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
-		if capacity != size_of(Darwin_Process_Bsd) do return 0
-		owner := (^Darwin_Process_Bsd)(buffer)
+		if capacity != size_of(Process_Bsd) do return 0
+		owner := (^Process_Bsd)(buffer)
 		owner^ = {pid = u32(pid), start_seconds = CONNECTION_FIXTURE_EPOCH}
 		// A continuation byte without a preceding UTF-8 lead byte and a control character.
 		owner.name[0]    = 0x80

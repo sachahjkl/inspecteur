@@ -30,7 +30,7 @@ desktop :: #import "trame:desktop"
 	kCFBundleExecutableKey, kCFBundleIdentifierKey: rawptr
 }
 
-Darwin_Catalog_Bundle :: struct {
+Catalog_Bundle :: struct {
 	path, identifier, name: string, // borrowed from the reading
 }
 
@@ -50,17 +50,17 @@ darwin_catalog_root :: proc(executable: string) -> string {
 	// https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html
 	MACOS_BUNDLE_EXECUTABLE :: "/Contents/MacOS/"
 	APP_EXTENSION :: ".app"
-	if len(executable) >= DARWIN_PROCESS_PATH_BUFFER || !strings.has_prefix(executable, "/") ||
+	if len(executable) >= PROCESS_PATH_BUFFER || !strings.has_prefix(executable, "/") ||
 	!utf8.is_valid_string(executable, reject_controls = true) do return ""
 	at := strings.last_index_string(executable, MACOS_BUNDLE_EXECUTABLE)
-	if at <= len(APP_EXTENSION) || at >= DARWIN_PROCESS_PATH_MAX do return ""
+	if at <= len(APP_EXTENSION) || at >= PROCESS_PATH_MAX do return ""
 	if !ascii.has_suffix_fold(executable[:at], APP_EXTENSION) do return ""
 	name := executable[at + len(MACOS_BUNDLE_EXECUTABLE):]
 	if name == "" || name == "." || name == ".." || strings.contains(name, "/") do return ""
 	return executable[:at]
 }
 
-darwin_catalog_bundle :: proc(executable: string) -> (bundle: Darwin_Catalog_Bundle) {
+catalog_bundle :: proc(executable: string) -> (bundle: Catalog_Bundle) {
 	path := darwin_catalog_root(executable)
 	if path == "" do return
 	CF_DIRECTORY :: u8(1)
@@ -75,7 +75,7 @@ darwin_catalog_bundle :: proc(executable: string) -> (bundle: Darwin_Catalog_Bun
 	defer CFRelease(dictionary)
 
 	// A helper stored beside the main executable belongs to the group only through its parent.
-	buffer: [DARWIN_PROCESS_PATH_BUFFER]u8
+	buffer: [PROCESS_PATH_BUFFER]u8
 	native_executable := CFDictionaryGetValue(dictionary, kCFBundleExecutableKey)
 	if native_executable == nil || CFGetTypeID(native_executable) != CFStringGetTypeID() do return
 	characters := CFStringGetLength(native_executable)
@@ -111,7 +111,7 @@ darwin_catalog_bundle :: proc(executable: string) -> (bundle: Darwin_Catalog_Bun
 }
 
 // Insert by exact bundle path. The stable catalog index groups multiple instances of one installed bundle.
-darwin_catalog_match_process :: proc(catalog: ^Catalog, facts: Proc_Facts) -> int {
+catalog_match_process :: proc(catalog: ^Catalog, facts: Proc_Facts) -> int {
 	if catalog == nil do return -1
 	if demo_app := facts.extra.demo_app; demo_app != "" {
 		return collections.get(&catalog.keys, unwrapped(key_of(demo_app))) or_else -1
@@ -158,7 +158,7 @@ darwin_process_adapter_groups_exact_bundle_paths :: proc(t: ^testing.T) {
 	testing.expect_value(t, darwin_catalog_root("/Applications/Example.app/Contents/MacOS/E\x00x"), "")
 	testing.expect_value(t, darwin_catalog_root("/Applications/Éditeur.app/Contents/MacOS/Éditeur"), "/Applications/Éditeur.app")
 	testing.expect_value(t, darwin_catalog_root("/Applications/Example.APP/Contents/MacOS/Example"), "/Applications/Example.APP")
-	too_long: [DARWIN_PROCESS_PATH_MAX]u8
+	too_long: [PROCESS_PATH_MAX]u8
 
 	for &byte in too_long { byte = 'a' }
 
@@ -168,17 +168,17 @@ darwin_process_adapter_groups_exact_bundle_paths :: proc(t: ^testing.T) {
 	catalog_load(&catalog)
 	defer catalog_destroy(&catalog)
 	facts := Proc_Facts {extra = {bundle = {path = EXAMPLE_BUNDLE, identifier = "org.example.App", name = "Example"}}}
-	first := darwin_catalog_match_process(&catalog, facts)
+	first := catalog_match_process(&catalog, facts)
 	testing.expect(t, first >= 0, "a verified bundle enters the catalog")
-	testing.expect_value(t, darwin_catalog_match_process(&catalog, facts), first)
+	testing.expect_value(t, catalog_match_process(&catalog, facts), first)
 	facts.extra.bundle.path = OTHER_COPY
-	second := darwin_catalog_match_process(&catalog, facts)
+	second := catalog_match_process(&catalog, facts)
 	if !testing.expect(t, second > first, "another installed copy keeps a separate identity") do return
 	testing.expect_value(t, catalog.entries.data[first].id, EXAMPLE_BUNDLE)
 	testing.expect_value(t, catalog.entries.data[second].id, OTHER_COPY)
 	testing.expect_value(t, catalog.entries.data[first].icon, EXAMPLE_BUNDLE)
 	facts.extra.bundle = {}
-	testing.expect_value(t, darwin_catalog_match_process(&catalog, facts), -1)
+	testing.expect_value(t, catalog_match_process(&catalog, facts), -1)
 }
 
 @(test)
@@ -205,6 +205,6 @@ darwin_process_adapter_bundle_requires_the_main_executable :: proc(t: ^testing.T
 		if !testing.expect(t, os.write_entire_file(executable, nil) == .None) do return
 	}
 
-	testing.expect_value(t, darwin_catalog_bundle(main), Darwin_Catalog_Bundle {path, "org.example.Editor", "Éditeur"})
-	testing.expect_value(t, darwin_catalog_bundle(helper), Darwin_Catalog_Bundle {})
+	testing.expect_value(t, catalog_bundle(main), Catalog_Bundle {path, "org.example.Editor", "Éditeur"})
+	testing.expect_value(t, catalog_bundle(helper), Catalog_Bundle {})
 }

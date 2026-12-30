@@ -16,38 +16,38 @@ utf8 :: #import "std:text/utf8"
 
 #foreign darwin_info_metal_framework {
 	@(link_name = "MTLCopyAllDevices")
-	darwin_info_metal_copy_devices :: proc "c" () -> rawptr ---
+	info_metal_copy_devices :: proc "c" () -> rawptr ---
 }
 
 #foreign darwin_info_objc {
 	@(link_name = "objc_msgSend")
-	darwin_info_metal_boolean :: proc "c" (receiver, selector: rawptr) -> bool ---
+	info_metal_boolean :: proc "c" (receiver, selector: rawptr) -> bool ---
 	@(link_name = "objc_msgSend")
-	darwin_info_metal_utf8 :: proc "c" (receiver, selector: rawptr) -> cstring ---
+	info_metal_utf8 :: proc "c" (receiver, selector: rawptr) -> cstring ---
 }
 
 #assert(size_of(uint) == size_of(u64)) // NSUInteger, LP64
 #assert(size_of(bool) == size_of(u8)) // BOOL, ARM64 macOS
 
-Darwin_Info_Metal_Device :: struct {
+Info_Metal_Device :: struct {
 	name:        type_of((Gpu_Read {}).name),
 	name_length: int,
 	unified_memory, ray_tracing: bool,
 	recommended_working_set, maximum_buffer: u64,
 }
 
-Darwin_Info_Metal :: struct {
-	devices:   [GPU_MAX]Darwin_Info_Metal_Device,
+Info_Metal :: struct {
+	devices:   [GPU_MAX]Info_Metal_Device,
 	count:     int,
 	truncated: bool,
 	complete:  bool,
 }
 
-darwin_info_metal_read :: proc() -> (reading: Darwin_Info_Metal) {
+info_metal_read :: proc() -> (reading: Info_Metal) {
 	base.blocking("Inspecteur reads Metal devices")
 	pool := metal.objc_autoreleasePoolPush()
 	defer metal.objc_autoreleasePoolPop(pool)
-	devices := darwin_info_metal_copy_devices()
+	devices := info_metal_copy_devices()
 	if devices == nil do return
 	defer metal.objc_release(devices)
 
@@ -61,15 +61,15 @@ darwin_info_metal_read :: proc() -> (reading: Darwin_Info_Metal) {
 		result        := &reading.devices[reading.count]
 		reading.count += 1
 		name := metal.object(device, metal.sel_registerName("name"))
-		text := darwin_info_metal_utf8(name, metal.sel_registerName("UTF8String"))
+		text := info_metal_utf8(name, metal.sel_registerName("UTF8String"))
 		if text != nil {
 			value := string(text)
 			if len(value) <= len(result.name) && utf8.is_valid_string(value, reject_controls = true) {
 				result.name_length = copy(result.name[:], transmute([]u8) value)
 			}
 		}
-		result.unified_memory = darwin_info_metal_boolean(device, metal.sel_registerName("hasUnifiedMemory"))
-		result.ray_tracing    = darwin_info_metal_boolean(device, metal.sel_registerName("supportsRaytracing"))
+		result.unified_memory = info_metal_boolean(device, metal.sel_registerName("hasUnifiedMemory"))
+		result.ray_tracing    = info_metal_boolean(device, metal.sel_registerName("supportsRaytracing"))
 		result.recommended_working_set = u64(metal.status(device, metal.sel_registerName("recommendedMaxWorkingSetSize")))
 		result.maximum_buffer = u64(metal.status(device, metal.sel_registerName("maxBufferLength")))
 	}
@@ -78,7 +78,7 @@ darwin_info_metal_read :: proc() -> (reading: Darwin_Info_Metal) {
 }
 
 Gpu_Reader :: struct {
-	devices:    Darwin_Info_Metal,
+	devices:    Info_Metal,
 	enumerated: bool,
 }
 
@@ -86,7 +86,7 @@ gpu_reader_close :: proc(reader: ^Gpu_Reader) { reader^ = {} }
 
 gpu_read :: proc(reader: ^Gpu_Reader, snapshot: ^Gpu_Snapshot, _: bool) {
 	if !reader.enumerated {
-		reader.devices    = darwin_info_metal_read()
+		reader.devices    = info_metal_read()
 		reader.enumerated = reader.devices.complete
 	}
 	snapshot.count      = reader.devices.count

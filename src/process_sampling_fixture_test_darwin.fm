@@ -12,8 +12,8 @@ process_sampling_check_demo :: proc(t: ^testing.T, demo: ^Demo, counters: []Proc
 		facts := demo_proc_facts(demo, reading)
 		testing.expect(t, reading.extra.bsd_known && reading.extra.cpu_known && reading.extra.resident_known &&
 			reading.extra.footprint_known && reading.extra.threads_known)
-		if darwin_catalog_match_process(&catalog, facts) >= 0 { grouped += 1 }
-		testing.expect_value(t, facts.extra.bundle, Darwin_Catalog_Bundle {})
+		if catalog_match_process(&catalog, facts) >= 0 { grouped += 1 }
+		testing.expect_value(t, facts.extra.bundle, Catalog_Bundle {})
 	}
 
 	testing.expect_value(t, grouped, catalog.entries.count)

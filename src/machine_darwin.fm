@@ -79,11 +79,11 @@ Darwin_Machine_Cpu :: struct {
 
 Machine_Reader :: struct {
 	processors:        collections.Array(Darwin_Machine_Cpu),
-	links, next_links: collections.Map(u16, Darwin_Machine_Link_Counts),
+	links, next_links: collections.Map(u16, Machine_Link_Counts),
 	ticks_per_second:  u64,
 	page_bytes, physical_bytes: u64,
 	boot_time: i64,
-	timebase:  Darwin_Timebase,
+	timebase:  Timebase,
 }
 
 @(private = "file")
@@ -93,7 +93,7 @@ darwin_machine_sysctl :: proc(name: cstring, value: ^$T) -> bool {
 }
 
 machine_reader_init :: proc(reader: ^Machine_Reader) {
-	reader.timebase = darwin_process_timebase()
+	reader.timebase = process_timebase()
 	clock: Darwin_Machine_Clock_Rate
 	if darwin_machine_sysctl("kern.clockrate", &clock) && clock.frequency > 0 { reader.ticks_per_second = u64(clock.frequency) }
 	page_size: i32
@@ -217,7 +217,7 @@ machine_read :: proc(reader: ^Machine_Reader, counters: ^Machine_Counters) {
 		up := mach_continuous_time()
 		counters.uptime = (f64(up) * f64(reader.timebase.numerator) / f64(reader.timebase.denominator)) / f64(time.Second)
 	}
-	if load, ok := darwin_host_load().?; ok {
+	if load, ok := host_load().?; ok {
 		for value, index in load { counters.load[index] = f32(value) }
 
 		counters.has_load = true
@@ -225,8 +225,8 @@ machine_read :: proc(reader: ^Machine_Reader, counters: ^Machine_Counters) {
 
 	counters.disks = collections.array_make(Disk_Counters, 0, context.temp_allocator)
 	counters.nets  = collections.array_make(Net_Counters, 0, context.temp_allocator)
-	darwin_machine_disks(nil, &counters.disks)
-	darwin_machine_network(nil, &counters.nets, reader)
+	machine_disks(nil, &counters.disks)
+	machine_network(nil, &counters.nets, reader)
 }
 
 cpu_info_read :: proc() -> (info: Cpu_Info) {
@@ -282,9 +282,9 @@ darwin_machine_cache_totals :: proc() -> (totals: [4]u64) {
 // Apple Silicon exposes no public per-core instantaneous frequency query.
 cpu_mhz_now :: proc(_: []f32) -> f32 { return 0 }
 
-disks_list :: proc(out: ^collections.Array(Disk_Info)) { darwin_machine_disks(out, nil) }
+disks_list :: proc(out: ^collections.Array(Disk_Info)) { machine_disks(out, nil) }
 
-nets_list :: proc(out: ^collections.Array(Net_Info)) { darwin_machine_network(out, nil, nil) }
+nets_list :: proc(out: ^collections.Array(Net_Info)) { machine_network(out, nil, nil) }
 
 @(test)
 darwin_machine_cpu_tick_wrap_and_sampler :: proc(t: ^testing.T) {
@@ -437,7 +437,7 @@ darwin_machine_host_sample_counts_processors_and_vm :: proc(t: ^testing.T) {
 @(private = "file")
 #foreign darwin_machine_system {
 	@(link_name = "mach_port_get_refs")
-	darwin_machine_port_get_refs :: proc "c" (task, name, right: u32, references: ^u32) -> i32 ---
+	machine_port_get_refs :: proc "c" (task, name, right: u32, references: ^u32) -> i32 ---
 }
 
 @(test)
@@ -449,24 +449,24 @@ darwin_machine_host_releases_send_right :: proc(t: ^testing.T) {
 	MACH_PORT_RIGHT_SEND :: u32(0) // mach/port.h: count send rights.
 	KERN_INVALID_ARGUMENT :: i32(4) // mach/kern_return.h: refuse the CPU query in the failure case.
 	before, after: u32
-	if !testing.expect_value(t, darwin_machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &before), KERN_SUCCESS) do return
+	if !testing.expect_value(t, machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &before), KERN_SUCCESS) do return
 	reader: Machine_Reader
 	machine_reader_init(&reader)
 	defer machine_reader_destroy(&reader)
 	success, failure: Machine_Counters
 	darwin_machine_host_read(&reader, &success)
 	testing.expect(t, success.has_cpu, "the native query supplies CPU counters")
-	testing.expect_value(t, darwin_machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &after), KERN_SUCCESS)
+	testing.expect_value(t, machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &after), KERN_SUCCESS)
 	testing.expect_value(t, after, before)
 
 	darwin_machine_host_read(&reader, &failure, proc "c" (_: u32, _: i32, _: ^u32, _: ^[^]Monitor_Cpu_Ticks, _: ^u32) -> i32 {
 			return KERN_INVALID_ARGUMENT
 		})
 	testing.expect(t, !failure.has_cpu && reader.processors.count == 0, "a refused query clears the wrap baseline")
-	testing.expect_value(t, darwin_machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &after), KERN_SUCCESS)
+	testing.expect_value(t, machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &after), KERN_SUCCESS)
 	testing.expect_value(t, after, before)
 
-	load, available := darwin_host_load().?
+	load, available := host_load().?
 	testing.expect(t, available, "libc supplies the load averages")
 
 	for average in load { testing.expect(t, average >= 0, "load averages are nonnegative") }

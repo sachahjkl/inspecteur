@@ -97,11 +97,11 @@ shell_run :: proc(raw: []string) -> cli.Exit {
 	push_context (logger = startup.program.logger) {
 		ok = app_run(&startup.run.prefs, startup.run.opts, startup.app)
 	}
-	darwin_shutdown_wait(darwin_shell_finish, &startup)
+	shutdown_wait(darwin_shell_finish, &startup)
 	return ok ? .Done: .Failed
 }
 
-darwin_shutdown_wait :: proc(work: proc(data: rawptr), data: rawptr) {
+shutdown_wait :: proc(work: proc(data: rawptr), data: rawptr) {
 	// Each phase has time for local IPC (a 1 s instance read or a 2 s launchctl read)
 	// and for writes. A stalled disk or IOKit call must not keep the closed app alive.
 	shutdown_bound :: 10 * time.Second
@@ -112,7 +112,7 @@ darwin_shutdown_wait :: proc(work: proc(data: rawptr), data: rawptr) {
 	}
 }
 
-darwin_shell_close_windows :: proc(app: ^App) {
+shell_close_windows :: proc(app: ^App) {
 	// A producer can be waiting on a full queue in a detached window.
 	for h := app.shared.hosts; h != nil; h = h.next {
 		ui.post_close(&h.state)
@@ -128,15 +128,15 @@ Darwin_Shell_Shutdown :: struct {
 	started: bool,
 }
 
-darwin_shell_quiesce :: proc(app: ^App, started: bool) {
+shell_quiesce :: proc(app: ^App, started: bool) {
 	app.closing = true
-	darwin_shell_close_windows(app)
+	shell_close_windows(app)
 	shell_window_detach(app)
 	devtools.stop_begin(app.devtools, &app.main.state)
 	if started && app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	shutdown := Darwin_Shell_Shutdown {.app, .started}
-	darwin_shutdown_wait(darwin_shell_stop_workers, &shutdown)
+	shutdown_wait(darwin_shell_stop_workers, &shutdown)
 	process_view_stop(app)
 }
 
@@ -150,7 +150,7 @@ darwin_shell_stop_workers :: proc(data: rawptr) {
 		context = worker_context
 	}
 	if !shutdown.started && app.main.win != nil { log.error("cannot attach the launch service to the window") }
-	darwin_shell_instance_quiesce(&app.darwin_instance)
+	shell_instance_quiesce(&app.darwin_instance)
 	if shutdown.started {
 		startup_stop(&app.startup)
 		connections_stop(&app.connections)
@@ -171,7 +171,7 @@ darwin_shell_stop_workers :: proc(data: rawptr) {
 	}
 }
 
-darwin_shell_detach_storage :: proc(app: ^App) {
+shell_detach_storage :: proc(app: ^App) {
 	for h := app.shared.hosts; h != nil; h = h.next {
 		ui.file_pickers_destroy_begin(&h.state, &app.storage_close)
 	}
@@ -191,7 +191,7 @@ darwin_shell_finish :: proc(data: rawptr) {
 	machine_destroy(&startup.app.machine)
 	host.program_end(&startup.program)
 	run_startup_destroy(&startup.run)
-	darwin_shell_instance_stop(&startup.app.darwin_instance)
+	shell_instance_stop(&startup.app.darwin_instance)
 	mem.free(startup.app, context.allocator)
 }
 
@@ -211,14 +211,14 @@ darwin_shell_prepare :: proc(data: rawptr) {
 		return
 	}
 	startup.app = app
-	if startup.run.opts.owns && !darwin_shell_instance_start(&app.darwin_instance, startup.run.opts.owner) {
+	if startup.run.opts.owns && !shell_instance_start(&app.darwin_instance, startup.run.opts.owner) {
 		_ = os.write_standard_error("inspecteur: cannot serve the single-instance endpoint\n")
 		startup.open, startup.exit = false, .Failed
 		return
 	}
 
 	if !shell_prepare_tasks(app) {
-		darwin_shell_instance_stop(&app.darwin_instance)
+		shell_instance_stop(&app.darwin_instance)
 		_ = os.write_standard_error("inspecteur: cannot start the task pool\n")
 		startup.open, startup.exit = false, .Failed
 		return

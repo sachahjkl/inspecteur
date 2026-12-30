@@ -19,7 +19,7 @@ time :: #import "std:temporal"
 darwin_information_reads_os_and_own_session :: proc(test: ^testing.T) {
 	read_limit :: 5 * time.Second // Fail if the native Information read never completes.
 	Probe :: struct {
-		snapshot: Darwin_Info_Snapshot,
+		snapshot: Info_Snapshot,
 		gpu:      Gpu_Snapshot,
 		done:     sync.Sema,
 		pid:      i32,
@@ -41,7 +41,7 @@ darwin_information_reads_os_and_own_session :: proc(test: ^testing.T) {
 					metal.objc_release(device)
 				}
 				push_context (allocator = arena_allocator(&probe.snapshot.arena)) {
-					probe.snapshot.facts = darwin_info_read(false)
+					probe.snapshot.facts = info_facts_read(false)
 				}
 				reader: Gpu_Reader
 				gpu_read(&reader, &probe.gpu, false)
@@ -51,19 +51,19 @@ darwin_information_reads_os_and_own_session :: proc(test: ^testing.T) {
 	if !testing.expect(test, sync.sema_wait_with_timeout(&probe.done, read_limit)) do return
 
 	facts := &probe.snapshot.facts
-	text  := info_text(darwin_info_groups(facts))
+	text  := info_text(info_groups(facts))
 	testing.expect_value(test, probe.pid, i32(os.pid()))
 	testing.expect(test, probe.pid > 0)
-	testing.expect_value(test, facts.version.access, Darwin_Info_Access.Read)
+	testing.expect_value(test, facts.version.access, Info_Access.Read)
 	version, parsed := darwin.version_parse(facts.version.value)
 	testing.expect(test, parsed && darwin.version_supported(version))
-	testing.expect_value(test, facts.build.access, Darwin_Info_Access.Read)
-	testing.expect_value(test, facts.model.access, Darwin_Info_Access.Read)
-	testing.expect_value(test, facts.chip.access, Darwin_Info_Access.Read)
+	testing.expect_value(test, facts.build.access, Info_Access.Read)
+	testing.expect_value(test, facts.model.access, Info_Access.Read)
+	testing.expect_value(test, facts.chip.access, Info_Access.Read)
 	testing.expect(test, facts.memory.value > 0)
 	testing.expect(test, facts.cores.value > 0)
 	testing.expect(test, facts.logical_processors.value >= facts.cores.value)
-	testing.expect_value(test, facts.session.access, Darwin_Info_Access.Read)
+	testing.expect_value(test, facts.session.access, Info_Access.Read)
 	testing.expect(test, strings.contains(text, facts.build.value))
 	testing.expect(test, strings.contains(text, facts.chip.value))
 	if probe.has_default_gpu {
@@ -101,14 +101,14 @@ darwin_information_keeps_partial_refusals :: proc(test: ^testing.T) {
 		if session != caller || identifier != nil do return invalid
 		return denied
 	}
-	facts := Darwin_Info_Facts {
+	facts := Info_Facts {
 		version  = {"13.7.2", .Read}, // A valid product version from the Ventura series.
 		build    = {access = .Denied},
-		session  = darwin_info_session_read(deny),
+		session  = info_session_read(deny),
 		displays = {listed = true, count = 1},
 	}
-	text := info_text(darwin_info_groups(&facts))
-	testing.expect_value(test, facts.session.access, Darwin_Info_Access.Denied)
+	text := info_text(info_groups(&facts))
+	testing.expect_value(test, facts.session.access, Info_Access.Denied)
 	testing.expect(test, strings.contains(text, "macOS 13.7.2"))
 	testing.expect(test, strings.contains(text, "Build: Access denied"))
 	testing.expect(test, strings.contains(text, "Caller session: Access denied"))
@@ -142,7 +142,7 @@ darwin_information_copy_and_refresh_keep_the_last_report :: proc(test: ^testing.
 	info.demo = true
 
 	testing.expect(test, !info_copy_ready(app))
-	testing.expect_value(test, darwin_info_copy_text(app), "")
+	testing.expect_value(test, info_copy_text(app), "")
 	information_ask(info)
 	information_ask(info) // A second refresh must not start another read before the first is accepted.
 	if !testing.expect(test, sync.sema_wait_with_timeout(&posted, post_limit)) do return
@@ -152,7 +152,7 @@ darwin_information_copy_and_refresh_keep_the_last_report :: proc(test: ^testing.
 	testing.expect(test, info_copy_ready(app))
 	testing.expect(test, !information_busy(info))
 	first_reading := info.data
-	report        := darwin_info_copy_text(app)
+	report        := info_copy_text(app)
 	testing.expect(test, strings.contains(report, "macOS 13.4"))
 	testing.expect(test, !strings.contains(report, "This window's screen"))
 
@@ -160,7 +160,7 @@ darwin_information_copy_and_refresh_keep_the_last_report :: proc(test: ^testing.
 	if !testing.expect(test, sync.sema_wait_with_timeout(&posted, post_limit)) do return
 	testing.expect(test, information_busy(info))
 	testing.expect(test, info.data == first_reading)
-	testing.expect_value(test, darwin_info_copy_text(app), report)
+	testing.expect_value(test, info_copy_text(app), report)
 	_ = ui.drain_posts(info.state)
 	testing.expect(test, info.data != first_reading)
 	testing.expect(test, !information_busy(info))
@@ -171,7 +171,7 @@ darwin_information_copy_and_refresh_keep_the_last_report :: proc(test: ^testing.
 	info.demo       = false
 	app.screen_size = backing_size
 	app.screen_rate = pacing_rate
-	text := darwin_info_copy_text(app)
+	text := info_copy_text(app)
 	testing.expect(test, strings.contains(text, "This window's screen: 2880×1864 backing pixels"))
 	testing.expect(test, !strings.contains(text, "120.00 Hz"))
 	cmd_run(app, .Info_Copy)
@@ -295,7 +295,7 @@ fr {}×{} pixels physiques
 	app.information.data       = reading
 	app.screen_size = {2880, 1864} // A Retina mode gives a fixed preview of the screen line.
 
-	english := darwin_info_copy_text(app)
+	english := info_copy_text(app)
 	testing.expect(test, strings.contains(english, "Build: Access denied"))
 	testing.expect(test, strings.contains(english, "Installed memory: Unavailable"))
 	testing.expect(test, strings.contains(english, "This window's screen: 2880×1864 backing pixels"))
@@ -303,7 +303,7 @@ fr {}×{} pixels physiques
 	i18n.use(french)
 	visible := info_text(info_report(app))
 	screen  := info_window_display(app)
-	text    := darwin_info_copy_text(app)
+	text    := info_copy_text(app)
 	testing.expect(test, app.information.data == reading && !app.information.asked)
 	testing.expect_value(test, info_page_subtitle(app), "Ce Mac")
 	testing.expect_value(test, visible, `macOS
@@ -333,5 +333,5 @@ Graphismes
 	testing.expect_value(test, text, fmt.temp("{}  Écran de cette fenêtre: 2880×1864 pixels physiques\n", visible))
 
 	i18n.use(nil)
-	testing.expect_value(test, darwin_info_copy_text(app), english)
+	testing.expect_value(test, info_copy_text(app), english)
 }

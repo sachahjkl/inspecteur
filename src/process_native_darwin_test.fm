@@ -16,7 +16,7 @@ PROCESS_CLOCK_ROUNDING :: u64(4 * time.Microsecond)
 
 @(test)
 darwin_process_adapter_self_native_units :: proc(t: ^testing.T) {
-	base := darwin_process_timebase()
+	base := process_timebase()
 	if !testing.expect(t, base.numerator > 0 && base.denominator > 0, "Mach supplies the timebase") do return
 
 	pid         := i32(os.pid())
@@ -80,9 +80,9 @@ darwin_process_adapter_rejects_an_invalid_pid :: proc(t: ^testing.T) {
 
 @(test)
 darwin_pid_enumeration_contains_self :: proc(t: ^testing.T) {
-	reader: Darwin_Process_Reader
+	reader: Process_Reader
 	defer collections.destroy(&reader.pids)
-	pids, listed := darwin_process_ids(&reader)
+	pids, listed := process_ids(&reader)
 	testing.expect(t, listed && slice.contains(pids, i32(os.pid())), "the native process list includes the test process")
 }
 
@@ -92,9 +92,9 @@ darwin_pid_enumeration_retries_full_buffer :: proc(t: ^testing.T) {
 	INITIAL_BYTES :: 2 * PROCESS_PID_BYTES
 	FIRST\ _PID :: i32(51)
 	LAST\  _PID :: FIRST_PID + 1
-	reader: Darwin_Process_Reader
+	reader: Process_Reader
 	defer collections.destroy(&reader.pids)
-	pids, listed := darwin_process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+	pids, listed := process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
 			if buffer == nil do return INITIAL_BYTES
 			if capacity == INITIAL_BYTES do return capacity
 			pids := ([^]i32)(buffer)
@@ -107,12 +107,12 @@ darwin_pid_enumeration_retries_full_buffer :: proc(t: ^testing.T) {
 
 @(test)
 darwin_pid_enumeration_rejects_bad_counts :: proc(t: ^testing.T) {
-	reader: Darwin_Process_Reader
+	reader: Process_Reader
 	defer collections.destroy(&reader.pids)
 	// One PID is sufficient to test invalid sizes without allocating a large buffer.
 	EMPTY_OR_ERROR :: i32(0)
 	INVALID_BYTE_COUNT :: PROCESS_PID_BYTES - 1
-	fixtures := Darwin_List_Pids.[
+	fixtures := List_Pids.[
 		proc "c" (_: u32, _: u32, _: rawptr, _: i32) -> i32 { return EMPTY_OR_ERROR },
 		proc "c" (_: u32, _: u32, _: rawptr, _: i32) -> i32 { return INVALID_BYTE_COUNT },
 		proc "c" (_: u32, _: u32, buffer: rawptr, _: i32) -> i32 {
@@ -130,7 +130,7 @@ darwin_pid_enumeration_rejects_bad_counts :: proc(t: ^testing.T) {
 	]
 
 	for list, index in fixtures {
-		pids, listed := darwin_process_ids(&reader, list)
+		pids, listed := process_ids(&reader, list)
 		testing.expectf(t, !listed && len(pids) == 0, "fixture {} must not publish a partial list", index)
 	}
 }
@@ -140,9 +140,9 @@ darwin_pid_enumeration_rejects_allocation_failure :: proc(t: ^testing.T) {
 	// The fixed arena cannot hold even the one PID that the sizing query reports.
 	backing: [PROCESS_PID_BYTES - 1]u8
 	arena  := mem.arena_make(backing)
-	reader := Darwin_Process_Reader {pids = collections.array_make(i32, allocator = mem.fixed_arena_allocator(&arena))}
+	reader := Process_Reader {pids = collections.array_make(i32, allocator = mem.fixed_arena_allocator(&arena))}
 	defer collections.destroy(&reader.pids)
-	pids, listed := darwin_process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, _: i32) -> i32 {
+	pids, listed := process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, _: i32) -> i32 {
 			// The collector must allocate a buffer before calling libproc to fill it.
 			assert(buffer == nil)
 			return PROCESS_PID_BYTES
@@ -165,7 +165,7 @@ Darwin_Test_Task_Basic :: struct {
 
 @(test)
 darwin_process_adapter_host_load_is_nonnegative :: proc(t: ^testing.T) {
-	load, load_known := darwin_host_load().?
+	load, load_known := host_load().?
 	testing.expect(t, load_known, "libc supplies all load averages")
 
 	for average in load { testing.expect(t, average >= 0, "load averages are nonnegative") }

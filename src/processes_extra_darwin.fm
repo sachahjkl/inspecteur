@@ -12,7 +12,7 @@ Proc_Counters_Extra :: struct {
 }
 
 Proc_Facts_Extra :: struct {
-	bundle:   Darwin_Catalog_Bundle,
+	bundle:   Catalog_Bundle,
 	demo_app: string,
 }
 
@@ -24,7 +24,7 @@ Proc_Extra :: struct {
 
 proc_learn_extra :: proc(_: ^Proc, _: Proc_Counters, _: Proc_Facts) {}
 
-darwin_process_interval :: proc(process: ^Proc, counters: Proc_Counters, known: bool, dt: f64, total: u64) {
+process_interval :: proc(process: ^Proc, counters: Proc_Counters, known: bool, dt: f64, total: u64) {
 	extra := &process.extra
 	extra.cpu_baseline = extra.cpu_baseline && known && total > 0 && counters.cpu_ns >= process.cpu_ns
 	extra.io_baseline  = extra.io_baseline && known && dt > 0 && counters.io_read >= process.io_read && counters.io_write >= process.io_write
@@ -71,16 +71,16 @@ proc_has_service :: proc(process: ^Proc) -> bool { return process.unit != "" }
 
 process_sort_missing :: proc(process: ^Proc, column: Column, group: ^Group = nil) -> bool {
 	if column == .Name do return process.name == ""
-	return !darwin_process_column_known(process^, column, group)
+	return !process_value_known(process^, column, group)
 }
 
 process_memory_column :: proc() -> string { return i18n.later("Physical footprint") }
 
-darwin_process_memory_detail :: proc() -> string {
+process_memory_detail :: proc() -> string {
 	return i18n.tr("Memory charged to the process by macOS, including compressed memory.")
 }
 
-darwin_process_column_known :: proc(process: Proc, column: Column, group: ^Group = nil) -> bool {
+process_value_known :: proc(process: Proc, column: Column, group: ^Group = nil) -> bool {
 	if group != nil && column in DARWIN_PROCESS_AGGREGATE_COLUMNS { return column not_in group.extra.unavailable }
 	#partial switch column {
 	case .Name: return process.name != ""
@@ -106,7 +106,7 @@ Group_Extra :: struct { unavailable: bit_set[Column] }
 
 group_extra_sum :: proc(extra: ^Group_Extra, process: Proc) {
 	for column in DARWIN_PROCESS_AGGREGATE_COLUMNS {
-		if !darwin_process_column_known(process, column) { extra.unavailable += { column } }
+		if !process_value_known(process, column) { extra.unavailable += { column } }
 	}
 }
 
@@ -119,28 +119,28 @@ darwin_process_adapter_restarts_rate_after_missing_counter :: proc(t: ^testing.T
 	process: Proc
 	counters := Proc_Counters {cpu_ns = CPU_PER_SAMPLE, io_read = IO_PER_SAMPLE, io_known = true, extra = {cpu_known = true}}
 	proc_update(&process, counters, false, 1, ONE_CORE_SECOND)
-	testing.expect(t, !darwin_process_column_known(process, .CPU) && !darwin_process_column_known(process, .Read),
+	testing.expect(t, !process_value_known(process, .CPU) && !process_value_known(process, .Read),
 		"the initial observation sets only the baselines")
 
 	counters.cpu_ns  += CPU_PER_SAMPLE
 	counters.io_read += IO_PER_SAMPLE
 	proc_update(&process, counters, true, 1, ONE_CORE_SECOND)
-	testing.expect(t, darwin_process_column_known(process, .CPU) && process.cpu > 0 &&
-		darwin_process_column_known(process, .Read) && process.read_rate > 0, "consecutive valid counters yield rates")
+	testing.expect(t, process_value_known(process, .CPU) && process.cpu > 0 &&
+		process_value_known(process, .Read) && process.read_rate > 0, "consecutive valid counters yield rates")
 
 	proc_update(&process, {}, true, 1, ONE_CORE_SECOND)
 	counters.cpu_ns  += CPU_PER_SAMPLE
 	counters.io_read += IO_PER_SAMPLE
 	proc_update(&process, counters, true, 1, ONE_CORE_SECOND)
-	testing.expect(t, !darwin_process_column_known(process, .CPU) && !darwin_process_column_known(process, .Read),
+	testing.expect(t, !process_value_known(process, .CPU) && !process_value_known(process, .Read),
 		"a gap cannot turn past work into a rate for one sample")
 	group: Group
 	group_extra_sum(&group.extra, process)
-	testing.expect(t, !darwin_process_column_known(process, .CPU, &group), "a partial group total is unavailable")
+	testing.expect(t, !process_value_known(process, .CPU, &group), "a partial group total is unavailable")
 }
 
-proc_refresh_facts :: proc(p: ^Proc, facts: Proc_Facts, catalog: ^Catalog) -> bool { return darwin_process_complete(p, facts, catalog) }
+proc_refresh_facts :: proc(p: ^Proc, facts: Proc_Facts, catalog: ^Catalog) -> bool { return process_complete(p, facts, catalog) }
 
-proc_catalog_entry :: proc(catalog: ^Catalog, _: ^Proc, facts: Proc_Facts) -> int { return darwin_catalog_match_process(catalog, facts) }
+proc_catalog_entry :: proc(catalog: ^Catalog, _: ^Proc, facts: Proc_Facts) -> int { return catalog_match_process(catalog, facts) }
 
-proc_update_interval :: proc(p: ^Proc, c: Proc_Counters, known: bool, dt: f64, total_ns: u64) { darwin_process_interval(p, c, known, dt, total_ns) }
+proc_update_interval :: proc(p: ^Proc, c: Proc_Counters, known: bool, dt: f64, total_ns: u64) { process_interval(p, c, known, dt, total_ns) }

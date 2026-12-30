@@ -27,7 +27,12 @@ the link after the endpoint ends. Close admission before flushing preferences. H
 Refuse a second copy with a different executable identity when it uses the same profile.
 If the shutdown worker cannot start, report the refusal and exit with an error. Other publishers can still borrow storage.
 
-AppKit owns About, Quit, Close, standard editing and standard window actions. Publish Inspecteur commands through Trame's per-window menu. Use the shared command IDs, keymap and dispatch. Recheck the context at dispatch because the menu describes an earlier frame. Keep row actions in their views so a menu choice cannot act on a different row after a refresh.
+AppKit owns About, Quit, Close, standard editing and standard window actions. Publish Inspecteur commands through Trame's per-window menu. Use the shared command IDs, keymap and dispatch.
+The main Host receives each command after building the preceding input and before building the remaining input.
+Check the current context against the last published menu for actions that depend on the section or filter.
+AppKit validates the target when it queues a command. A later focus change does not redirect that command.
+Refusing a command leaves later commands for that window eligible. Closing the window retires its queue.
+Keep row actions in their views so a menu choice cannot act on a different row after a refresh.
 
 The shared registry supplies the palette, keymap and shortcut sheet. The macOS registry includes only commands with an implemented action. It omits About, managed service actions, startup toggles, affinity, dumps and self-update. Native menus display the equivalents supported by Trame; the shared keymap also handles digit and function-key bindings.
 

@@ -27,7 +27,7 @@
 #assert(DARWIN_CONNECTION_UDP == darwin.IPPROTO_UDP)
 
 Socket_Reader :: struct {
-	processes:   Darwin_Process_Reader,
+	processes:   Process_Reader,
 	descriptors: collections.Array(Darwin_Connection_Fd),
 }
 
@@ -66,25 +66,25 @@ connection_errno :: proc() -> Connections_Issues {
 }
 
 @(private)
-connection_owner_start :: proc(pid: i32, info: Darwin_Reader_Query, name: ^Process_Name = nil) -> (u64, Connections_Issues) {
-	owner: Darwin_Process_Bsd
+connection_owner_start :: proc(pid: i32, info: Reader_Query, name: ^Process_Name = nil) -> (u64, Connections_Issues) {
+	owner: Process_Bsd
 	written := info(pid, PROC_PIDTBSDINFO, 0, &owner, i32(size_of(owner)))
 	if written == 0 do return 0, connection_errno()
 	if written != size_of(owner) do return 0, { .Unavailable }
 	if owner.pid != u32(pid) do return 0, { .Stale }
-	start := darwin_reader_stamp(owner, pid)
+	start := reader_stamp(owner, pid)
 	if start == 0 do return 0, { .Unavailable }
 	if name != nil {
 		name^ = {}
 		// Both BSD name fields must already contain a terminator. Keep the final byte clear.
-		text := darwin_reader_name(&owner)
+		text := reader_name(&owner)
 		if len(text) < len(name^) { copy(name[:], transmute([]u8) text) }
 	}
 	return start, {}
 }
 
 @(private = "file")
-connection_descriptors :: proc(reader: ^Socket_Reader, pid: i32, info: Darwin_Reader_Query) -> ([]Darwin_Connection_Fd, Connections_Issues) {
+connection_descriptors :: proc(reader: ^Socket_Reader, pid: i32, info: Reader_Query) -> ([]Darwin_Connection_Fd, Connections_Issues) {
 	requested := info(pid, CONNECTION_LIST_FDS, 0, nil, 0)
 	if requested == 0 do return nil, connection_errno()
 	if requested < 0 || requested % CONNECTION_FD_BYTES != 0 do return nil, { .Unavailable }
@@ -110,7 +110,7 @@ connection_descriptors :: proc(reader: ^Socket_Reader, pid: i32, info: Darwin_Re
 
 @(private = "file")
 connection_read_process :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), pid: i32, remaining: ^int,
-	cancelled: ^Atomic(bool), info: Darwin_Reader_Query, details: Darwin_Connection_Fd_Info) -> Connections_Read_Status {
+	cancelled: ^Atomic(bool), info: Reader_Query, details: Darwin_Connection_Fd_Info) -> Connections_Read_Status {
 	name: Process_Name
 	start, identity_issue := connection_owner_start(pid, info, &name)
 	if start == 0 do return { issues = identity_issue }
@@ -161,12 +161,12 @@ connection_read_process :: proc(reader: ^Socket_Reader, out: ^collections.Array(
 	return {observed = true, .issues}
 }
 
-darwin_connections_read :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), cancelled: ^Atomic(bool),
-	list: Darwin_List_Pids = connection_process_ids, info: Darwin_Reader_Query = proc_pidinfo,
+socket_rows_read :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), cancelled: ^Atomic(bool),
+	list: List_Pids = connection_process_ids, info: Reader_Query = proc_pidinfo,
 	details: Darwin_Connection_Fd_Info = darwin_connection_pidfdinfo) -> (status: Connections_Read_Status) {
 	if cancelled.load(.Acquire) do return
 	darwin.__error()^ = i32(posix.Errno.NONE)
-	pids, listed     := darwin_process_ids(&reader.processes, list)
+	pids, listed     := process_ids(&reader.processes, list)
 	if !listed do return { issues = connection_errno() }
 
 	first     := out.count
@@ -193,5 +193,5 @@ darwin_connections_read :: proc(reader: ^Socket_Reader, out: ^collections.Array(
 }
 
 sockets_read :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), cancelled: ^Atomic(bool)) -> Connections_Read_Status {
-	return darwin_connections_read(reader, out, cancelled)
+	return socket_rows_read(reader, out, cancelled)
 }

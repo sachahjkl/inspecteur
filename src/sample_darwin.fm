@@ -62,7 +62,7 @@ darwin_reading_merge :: proc(s: ^Sampling, r: ^Reading) -> bool {
 }
 
 // Keep the raw counters on the worker. A cancelled row job must not rewind the next interval.
-darwin_sample_prepare :: proc(s: ^Sampling, r: ^Reading) {
+sample_prepare :: proc(s: ^Sampling, r: ^Reading) {
 	processes_ready := darwin_reading_merge(s, r)
 	if r.failed do return
 	r.display.machine_ready = machine_snapshot(&s.display.machine, &r.display.machine)
@@ -108,7 +108,7 @@ darwin_process_snapshot :: proc(display: ^Sampling_Display, r: ^Reading) -> bool
 	}
 }
 
-darwin_sample_take :: proc(app: ^App, r: ^Reading) {
+sample_read :: proc(app: ^App, r: ^Reading) {
 	// Action guards are inputs to the very first projection, including the first retry.
 	if r.session { app.own_pid, app.display_server = r.own_pid, r.display_server }
 	if r.failed {
@@ -121,15 +121,15 @@ darwin_sample_take :: proc(app: ^App, r: ^Reading) {
 		say(app, i18n.tr("The process rows could not be prepared"))
 	}
 	app.sampling.display.processes_stale = true
-	darwin_machine_install(app, r)
+	machine_install(app, r)
 	app.main.settle = max(app.main.settle, 1)
-	darwin_reading_retire(&app.sampling.display, r)
+	reading_retire(&app.sampling.display, r)
 }
 
 // No task can observe a new process list with the previous generation's row indices.
-darwin_sample_install :: proc(app: ^App, r: ^Reading) -> ^Reading {
+sample_install :: proc(app: ^App, r: ^Reading) -> ^Reading {
 	previous := app.sampling.display.current
-	darwin_machine_install(app, r)
+	machine_install(app, r)
 	app.sampler, app.catalog, app.ranking = r.display.sampler, r.display.catalog, r.display.ranking
 	app.sampling.display.current         = r
 	app.sampling.display.processes_stale = false
@@ -139,7 +139,7 @@ darwin_sample_install :: proc(app: ^App, r: ^Reading) -> ^Reading {
 }
 
 // An admission failure can dispose of a job on AppKit's thread. Only link the reading here.
-darwin_reading_retire :: proc(display: ^Sampling_Display, r: ^Reading) {
+reading_retire :: proc(display: ^Sampling_Display, r: ^Reading) {
 	head := display.retired.load(.Acquire)
 
 	for {
@@ -150,7 +150,7 @@ darwin_reading_retire :: proc(display: ^Sampling_Display, r: ^Reading) {
 	}
 }
 
-darwin_readings_reclaim :: proc(display: ^Sampling_Display) {
+readings_reclaim :: proc(display: ^Sampling_Display) {
 	r := display.retired.exchange(nil, .Acq_Rel)
 
 	for r != nil {
@@ -160,19 +160,19 @@ darwin_readings_reclaim :: proc(display: ^Sampling_Display) {
 	}
 }
 
-darwin_reading_destroy :: proc(display: ^Reading_Display) {
+reading_destroy :: proc(display: ^Reading_Display) {
 	machine_snapshot_destroy(&display.machine)
 }
 
-darwin_sampling_destroy :: proc(display: ^Sampling_Display) {
-	darwin_readings_reclaim(display)
+sampling_display_destroy :: proc(display: ^Sampling_Display) {
+	readings_reclaim(display)
 	if display.current != nil { reading_free(display.current) }
 	sampler_destroy(&display.sampler)
 	catalog_destroy(&display.catalog)
 	machine_destroy(&display.machine)
 }
 
-darwin_demo_preroll :: proc(s: ^Sampling, now_ns: i64) {
+sample_demo_history :: proc(s: ^Sampling, now_ns: i64) {
 	// Reserve the session facts for the first reading sent to the window.
 	s.session_read = true
 	themes        := s.themes
@@ -194,7 +194,7 @@ darwin_demo_preroll :: proc(s: ^Sampling, now_ns: i64) {
 	}
 }
 
-darwin_process_facts_due :: proc(s: ^Sampling, counters: Proc_Counters) -> bool {
+process_facts_due :: proc(s: ^Sampling, counters: Proc_Counters) -> bool {
 	// Spread retries over a minute at the default one-second refresh period.
 	RETRY_PERIOD :: 60
 	if s.demo != nil || s.readings % RETRY_PERIOD != int(counters.pid) % RETRY_PERIOD do return false
@@ -203,7 +203,7 @@ darwin_process_facts_due :: proc(s: ^Sampling, counters: Proc_Counters) -> bool 
 }
 
 // The merge has already checked the full creation stamp. Fill only missing information.
-darwin_process_complete :: proc(process: ^Proc, facts: Proc_Facts, catalog: ^Catalog) -> bool {
+process_complete :: proc(process: ^Proc, facts: Proc_Facts, catalog: ^Catalog) -> bool {
 	changed := false
 	if process.user == "" && facts.user != "" {
 		process.user = facts.user
@@ -221,7 +221,7 @@ darwin_process_complete :: proc(process: ^Proc, facts: Proc_Facts, catalog: ^Cat
 	}
 	if process.exe == "" && facts.exe != "" {
 		process.exe   = strings.clone(facts.exe, context.allocator) or { return changed }
-		process.entry = darwin_catalog_match_process(catalog, facts)
+		process.entry = catalog_match_process(catalog, facts)
 		changed       = true
 	}
 	return changed
@@ -235,8 +235,6 @@ sampling_init :: proc(s: ^Sampling, demo: ^Demo) {
 		s.demo         = &s.display.demo
 	}
 }
-
-sampling_display_destroy :: proc(display: ^Sampling_Display) { darwin_sampling_destroy(display) }
 
 sampling_submit :: proc(s: ^Sampling) -> bool {
 	// Reserve the completion post before the worker can publish its reading.
@@ -252,17 +250,17 @@ sampling_attach :: proc(app: ^App, state: ^ui.State) {
 sampling_can_take :: proc(app: ^App) -> bool { return !process_view_busy(app) && !app.closing }
 
 sampling_apply :: proc(app: ^App, r: ^Reading) {
-	darwin_sample_take(app, r)
+	sample_read(app, r)
 }
 
-sampling_reclaim :: proc(s: ^Sampling) { darwin_readings_reclaim(&s.display) }
+sampling_reclaim :: proc(s: ^Sampling) { readings_reclaim(&s.display) }
 
-sampling_open_demo :: proc(s: ^Sampling, now_ns: i64) { if s.demo != nil { darwin_demo_preroll(s, now_ns) } }
+sampling_open_demo :: proc(s: ^Sampling, now_ns: i64) { if s.demo != nil { sample_demo_history(s, now_ns) } }
 
-sampling_prepare :: proc(s: ^Sampling, r: ^Reading) { darwin_sample_prepare(s, r) }
+sampling_prepare :: proc(s: ^Sampling, r: ^Reading) { sample_prepare(s, r) }
 
 sampling_notify :: proc(_: ^ui.State) {}
 
-sampling_facts_due :: proc(s: ^Sampling, c: Proc_Counters) -> bool { return darwin_process_facts_due(s, c) }
+sampling_facts_due :: proc(s: ^Sampling, c: Proc_Counters) -> bool { return process_facts_due(s, c) }
 
-reading_display_destroy :: proc(display: ^Reading_Display) { darwin_reading_destroy(display) }
+reading_display_destroy :: proc(display: ^Reading_Display) { reading_destroy(display) }

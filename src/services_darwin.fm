@@ -501,7 +501,7 @@ launchd_services_build_reading :: proc(
 @(private)
 launchd_services_read_details :: proc(
 	r: ^Launchd_Service_Request, domain: string, cancelled: ^Atomic(bool),
-	query: Darwin_Reader_Query = proc_pidinfo, print: type_of(launchd_print) = launchd_print,
+	query: Reader_Query = proc_pidinfo, print: type_of(launchd_print) = launchd_print,
 ) {
 	if !launchd_print_label_ok(r.label) {
 		r.detail_problem = .Wrong_Target
@@ -509,7 +509,7 @@ launchd_services_read_details :: proc(
 	}
 	target := fmt.temp("{}/{}", domain, r.label)
 	if r.action == .Reveal_Process {
-		_, start := darwin_reader_bsd(r.expected_pid, query)
+		_, start := reader_bsd(r.expected_pid, query)
 		if start == 0 || start != r.expected_start {
 			r.detail_problem = .Missing
 			return
@@ -537,7 +537,7 @@ launchd_services_read_details :: proc(
 	}
 	r.detail_problem = .Ready
 	if r.action == .Reveal_Process && details.pid == r.expected_pid && details.pid > 0 {
-		_, start := darwin_reader_bsd(details.pid, query)
+		_, start := reader_bsd(details.pid, query)
 		if start == r.expected_start { r.process_start = start }
 	}
 }

@@ -97,9 +97,9 @@ App :: struct {
 	windows:       collections.Array(App_Window), // the apps' windows, read at each sample
 	window_activation: Maybe(u64),
 	one_copy:        host.Instance_Service, // the name of the one Inspecteur that runs, served
-	darwin_instance: Darwin_Shell_Instance,
+	darwin_instance: Shell_Instance,
 	storage_close:   ui.Storage_Close,
-	darwin_menu_scope: Darwin_Shell_Menu_Context,
+	darwin_menu_scope: Shell_Menu_Context,
 	tz_offset_min:     int, // local time offset from UTC in minutes, for processes' start and journal
 	tz_set: bool,
 	local_sample_day: Maybe(int),

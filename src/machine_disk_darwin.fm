@@ -125,7 +125,7 @@ darwin_machine_disk_read :: proc(driver: u32, out: ^collections.Array(Disk_Info)
 	}
 }
 
-darwin_machine_disks :: proc(out: ^collections.Array(Disk_Info), counters: ^collections.Array(Disk_Counters)) {
+machine_disks :: proc(out: ^collections.Array(Disk_Info), counters: ^collections.Array(Disk_Counters)) {
 	matching := IOServiceMatching("IOBlockStorageDriver")
 	if matching == nil do return
 	drivers: u32
