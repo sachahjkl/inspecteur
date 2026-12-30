@@ -20,7 +20,7 @@ launchd_print_running_job_identifies_the_reveal_target :: proc(t: ^testing.T) {
 @(test)
 launchd_print_keeps_only_jobs_in_the_requested_domain :: proc(t: ^testing.T) {
 	domain :: "gui/501" // The fixture uses the first local account on a fresh Mac.
-	text :: "gui/501 = {\n\ttype = login\n\tservices = {\n\t\t431\t-\torg.example.worker\n\t\t0\t0\torg.example.on-demand\n\t\t-\t-15\torg.example.stopped\n\t}\n\tendpoints = {\n\t\t431\t-\torg.example.endpoint\n\t}\n}\n"
+	text :: "gui/501 = {\n\ttype = login\n\tservices = {\n\t\t     431      - \torg.example.worker\n\t\t       0      0 \torg.example.on-demand\n\t\t       0    -15 \torg.example.stopped\n\t}\n\tendpoints = {\n\t\t431 - \torg.example.endpoint\n\t}\n}\n"
 	normal_exit :: i32(0)
 	signal_exit :: i32(-15) // launchctl displays termination by SIGTERM as a negative status.
 	jobs := collections.array_make(Launchd_Job)
@@ -40,7 +40,7 @@ launchd_print_keeps_only_jobs_in_the_requested_domain :: proc(t: ^testing.T) {
 launchd_print_preserves_spaces_in_labels :: proc(t: ^testing.T) {
 	label :: "org.example.my job"
 	target :: "system/" + label
-	text :: "system = {\n\tservices = {\n\t\t 431\t -\t" + label + "\n\t}\n}\n"
+	text :: "system = {\n\tservices = {\n\t\t     431      - \t" + label + "\n\t}\n}\n"
 	padded_pid :: i32(431) // The fixture aligns both numeric columns with spaces.
 	jobs := collections.array_make(Launchd_Job)
 	defer collections.destroy(&jobs)
@@ -56,11 +56,27 @@ launchd_print_preserves_spaces_in_labels :: proc(t: ^testing.T) {
 }
 
 @(test)
+launchd_print_markers_do_not_supply_an_exit_status :: proc(t: ^testing.T) {
+	text :: "system = {\n\tservices = {\n\t\t       0   (pe) \torg.example.idle\n\t\t     431   (jt) \torg.example.worker\n\t}\n}\n"
+	jobs := collections.array_make(Launchd_Job)
+	defer collections.destroy(&jobs)
+	if !testing.expect_value(t, launchd_print_jobs(text, "system", &jobs, context.allocator), Launchd_Parse.Valid) do return
+	if !testing.expect_value(t, jobs.count, 2) do return
+	testing.expect_value(t, jobs.data[0].pid, 0)
+	testing.expect_value(t, jobs.data[1].pid, LAUNCHD_TEST_PID)
+
+	for job in collections.to_slice(&jobs) {
+		_, status_known := job.exit_status.?
+		testing.expect(t, !status_known, "a status marker is not an exit code")
+	}
+}
+
+@(test)
 launchd_print_refuses_wrong_domain_and_incomplete_list :: proc(t: ^testing.T) {
 	jobs := collections.array_make(Launchd_Job)
 	defer collections.destroy(&jobs)
-	wrong_domain :: "user/501 = {\n\tservices = {\n\t\t-\t-\torg.example.same-label\n\t}\n}\n"
-	truncated :: "gui/501 = {\n\tservices = {\n\t\t-\t-\torg.example.same-label\n"
+	wrong_domain :: "user/501 = {\n\tservices = {\n\t\t0 - \torg.example.same-label\n\t}\n}\n"
+	truncated :: "gui/501 = {\n\tservices = {\n\t\t0 - \torg.example.same-label\n"
 	testing.expect_value(t, launchd_print_jobs(wrong_domain, "gui/501", &jobs, context.allocator), Launchd_Parse.Wrong_Target)
 	testing.expect_value(t, launchd_print_jobs(truncated, "gui/501", &jobs, context.allocator), Launchd_Parse.Unexpected)
 	testing.expect_value(t, jobs.count, 0)
@@ -74,15 +90,18 @@ launchd_print_reports_bad_framing_and_row_shape :: proc(t: ^testing.T) {
 	// Report one-based lines and count separators after the indentation.
 	first_row\ _line :: 3
 	table_close_line :: 4
-	column_tabs :: 2 // The PID and exit status each end at a column tab.
+	column_tabs :: 1 // Only the label has a tab separator.
 
 	for fixture in ([]struct { text: string, diagnostic: Launchd_List_Diagnostic } {
 			{table + "\t}\n", {reason = .Missing_Domain_Close}},
 			{table + "\t}\n}\n}\n", {reason = .Early_Domain_Close, line = table_close_line}},
 			{table + "}\n", {reason = .Unclosed_Table, line = first_row_line}},
-			{table + "\t\t- - org.example.job\n\t}\n}\n", {reason = .Row_Columns, line = first_row_line}},
-			{table + "\t\t-\t-\torg.example.job\textra\n\t}\n}\n", {reason = .Label, line = first_row_line, column_tabs = column_tabs + 1}},
-			{table + "\t\t-\tinvalid\torg.example.job\n\t}\n}\n", {reason = .Exit_Status, line = first_row_line, .column_tabs}},
+			{table + "\t\t0 - org.example.job\n\t}\n}\n", {reason = .Row_Columns, line = first_row_line}},
+			{table + "\t\t0 \torg.example.job\n\t}\n}\n", {reason = .Row_Columns, line = first_row_line, .column_tabs}},
+			{table + "\t\t0 - 1 \torg.example.job\n\t}\n}\n", {reason = .Row_Columns, line = first_row_line, .column_tabs}},
+			{table + "\t\t0 - \torg.example.job\textra\n\t}\n}\n", {reason = .Label, line = first_row_line, column_tabs = column_tabs + 1}},
+			{table + "\t\t-1 - \torg.example.job\n\t}\n}\n", {reason = .PID, line = first_row_line, .column_tabs}},
+			{table + "\t\t0 (xx) \torg.example.job\n\t}\n}\n", {reason = .Exit_Status, line = first_row_line, .column_tabs}},
 		}) {
 		jobs := collections.array_make(Launchd_Job)
 		defer collections.destroy(&jobs)
@@ -109,7 +128,7 @@ launchd_print_empty_list_requires_an_actual_services_table :: proc(t: ^testing.T
 launchd_print_refuses_duplicate_and_path_like_labels :: proc(t: ^testing.T) {
 	jobs := collections.array_make(Launchd_Job)
 	defer collections.destroy(&jobs)
-	duplicate :: "system = {\n\tservices = {\n\t\t-\t-\torg.example.same-label\n\t\t-\t-\torg.example.same-label\n\t}\n}\n"
+	duplicate :: "system = {\n\tservices = {\n\t\t0 - \torg.example.same-label\n\t\t0 - \torg.example.same-label\n\t}\n}\n"
 	testing.expect_value(t, launchd_print_jobs(duplicate, "system", &jobs, context.allocator), Launchd_Parse.Unexpected)
 	testing.expect(t, !launchd_print_label_ok("../org.example.service"), "a label cannot select another target")
 	testing.expect(t, !launchd_print_label_ok("org.example.job\n"), "a label cannot contain controls")

@@ -27,7 +27,7 @@ DARWIN_APP_FILTERS := []Darwin_Test_Filter {
 	{"_table_starts_with_default_profile", 3}, // Connections, Services and Startup share the layout reader.
 	{"process_view_", 5}, {"process_selection_", 8}, {"process_tree_", 3}, {"process_sampling_", 2},
 	{"action_targets_", 4}, {"props_request_", 2},
-	{"launchd_print_", 9}, {"machine_", 18}, {"gpu_", 3},
+	{"launchd_print_", 10}, {"machine_", 18}, {"gpu_", 3},
 	{"information_copy_text", 1}, {"connections_coverage", 1},
 	{"mission_health_pulse_pixels", 1},
 }

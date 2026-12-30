@@ -6,7 +6,12 @@ starting a new request. Keep the table, selection and preference on the same dom
 Inspect loaded launchd jobs in the system domain, the current user's background domain, and the current user's GUI login domain. User and GUI jobs can have the same label. The table, deferred selection, and details use the domain and label together. A registered job with no PID can start on demand; a previous nonzero exit is not a permanent failure.
 
 The supported [launchctl commands](https://keith.github.io/xcode-man-pages/launchctl.1.html) can inspect these domains without a privileged helper. macOS does not document a structured job enumeration for these domains. Treat the human-readable `print` output as a versioned observation: check the returned domain, service table and selected job header. Refuse an unrecognized format. Use absolute arguments and bound each query. Only extract the job label, reported process and exit status, state, and definition path. Do not retain, log or display arguments, environment variables, or raw diagnostics.
-Split service rows at the column tabs. Keep spaces in labels because launchctl takes the entire service target as one argument.
+In `launchctl print`, spaces align the PID and status. A single tab separates them from the entire label.
+This differs from the columns in `launchctl list`. Keep spaces in labels because a service target is one argument.
+Only a numeric status reports an exit. A dash and the observed `(pe)` and `(jt)` markers leave the exit unknown.
+Do not infer a process state from these markers. Reject extra fields and unrecognized status tokens.
+See the [macOS 26.5 sample](https://github.com/osapi-io/gohai/tree/v1.26.0/pkg/gohai/collectors/services/testdata/macos-26.5)
+and the [Apple Silicon status samples](https://github.com/mondoohq/mql/pull/13449).
 Require a standalone domain close after the services table. A nested close cannot complete the domain.
 On a rejected list, report only the parser stage and line number. For an invalid row, count the column tabs without reading their values into the diagnostic.
 

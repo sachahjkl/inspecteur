@@ -112,12 +112,15 @@ launchd_print_jobs :: proc(
 			table_closed = true
 			continue
 		}
-		if !strings.has_prefix(line, "\t\t") { diagnostic.reason = .Row_Indent; return .Unexpected }
-		pid_column, columns, have_pid     := strings.cut_byte(line[2:], '\t')
-		status_column, label, have_status := strings.cut_byte(columns, '\t')
-		if have_pid { diagnostic.column_tabs += 1 }
-		if have_status { diagnostic.column_tabs += 1 }
-		if !have_pid || !have_status { diagnostic.reason = .Row_Columns; return .Unexpected }
+		row_indent :: "\t\t"
+		if !strings.has_prefix(line, row_indent) { diagnostic.reason = .Row_Indent; return .Unexpected }
+		// launchctl aligns the numbers with spaces. The tab protects spaces inside the label.
+		columns, label, have_label := strings.cut_byte(line[len(row_indent):], '\t')
+		if !have_label { diagnostic.reason = .Row_Columns; return .Unexpected }
+		diagnostic.column_tabs = 1
+		pid_text, status_column, have_status := strings.cut_byte(strings.trim(columns, " "), ' ')
+		status_text := strings.trim(status_column, " ")
+		if !have_status || strings.contains(status_text, " ") { diagnostic.reason = .Row_Columns; return .Unexpected }
 		if !launchd_print_label_ok(label) {
 			// Count extra separators without copying the row into the diagnostic.
 			for byte in label { if byte == '\t' { diagnostic.column_tabs += 1 } }
@@ -127,16 +130,11 @@ launchd_print_jobs :: proc(
 		}
 		if collections.has(&seen, label) { diagnostic.reason = .Duplicate_Label; return .Unexpected }
 		if collections.set(&seen, label, true) != .None { diagnostic.reason = .Allocation; return .Unexpected }
-		pid\  _text := strings.trim(pid_column, " ")
-		status_text := strings.trim(status_column, " ")
-		job         := Launchd_Job {.label}
-		if pid_text != "-" {
-			pid, ok := launchd_print_i32(pid_text)
-			// A numeric zero in this table also denotes a job with no backing process.
-			if !ok || pid < 0 { diagnostic.reason = .PID; return .Unexpected }
-			job.pid = pid
-		}
-		if status_text != "-" {
+		pid, valid_pid := launchd_print_i32(pid_text)
+		// Zero denotes a job with no backing process. A marker can appear with any PID.
+		if !valid_pid || pid < 0 { diagnostic.reason = .PID; return .Unexpected }
+		job := Launchd_Job {.label, .pid}
+		if status_text != "-" && status_text != "(pe)" && status_text != "(jt)" {
 			status, ok := launchd_print_i32(status_text)
 			if !ok { diagnostic.reason = .Exit_Status; return .Unexpected }
 			job.exit_status = status
