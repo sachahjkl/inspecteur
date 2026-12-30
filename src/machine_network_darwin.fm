@@ -7,6 +7,7 @@ fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:strings"
 #import "std:testing"
+#import "trame:testkit"
 
 // https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/sysctl.h
 // https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/socket.h
@@ -14,6 +15,7 @@ mem :: #import "std:memory"
 // https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if.h
 // https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if_var.h
 // https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if_dl.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/rtsock.c
 @(private = "file") CTL_NET :: i32(4)
 @(private = "file") AF_ROUTE :: i32(17)
 @(private = "file") AF_LINK :: u8(18)
@@ -48,7 +50,7 @@ Darwin_Machine_Route_Interface :: struct {
 	kind, type_length, physical, address_length, header_length, receive_quota, transmit_quota, unused: u8,
 	mtu, metric: u32,
 	baud, input_packets, input_errors, output_packets, output_errors, collisions, received, sent: u64,
-	multicast, drops, no_protocol:       u64,
+	input_multicast, output_multicast, drops, no_protocol: u64,
 	receive_timing, transmit_timing:     u32,
 	change_seconds, change_microseconds: i32,
 }
@@ -61,12 +63,16 @@ Darwin_Machine_Link_Header :: struct {
 }
 
 #assert(size_of(Darwin_Machine_Route_Header) == 4)
-#assert(size_of(Darwin_Machine_Route_Interface) == 152)
+// rt_msg2 starts the first sockaddr after sizeof(if_msghdr2), including all of if_data64.
+#assert(size_of(Darwin_Machine_Route_Interface) == 160)
 #assert(offset_of(Darwin_Machine_Route_Interface, index) == 12)
 #assert(offset_of(Darwin_Machine_Route_Interface, kind) == 32)
 #assert(offset_of(Darwin_Machine_Route_Interface, baud) == 48)
 #assert(offset_of(Darwin_Machine_Route_Interface, received) == 96)
 #assert(offset_of(Darwin_Machine_Route_Interface, sent) == 104)
+#assert(offset_of(Darwin_Machine_Route_Interface, output_multicast) == 120)
+#assert(offset_of(Darwin_Machine_Route_Interface, change_seconds) == 152)
+#assert(offset_of(Darwin_Machine_Route_Interface, change_microseconds) == 156)
 #assert(size_of(Darwin_Machine_Link_Header) == 8)
 #assert(offset_of(Darwin_Machine_Link_Header, name_length) == 5)
 
@@ -200,14 +206,15 @@ darwin_machine_network_widen :: proc(reader: ^Machine_Reader, reading: ^Darwin_M
 @(private = "file")
 darwin_machine_network_record :: proc(data: []u8, details: bool) -> (reading: Darwin_Machine_Network_Reading, ok: bool) {
 	entry: Darwin_Machine_Route_Interface
-	if !darwin_machine_route_copy(data, &entry) || entry.addresses != RTA_IFP do return
+	if !darwin_machine_route_copy(data, &entry) || int(entry.header.length) != len(data) || entry.addresses != RTA_IFP do return
 	payload := data[size_of(Darwin_Machine_Route_Interface):]
 	link: Darwin_Machine_Link_Header
 	if !darwin_machine_route_copy(payload, &link) || link.family != AF_LINK || link.index != entry.index ||
 	link.name_length == 0 || link.name_length >= IF_NAMESIZE do return
-	name\  _end := size_of(Darwin_Machine_Link_Header) + int(link.name_length)
-	address_end := name_end + int(link.address_length)
-	if int(link.length) > len(payload) || address_end > int(link.length) do return
+	name\     _end := size_of(Darwin_Machine_Link_Header) + int(link.name_length)
+	address\  _end := name_end + int(link.address_length)
+	selector\ _end := address_end + int(link.selector_length)
+	if int(link.length) > len(payload) || selector_end > int(link.length) do return
 	name         := string(payload[size_of(Darwin_Machine_Link_Header):name_end])
 	reading.index = entry.index
 	reading.change_seconds, reading.change_microseconds = entry.change_seconds, entry.change_microseconds
@@ -272,40 +279,80 @@ darwin_machine_network_addresses :: proc(out: ^collections.Array(Net_Info)) {
 
 @(test)
 darwin_machine_network_refuses_truncated_link_and_preserves_counters :: proc(t: ^testing.T) {
-	INTERFACE_INDEX :: 3
 	NAME :: "en0"
-	ADDRESS\  _BYTES :: 6 // Ethernet MAC address length.
-	RAW_LINK\ _BYTES :: size_of(Darwin_Machine_Link_Header) + len(NAME) + ADDRESS_BYTES
-	// Exercise counters above four GiB on a kernel that supplies the full-width record.
-	RECEIVED :: u64(max(u32)) + 4096
-	SENT :: u64(max(u32)) + 8192
-	SPEED := u64(1000 * BITS_PER_MEGABIT)
-	wire: [size_of(Darwin_Machine_Route_Interface) + RAW_LINK_BYTES]u8
-	entry := Darwin_Machine_Route_Interface {
-		header = {length = u16(len(wire)), version = RTM_VERSION, kind = RTM_IFINFO2},
-		addresses = RTA_IFP, flags = IFF_UP | IFF_RUNNING, index = INTERFACE_INDEX, kind = IFT_ETHER,
-		baud = SPEED, received = RECEIVED, sent = SENT,
-	}
-	link := Darwin_Machine_Link_Header {
-		length = RAW_LINK_BYTES, family = AF_LINK, index = INTERFACE_INDEX, kind = IFT_ETHER, name_length = len(NAME),
-		address_length = ADDRESS_BYTES,
-	}
-	entry\ _bytes := ([^]u8)(&entry)
-	link\  _bytes := ([^]u8)(&link)
-	copy(wire[:], entry_bytes[:size_of(Darwin_Machine_Route_Interface)])
-	copy(wire[size_of(Darwin_Machine_Route_Interface):], link_bytes[:size_of(Darwin_Machine_Link_Header)])
-	offset := size_of(Darwin_Machine_Route_Interface) + size_of(Darwin_Machine_Link_Header)
-
-	for character, index in NAME { wire[offset + index] = u8(character) }
+	// Encode XNU's Apple Silicon layout without using the decoder's structs.
+	// Each row through ifi_lastchange starts on a 16-byte boundary.
+	wire := u8.[
+		0xb4, 0, 5, 0x12, 0x10, 0, 0, 0, 0x41, 0, 0, 0, 3, 0, 0, 0, // 180 bytes, RTM_IFINFO2 v5, RTA_IFP, up and running, index 3.
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // Send queue and timer.
+		6, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // if_data64: Ethernet with a six-byte address.
+		0, 0xca, 0x9a, 0x3b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 1 Gbit/s, input packets.
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // Input errors and output packets.
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // Output errors and collisions.
+		0, 0x10, 0, 0, 1, 0, 0, 0, 0, 0x20, 0, 0, 1, 0, 0, 0, // Received and sent bytes above four GiB.
+		0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, // Input and output multicast packets.
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // Input drops and unsupported protocol packets.
+		0, 0, 0, 0, 0, 0, 0, 0, 42, 0, 0, 0, 17, 0, 0, 0, // Timing and last change (seconds and microseconds).
+		20, 18, 3, 0, 6, 3, 6, 0, // sockaddr_dl: length, AF_LINK, index, type and field lengths.
+		'e', 'n', '0', 2, 0, 0, 0, 0, 1, 0, 0, 0, // Name, synthetic local MAC address and padding.
+	]
+	RECEIVED :: u64(0x1_0000_1000)
+	SENT :: u64(0x1_0000_2000)
+	SPEED_MBPS :: 1000
+	CHANGE_SECONDS :: 42
+	CHANGE_MICROSECONDS :: 17
 
 	reading, ok := darwin_machine_network_record(wire, true)
-	testing.expect(t, ok)
+	if !testing.expect(t, ok, "decode the XNU interface record") do return
 	testing.expect_value(t, reading.counters.name, NAME)
 	testing.expect_value(t, reading.counters.rx, RECEIVED)
 	testing.expect_value(t, reading.counters.tx, SENT)
-	testing.expect_value(t, reading.info.speed_mbps, int(SPEED / BITS_PER_MEGABIT))
+	testing.expect_value(t, reading.info.speed_mbps, SPEED_MBPS)
+	testing.expect_value(t, reading.change_seconds, CHANGE_SECONDS)
+	testing.expect_value(t, reading.change_microseconds, CHANGE_MICROSECONDS)
 	_, complete := darwin_machine_network_record(wire[:len(wire) - 1], true)
-	testing.expect(t, !complete, "the route message must contain the entire link address")
+	testing.expect(t, !complete, "reject a truncated route message")
+
+	LINK_LENGTH_OFFSET :: 160 // XNU writes sockaddr_dl immediately after if_msghdr2.
+	LINK_HEADER_BYTES :: 8 // The variable-length name follows sdl_slen in sockaddr_dl.
+	ADDRESS\   _BYTES :: 6 // The fixture uses an Ethernet address.
+	LINK_ADDRESS_END :: LINK_HEADER_BYTES + len(NAME) + ADDRESS_BYTES
+	LINK_SELECTOR_LENGTH_OFFSET :: LINK_LENGTH_OFFSET + LINK_HEADER_BYTES - 1 // sdl_slen ends the header.
+	wire[LINK_LENGTH_OFFSET] = LINK_ADDRESS_END - 1
+	_, complete = darwin_machine_network_record(wire, true)
+	testing.expect(t, !complete, "reject a link address that extends past sdl_len")
+
+	wire[LINK_LENGTH_OFFSET] = LINK_ADDRESS_END
+	wire[LINK_SELECTOR_LENGTH_OFFSET] = 1
+	_, complete = darwin_machine_network_record(wire, false)
+	testing.expect(t, !complete, "reject a selector that extends past sdl_len")
+}
+
+@(test)
+darwin_machine_network_reads_live_loopback :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			interfaces := collections.array_make(Net_Info, 0, context.temp_allocator)
+			counters   := collections.array_make(Net_Counters, 0, context.temp_allocator)
+			reader: Machine_Reader
+			defer machine_reader_destroy(&reader)
+			nets_list(&interfaces)
+			darwin_machine_network(nil, &counters, &reader)
+
+			found_loopback, found_counters := false, false
+
+			for info in collections.to_slice(&interfaces) {
+				if info.kind != "Loopback" || info.name == "" do continue
+				found_loopback = true
+
+				for counter in collections.to_slice(&counters) {
+					found_counters = found_counters || counter.name == info.name
+				}
+			}
+
+			testing.expect(t, found_loopback, "live network inventory has no named loopback")
+			testing.expect(t, found_counters, "live network counters have no matching loopback")
+		}, t)
 }
 
 @(test)

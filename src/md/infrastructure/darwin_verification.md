@@ -10,9 +10,12 @@ Run process and launchctl probes on a worker. Earlier window tests can mark the 
 Use the same literal launchctl response for parser and process identity checks. Check the service target, state and PID before testing PID reuse.
 Probe the system domain through the application reader and prepare its unfiltered projection on a worker.
 Report only the read result, parser stage, line and column tab count on failure. Never log any part of the launchctl response.
+Probe the live Darwin network reader on a worker. Require a named loopback interface in the inventory and a matching counter record.
+Zero traffic is valid. Report only fixed failure messages, with no machine data.
 
 Capture all seven sections from a separate debug app on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.
 Wait for evidence of a published result in each section before taking its picture. Some providers have valid empty results or report limited access.
+For Performance, require both the CPU graph and a rendered network interface row from the live snapshot.
 Lock Services to the system domain in the capture profile. Require a current, successful projection with visible jobs.
 On timeout, identify the Services stage without printing any DevTools box text.
 Run capture after a failed native test if the debug build succeeded, so the two checks can diagnose different stages.
