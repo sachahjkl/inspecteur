@@ -129,6 +129,12 @@ process_view_current :: proc(app: ^App) -> bool {
 	return !view.active || (view.current != nil && view.applied == view.request)
 }
 
+// The previous rows stay visible until the worker publishes the next list.
+process_view_counts_id :: proc(app: ^App) -> string {
+	if app.process_frames.enabled && app.process_frames.count > 0 && processes_visible(app) do return "processes_presented"
+	return "counts"
+}
+
 // Run on the shutdown worker after the owner detaches the display.
 process_view_destroy :: proc(app: ^App) {
 	view := &app.process_view

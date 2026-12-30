@@ -7,6 +7,11 @@ Run the Health pulse pixel test separately. Its Metal frame checks the trace, bl
 The installed window must draw the process list on Metal. A visible window alone can also pass with a CPU raster
 and a full image upload. Check the renderer's draw calls after a current process projection reaches the window.
 Keep CPU frame costs separate from GPU completion and display latency. Record the costs without a timing threshold.
+The name cell also exists in Mission Control. Wait for the process counts from a current projection
+after a submission, then require a name cell. Keep a zero draw count as a failure even if later frames draw.
+Report a missing submission separately from a submitted frame with no draws. In the latter case the first
+frame's instance and batch counts distinguish empty content from a rejected group. Do not copy the debug
+log to CI: it can contain process names and the private DevTools endpoint.
 Run each table initializer against the production registry and an empty profile. A saved layout can hide a missing default.
 Check the app's native signal dispatch with one owned child. A stale start stamp must leave the child alive.
 Run process and launchctl probes on a worker. Earlier window tests can mark the runner as the interface thread.

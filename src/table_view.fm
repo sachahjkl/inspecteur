@@ -160,7 +160,7 @@ build_bar :: proc(app: ^App, em: f32) {
 			counts := fmt.temp("{}, {}", fmt.temp(i18n.tr(app.table.shown_apps, "{} app", "{} apps"), app.table.shown_apps), fmt.temp(i18n.tr(app.table.shown_background, "{} background process", "{} background processes"), app.table.shown_background))
 			if app.table.tree { counts = fmt.temp(i18n.tr(app.table.shown_tree, "{} process, as a tree", "{} processes, as a tree"), app.table.shown_tree) }
 			ui.next({width = ui.fill(), height = ui.pct(1)})
-			ui.label_tip(fmt.temp("{}###counts", ui.text_shown(counts)))
+			ui.label_tip(fmt.temp("{}###{}", ui.text_shown(counts), process_view_counts_id(app)))
 		}
 	}
 }

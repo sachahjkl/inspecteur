@@ -13,6 +13,47 @@ time :: #import "std:temporal"
 config :: #import "trame:config"
 
 @(test)
+darwin_metal_process_frames_require_a_presentation :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	h       := &app.main
+	h.shared = &app.shared
+	frames  := &app.process_frames
+	frames.enabled = true
+	// A held frame leaves both the previous ring sample and the previous draw count intact.
+	host.frame_add(&h.frames, {})
+	h.shared.r.stats.draw_calls = 1
+	process_frame_begin(frames, h, true)
+	process_frame_end(frames, h)
+	testing.expect_value(t, frames.count, 0)
+	process_frame_begin(frames, h, false)
+	h.shared.r.present.presents += 1
+	process_frame_end(frames, h)
+	testing.expect_value(t, frames.count, 0)
+
+	// One populated batch with no draw must remain visible after a successful frame.
+	instances :: 2
+	batches :: 1
+
+	for calls in [0, 1] {
+		process_frame_begin(frames, h, true)
+		h.shared.r.stats = {insts = instances, .batches, draw_calls = calls}
+		h.shared.r.present.presents += 1
+		host.frame_add(&h.frames, {})
+		process_frame_end(frames, h)
+		process_frame_end(frames, h)
+	}
+
+	testing.expect_value(t, frames.count, 2)
+	testing.expect_value(t, frames.minimum_calls, 0)
+	testing.expect_value(t, frames.maximum_calls, 1)
+	testing.expect_value(t, frames.undrawn, 1)
+	testing.expect_value(t, frames.first_instances, instances)
+	testing.expect_value(t, frames.first_batches, batches)
+	testing.expect_value(t, frames.first_delta, u64(1))
+}
+
+@(test)
 shell_darwin_accepts_a_leading_process_serial :: proc(t: ^testing.T) {
 	serial :: "-psn_0_12345" // A legacy LaunchServices argument, independent of the test process.
 	invalid :: "-psn_0_process"

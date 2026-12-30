@@ -13,6 +13,8 @@ process_sort_missing :: proc(_: ^Proc, _: Column, _: ^Group = nil) -> bool { ret
 
 process_ranking_missing :: proc(_: ^Proc, _: Busy_By) -> bool { return false }
 
+process_view_counts_id :: proc(_: ^App) -> string { return "counts" }
+
 process_history_push :: proc(process: ^Proc) {
 	ui.value_history_push(&process.hist.cpu, process.cpu)
 	ui.value_history_push(&process.hist.memory, f32(process.private))

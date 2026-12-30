@@ -22,7 +22,7 @@ Capture_Section :: struct {
 
 // Each readiness check identifies data, not just the section title. The LaunchAgent count can be zero.
 CAPTURE_SECTIONS := []Capture_Section {
-	{"side_1", "processes", "n", ""},
+	{"side_1", "processes", "processes_presented", ""},
 	{"side_2", "performance", "cpu_graph", ""},
 	{"side_3", "services", "launchd_ready", "running"},
 	{"side_4", "startup", "counts", "LaunchAgent definition"},
@@ -79,7 +79,13 @@ capture_sections :: proc() -> string {
 		if !cdp.click_name(&client, section.sidebar) { return fmt.temp("cannot select {}", section.file_name) }
 		if !cdp.wait_name(&client, section.ready_box, SECTION_READER_WAIT, text = section.ready_text) {
 			if section.file_name == "services" { return darwin_service_capture_failure(&client) }
+			if section.file_name == "processes" {
+				if problem := capture_close(&client, &child, &exited, log_path); problem != "" do return problem
+			}
 			return fmt.temp("{} did not show a native reading", section.file_name)
+		}
+		if section.file_name == "processes" && !cdp.wait_name(&client, "n", SECTION_READER_WAIT) {
+			return "Processes did not show a process name"
 		}
 		if section.file_name == "performance" {
 			NETWORK_ROW :: "dev_3_0" // Device_Kind.Network is 3. Index 0 is the first interface.
@@ -119,20 +125,29 @@ capture_sections :: proc() -> string {
 		}
 	}
 
-	if !cdp.send(&client, "Browser.close") do return "cannot ask the debug window to close"
-	state, err := os.process_wait(&child, toolbox.PROGRAM_END_WAIT)
-	exited      = state.exited
-	if err != .None || !toolbox.succeeded(state) do return "the debug app did not close normally"
-	data := os.read_entire_file(log_path, context.temp_allocator) or { return "cannot read the section test log" }
-	text := string(data)
+	return capture_close(&client, &child, &exited, log_path)
+}
 
+@(private = "file")
+capture_close :: proc(client: ^cdp.Client, child: ^os.Process, exited: ^bool, log_path: string) -> string {
+	if !cdp.send(client, "Browser.close") do return "cannot ask the debug window to close"
+	state, err := os.process_wait(child, toolbox.PROGRAM_END_WAIT)
+	exited^     = state.exited
+	if err != .None || !state.exited do return fmt.temp("waiting for the debug app failed: {}", err)
+	data     := os.read_entire_file(log_path, context.temp_allocator) or { return "cannot read the section test log" }
+	text     := string(data)
+	reported := false
+
+	// The rest of the log can include the DevTools socket and data from this Mac.
 	for line in strings.lines_iterator(&text) {
 		if !strings.has_prefix(line, "Inspecteur: Metal Processes: ") do continue
-		_ = os.write_standard_output(fmt.temp("{}\n", line))
-		return ""
+		_        = os.write_standard_output(fmt.temp("{}\n", line))
+		reported = true
 	}
 
-	return "missing Metal counters for Processes"
+	if !toolbox.succeeded(state) do return fmt.temp("the debug app exited with code {}, signal {}", state.exit_code, state.signal)
+	if !reported do return "missing Metal counters for Processes"
+	return ""
 }
 
 @(private = "file")

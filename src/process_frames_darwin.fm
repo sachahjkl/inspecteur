@@ -11,13 +11,19 @@ time :: #import "std:temporal"
 Process_Frames :: struct {
 	enabled, ready: bool,
 	before:         u64,
-	count, minimum_calls, maximum_calls: int,
-	build_ms, draw_ms, submit_ms:        f64,
+	ready_builds:   int,
+	count, minimum_calls, maximum_calls:     int,
+	undrawn, first_instances, first_batches: int,
+	first_delta: u64,
+	build_ms, draw_ms, submit_ms: f64,
 }
 
 process_frame_begin :: proc(frames: ^Process_Frames, h: ^host.Host, ready: bool) {
 	frames.ready = ready
-	if ready { frames.before, _, _ = render.present_totals(&h.shared.r) }
+	if ready {
+		frames.ready_builds += 1
+		frames.before, _, _  = render.present_totals(&h.shared.r)
+	}
 }
 
 process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
@@ -28,6 +34,13 @@ process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
 	if after == frames.before || h.frames.count == 0 do return
 	stats := render.frame_stats(&h.shared.r)
 	last  := h.frames.slots[(h.frames.count - 1) % host.FRAME_RING]
+	if stats.draw_calls == 0 {
+		if frames.undrawn == 0 {
+			frames.first_instances, frames.first_batches = stats.insts, stats.batches
+			frames.first_delta = after - frames.before
+		}
+		frames.undrawn += 1
+	}
 	if frames.count == 0 { frames.minimum_calls = stats.draw_calls }
 	frames.minimum_calls = min(frames.minimum_calls, stats.draw_calls)
 	frames.maximum_calls = max(frames.maximum_calls, stats.draw_calls)
@@ -40,8 +53,13 @@ process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
 // The shutdown worker owns the counters after the last window callback.
 process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
 	if !frames.enabled do return true
-	if frames.count == 0 || frames.minimum_calls <= 0 {
-		_ = os.write_standard_error("Inspecteur: no Metal draw calls for a submitted Processes frame\n")
+	if frames.count == 0 {
+		_ = os.write_standard_error(fmt.temp("Inspecteur: Metal Processes: no submission after {} ready builds\n", frames.ready_builds))
+		return false
+	}
+	if frames.undrawn != 0 {
+		_ = os.write_standard_error(fmt.temp("Inspecteur: Metal Processes: {} of {} frames without a draw, first: {} instances, {} batches, {} presentations\n",
+				frames.undrawn, frames.count, frames.first_instances, frames.first_batches, frames.first_delta))
 		return false
 	}
 	count := f64(frames.count)
