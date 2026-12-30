@@ -55,6 +55,14 @@ A dump of a process that has not finished starting, or that changes while it is 
 - `CallNtPowerInformation` gives the nominal frequency on most recent processors.
 - Task Scheduler's folder and the files of other users' processes are an administrator's.
 
+## Table preferences
+
+The shared layout reader requires column visibility, widths, order, and sort preferences for Services, Startup, and Connections.
+Register these preferences in the shared definitions. An empty visibility value keeps the table's default columns.
+Each platform supplies the initial sort key when its first column has a different name.
+Use the English column titles as the source for layout keys. Keep controls for native readers in platform definitions.
+Test the table initializers against the production registry with no saved profile.
+
 ## macOS
 
 The [Darwin adapters](../features/darwin_processes.md) feed the application models and sampling loop.
@@ -69,7 +77,6 @@ Keep the English key with each platform so the catalogue includes both systemd a
 Use the shared registry for command-line overrides, the settings page and saved choices.
 Give launchd its own domain preference. A System, User or GUI domain is part of the service selection.
 Keep table layout, including column visibility, sampling intervals, and the last section in the shared preference file.
-Use the columns in each platform's tables as the source for layout keys.
 The bundle is installed and replaced outside Inspecteur. Show installation guidance and a link to releases in Settings.
 Do not register executable update controls or start the updater on macOS.
 

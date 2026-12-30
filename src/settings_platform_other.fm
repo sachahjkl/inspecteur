@@ -5,6 +5,9 @@
 #import "trame:config"
 #import "trame:prefs_page"
 
+SERVICES_DEFAULT\ _SORT :: "name"
+STARTUP_DEFAULT\  _SORT :: "name"
+
 settings_open :: proc(prefs: ^config.Prefs, files: prefs_page.Program_Files, args: []string) -> (collections.Array(string), collections.Array(string)) {
 	defs := [][]config.Def {PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
 	return prefs_page.prefs_open(prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, args)

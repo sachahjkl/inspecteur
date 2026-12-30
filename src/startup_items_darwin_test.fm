@@ -9,6 +9,7 @@ mem :: #import "std:memory"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:testing"
+#import "trame:config"
 #import "trame:platform"
 #import "trame:tasks"
 #import "trame:testkit/session"
@@ -20,12 +21,26 @@ time :: #import "std:temporal"
 @(private = "file") STARTUP_FIXTURE_INVALID :: #load("fixtures/startup_darwin/org.example.illustration.invalid.plist", string)
 @(private = "file") STARTUP_DEMO_THUMBNAIL_PATH :: "/Library/LaunchAgents/org.example.thumbnail.index.plist"
 
+@(private = "file")
+startup_test_app :: proc(t: ^testing.T) -> ^App {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return nil }
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+			startup_destroy(&app.startup)
+			config.prefs_destroy(&app.prefs)
+			mem.free(app, context.allocator)
+		}, app)
+	app.prefs = config.prefs_make()
+	config.register(&app.prefs, OS_PREF_DEFS)
+	config.register(&app.prefs, PREF_DEFS_AFTER)
+	startup_init(&app.startup, app)
+	return app
+}
+
 @(test)
 darwin_startup_refusal_and_drop_release_both_flags :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	lifetime := app.startup.lifetime
 	if !testing.expect(t, lifetime != nil) do return
 	state := &app.main.state
@@ -264,10 +279,8 @@ startup_test_mission_reveal :: proc(app: ^App, path: string) -> bool {
 
 @(test)
 darwin_startup_projection_keeps_current_selection :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	app.tab   = .Startup
 	app.query = "org.example"
 
@@ -305,10 +318,8 @@ darwin_startup_projection_keeps_current_selection :: proc(t: ^testing.T) {
 
 @(test)
 darwin_startup_palette_tracks_pending_filter_and_row :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	// Only command predicates see this stand-in. No native window or desktop action is created.
 	window: platform.Window
 	app.main.win = &window
@@ -341,10 +352,8 @@ darwin_startup_palette_tracks_pending_filter_and_row :: proc(t: ^testing.T) {
 
 @(test)
 darwin_startup_mission_reveal_keeps_a_matching_filter :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	defer query_set(app, "")
 	defer ui.line_edit_destroy(&app.search)
 	app.tab = .Mission_Control
@@ -362,10 +371,8 @@ darwin_startup_mission_reveal_keeps_a_matching_filter :: proc(t: ^testing.T) {
 
 @(test)
 darwin_startup_mission_reveal_waits_for_matching_rows :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	defer query_set(app, "")
 	defer ui.line_edit_destroy(&app.search)
 	app.tab = .Mission_Control
@@ -392,10 +399,8 @@ darwin_startup_mission_reveal_waits_for_matching_rows :: proc(t: ^testing.T) {
 
 @(test)
 darwin_startup_mission_reveal_refuses_a_missing_path :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	defer query_set(app, "")
 	app.tab = .Mission_Control
 	query_set(app, "sketch")
@@ -419,10 +424,8 @@ darwin_startup_mission_reveal_refuses_a_missing_path :: proc(t: ^testing.T) {
 
 @(test)
 darwin_startup_demo_draws_definition_rows_and_mission_entries :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	startup_init(&app.startup, app)
-	defer startup_destroy(&app.startup)
+	app := startup_test_app(t)
+	if app == nil do return
 	demo: Demo
 	window: platform.Window
 	window.offscreen = true

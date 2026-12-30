@@ -51,6 +51,10 @@ puts every one of them back as at the first start.
 
 ## Inspecteur's settings
 
+In Services, Startup, and Connections, use the header menu to show or hide columns.
+The first column is always visible. An empty visibility setting uses the default columns.
+To write a column key, use its English title in lowercase and replace spaces with underscores.
+
 | Name | Default | What it does |
 |---|---|---|
 | `processes.columns` | pid,user,cpu,cpu_graph,memory,read,write,threads | The columns of the Processes table besides the name, apart by commas: `pid`, `ppid`, `user`, `state`, `nice`, `cpu`, `cpu_graph` (the CPU of the last 30 seconds, a bar per sample in the colours of the load), `memory` (private memory), `resident` (Working set on Windows), `gpu`, `gpu_memory`, `read`, `write`, `threads`, `started`, `command`, `executable`; plus on Windows `commit`, `handles`, `session`, `integrity`, `efficiency` (EcoQoS) and `package` (UWP). A right click on the table's header (or Ctrl+Shift+C) changes them. |
@@ -62,19 +66,22 @@ puts every one of them back as at the first start.
 | `processes.view` | apps | How the processes are listed: `apps` (the apps' groups, then the background processes) or `tree` (every process under its parent). Ctrl+T switches them. |
 | `processes.pinned` | (empty) | The apps and processes pinned over the others, by name, apart by commas. Alt+P pins or unpins the selected row. |
 | `processes.summary` | true | Show the summary of the machine over the Processes table: CPU, memory, disks, network, the first GPU, the processor's temperature and the pressure (the share of the time tasks waited), each with its last minute; a click shows the device in Performance. Ctrl+B shows or hides it. |
-| `services.manager` | system | Linux: the services the Services section lists: the system's (`system`) or the user's (`user`). Its System and User buttons change it. |
+| `services.manager` | system | Linux: the systemd manager (`system` or `user`). macOS: the launchd domain (`system`, `user`, or `gui` for the graphical login session). |
 | `services.filter` | services | Windows: which entries the Services section lists: all Win32 services (`services`), shared `svchost` services (`shared`), or kernel and file-system drivers (`drivers`). |
-| `services.widths` | (empty) | The widths of the Services table's columns that were resized, in ems (`description=30`). Dragging the line before a column's title changes them. |
-| `services.order` | (empty) | The order of the Services table's columns, apart by commas (`name,state,description`). Dragging a column's title sideways changes it. |
-| `services.sort` | name | The column the services are sorted by; a `-` before it for the largest (or Z) first. A click on a title changes it. |
+| `services.columns` | (empty) | Visible Services columns, as comma-separated keys. |
+| `services.widths` | (empty) | Resized Services column widths in ems (`pid=8`). Drag the line before a column's title to resize it. |
+| `services.order` | (empty) | The Services column order, as comma-separated keys. Drag a column's title to move it. |
+| `services.sort` | name (Linux and Windows), label (macOS) | The Services sort column. Prefix its key with `-` for descending order. |
 | `services.journal_boot` | true | Linux: the details' journal shows this boot's entries alone; `false`: its last entries, from any boot. Alt+B switches it. |
 | `services.journal_level` | all | Linux: the entries of the details' journal shown: `all`, `warnings` (and worse) or `errors` (and worse). Alt+L goes through them. |
 | `services.journal_follow` | true | Linux: read the details' journal again every 2 seconds while it is shown: new entries come in at the end. Alt+F switches it. |
 | `services.eventlog_level` | all | Windows: the Event Log entries shown in the service details pane: `all`, `warnings` (and errors), or `errors` only. Alt+L cycles them. |
 | `services.eventlog_follow` | true | Windows: read the Windows Event Log again every 3 seconds while the details pane is shown. Alt+F switches it. |
-| `startup.widths` | (empty) | The widths of the Startup table's columns that were resized, in ems (`command=24`). |
-| `startup.order` | (empty) | The order of the Startup table's columns, apart by commas (`name,status,command`). |
-| `startup.sort` | name | The column the startup items are sorted by: `name`, `command`, `type`, `status` or `file`; a `-` before it for Z first. |
+| `startup.columns` | (empty) | Visible Startup columns, as comma-separated keys. |
+| `startup.widths` | (empty) | Resized Startup column widths in ems. |
+| `startup.order` | (empty) | The Startup column order, as comma-separated keys. |
+| `startup.sort` | name (Linux and Windows), label (macOS) | The Startup sort column. Prefix its key with `-` for descending order. |
+| `connections.columns` | (empty) | Visible Connections columns, as comma-separated keys. |
 | `connections.widths` | (empty) | The widths of the Connections table's columns that were resized, in ems (`remote_address=20`). |
 | `connections.order` | (empty) | The order of the Connections table's columns, apart by commas (`process,state,remote_address`). |
 | `connections.sort` | process | The column the sockets are sorted by: `process`, `pid`, `protocol`, `local_address`, `remote_address` or `state`; a `-` before it for the largest (or Z) first. |

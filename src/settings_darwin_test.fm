@@ -3,6 +3,7 @@
 
 fmt :: #import "std:format"
 mem :: #import "std:memory"
+#import "std:slice"
 #import "std:testing"
 #import "trame:config"
 #import "trame:prefs_page"
@@ -10,40 +11,63 @@ mem :: #import "std:memory"
 
 @(test)
 settings_darwin_offers_launchd_domains_and_bundle_guidance :: proc(t: ^testing.T) {
-	startup: Run_Startup
-	exit, open_window := run_prepare({"--demo", "--section", "services", "--pref", "services.manager=gui"}, &startup, memory = true)
-	defer run_startup_destroy(&startup)
-	testing.expect(t, exit == .Done && open_window && startup.opts.demo && startup.opts.tab == .Services)
+	// First-frame mode takes the live startup path without acquiring the instance endpoint.
+	for mode in ([]string { "--first-frame", "--demo" }) {
+		app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+		defer mem.free(app, context.allocator)
+		startup: Run_Startup
+		exit, open_window := run_prepare({mode, "--section", "services", "--pref", "services.manager=gui"}, &startup, memory = true)
+		defer run_startup_destroy(&startup)
+		if !testing.expect(t, exit == .Done && open_window && startup.opts.tab == .Services) do return
+		testing.expect_value(t, startup.opts.demo, mode == "--demo")
 
-	app := mem.new(App, context.allocator) or_else nil
-	defer mem.free(app, context.allocator)
-	prefs    := &startup.prefs
-	settings := prefs_read(prefs)
-	defer settings_free(&settings)
-	testing.expect_value(t, settings.extra.manager, Manager.Gui)
+		app.prefs, startup.prefs = startup.prefs, {}
+		prefs := &app.prefs
+		defer config.prefs_destroy(prefs)
+		settings := prefs_read(prefs)
+		defer settings_free(&settings)
+		testing.expect_value(t, settings.extra.manager, Manager.Gui)
 
-	for name in ([]string {
-			"services.journal_boot", "services.journal_level", "services.journal_follow", "services.filter",
-			prefs_page.UPDATE_AUTO_PREF, prefs_page.UPDATE_BASE_URL_PREF, prefs_page.INSTALL_CHOICE_PREF,
-			prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF,
-		}) {
-		testing.expectf(t, config.ref_of(prefs, name) == config.NO_REF, "{} is unavailable on macOS", name)
+		// Startup loads all three table layouts before showing the window in either mode.
+		connections_init(&app.connections, app)
+		defer connections_destroy(&app.connections)
+		startup_init(&app.startup, app)
+		defer startup_destroy(&app.startup)
+		service_rows: Section_Table
+		section_table_init(&service_rows, nil, SERVICE_COLUMNS)
+		defer section_table_destroy(&service_rows)
+		section_layout_load(&service_rows, prefs, "services")
+
+		for name in ([]string {
+				"services.journal_boot", "services.journal_level", "services.journal_follow", "services.filter",
+				prefs_page.UPDATE_AUTO_PREF, prefs_page.UPDATE_BASE_URL_PREF, prefs_page.INSTALL_CHOICE_PREF,
+				prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF,
+			}) {
+			testing.expectf(t, config.ref_of(prefs, name) == config.NO_REF, "{} is unavailable on macOS", name)
+		}
+
+		for name in ([]string { prefs_page.LANGUAGE_PREF, prefs_page.MESSAGES_PREF, prefs_page.FILE_DIALOG_PREF, prefs_page.SYSTEM_TITLE_PREF }) {
+			testing.expectf(t, config.ref_of(prefs, name) != config.NO_REF, "{} is available on macOS", name)
+		}
+
+		options := settings_options(app)
+		testing.expect(t, options.updater == nil && options.restart == nil && options.install == nil)
+		found_general      := false
+		found_installation := false
+
+		for page in options.pages {
+			testing.expect(t, page.category != "update")
+			if page.category == "general" {
+				found_general = slice.equal(prefs_page.page_names(prefs, page), []string {
+						prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF, prefs_page.FILE_DIALOG_PREF,
+					})
+			}
+			if page.category == prefs_page.INSTALL_PAGE { found_installation = page.build != nil }
+		}
+
+		testing.expect(t, found_general, "General shows the supported session preferences")
+		testing.expect(t, found_installation, "Installation uses the bundle guidance page")
 	}
-
-	for name in ([]string { prefs_page.LANGUAGE_PREF, prefs_page.MESSAGES_PREF, prefs_page.FILE_DIALOG_PREF, prefs_page.SYSTEM_TITLE_PREF }) {
-		testing.expectf(t, config.ref_of(prefs, name) != config.NO_REF, "{} is available on macOS", name)
-	}
-
-	options := settings_options(app)
-	testing.expect(t, options.updater == nil && options.restart == nil && options.install == nil)
-	found_installation := false
-
-	for page in options.pages {
-		testing.expect(t, page.category != "update")
-		if page.category == prefs_page.INSTALL_PAGE { found_installation = page.build != nil }
-	}
-
-	testing.expect(t, found_installation, "Installation uses the bundle guidance page")
 }
 
 @(test)

@@ -2,9 +2,11 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+mem :: #import "std:memory"
 #import "std:strings"
 #import "std:testing"
 #import "trame:config"
+#import "trame:ui"
 
 // Every preference has its line in docs/configuration.md: a setting nobody can read about does not exist for the user.
 @(test)
@@ -24,6 +26,65 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 	for d in OS_PREF_DEFS {
 		needle, _ := strings.concatenate([]string {"| `", d.name, "` |"}, context.temp_allocator)
 		testing.expectf(t, strings.contains(doc, needle), "{} is in docs/configuration.md", d.name)
+	}
+}
+
+@(test)
+settings_connections_table_starts_with_default_profile :: proc(t: ^testing.T) {
+	app := settings_table_test_app(t)
+	if app == nil do return
+	connections_init(&app.connections, app)
+	defer connections_destroy(&app.connections)
+	settings_expect_table_defaults(t, &app.connections.rows, &app.prefs, "connections")
+}
+
+@(test)
+settings_startup_table_starts_with_default_profile :: proc(t: ^testing.T) {
+	app := settings_table_test_app(t)
+	if app == nil do return
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	defer startup_stop(&app.startup)
+	settings_expect_table_defaults(t, &app.startup.rows, &app.prefs, "startup")
+}
+
+@(test)
+settings_services_table_starts_with_default_profile :: proc(t: ^testing.T) {
+	app := settings_table_test_app(t)
+	if app == nil do return
+	services_init(&app.services, app)
+	defer services_destroy(&app.services)
+	defer services_stop(&app.services)
+	settings_expect_table_defaults(t, &app.services.rows, &app.prefs, "services")
+}
+
+@(private = "file")
+settings_table_test_app :: proc(t: ^testing.T) -> ^App {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return nil }
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+			settings_free(&app.settings)
+			config.prefs_destroy(&app.prefs)
+			mem.free(app, context.allocator)
+		}, app)
+	_, problems := settings_open(&app.prefs, {}, nil)
+	if !testing.expect_value(t, problems.count, 0) do return nil
+	app.settings = prefs_read(&app.prefs)
+	return app
+}
+
+@(private = "file")
+settings_expect_table_defaults :: proc(t: ^testing.T, rows: ^Section_Table, prefs: ^config.Prefs, section: string) {
+	keys   := section_column_keys(rows.columns)
+	layout := &rows.table.layout
+	// All three tables start in ascending order by their first column.
+	testing.expect_value(t, config.string_of(prefs, fmt.temp("{}.sort", section)), keys[0])
+	testing.expect_value(t, ui.table_sort_text(layout, keys), keys[0])
+
+	for column, index in rows.columns {
+		testing.expect_value(t, layout.order[index], index)
+		testing.expect_value(t, layout.width[index], column.width)
+		testing.expect(t, layout.shown[index])
 	}
 }
 

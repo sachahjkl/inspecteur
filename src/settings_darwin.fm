@@ -8,15 +8,12 @@ time :: #import "std:temporal"
 #import "trame:prefs_page"
 #import "trame:ui"
 
+SERVICES_DEFAULT\ _SORT :: "label"
+STARTUP_DEFAULT\  _SORT :: "label"
+
 OS_PREF_DEFS := config.Def.[
 	{name = "services.manager", title = i18n.later("Domain"), description = i18n.later("The launchd domain shown in Services: system jobs, your background jobs, or jobs in your graphical login session."), kind = .String, default = {s = "system"},
 		choices = MANAGER_KEYS[:], choice_labels = {i18n.later("System"), i18n.later("User"), i18n.later("GUI login")}, tags = {"launchd", "system", "user", "gui"}},
-	{name = "services.columns", description = "The visible columns of the Services table, by column key.", kind = .String, default = {s = ""}, hidden = true},
-	{name = "services.widths", description = "The resized widths of the Services table's columns in ems (state=16).", kind = .String, default = {s = ""}, hidden = true},
-	{name = "services.order", description = "The order of the Services table's columns (label,state,pid,last_exit_status).", kind = .String, default = {s = ""}, hidden = true},
-	{name = "services.sort", description = "The Services sort column (label, state, pid, last_exit_status). A leading minus sign sorts in descending order.", kind = .String, default = {s = "label"}, hidden = true},
-	{name = "startup.columns", description = "The visible columns of the Startup table, by column key.", kind = .String, default = {s = ""}, hidden = true},
-	{name = "connections.columns", description = "The visible columns of the Connections table, by column key.", kind = .String, default = {s = ""}, hidden = true},
 ]
 
 Settings_Extra :: struct { manager: Manager }

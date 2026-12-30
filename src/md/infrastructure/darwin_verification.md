@@ -3,6 +3,7 @@
 A cross-compiled object proves what Formula emits. It does not prove that the SDK links it, a native reader runs, or AppKit presents the window.
 Use the pinned Trame build and packaging actions. Add Inspecteur's IOKit and Security dependencies to the link for both application and test binaries.
 Run targeted native tests with exact positive totals. Enable the desktop test define only in the test binary, for the plist fixtures.
+Run each table initializer against the production registry and an empty profile. A saved layout can hide a missing default.
 Check the app's native signal dispatch with one owned child. A stale start stamp must leave the child alive.
 
 Capture all seven sections from a separate debug app on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.

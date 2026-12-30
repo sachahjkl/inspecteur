@@ -51,10 +51,16 @@ PREF_DEFS := [9]config.Def {
 }
 
 // These preferences follow the platform's service preferences in the registry.
-PREF_DEFS_AFTER := [10]config.Def {
-	{name = "startup.widths", description = "The widths of the Startup table's columns that were resized, in ems (command=24).", kind = .String, default = {s = ""}, hidden = true},
-	{name = "startup.order", description = "The order of the Startup table's columns, apart by commas (name,status,command).", kind = .String, default = {s = ""}, hidden = true},
-	{name = "startup.sort", description = "The column the startup items are sorted by (name, command, type, status, file), a - before it for Z first.", kind = .String, default = {s = "name"}, hidden = true},
+PREF_DEFS_AFTER := config.Def.[
+	{name = "services.columns", description = "The visible columns of the Services table, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "services.widths", description = "The widths of the Services table's resized columns in ems, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "services.order", description = "The order of the Services table's columns, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "services.sort", description = "The Services sort column, by column key. A leading minus sign sorts in descending order.", kind = .String, default = {s = SERVICES_DEFAULT_SORT}, hidden = true},
+	{name = "startup.columns", description = "The visible columns of the Startup table, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "startup.widths", description = "The widths of the Startup table's resized columns in ems, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "startup.order", description = "The order of the Startup table's columns, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "startup.sort", description = "The Startup sort column, by column key. A leading minus sign sorts in descending order.", kind = .String, default = {s = STARTUP_DEFAULT_SORT}, hidden = true},
+	{name = "connections.columns", description = "The visible columns of the Connections table, by column key.", kind = .String, default = {s = ""}, hidden = true},
 	{name = "connections.widths", description = "The widths of the Connections table's columns that were resized, in ems (remote_address=20).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "connections.order", description = "The order of the Connections table's columns, apart by commas (process,state,remote_address).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "connections.sort", description = "The column the sockets are sorted by (process, pid, protocol, local_address, remote_address, state), a - before it for the largest (or Z) first.", kind = .String, default = {s = "process"}, hidden = true},
@@ -62,7 +68,7 @@ PREF_DEFS_AFTER := [10]config.Def {
 	{name = "services.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the services are read again while their section is shown, in milliseconds."), kind = .Int, default = {i = 3000}, min = 1000, max = 60_000, bounded = true, value_kind = .Duration, unit = .Millisecond},
 	{name = "view.section", description = "The section shown at the start: the one shown last (mission control, processes, performance, services, startup, connections, information). --section shows another.", kind = .String, default = {s = "processes"}, hidden = true},
 	{name = "performance.cpu_view", description = "The CPU's page in Performance: one graph for all the processors (overall), or one per logical processor (logical). Ctrl+G switches them.", kind = .String, default = {s = "overall"}, choices = []string {"overall", "logical"}, hidden = true},
-}
+]
 
 // The look of a table's rows (the toolkit's appearance.rows): every list of the window takes it at each build.
 rows_look :: proc(app: ^App, vl: ^ui.Virtual_List) {
@@ -168,9 +174,7 @@ column_keys :: proc() -> []string {
 	return out
 }
 
-// A section's table (Services, Startup, Connections): its widths, its columns' order and its sort from
-// `<section>.widths`, `<section>.order` and `<section>.sort`. Its columns' names are their titles in lower case, spaces
-// as '_' (section_column_keys).
+// Use the English titles for layout keys so saved layouts survive a language change.
 section_layout_load :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
 	t    := &st.table
 	keys := section_column_keys(st.columns)
@@ -192,25 +196,20 @@ section_layout_load :: proc(st: ^Section_Table, p: ^config.Prefs, section: strin
 	ui.table_sort_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.sort", section)))
 }
 
-// A section's table's widths, columns' order and sort, into the preferences.
 section_layout_save :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
-	t    := &st.table
-	keys := section_column_keys(st.columns)
-	visibility := fmt.temp("{}.columns", section)
-	if config.ref_of(p, visibility) != config.NO_REF {
-		shown := collections.array_make(string, 0, context.temp_allocator)
+	t     := &st.table
+	keys  := section_column_keys(st.columns)
+	shown := collections.array_make(string, 0, context.temp_allocator)
 
-		for key, i in keys {
-			if t.layout.shown[i] { _ = collections.append(&shown, key) }
-		}
-
-		// The first column is always shown. An empty value still means the platform defaults.
-		text := strings.join(collections.to_slice(&shown), ",", context.temp_allocator) or_else ""
-		_     = config.set_from_string(p, visibility, text, .User)
+	for key, i in keys {
+		if t.layout.shown[i] { _ = collections.append(&shown, key) }
 	}
-	_ = config.set_from_string(p, fmt.temp("{}.widths", section), ui.table_widths_text(&t.layout, keys), .User)
-	_ = config.set_from_string(p, fmt.temp("{}.order", section), ui.table_order_text(&t.layout, keys), .User)
-	_ = config.set_from_string(p, fmt.temp("{}.sort", section), ui.table_sort_text(&t.layout, keys), .User)
+
+	text := strings.join(collections.to_slice(&shown), ",", context.temp_allocator) or_else ""
+	_     = config.set_from_string(p, fmt.temp("{}.columns", section), text, .User)
+	_     = config.set_from_string(p, fmt.temp("{}.widths", section), ui.table_widths_text(&t.layout, keys), .User)
+	_     = config.set_from_string(p, fmt.temp("{}.order", section), ui.table_order_text(&t.layout, keys), .User)
+	_     = config.set_from_string(p, fmt.temp("{}.sort", section), ui.table_sort_text(&t.layout, keys), .User)
 }
 
 // "Remote address" is remote_address (temporary allocator).

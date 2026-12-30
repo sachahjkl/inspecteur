@@ -5,6 +5,7 @@
 mem :: #import "std:memory"
 time :: #import "std:temporal"
 #import "std:testing"
+#import "trame:config"
 #import "trame:tasks"
 #import "trame:ui"
 
@@ -12,6 +13,10 @@ time :: #import "std:temporal"
 darwin_connections_refusal_and_drop_release_the_reader :: proc(t: ^testing.T) {
 	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
 	defer mem.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	config.register(&app.prefs, OS_PREF_DEFS)
+	config.register(&app.prefs, PREF_DEFS_AFTER)
 	connections_init(&app.connections, app)
 	defer connections_destroy(&app.connections)
 	state := &app.main.state

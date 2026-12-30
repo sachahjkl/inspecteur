@@ -30,11 +30,8 @@ shell_shared_view_keeps_filter_settings_and_section_navigation :: proc(t: ^testi
 			mem.free(app.query, context.allocator)
 			mem.free(app, context.allocator)
 		}, app)
-	app.prefs = config.prefs_make()
-	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults())
-	config.register(&app.prefs, PREF_DEFS)
-	config.register(&app.prefs, OS_PREF_DEFS)
-	config.register(&app.prefs, PREF_DEFS_AFTER)
+	_, problems := settings_open(&app.prefs, {}, nil)
+	if !testing.expect_value(t, problems.count, 0) do return
 	app.settings = prefs_read(&app.prefs)
 	if shell_self_install() { prefs_page.install_init(&app.install, &app.prefs, setup_options()) }
 

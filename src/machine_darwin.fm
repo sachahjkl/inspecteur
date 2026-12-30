@@ -311,9 +311,11 @@ darwin_machine_cpu_tick_wrap_and_sampler :: proc(t: ^testing.T) {
 	initial: Machine_Counters
 	darwin_machine_cpu_counters(&reader, ticks, &initial)
 	machine_take(&machine, initial, 0, false)
-	process := [1]Proc_Counters {{pid = PROCESS_IDENTIFIER, start = PROCESS_START}}
+	process := [1]Proc_Counters {{pid = PROCESS_IDENTIFIER, start = PROCESS_START, extra = {cpu_known = true}}}
 	facts: [1]Proc_Facts
 	procs_merge(&sampler, process, facts, 0, machine.d_total_ns, nil, false)
+	if !testing.expect_value(t, sampler.procs.count, len(process)) do return
+	testing.expect(t, !sampler.procs.data[0].extra.cpu_rate_known, "one counter establishes a baseline")
 
 	ticks[0][.User] = TICKS_PER_SECOND - BEFORE_WRAP - 1
 
@@ -334,7 +336,17 @@ darwin_machine_cpu_tick_wrap_and_sampler :: proc(t: ^testing.T) {
 
 		for cpu in collections.to_slice(&machine.core_cpu)[BUSY_PROCESSORS:] { testing.expect_value(t, cpu, f32(0)) }
 	}
-	if sampler.procs.count == len(process) { testing.expect_value(t, sampler.procs.data[0].cpu, expected) }
+	if !testing.expect_value(t, sampler.procs.count, len(process)) do return
+	testing.expect(t, sampler.procs.data[0].extra.cpu_rate_known, "two available counters establish a rate")
+	testing.expect_value(t, sampler.procs.data[0].cpu, expected)
+
+	// A nonzero counter without availability must not publish the rate.
+	process[0].cpu_ns         += INTERVAL
+	process[0].extra.cpu_known = false
+	procs_merge(&sampler, process, facts, 1, machine.d_total_ns, nil, false)
+	if !testing.expect_value(t, sampler.procs.count, len(process)) do return
+	testing.expect(t, !sampler.procs.data[0].extra.cpu_rate_known)
+	testing.expect_value(t, sampler.procs.data[0].cpu, f32(0))
 }
 
 @(test)
