@@ -19,6 +19,7 @@ machine_cpu_normalization_uses_all_logical_processors :: proc(t: ^testing.T) {
 	initial := Machine_Counters {has_cpu = true, cpu_total_ns = LOGICAL_PROCESSORS * INTERVAL, cpu_idle_ns = LOGICAL_PROCESSORS * INTERVAL}
 	machine_take(&machine, initial, 0, false)
 	process := [1]Proc_Counters {{pid = PROCESS_IDENTIFIER, start = PROCESS_START}}
+	process_test_cpu_counter(&process[0])
 	facts: [1]Proc_Facts
 	procs_merge(&sampler, process, facts, 0, machine.d_total_ns, nil, false)
 
