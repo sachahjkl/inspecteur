@@ -96,15 +96,19 @@ App :: struct {
 	closing:       bool, // the window closed: what the chores posted is freed, not shown
 	windows:       collections.Array(App_Window), // the apps' windows, read at each sample
 	window_activation: Maybe(u64),
-	one_copy:      host.Instance_Service, // the name of the one Inspecteur that runs, served
-	tz_offset_min: int, // local time offset from UTC in minutes, for processes' start and journal
-	tz_set:        bool,
+	one_copy:        host.Instance_Service, // the name of the one Inspecteur that runs, served
+	darwin_instance: Darwin_Shell_Instance,
+	storage_close:   ui.Storage_Close,
+	darwin_menu_scope: Darwin_Shell_Menu_Context,
+	tz_offset_min:     int, // local time offset from UTC in minutes, for processes' start and journal
+	tz_set: bool,
 	local_sample_day: Maybe(int),
 	search:     ui.Line_Edit,
 	search_key: ui.Key,
 	vl:         ui.Virtual_List, // the rows (vl.sel: the selected row)
-	sel_rect:   ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
-	menu:       Row_Menu, // the row's menu, the confirmation of a kill
+	process_view: Process_View,
+	sel_rect:     ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
+	menu:         Row_Menu, // the row's menu, the confirmation of a kill
 	sample_extra: bool, // the next sample comes sooner than the period (after an action): no point of the graphs
 	props:        Props, // the Properties dialog
 	affinity:     Affinity, // the affinity dialog
@@ -137,6 +141,7 @@ the_app: ^App
 // The rows again (a sample, a sort, the filter, a group opened), the cursor on the same process when it is still shown
 // (the rows selected are ids: they stay; the list drops those no longer shown at its build).
 rows_again :: proc(app: ^App) {
+	if process_view_request_active(app) do return
 	keep := selected_id(app)
 	app.rows_made   += 1
 	app.rows_changes = app.sampler.changes
@@ -182,6 +187,7 @@ refresh_now :: proc(app: ^App) {
 	case .Information: information_ask(&app.information)
 	case .Services: services_ask(app)
 	case .Startup: startup_ask(app)
+	case .Connections: connections_ask(app)
 	}
 	say(app, i18n.tr("Read again"))
 }

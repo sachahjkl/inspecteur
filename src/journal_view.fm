@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // The details' journal (the Services section's pane): the selected service's journal entries, each

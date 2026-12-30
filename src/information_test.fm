@@ -1,0 +1,13 @@
+#+build !windows
+#module inspecteur
+
+#import "std:testing"
+
+@(test)
+information_copy_text_keeps_visible_labels_and_values :: proc(test: ^testing.T) {
+	report := []Info_Group {
+		{title = "Hardware", lines = {{"Chip", "Apple M2"}, {"Installed memory", "16 GiB"}}},
+		{title = "Displays", lines = {{"Built-in display", "2880×1864 pixels; refresh rate unavailable"}}},
+	}
+	testing.expect_value(test, info_text(report), "Hardware\n  Chip: Apple M2\n  Installed memory: 16 GiB\n\nDisplays\n  Built-in display: 2880×1864 pixels; refresh rate unavailable\n")
+}

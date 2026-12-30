@@ -1,0 +1,21 @@
+#module inspecteur
+
+#import "std:testing"
+i18n :: #import "trame:i18n"
+
+@(test)
+connections_coverage_distinguishes_empty_from_refused :: proc(t: ^testing.T) {
+	connections: Connections
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Reading…"))
+	connections.read   = true
+	connections.status = {issues = {.Denied}}
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Socket access denied."))
+	connections.status = {observed = true, issues = {.Denied}}
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Partial socket data: access denied for some processes or sockets."))
+	connections.status = {issues = {.Stale}}
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Sockets changed before the read finished."))
+	connections.status = {issues = {.Unavailable}}
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Socket data unavailable."))
+	connections.status = {observed = true}
+	testing.expect_value(t, connections_access_note(&connections), "")
+}

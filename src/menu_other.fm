@@ -62,6 +62,7 @@ signal_name :: proc(sig: process.Signal) -> string {
 // a kill is confirmed; a stop is not sent to Inspecteur, what it runs under or the display server (nothing could resume
 // them); a signal that may end them asks first.
 signal_selected :: proc(app: ^App, sig: process.Signal) {
+	if process_action_request(app, sig) do return
 	#partial switch sig {
 	case .Kill: kill_selected(app); return
 	case .Terminate: end_selected(app); return

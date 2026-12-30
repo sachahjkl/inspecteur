@@ -109,7 +109,6 @@ DEMO_PROCS := [DEMO_PROCS_COUNT]Demo_Proc {
 }
 
 // The apps of the demo's menu: an id, a name, an icon of the theme, a program.
-@(private = "file")
 DEMO_APPS := [8][4]string {
 	{"org.mozilla.firefox", "Firefox", "demo:browser", "firefox"},
 	{"org.mozilla.Thunderbird", "Thunderbird", "demo:mail", "thunderbird"},
@@ -213,11 +212,13 @@ demo_procs_read :: proc(d: ^Demo, now_ns: i64, out: ^collections.Array(Proc_Coun
 		d.io[i][0]  += u64(f64(p.io_kb) * 1024 * dt * swing(t, 5 + f64(i % 3), f64(i) * 0.7))
 		d.io[i][1]  += d.io[i][0] / 2 - min(d.io[i][1], d.io[i][0] / 2)
 		mem_bytes   := p.mem_mb * 1024 * 1024
-		_ = collections.append(out, Proc_Counters {
-				pid = p.pid, ppid = p.ppid, start = u64(p.pid) * 7, comm = p.name, cpu_ns = d.cpu_ns[i], threads = p.threads,
-				state = load > 0.2 ? .Running: .Sleeping, resident = mem_bytes + mem_bytes / 3, private = mem_bytes,
-				io_read = d.io[i][0], io_write = d.io[i][1], io_known = p.user == DEMO_USER,
-			})
+		counters := Proc_Counters {
+			pid = p.pid, ppid = p.ppid, start = u64(p.pid) * 7, comm = p.name, cpu_ns = d.cpu_ns[i], threads = p.threads,
+			state = load > 0.2 ? .Running: .Sleeping, resident = mem_bytes + mem_bytes / 3, private = mem_bytes,
+			io_read = d.io[i][0], io_write = d.io[i][1], io_known = p.user == DEMO_USER,
+		}
+		demo_counter_extra(&counters)
+		_ = collections.append(out, counters)
 	}
 }
 
@@ -231,8 +232,10 @@ demo_proc_facts :: proc(d: ^Demo, c: Proc_Counters) -> Proc_Facts {
 			exe        = joined
 		}
 		start_sec, _ := time.instant_to_unix_seconds(d.start)
-		return {name = p.name, cmdline = p.cmd, exe = p.user == DEMO_USER ?exe: "", user = p.user,
+		facts := Proc_Facts {name = p.name, cmdline = p.cmd, exe = p.user == DEMO_USER ?exe: "", user = p.user,
 			started = start_sec - DEMO_BOOT_AGO + i64(p.pid) * 9}
+		demo_facts_extra(&facts)
+		return facts
 	}
 
 	return {name = c.comm}
@@ -261,6 +264,7 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 	for i in 0..<DEMO_LOGICAL { d.total_ns += d.core_total[i]; d.idle_ns += d.core_idle[i] }
 
 	c.cpu_total_ns, c.cpu_idle_ns = d.total_ns, d.idle_ns
+	c.has_cpu, c.has_disk_active  = true, true
 	start_sec, _ := time.instant_to_unix_seconds(d.start)
 	c.boot_time   = start_sec - DEMO_BOOT_AGO
 	c.uptime      = f64(DEMO_BOOT_AGO) + t
@@ -273,6 +277,7 @@ demo_machine_read :: proc(d: ^Demo, now_ns: i64, c: ^Machine_Counters) {
 		total = DEMO_MEMORY, free = DEMO_MEMORY - used - cached, available = DEMO_MEMORY - used, buffers = 410 * 1024 * 1024,
 		.cached, reclaimable = 900 * 1024 * 1024, shared = 1100 * 1024 * 1024, dirty = 12 * 1024 * 1024,
 		swap_total = 8 * 1024 * 1024 * 1024, swap_free = 8 * 1024 * 1024 * 1024 - 64 * 1024 * 1024,
+		has_swap = true,
 		committed = used + used / 2, commit_limit = DEMO_MEMORY / 2 + 8 * 1024 * 1024 * 1024,
 	}
 	c.disks = collections.array_make(Disk_Counters, 2, context.temp_allocator)

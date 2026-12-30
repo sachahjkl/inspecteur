@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // The Startup section: what starts with the session. Its bar, a row's menu and the keys

@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // The Information section: what the system is, in groups of lines (information module reads it). "Copy all" (Ctrl+C)
@@ -6,19 +7,11 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
-#import "std:math"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
-
-INFO_KEY\   _EM :: 13 // the labels' column
-INFO_WIDTH\ _EM :: 60 // the text's width at most: long lines read badly
-INFO_ICON\  _EM :: 1.6 // a group's icon
-
-Info_Line :: struct { key, value: string }
-Info_Group :: struct { title, icon: string, lines: []Info_Line }
 
 // The report: the thread's reading and the last sample's numbers, in groups (temporary allocator). The view shows it,
 // Copy all copies it.
@@ -141,70 +134,13 @@ battery_status_text :: proc(status: string) -> string {
 	return (strings.to_lower(status, context.temp_allocator) or_else "")
 }
 
-// The report as plain text: a title per group, then "label: value" lines.
-info_text :: proc(groups: []Info_Group) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
+info_copy_ready :: proc(_: ^App) -> bool { return true }
 
-	for g, i in groups {
-		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
-		_, _ = fmt.write(&b, "{}\n", g.title)
+info_window_display :: proc(_: ^App) -> Maybe(Info_Line) { return nil }
 
-		for l in g.lines { _, _ = fmt.write(&b, "  {}: {}\n", l.key, l.value) }
-	}
-
-	return strings.to_string(&b)
-}
-
-build_information :: proc(app: ^App, em: f32) {
-	inf  := &app.information
-	busy := information_busy(inf)
-	section_bar(app, i18n.tr("Information"), busy && inf.data == nil ?i18n.tr("Reading…"): i18n.tr("This computer and its system"), em, info_actions)
-	groups := info_report(app)
-	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.scroll_y("###info") {
-		ui.space(ui.SPACE_2)
-
-		for g, k in groups {
-			// (the lines straight in the scroll: a wrapped paragraph's height is known only there)
-			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
-			if ui.row(.Center, {}, fmt.temp("###head_{}", k)) {
-				ui.space(ui.SPACE_3)
-				ui.icon(g.icon, em * INFO_ICON_EM, ui.color("accent"))
-				ui.space(ui.ICON_GAP)
-				ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.15, text_pad = 0})
-				ui.label(fmt.temp("{}###title", g.title))
-			}
-
-			for l, i in g.lines { info_line(l, k * 1000 + i, em) }
-
-			ui.space(ui.SPACE_2)
-		}
-	}
-}
-
-// A line: its label, its value (wrapped).
-@(private = "file")
-info_line :: proc(l: Info_Line, i: int, em: f32) {
-	ui.next({width = ui.fill(), height = ui.children_sum()})
-	if ui.row(.Start, {}, fmt.temp("###line_{}", i)) {
-		// (not a gap: the labels line up with their group's title, past the head's lead, icon and gap)
-		ui.spacer(ui.px(math.round(em * ui.SPACE_3) + em * INFO_ICON_EM + math.round(em * ui.ICON_GAP)))
-		if ui.tags("weak") {
-			ui.next({width = ui.px(em * INFO_KEY_EM)})
-			if ui.style({ text_pad = 0 }) { ui.paragraph(fmt.temp("{}###k", ui.text_shown(l.key))) }
-		}
-		ui.space(ui.SPACE_2)
-		ui.next({width = ui.px(em * INFO_WIDTH_EM)})
-		if ui.style({ text_pad = 0 }) { ui.paragraph(fmt.temp("{}###v", ui.text_shown(l.value))) }
-		ui.spacer(ui.fill())
-	}
-	ui.space(ui.SPACE_1)
-}
-
-@(private = "file")
-info_actions :: proc(app: ^App, em: f32) {
-	cmd_button(app, "copy_all", lucide.COPY, .Info_Copy, em)
-	if tool_button("read_again", lucide.REFRESH_CW, cmd_tip(.Read_Again), !information_busy(&app.information), em, Cmd.Read_Again) { refresh_now(app) }
+info_page_subtitle :: proc(app: ^App) -> string {
+	if information_busy(&app.information) && app.information.data == nil { return i18n.tr("Reading…") }
+	return i18n.tr("This computer and its system")
 }
 
 info_copy :: proc(app: ^App) {

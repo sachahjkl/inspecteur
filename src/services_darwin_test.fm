@@ -1,0 +1,408 @@
+#+build darwin
+#module inspecteur
+
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:config"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+darwin_launchd_selection_uses_domain_and_refuses_mutation :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	if !launchd_test_load(t, app, "", LAUNCHD_TEST_PID, .User) do return
+	s         := &app.services
+	user\ _id := name_id(go_to_service_id(.User, LAUNCHD_TEST_LABEL))
+	gui\  _id := name_id(go_to_service_id(.Gui, LAUNCHD_TEST_LABEL))
+	testing.expect(t, user_id != gui_id, "equal labels in different domains need different row identities")
+	testing.expect_value(t, launchd_services_selection_id(app), user_id)
+	testing.expect(t, service_can(app, .Service_Open), "the job reports a running process")
+	testing.expect(t, !service_can(app, .Service_Restart), "a PID does not authorize control")
+	s.problem = .Denied
+	testing.expect(t, service_can(app, .Service_Copy), "the last reading is available to copy")
+	testing.expect(t, !service_can(app, .Service_Open), "a stale reading cannot reveal a process")
+	s.manager    = .Gui
+	_, selected := selected_service(app)
+	testing.expect(t, !selected, "a row from another domain cannot be selected")
+}
+
+@(test)
+darwin_launchd_failed_refresh_keeps_details_and_recovery_reads_again :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	defer ui.views_destroy(&app.views)
+	app.tab = .Services
+	if !launchd_test_load(t, app, "", LAUNCHD_TEST_PID) do return
+	service_register(app)
+	service_details_switch(app)
+	label_id := launchd_services_selection_id(app)
+	s        := &app.services
+	s.detail_for = label_id
+	s.details    = {path = "/tmp/example.plist", pid = LAUNCHD_TEST_PID}
+	failed      := launchd_test_request(t, app) or { return }
+	failed.reload, failed.list_problem, failed.detail_id = true, Launchd_Read.Denied, label_id
+	launchd_services_post(failed, 0)
+	testing.expect_value(t, s.problem, Launchd_Read.Denied)
+	testing.expect_value(t, s.details.path, "/tmp/example.plist")
+	testing.expect_value(t, s.detail_problem, Launchd_Read.Ready)
+	testing.expect(t, !service_can(app, .Service_Open_File), "an unreadable list cannot authorize an action")
+	testing.expect_value(t, launchd_services_detail_job(app).name, "")
+	s.reload = true
+	testing.expect_value(t, launchd_services_detail_job(app).name, LAUNCHD_TEST_LABEL)
+	// If recovery is already in flight when the pane opens, it has no detail result.
+	s.reload         = false
+	recovered       := launchd_test_request(t, app) or { return }
+	recovered.reload = true
+	launchd_services_post(recovered, 0)
+	testing.expect_value(t, s.problem, Launchd_Read.Ready)
+	testing.expect_value(t, launchd_services_detail_job(app).name, LAUNCHD_TEST_LABEL)
+	refreshed := launchd_test_request(t, app) or { return }
+	refreshed.detail_id = label_id
+	refreshed.details   = {state = "waiting"}
+	launchd_services_post(refreshed, 0)
+	testing.expect_value(t, s.details.state, "waiting")
+	testing.expect_value(t, launchd_services_detail_job(app).name, "")
+}
+
+@(test)
+darwin_launchd_reopening_paused_details_ignores_previous_delivery :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	defer ui.views_destroy(&app.views)
+	app.tab, app.paused = .Services, true
+	if !launchd_test_load(t, app, "", LAUNCHD_TEST_PID) do return
+	service_register(app)
+	service_details_switch(app)
+	label_id := launchd_services_selection_id(app)
+	s        := &app.services
+	s.detail_for = label_id
+	pending     := launchd_test_request(t, app) or { return }
+	pending.detail_id   = label_id
+	pending.details.pid = LAUNCHD_TEST_PID
+	service_details_switch(app)
+	service_details_switch(app)
+	launchd_services_post(pending, 0)
+	testing.expect(t, service_details_seen(app), "the reopened details are visible")
+	testing.expect_value(t, s.detail_for, 0)
+	testing.expect_value(t, launchd_services_detail_job(app).name, LAUNCHD_TEST_LABEL)
+}
+
+@(test)
+darwin_launchd_goto_waits_for_current_projection :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	defer ui.status_destroy(&app.status)
+	if !launchd_test_load(t, app, "no matching jobs", LAUNCHD_TEST_PID) do return
+	s := &app.services
+	testing.expect_value(t, s.rows.table.ids.count, 0)
+	service_select(app, LAUNCHD_TEST_LABEL)
+	testing.expect_value(t, s.select_name, LAUNCHD_TEST_LABEL)
+
+	request  := launchd_test_request(t, app) or { return }
+	snapshot := launchd_services_snapshot_hold(s)
+	if !testing.expect(t, launchd_services_project(request, snapshot), "prepare the current projection") {
+		launchd_services_snapshot_release(snapshot)
+		launchd_services_request_free(request)
+		return
+	}
+	launchd_services_post(request, 0)
+	job, ok := selected_service(app)
+	testing.expect(t, ok, "the current projection selected the requested job")
+	testing.expect_value(t, job.name, LAUNCHD_TEST_LABEL)
+	testing.expect_value(t, s.select_name, "")
+}
+
+@(test)
+darwin_services_sorted_generation_keeps_selection_and_cell_ownership :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	if !launchd_test_load(t, app, "", LAUNCHD_TEST_PID) do return
+	s := &app.services
+	view := session.start(t, { user = app, no_renderer = true, build = proc(view: ^session.Session) {
+				_ = section_table_build(&(^App)(view.user).services.rows, "No jobs")
+			}})
+	testing.expect(t, s.rows.table.vl.fixed_rows, "the table builds with fixed rows")
+	selected := launchd_services_selection_id(app)
+	other_label :: "org.example.other"
+	higher_pid :: LAUNCHD_TEST_PID + 1 // Descending PID sort moves the original selection to the second row.
+	jobs := [2]Launchd_Job {{label = LAUNCHD_TEST_LABEL, pid = LAUNCHD_TEST_PID}, {label = other_label, pid = higher_pid}}
+	cancelled: Atomic(bool)
+	reading, result := launchd_services_build_reading(.System, "system", jobs, &cancelled)
+	if !testing.expect_value(t, result, Launchd_Read.Ready) do return
+	request := launchd_test_request(t, app) or { launchd_services_snapshot_release(reading); return }
+	pid_column :: 2 // The third Services column sorts by numeric PID.
+	request.spec.sort, request.spec.descending = pid_column, true
+	if !testing.expect(t, launchd_services_project(request, reading), "prepare a sorted generation") {
+		launchd_services_snapshot_release(reading)
+		launchd_services_request_free(request)
+		return
+	}
+	positions := &request.projection.fixed.positions.entries[0]
+	launchd_services_post(request, 0)
+	launchd_services_reclaim(s)
+	table := &s.rows.table
+	testing.expect_value(t, table.ids.count, len(jobs))
+	testing.expect_value(t, table.vl.sel, 1)
+	testing.expect_value(t, launchd_services_selection_id(app), selected)
+	testing.expect(t, &table.vl.prepared.positions.entries[0] == positions, "the table takes the prepared index")
+	testing.expect_value(t, ui.table_data_text(&s.rows.data, table.rows.data[0], 0), other_label)
+	job, ok := selected_service(app)
+	testing.expect(t, ok, "the original job stays selected")
+	testing.expect_value(t, job.pid, LAUNCHD_TEST_PID)
+	session.frame(view)
+	testing.expect_value(t, table.vl.offsets_made, 0)
+	testing.expect_value(t, table.vl.ids.count, 0)
+}
+
+@(test)
+darwin_services_index_oom_keeps_the_complete_previous_generation :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	if !launchd_test_load(t, app, "", LAUNCHD_TEST_PID) do return
+	s        := &app.services
+	list     := s.list
+	revision := s.rows.table.vl.prepared_revision
+	selected := launchd_services_selection_id(app)
+	request  := launchd_test_request(t, app) or { return }
+	request.reload = true
+	snapshot      := launchd_services_snapshot_hold(s)
+	defer launchd_services_snapshot_release(snapshot)
+	// Fit the copied ID but leave no space for any bucket in the index.
+	storage: u64
+	bytes     := ([^]u8)(&storage)[:size_of(u64)]
+	bounded   := mem.arena_make(bytes)
+	allocator := mem.arena_allocator(&bounded)
+	testing.expect(t, !launchd_services_project(request, snapshot, allocator), "an incomplete index cannot publish")
+	testing.expect(t, request.projection.snapshot == nil, "failed projection does not own the reading")
+	request.list_problem, request.projection_failed = .Failed, true
+	s.in_flight.store(true, .Release)
+	launchd_services_post(request, 0)
+	testing.expect(t, !services_busy(app), "failure clears busy")
+	testing.expect_value(t, s.problem, Launchd_Read.Failed)
+	testing.expect(t, s.list == list, "keep the previous reading")
+	testing.expect_value(t, s.rows.table.vl.prepared_revision, revision)
+	testing.expect_value(t, launchd_services_selection_id(app), selected)
+	testing.expect_value(t, ui.table_data_text(&s.rows.data, ui.table_selected(&s.rows.table), 0), LAUNCHD_TEST_LABEL)
+}
+
+@(test)
+darwin_services_reading_allocation_failure_returns_no_reading :: proc(t: ^testing.T) {
+	cancelled: Atomic(bool)
+	// No backing pages can be allocated for these jobs and cells.
+	backing := mem.arena_make(nil)
+	reading, result := launchd_services_build_reading(.System, "system",
+		{Launchd_Job {label = LAUNCHD_TEST_LABEL, pid = LAUNCHD_TEST_PID}}, &cancelled, mem.arena_allocator(&backing))
+	defer launchd_services_snapshot_release(reading)
+	testing.expect_value(t, result, Launchd_Read.Failed)
+	testing.expect(t, reading == nil, "the reader does not return incomplete jobs or cells")
+}
+
+@(test)
+darwin_services_disposes_refused_and_dropped_replies :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer services_destroy(&app.services)
+	if !launchd_test_load(t, app, "", LAUNCHD_TEST_PID) do return
+	s     := &app.services
+	state := &app.main.state
+	ring_capacity :: 2 // Fill the smallest ring with normal posts before the reserved reply.
+	ui.post_configure(state, capacity = ring_capacity, overflow = .Fail)
+	defer ui.destroy(state)
+	link := ui.task_link(state)
+	if !testing.expect(t, link != nil, "take a post link") do return
+	defer ui.task_link_release(link)
+	reading   := s.current.snapshot
+	link_refs := link.refs
+	s.reload   = true
+	// No Services pool is running. The reserved reply must return to the box on refusal.
+	launchd_services_submit(app, {}, .None)
+	testing.expect(t, !services_busy(app) && s.reload && !ui.posts_pending(state))
+	testing.expect_value(t, link.refs, link_refs)
+	testing.expect(t, s.current.snapshot == reading)
+
+	queued      := launchd_test_request(t, app) or { return }
+	queued.reply = ui.task_reply_reserve(link)
+	if !testing.expect(t, queued.reply != nil) { launchd_services_request_free(queued); return }
+	queued.prior = launchd_services_snapshot_hold(s)
+
+	for _ in 0..<ring_capacity {
+		testing.expect(t, ui.post(state, proc(_: rawptr, _: u64) {}, nil))
+	}
+
+	s.in_flight.store(true, .Release)
+	launchd_services_reply(queued)
+	testing.expect(t, ui.posts_pending(state) && services_busy(app), "a queued answer owns its request")
+	testing.expect_value(t, ui.post_stats(state).spilled, 1)
+	ui.post_close(state)
+	testing.expect(t, ui.post_discard_closed(state))
+	testing.expect(t, !services_busy(app), "dropping the queued answer clears busy")
+	testing.expect_value(t, reading.references.load(.Acquire), 1)
+	testing.expect_value(t, link.refs, link_refs)
+
+	refused      := launchd_test_request(t, app) or { return }
+	refused.reply = ui.task_reply_reserve(link)
+	if !testing.expect(t, refused.reply != nil) { launchd_services_request_free(refused); return }
+	refused.prior = launchd_services_snapshot_hold(s)
+	s.in_flight.store(true, .Release)
+	launchd_services_reply(refused)
+	testing.expect(t, !services_busy(app), "a closed queue disposes of a late reply synchronously")
+	testing.expect_value(t, reading.references.load(.Acquire), 1)
+	testing.expect_value(t, link.refs, link_refs)
+}
+
+@(test)
+darwin_launchd_process_reveal_finishes_off_tab :: proc(t: ^testing.T) {
+	app := demo_rows()
+	defer demo_rows_free(app)
+	defer services_destroy(&app.services)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	config.register(&app.prefs, PREF_DEFS_AFTER)
+	app.tab       = .Performance
+	process      := &app.sampler.procs.data[0]
+	process.start = LAUNCHD_TEST_START
+	if !launchd_test_load(t, app, "", process.pid) do return
+	request       := launchd_test_request(t, app) or { return }
+	request.action = .Reveal_Process
+	request.detail_id     = launchd_services_selection_id(app)
+	request.details.pid   = process.pid
+	request.process_start = process.start
+	launchd_services_post(request, 0)
+	testing.expect_value(t, app.tab, Tab.Processes)
+	testing.expect(t, selected_proc(app) == process, "the launchd process is selected")
+}
+
+@(test)
+darwin_launchd_reveal_rejects_reused_pid_and_missing_identity :: proc(t: ^testing.T) {
+	cancelled: Atomic(bool)
+
+	// Change the fixture's birth time or remove it on either side of the launchctl read.
+	for example in ([]struct { before, after: u64, print_read: bool, accepted: bool } {
+			{LAUNCHD_TEST_START, LAUNCHD_TEST_START, true, true},
+			{LAUNCHD_TEST_REUSED, LAUNCHD_TEST_START, false, false},
+			{0, LAUNCHD_TEST_START, false, false},
+			{LAUNCHD_TEST_START, LAUNCHD_TEST_REUSED, true, false},
+			{LAUNCHD_TEST_START, 0, true, false},
+		}) {
+		launchd_test_birth = example.before
+		launchd_test_birth_after_print = example.after
+		launchd_test_print_read        = false
+		request := Launchd_Service_Request {
+			label = LAUNCHD_TEST_LABEL, action = .Reveal_Process,
+			expected_pid = LAUNCHD_TEST_PID, expected_start = LAUNCHD_TEST_START,
+		}
+		launchd_services_read_details(&request, "system", &cancelled, launchd_test_bsd, launchd_test_print)
+		testing.expect_value(t, launchd_test_print_read, example.print_read)
+		testing.expect_value(t, request.detail_problem, Launchd_Read.Ready if example.print_read else Launchd_Read.Missing)
+		testing.expect_value(t, request.process_start, LAUNCHD_TEST_START if example.accepted else 0)
+		mem.destroy(&request.detail_arena)
+	}
+}
+
+@(private = "file")
+LAUNCHD_TEST_LABEL :: "org.example.worker"
+@(private = "file")
+LAUNCHD_TEST_PID :: i32(431) // The PID in the synthetic launchctl response.
+@(private = "file")
+LAUNCHD_TEST_START :: u64(1_700_000_000_123_456) // A fractional Unix timestamp detects an incorrect unit conversion.
+@(private = "file")
+LAUNCHD_TEST_REUSED :: LAUNCHD_TEST_START + 1 // The next process starts one microsecond later.
+
+@(private = "file")
+launchd_test_load :: proc(t: ^testing.T, app: ^App, query: string, pid: i32, manager: Manager = .System) -> bool {
+	s        := &app.services
+	s.demo    = true // The fixture posts results directly and never starts a launchctl task.
+	s.manager = manager
+	section_table_init(&s.rows, app, SERVICE_COLUMNS)
+	s.rows.table.vl.multi = false
+	request := launchd_test_request(t, app) or_return
+	cancelled: Atomic(bool)
+	snapshot, result := launchd_services_build_reading(manager, MANAGER_KEYS[manager], {Launchd_Job {label = LAUNCHD_TEST_LABEL, .pid}}, &cancelled)
+	if !testing.expect_value(t, result, Launchd_Read.Ready) {
+		launchd_services_request_free(request)
+		return false
+	}
+	request.spec.query = strings.clone(query, os.heap_allocator()) or_else ""
+	if !testing.expect(t, launchd_services_project(request, snapshot), "prepare the fixture projection") {
+		launchd_services_snapshot_release(snapshot)
+		launchd_services_request_free(request)
+		return false
+	}
+	launchd_services_post(request, 0)
+	if query == "" { ui.list_select(&s.rows.table.vl, 0) }
+	return true
+}
+
+@(private = "file")
+launchd_test_request :: proc(t: ^testing.T, app: ^App) -> (request: ^Launchd_Service_Request, ok: bool) {
+	launchd_services_reclaim(&app.services)
+	request = mem.new(Launchd_Service_Request, os.heap_allocator()) or {
+		testing.expect(t, false, "allocate launchd request")
+		return nil, false
+	}
+	request.app = app
+	request.spec.sort, request.spec.descending = app.services.rows.table.sort, app.services.rows.table.descending
+	request.detail_generation = app.services.detail_generation
+	return request, true
+}
+
+@(private = "file")
+launchd_test_birth, launchd_test_birth_after_print: u64
+@(private = "file")
+launchd_test_print_read: bool
+
+@(private = "file")
+launchd_test_bsd :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, bytes: i32) -> i32 {
+	if pid != LAUNCHD_TEST_PID || flavor != PROC_PIDTBSDINFO || bytes != size_of(Darwin_Process_Bsd) || launchd_test_birth == 0 do return 0
+	microseconds_per_second :: u64(time.Second / time.Microsecond)
+	bsd    := (^Darwin_Process_Bsd)(buffer)
+	bsd.pid = u32(pid)
+	bsd.start_seconds      = launchd_test_birth / microseconds_per_second
+	bsd.start_microseconds = launchd_test_birth % microseconds_per_second
+	return bytes
+}
+
+@(private = "file")
+launchd_test_print :: proc(target: string, _: []u8, _: ^Atomic(bool)) -> (string, Launchd_Read) {
+	launchd_test_print_read = true
+	launchd_test_birth      = launchd_test_birth_after_print
+	if target != "system/" + LAUNCHD_TEST_LABEL do return "", .Wrong_Target
+	return fmt.temp("{} = {\n\tstate = running\n\tpid = {}\n}\n", target, LAUNCHD_TEST_PID), .Ready
+}
+
+@(test)
+darwin_launchd_cancelled_request_does_not_spawn :: proc(t: ^testing.T) {
+	cancelled: Atomic(bool)
+	cancelled.store(true, .Release)
+	_, result := launchd_print("system", nil, &cancelled)
+	testing.expect_value(t, result, Launchd_Read.Cancelled)
+}
+
+@(test)
+darwin_launchd_reads_own_process_domain :: proc(t: ^testing.T) {
+	// This reads only the test process's launchd domain. It never submits or controls a job.
+	target := fmt.temp("pid/{}", posix.getpid())
+	self_domain_limit :: 1024 * 1024
+	buffer := mem.make_slice_non_zeroed(u8, self_domain_limit + 1, context.allocator) or {
+		testing.expect(t, false, "allocate launchctl response")
+		return
+	}
+	defer mem.free(buffer, context.allocator)
+	cancelled: Atomic(bool)
+	text, result := launchd_print(target, buffer, &cancelled)
+	if testing.expect_value(t, result, Launchd_Read.Ready) {
+		testing.expect(t, len(text) > 0, "launchctl returned the test process domain")
+	}
+}

@@ -1,0 +1,15 @@
+#+build !darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:testing"
+
+process_view_fixture_prepare :: proc(_: ^testing.T, app: ^App, _: i32) -> bool {
+	table_group(&app.table, collections.to_slice(&app.sampler.procs))
+	table_rows(&app.table, &app.sampler, &app.catalog)
+	return true
+}
+
+process_view_fixture_destroy :: proc(_: ^App) {}
+
+process_view_fixture_unknown_name :: proc() -> string { return "" }

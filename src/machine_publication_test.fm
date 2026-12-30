@@ -1,0 +1,50 @@
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+machine_device_selection_follows_the_inventory_name :: proc(t: ^testing.T) {
+	before, after: Machine
+	defer machine_destroy(&before)
+	defer machine_destroy(&after)
+	// Removing the first slot leaves the old index in bounds, but changes its device.
+	disks    := []Disk_Info {{name = "disk0"}, {name = "disk1"}, {name = "disk2"}}
+	networks := []Net_Info {{name = "en0"}, {name = "en1"}, {name = "en2"}}
+	devices_merge(&before, disks, networks)
+	devices_merge(&after, disks[1:], networks[1:])
+	kinds := []Device_Kind {.Disk, .Network}
+
+	for kind in kinds {
+		selected := Device {.kind, index = 1}
+		testing.expect_value(t, device_rebase(selected, &before, &after), Device {.kind, index = 0})
+		selected.index = 0
+		testing.expect_value(t, device_rebase(selected, &before, &after), Device {kind = .Cpu})
+	}
+}
+
+@(test)
+machine_pause_enters_at_newest_and_keeps_the_inspected_point :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate window state"); return }
+	defer mem.free(app, context.allocator)
+	defer machine_destroy(&app.machine)
+	defer ui.status_destroy(&app.status)
+	TICKS_PER_READING :: u64(100) // Each interval in the fixture is exactly half busy.
+	READINGS :: 4 // One baseline and three chart points.
+
+	for interval in 1..<READINGS + 1 {
+		total := u64(interval) * TICKS_PER_READING
+		machine_take(&app.machine, {has_cpu = true, cpu_total_ns = total, cpu_idle_ns = total / 2}, 1, true)
+	}
+
+	if !testing.expect(t, app.machine.cpu_hist.count > 1, "there is a choice of points") do return
+	refresh_pause(app, true)
+	testing.expect_value(t, app.machine.cpu_cursor, app.machine.cpu_hist.count - 1)
+
+	app.machine.cpu_cursor = 0 // The user inspects the oldest point.
+	next_total := app.machine.total_ns + TICKS_PER_READING
+	machine_take(&app.machine, {has_cpu = true, cpu_total_ns = next_total, cpu_idle_ns = next_total / 2}, 1, true)
+	refresh_pause(app, true)
+	testing.expect_value(t, app.machine.cpu_cursor, 0)
+}

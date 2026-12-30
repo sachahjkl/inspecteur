@@ -1,0 +1,131 @@
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "trame:font"
+#import "trame:ui"
+
+@(test)
+machine_mission_control_requires_a_measured_cpu_point :: proc(t: ^testing.T) {
+	window_size :: ui.Vec2 {800, 600} // Fit both panels without a host window.
+	interval_ticks :: u64(100) // Equal idle and total deltas give a measured 0%.
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate the app"); return }
+	defer mem.free(app, context.allocator)
+	defer machine_destroy(&app.machine)
+	fonts: font.State
+	font.init(&fonts)
+	defer font.destroy(&fonts)
+	regular, loaded := font.load_embedded(&fonts, font.FALLBACK_UI_DATA)
+	if !testing.expect(t, loaded, "load an embedded font for the box widths") do return
+	state := &app.main.state
+	ui.init(state, &fonts, nil)
+	defer ui.destroy(state)
+	build :: proc(app: ^App) {
+		mission_panel(app, .Machine, ui.font_size())
+		mission_panel(app, .Health, ui.font_size())
+	}
+	font_size :: 16 // Set a nonzero em for the text and graph boxes.
+	params := ui.Build_Params {.window_size, base = {font = regular, .font_size}, animations = false}
+	samples := [5]Machine_Counters {
+		{},
+		{has_cpu = true, cpu_total_ns = interval_ticks, cpu_idle_ns = interval_ticks},
+		{has_cpu = true, cpu_total_ns = 2 * interval_ticks, cpu_idle_ns = 2 * interval_ticks},
+		{has_cpu = true, cpu_total_ns = 3 * interval_ticks, cpu_idle_ns = 3 * interval_ticks},
+		{},
+	}
+
+	for sample, index in samples {
+		measured := index == 2 || index == 3 // Two consecutive readings supply an interval.
+		plot     := index == 3 // The preceding interval updates utilization without recording a point.
+		machine_take(&app.machine, sample, 1, plot)
+		ui.build_frame(state, params, app, build)
+		testing.expect_value(t, ui.box_find(state, "mc_cpu_graph") != nil, plot)
+		zero    := ui.box_find(state, "mc_health_cpu", "CPU 0%") != nil
+		healthy := ui.box_find(state, "mc_health_word", "Healthy") != nil
+		testing.expect_value(t, zero, measured)
+		testing.expect_value(t, healthy, measured)
+		testing.expect_value(t, ui.box_find(state, "mc_health_word", "Health unknown") != nil, !measured)
+		findings := diagnose(app)
+		if testing.expect(t, len(findings) > 0) {
+			testing.expect_value(t, strings.contains(findings[0].text, "0% busy"), measured)
+			testing.expect_value(t, strings.contains(findings[0].text, "CPU utilization unavailable"), !measured)
+		}
+	}
+}
+
+@(test)
+machine_cpu_gap_requires_a_new_interval :: proc(t: ^testing.T) {
+	TICKS_PER_READING :: u64(100) // Use exact 50% and 0% utilization in the fixture.
+	m: Machine
+	defer machine_destroy(&m)
+	machine_take(&m, {has_cpu = true, cpu_total_ns = TICKS_PER_READING, cpu_idle_ns = TICKS_PER_READING}, 1, true)
+	machine_take(&m, {has_cpu = true, cpu_total_ns = 2 * TICKS_PER_READING, cpu_idle_ns = TICKS_PER_READING + TICKS_PER_READING / 2}, 1, true)
+	testing.expect(t, m.cpu_available && m.cpu == 50 && m.cpu_hist.count == 1)
+
+	machine_take(&m, {}, 1, false)
+	testing.expect(t, !m.cpu_available && m.d_total_ns == 0 && len(cpu_chart(&m).samples) == 0)
+	total := 4 * TICKS_PER_READING
+	machine_take(&m, {has_cpu = true, cpu_total_ns = total, cpu_idle_ns = 2 * TICKS_PER_READING}, 1, true)
+	testing.expect(t, !m.cpu_available && m.cpu_hist.count == 0, "the first reading after a gap is a baseline")
+	machine_take(&m, {has_cpu = true, cpu_total_ns = total + TICKS_PER_READING, cpu_idle_ns = 3 * TICKS_PER_READING}, 1, true)
+	testing.expect(t, m.cpu_available && m.cpu == 0 && m.cpu_hist.count == 1, "an idle CPU is a valid zero point")
+}
+
+@(test)
+machine_device_gaps_and_resets_clear_rates :: proc(t: ^testing.T) {
+	BYTES_PER_SECOND :: u64(4096) // One transfer block per second while a device is busy.
+	DISK :: "disk"
+	NETWORK :: "network"
+	m: Machine
+	defer machine_destroy(&m)
+	devices_merge(&m, []Disk_Info {{name = DISK}}, []Net_Info {{name = NETWORK}})
+	if !testing.expect(t, m.disks.count == 1 && m.nets.count == 1) do return
+	disk, net := &m.disks.data[0], &m.nets.data[0]
+	sample    := Machine_Counters {has_cpu = true, cpu_total_ns = 1}
+	sample.disks.allocator = context.temp_allocator
+	sample.nets.allocator  = context.temp_allocator
+	if !testing.expect(t, collections.append(&sample.disks, Disk_Counters { name = DISK }) == .None &&
+		collections.append(&sample.nets, Net_Counters {name = NETWORK}) == .None) do return
+	machine_take(&m, sample, 0, true)
+	sample.cpu_total_ns += 1
+	sample.disks.data[0].read_bytes = BYTES_PER_SECOND
+	sample.nets.data[0].rx = BYTES_PER_SECOND
+	machine_take(&m, sample, 1, true)
+	testing.expect(t, disk.rate_available && net.rate_available)
+	testing.expect_value(t, disk.read_rate, f64(BYTES_PER_SECOND))
+	testing.expect_value(t, net.rx_rate, f64(BYTES_PER_SECOND))
+	testing.expect_value(t, disk.read_hist.count, 1)
+	testing.expect_value(t, net.rx_hist.count, 1)
+	#if PERF_NATIVE_ABSENCE { testing.expect_value(t, disk.active_hist.count, 0) }
+
+	gap := sample
+	gap.disks, gap.nets = {}, {}
+	machine_take(&m, gap, 1, false)
+	testing.expect(t, !disk.rate_available && !net.rate_available && !disk.seen && !net.seen)
+	testing.expect(t, disk.read_hist.count == 0 && net.rx_hist.count == 0 && m.disk_rate == 0 && m.net_rate == 0)
+	#if PERF_NATIVE_ABSENCE { testing.expect(t, m.disk_hist.count == 0 && m.net_hist.count == 0) }
+
+	sample.disks.data[0].read_bytes *= 3
+	sample.nets.data[0].rx *= 3
+	machine_take(&m, sample, 1, true)
+	testing.expect(t, !disk.rate_available && !net.rate_available, "a returning device cannot span the gap")
+	testing.expect(t, disk.read_hist.count == 0 && net.rx_hist.count == 0)
+	machine_take(&m, sample, 1, true)
+	testing.expect(t, disk.rate_available && net.rate_available, "consecutive zero-rate readings are available")
+	testing.expect_value(t, ui.value_history_last(&disk.read_hist), f32(0))
+	testing.expect_value(t, ui.value_history_last(&net.rx_hist), f32(0))
+
+	sample.disks.data[0].read_bytes = 0
+	sample.nets.data[0].rx = 0
+	machine_take(&m, sample, 1, true)
+	testing.expect(t, !disk.rate_available && !net.rate_available && disk.read_hist.count == 0 && net.rx_hist.count == 0)
+
+	devices_merge(&m, nil, nil)
+	testing.expect(t, m.disks.count == 0 && m.nets.count == 0)
+	devices_merge(&m, []Disk_Info {{name = DISK}}, []Net_Info {{name = NETWORK}})
+	if !testing.expect(t, m.disks.count == 1 && m.nets.count == 1) do return
+	machine_take(&m, sample, 1, true)
+	testing.expect(t, !m.disks.data[0].rate_available && !m.nets.data[0].rate_available, "a removed device starts over even if its name returns")
+}

@@ -1,0 +1,105 @@
+#+build darwin
+#module inspecteur
+
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:threads"
+#import "trame:base"
+#import "trame:devtools"
+#import "trame:fsx"
+#import "trame:host"
+#import "trame:ui"
+
+@(test)
+darwin_shutdown_before_open_handles_prepared_storage :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	directory, problem := os.make_directory_temp("", "inspecteur-partial-shutdown", context.temp_allocator)
+	if !testing.expect_value(t, problem, os.Error.None) do return
+	defer darwin_shutdown_wait(proc(data: rawptr) { fsx.remove_tree((^string)(data)^) }, &directory)
+	app.files.views = fmt.temp("{}/views.dat", directory)
+	darwin_shutdown_wait(proc(data: rawptr) {
+			app := (^App)(data)
+			ui.views_init(&app.views, {path = app.files.views})
+			_ = shell_prepare_tasks(app)
+		}, app)
+	#if devtools.TRAME_DEVTOOLS { testing.expect_value(t, devtools.start_status(app.devtools), devtools.Start_Status.Pending) }
+	darwin_shell_quiesce(app, started = false)
+	testing.expect(t, app.devtools == nil, "the worker released the unsubmitted server")
+	darwin_shell_detach_storage(app)
+	testing.expect(t, app.storage_close.head != nil, "preloaded storage transfers to the cleanup worker")
+	darwin_shutdown_wait(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &app.storage_close)
+	testing.expect(t, app.storage_close.head == nil)
+	testing.expect(t, app.closing && app.shared.hosts == nil && app.main.win == nil)
+}
+
+@(test)
+darwin_shutdown_discards_queued_replies_from_an_unattached_host :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	window_size :: [2]int {64, 64} // Only the offscreen window's lifecycle is needed.
+	opened := host.host_open(&app.main, &app.shared, {title = "Partial shutdown", size = window_size, headless = true},
+		proc(_: ^host.Host, _: host.Vec2) {})
+	if !testing.expect(t, opened) do return
+	defer host.host_close(&app.main)
+	state := &app.main.state
+	link  := ui.task_link(state)
+	defer ui.task_link_release(link)
+	reply := ui.task_reply_reserve(link)
+	if !testing.expect(t, reply != nil) do return
+
+	Reply_State :: struct { delivered, discarded: bool }
+	answer: Reply_State
+	if !testing.expect(t, ui.task_reply_post(reply,
+			proc(data: rawptr, _: u64) { (^Reply_State)(data).delivered = true }, &answer,
+			proc(data: rawptr) { (^Reply_State)(data).discarded = true })) do return
+	darwin_shell_quiesce(app, started = false)
+	testing.expect(t, answer.discarded && !answer.delivered && !ui.posts_pending(state))
+	darwin_shell_detach_storage(app)
+}
+
+@(test)
+darwin_shutdown_joins_a_blocked_direct_publisher :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	window_size :: [2]int {64, 64} // Only the offscreen host lifecycle is needed.
+	opened := host.host_open(&app.main, &app.shared, {title = "Direct publisher shutdown", size = window_size, headless = true},
+		proc(_: ^host.Host, _: host.Vec2) {})
+	if !testing.expect(t, opened) do return
+	defer host.host_close(&app.main)
+	state := &app.main.state
+	capacity :: 2 // The smallest ring that can distinguish empty from full.
+	ui.post_configure(state, capacity, .Block)
+
+	for _ in 0..<capacity {
+		if !testing.expect(t, ui.post(state, proc(_: rawptr, _: u64) {})) do return
+	}
+
+	Publisher :: struct { state: ^ui.State, refused: bool }
+	publisher := Publisher {.state}
+	_ = ui.chores()
+	accepted := ui.chore_submit(proc(data: rawptr) {
+			publisher        := (^Publisher)(data)
+			publisher.refused = !ui.post(publisher.state, proc(_: rawptr, _: u64) {})
+		}, &publisher)
+	testing.expect(t, accepted)
+	admission_limit :: 2 * time.Second // Admission needs one chore dispatch and no disk or network.
+	deadline := time.monotonic_advance(time.monotonic_now(), admission_limit)
+
+	for accepted && ui.post_stats(state).blocked == 0 && time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
+		threads.yield()
+	}
+
+	testing.expect(t, ui.post_stats(state).blocked == 1, "the publisher needs queue space before shutdown")
+
+	base.interface_thread_mark()
+	blocking_before := base.blocking_count_here()
+	darwin_shell_quiesce(app, started = false)
+	darwin_shell_detach_storage(app)
+	testing.expect(t, publisher.refused, "closing the queue releases and joins the direct publisher")
+	testing.expect(t, !ui.posts_pending(state) && ui.post_stats(state).run == 0, "shutdown discards instead of delivering")
+	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+}

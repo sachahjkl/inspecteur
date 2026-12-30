@@ -31,3 +31,11 @@ is the plain one.
 
 Refused: mapping taskmgr's options (`/7 /startup` from the Startup apps' link) to a section. Their numbers are not
 documented and change between versions of Windows; a wrong guess opens a section that the person did not ask for.
+
+## Shutdown
+
+After the last build, close post admission before detaching Setup. Detach on the interface thread while the views,
+renderer and preferences still exist, even if opening the window failed. This removes the preference watch and
+vendor texture before their owners go away. Finish on a worker with the same Install and keep the window state
+alive until its direct publishers return. Release queued reader results without rebuilding rows after close.
+Start the installed copy only after releasing the profile endpoint.

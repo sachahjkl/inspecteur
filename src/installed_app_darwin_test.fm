@@ -3,177 +3,85 @@
 
 fmt :: #import "std:format"
 mem :: #import "std:memory"
-#import "std:os"
-#import "std:sync"
-time :: #import "std:temporal"
 #import "std:testing"
-#import "trame:host"
-#import "trame:i18n"
+#import "trame:cli"
 #import "trame:instance"
 #import "trame:platform"
+#import "trame:ui"
+config :: #import "trame:config"
 
 @(test)
-installed_app_accepts_one_leading_process_serial :: proc(t: ^testing.T) {
+shell_darwin_accepts_a_leading_process_serial :: proc(t: ^testing.T) {
 	serial :: "-psn_0_12345" // A legacy LaunchServices argument, independent of the test process.
-	testing.expect_value(t, darwin_command(nil), Darwin_Command.Open)
-	testing.expect_value(t, darwin_command({serial}), Darwin_Command.Open)
-	testing.expect_value(t, darwin_command({serial, "--section", "processes"}), Darwin_Command.Processes)
-	testing.expect_value(t, darwin_command({serial, "--version"}), Darwin_Command.Version)
-	testing.expect_value(t, darwin_command({serial, "--status"}), Darwin_Command.Status)
-	testing.expect_value(t, darwin_command({"--quit"}), Darwin_Command.Quit)
-	testing.expect_value(t, darwin_command({serial, "--quit"}), Darwin_Command.Quit)
+	invalid :: "-psn_0_process"
+	invalid_args := cli.launch_arguments({serial, invalid})
+	testing.expect_value(t, len(invalid_args), 1)
+	testing.expect_value(t, invalid_args[0], invalid)
+
+	override_ms :: 2500 // A non-default refresh period supplied by the launcher.
+	startup: Run_Startup
+	defer run_startup_destroy(&startup)
+	exit, open := run_prepare({serial, "--demo", "--section", "Mission Control", "--section", "Processes", "--pref",
+			fmt.temp("processes.refresh_ms={}", override_ms)}, &startup, memory = true)
+	testing.expect_value(t, exit, cli.Exit.Done)
+	testing.expect(t, open && startup.opts.demo && !startup.opts.owns)
+	testing.expect_value(t, startup.opts.tab, Tab.Processes)
+	testing.expect_value(t, config.int_of(&startup.prefs, "processes.refresh_ms"), override_ms)
 }
 
 @(test)
-installed_app_rejects_misplaced_and_invalid_arguments :: proc(t: ^testing.T) {
-	serial :: "-psn_0_12345" // Only the first position can contain a process serial number.
-	testing.expect_value(t, darwin_command({"--quit", serial}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({serial, serial}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({"-psn_"}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({"-psn_12345"}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({"-psn_0_process"}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({serial + "_6"}), Darwin_Command.Invalid) // A third field is invalid.
-	testing.expect_value(t, darwin_command({serial, "--section", "services"}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({serial, "--status", "--quit"}), Darwin_Command.Invalid)
-	testing.expect_value(t, darwin_command({"--install"}), Darwin_Command.Invalid)
+shell_darwin_refuses_self_install :: proc(t: ^testing.T) {
+	exit, handled := shell_setup_command(.Install)
+	testing.expect(t, handled)
+	testing.expect_value(t, exit, cli.Exit.Usage)
 }
 
 @(test)
-installed_app_loads_french_for_the_initial_menu :: proc(t: ^testing.T) {
-	language := darwin_startup_language("fr-CA")
-	if !testing.expect(t, language != nil) do return
-	previous := i18n.current()
-	defer i18n.destroy(language, os.heap_allocator())
-	defer i18n.use(previous)
-	i18n.use(language)
+shell_darwin_pending_launch_and_quit_use_the_shared_app :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	config.register(&app.prefs, PREF_DEFS_AFTER)
+	app.tab = .Startup
+	app.settings_open = true
+	app.main.user     = app
+	app.main.win      = platform.open_window_offscreen("Inspecteur activation test", WINDOW_SIZE)
+	if !testing.expect(t, app.main.win != nil) do return
+	defer platform.destroy_window(app.main.win)
 
-	menu := darwin_monitor_menu_model({.Refresh})
-	testing.expect_value(t, menu[.Refresh].title, "Actualiser")
-	testing.expect_value(t, i18n.tr("Processes"), "Processus")
+	service := &app.darwin_instance
+	ui.init(&app.main.state, nil, nil)
+	defer ui.destroy(&app.main.state)
+	ping    := transmute([]byte) string(instance.MESSAGE_PING)
+	section := instance.launch_encode({args = {"Processes"}})
+	// A refused wake leaves the endpoint closed to both probes and launch requests.
+	testing.expect(t, !darwin_shell_instance_message(service, ping))
+	testing.expect(t, !darwin_shell_instance_attach(service, nil))
+	testing.expect(t, !darwin_shell_instance_message(service, section))
+	if !testing.expect(t, darwin_shell_instance_attach(service, &app.main.state)) do return
+	defer ui.task_link_release(service.link)
+	testing.expect(t, darwin_shell_instance_message(service, ping))
+	testing.expect(t, !darwin_shell_instance_message(service, nil), "reject an empty envelope")
+	testing.expect(t, !darwin_shell_instance_message(service, instance.launch_encode({args = {"No such section"}})))
+	testing.expect(t, !darwin_shell_instance_message(service, instance.launch_encode({args = {"Startup", "Processes"}})))
+	testing.expect(t, darwin_shell_instance_message(service, section))
+	testing.expect(t, ui.posts_pending(&app.main.state), "a launch before the next wait owes the owner a frame")
+	testing.expect(t, darwin_shell_instance_message(service, instance.launch_encode({})))
+	darwin_shell_instance_take(app)
+	testing.expect_value(t, app.tab, Tab.Processes)
+	testing.expect(t, !app.settings_open)
+	testing.expect_value(t, config.string_of(&app.prefs, "view.section"), "processes")
 
-	for tag in ([]string { "", "en-GB", "zz" }) {
-		fallback := darwin_startup_language(tag)
-		defer i18n.destroy(fallback, os.heap_allocator())
-		testing.expect(t, fallback == nil)
-	}
-}
-
-@(test)
-installed_app_coalesces_activation_and_preserves_quit :: proc(t: ^testing.T) {
-	service: Darwin_Instance // No endpoint or wake handle. Exercise the receiver with private memory.
-	ping   := transmute([]byte) string(instance.MESSAGE_PING)
-	quit   := transmute([]byte) string(instance.MESSAGE_QUIT)
-	launch := instance.launch_encode({args = {"Processes"}})
-	darwin_instance_message(&service, ping)
-	darwin_instance_message(&service, transmute([]byte) string("invalid"))
-	testing.expect_value(t, service.action.load(.Acquire), Darwin_Instance_Action.None)
-
-	darwin_instance_message(&service, launch)
-	darwin_instance_message(&service, launch)
-	testing.expect_value(t, service.action.exchange(.None, .Acq_Rel), Darwin_Instance_Action.Raise)
-	testing.expect_value(t, service.action.load(.Acquire), Darwin_Instance_Action.None)
-
-	darwin_instance_message(&service, launch)
-	darwin_instance_message(&service, quit)
-	darwin_instance_message(&service, ping)
-	darwin_instance_message(&service, launch)
-	testing.expect_value(t, service.action.exchange(.None, .Acq_Rel), Darwin_Instance_Action.Quit)
-	testing.expect_value(t, service.action.load(.Acquire), Darwin_Instance_Action.None)
-}
-
-@(test)
-installed_app_applies_window_commands_after_poll :: proc(t: ^testing.T) {
-	// A small private window handle exercises the pump without starting AppKit.
-	window_size :: [2]int {64, 64}
-	win := platform.open_window_offscreen("Inspecteur lifecycle test", window_size)
-	if !testing.expect(t, win != nil) do return
-	defer platform.destroy_window(win)
-	// One settling frame lets the test observe the activation on a host without a renderer.
-	window := host.Host {.win, after_input = 1}
-	service: Darwin_Instance
-	service.wake.store(platform.wake_handle(win), .Release)
-
-	darwin_instance_message(&service, instance.launch_encode({}))
-	testing.expect(t, platform.events_waiting(win), "a launch wakes the window")
-	testing.expect_value(t, window.settle, 0)
-	_ = platform.poll_events(win, false)
-	darwin_instance_after_poll(&service, &window)
-	testing.expect_value(t, window.settle, window.after_input)
-
-	darwin_instance_message(&service, transmute([]byte) string(instance.MESSAGE_QUIT))
-	_ = platform.poll_events(win, false)
-	testing.expect(t, !platform.is_closed(win), "the endpoint cannot close the window itself")
-	darwin_instance_after_poll(&service, &window)
-	_ = platform.poll_events(win, false)
-	testing.expect(t, platform.is_closed(win), "the window processes the queued close on its next poll")
-}
-
-@(private = "file")
-Installed_App_Stop_Probe :: struct {
-	service: Darwin_Instance,
-	stop:    instance.Stop,
-	release_worker: sync.Sema,
-}
-
-// Bound both waits so a failed handoff reports a test failure instead of hanging the runner.
-@(private = "file") INSTALLED_APP_STOP_TEST_LIMIT :: 5 * time.Second
-
-@(test)
-installed_app_stop_keeps_the_wake_until_completion :: proc(t: ^testing.T) {
-	empty: Darwin_Instance
-	empty_stop: instance.Stop
-	darwin_instance_stop_begin(&empty, &empty_stop)
-	testing.expect(t, darwin_instance_stop_done(&empty, &empty_stop), "a missing server completes immediately")
-
-	// A small offscreen window gives the fixture a wake handle without opening AppKit.
-	window_size :: [2]int {64, 64}
-	win := platform.open_window_offscreen("Inspecteur stop test", window_size)
-	if !testing.expect(t, win != nil) do return
-	ready_to_destroy := true
-	defer if ready_to_destroy do platform.destroy_window(win)
-	heap  := os.heap_allocator()
-	probe := mem.new(Installed_App_Stop_Probe, heap) or_else nil
-	if !testing.expect(t, probe != nil) do return
-	defer if ready_to_destroy do mem.free(probe, heap)
-
-	name := fmt.temp("inspecteur.stop.test.{}.{}", os.pid(), i64(time.monotonic_now()))
-	outcome, owner := instance.acquire({.name}, nil)
-	if !testing.expect_value(t, outcome, instance.Outcome.First) do return
-	service := &probe.service
-	service.server = instance.serve_start(owner, nil, probe, allocator = heap, on_stop = proc(data: rawptr) {
-			fixture := (^Installed_App_Stop_Probe)(data)
-			_        = sync.sema_wait_with_timeout(&fixture.release_worker, INSTALLED_APP_STOP_TEST_LIMIT)
-		})
-	if !testing.expect(t, service.server != nil) do return
-	// If completion fails, the worker can still own the probe and the borrowed wake.
-	ready_to_destroy = false
-	wake := platform.wake_handle(win)
-	service.wake.store(wake, .Release)
-	launch := instance.launch_encode({})
-	darwin_instance_message(service, launch)
-	_ = platform.poll_events(win, false)
-
-	darwin_instance_stop_begin(service, &probe.stop)
-	testing.expect(t, service.server == nil, "the stop consumes the server")
-	testing.expect(t, !darwin_instance_stop_done(service, &probe.stop), "the stop hook still owns the worker")
-	testing.expect(t, service.wake.load(.Acquire) == wake, "the worker still borrows the window")
-	darwin_instance_message(service, transmute([]byte) string(instance.MESSAGE_QUIT))
-	darwin_instance_message(service, launch)
-	window := host.Host {.win}
-	darwin_instance_after_poll(service, &window)
-	testing.expect_value(t, service.action.load(.Acquire), Darwin_Instance_Action.Closing)
-	testing.expect(t, !platform.events_waiting(win), "closing discards both queued and late commands")
-	platform.request_close(win)
-	_ = platform.poll_events(win, false)
-	testing.expect(t, platform.is_closed(win), "the event pump still works while the server stops")
-
-	sync.sema_post(&probe.release_worker)
-	start := time.monotonic_now()
-
-	for !darwin_instance_stop_done(service, &probe.stop) && time.monotonic_since(start) < INSTALLED_APP_STOP_TEST_LIMIT {
-		_ = platform.poll_events(win, true, DARWIN_WORKER_POLL_MILLISECONDS)
-	}
-
-	ready_to_destroy = testing.expect(t, darwin_instance_stop_done(service, &probe.stop), "the worker finished")
-	if ready_to_destroy { testing.expect(t, service.wake.load(.Acquire) == nil, "completion releases the wake") }
+	quit := transmute([]byte) string(instance.MESSAGE_QUIT)
+	testing.expect(t, darwin_shell_instance_message(service, quit))
+	testing.expect(t, !darwin_shell_instance_message(service, instance.launch_encode({args = {"Startup"}})))
+	darwin_shell_instance_take(app)
+	_ = platform.poll_events(app.main.win, false)
+	testing.expect(t, platform.is_closed(app.main.win))
+	testing.expect_value(t, app.tab, Tab.Processes)
+	darwin_shell_instance_detach(service)
+	testing.expect(t, !darwin_shell_instance_message(service, instance.launch_encode({args = {"Startup"}})))
+	darwin_shell_instance_take(app)
+	testing.expect_value(t, app.tab, Tab.Processes)
 }

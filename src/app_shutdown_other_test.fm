@@ -1,0 +1,32 @@
+#+build !darwin
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "trame:base"
+config :: #import "trame:config"
+#import "trame:devtools"
+prefs_page :: #import "trame:prefs_page"
+
+@(test)
+shell_shutdown_finishes_setup_after_partial_startup :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	prefs_page.install_init(&app.install, &app.prefs, setup_options())
+	// An owned string stands in for the install path without starting a real installation.
+	app.install.running = strings.clone("fixture", app.install.allocator) or_else ""
+	testing.expect(t, app.install.watch != 0 && app.install.running != "")
+	app.devtools, _ = devtools.start_prepare(APP_NAME)
+	#if devtools.TRAME_DEVTOOLS { testing.expect(t, app.devtools != nil, "an unopened window owns a prepared server") }
+
+	base.interface_thread_mark()
+	blocking_before := base.blocking_count_here()
+	shell_open_failed(app, opened = false, owner = nil)
+	testing.expect(t, app.devtools == nil, "the worker released the unsubmitted server")
+	testing.expect(t, app.install.ending && app.install.prefs == nil && app.install.watch == 0)
+	testing.expect_value(t, app.install.running, "")
+	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+}

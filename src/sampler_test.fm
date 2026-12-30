@@ -8,14 +8,18 @@
 cpu_chart_tracks_periodic_samples_across_wrap :: proc(t: ^testing.T) {
 	m: Machine
 	defer machine_destroy(&m)
-	machine_take(&m, {cpu_total_ns = 100}, 1, true)
+	// Each interval adds one percentage point of idle time. Three points fall out of the ring.
+	PERIOD :: 100
+	WRAPPED :: 3
+	machine_take(&m, {has_cpu = true, cpu_total_ns = PERIOD}, 1, true)
 	testing.expect_value(t, len(cpu_chart(&m).samples), 0)
+	cursor := m.cpu_cursor
 
-	for i in 1..=HISTORY_POINTS + 3 {
-		machine_take(&m, {cpu_total_ns = u64(100 * (i + 1)), cpu_idle_ns = u64(i * (i + 1) / 2)}, 1, true)
+	for i in 1..=HISTORY_POINTS + WRAPPED {
+		machine_take(&m, {has_cpu = true, cpu_total_ns = u64(PERIOD * (i + 1)), cpu_idle_ns = u64(i * (i + 1) / 2)}, 1, true)
 		data := cpu_chart(&m)
 		testing.expect_value(t, len(data.samples), min(i, HISTORY_POINTS))
-		testing.expect_value(t, m.cpu_cursor, len(data.samples) - 1)
+		testing.expect_value(t, m.cpu_cursor, cursor)
 
 		for column, j in data.columns {
 			testing.expect_value(t, column.count, 1)
@@ -23,10 +27,14 @@ cpu_chart_tracks_periodic_samples_across_wrap :: proc(t: ^testing.T) {
 		}
 	}
 
-	m.cpu_cursor = 1
-	machine_take(&m, {cpu_total_ns = 9000}, 1, false)
-	testing.expect_value(t, m.cpu_cursor, 1)
-	testing.expect_value(t, cpu_chart(&m).samples[0].value, f64(96))
+	// Entering pause selects the newest sample. An extra reading keeps a point chosen during pause.
+	machine_cpu_cursor_latest(&m)
+	testing.expect_value(t, m.cpu_cursor, HISTORY_POINTS - 1)
+	INSPECTED_POINT :: 1 // Inspect an older point instead of the newest one.
+	m.cpu_cursor = INSPECTED_POINT
+	machine_take(&m, {has_cpu = true, cpu_total_ns = m.total_ns + PERIOD, cpu_idle_ns = m.idle_ns}, 1, false)
+	testing.expect_value(t, m.cpu_cursor, INSPECTED_POINT)
+	testing.expect_value(t, cpu_chart(&m).samples[0].value, f64(PERIOD - WRAPPED - 1))
 }
 
 @(test)
@@ -45,9 +53,12 @@ a_pid_used_again_is_a_new_process :: proc(t: ^testing.T) {
 	s: Sampler // (no facts: a process is named by its comm)
 	defer sampler_destroy(&s)
 	SECOND :: 1_000_000_000
-	procs_merge(&s, []Proc_Counters {{pid = 90001, start = 100, comm = "a", cpu_ns = 0, io_known = true}}, nil, 0, 0, nil)
+	first := Proc_Counters {pid = 90001, start = 100, comm = "a", io_known = true}
+	process_test_cpu_counter(&first)
+	procs_merge(&s, []Proc_Counters {first}, nil, 0, 0, nil)
 	testing.expect_value(t, s.procs.count, 1)
-	procs_merge(&s, []Proc_Counters {{pid = 90001, start = 100, comm = "a", cpu_ns = SECOND / 2, io_read = 4096, io_known = true}}, nil, 1, 4 * SECOND, nil)
+	first.cpu_ns, first.io_read = SECOND / 2, 4096
+	procs_merge(&s, []Proc_Counters {first}, nil, 1, 4 * SECOND, nil)
 	testing.expect_value(t, s.procs.data[0].cpu, f32(12.5)) // half a second of four
 	testing.expect_value(t, s.procs.data[0].read_rate, f64(4096.0))
 	procs_merge(&s, []Proc_Counters {{pid = 90001, start = 200, comm = "b", cpu_ns = 3 * SECOND, io_read = 99999, io_known = true}}, nil, 1, 4 * SECOND, nil)
@@ -86,6 +97,7 @@ devices_come_and_go :: proc(t: ^testing.T) {
 	m: Machine
 	defer machine_destroy(&m)
 	counters :: proc(read, busy, rx: u64) -> (c: Machine_Counters) {
+		c.has_disk_active = true
 		c.disks = collections.array_make(Disk_Counters, 0, context.temp_allocator)
 		c.nets  = collections.array_make(Net_Counters, 0, context.temp_allocator)
 		_       = collections.append(&c.disks, Disk_Counters {"sda", read, 0, busy})

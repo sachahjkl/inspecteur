@@ -1,0 +1,465 @@
+#+build darwin
+#module inspecteur
+
+#import "base:intrinsics"
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:platform"
+#import "trame:tasks"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(private = "file") STARTUP_FIXTURE_DIRECTORY :: "src/fixtures/startup_darwin"
+@(private = "file") STARTUP_FIXTURE_SYNC :: #load("fixtures/startup_darwin/org.example.illustration.sync.plist", string)
+@(private = "file") STARTUP_FIXTURE_THUMBNAIL :: #load("fixtures/startup_darwin/org.example.illustration.thumbnail.plist", string)
+@(private = "file") STARTUP_FIXTURE_INVALID :: #load("fixtures/startup_darwin/org.example.illustration.invalid.plist", string)
+@(private = "file") STARTUP_DEMO_THUMBNAIL_PATH :: "/Library/LaunchAgents/org.example.thumbnail.index.plist"
+
+@(test)
+darwin_startup_refusal_and_drop_release_both_flags :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	lifetime := app.startup.lifetime
+	if !testing.expect(t, lifetime != nil) do return
+	state := &app.main.state
+	ui.post_configure(state)
+	defer ui.destroy(state)
+	pool := ui.chores()
+	defer assert(ui.chores_stop(), "join Startup before releasing its owner")
+
+	startup_ask(app) // No window is attached, so this cannot read LaunchAgents folders.
+	wait_limit :: 5 * time.Second // Fail if either Startup task does not return.
+	if !testing.expect(t, tasks.wait_rest(pool, wait_limit)) do return
+	testing.expect(t, lifetime.reading.load(.Acquire) && ui.posts_pending(state))
+	startup_stop(&app.startup) // The desktop worker must return before using Finder or System Settings.
+	startup_desktop_request(app, "")
+	if !testing.expect(t, tasks.wait_rest(pool, wait_limit)) do return
+	testing.expect(t, lifetime.pending.load(.Acquire))
+
+	ui.post_close(state)
+	testing.expect(t, ui.post_discard_closed(state))
+	testing.expect(t, !lifetime.reading.load(.Acquire) && !lifetime.pending.load(.Acquire))
+	testing.expect(t, app.startup.list == nil)
+	testing.expect_value(t, intrinsics.atomic_load(&lifetime.refs), 1)
+
+	startup_ask(app)
+	startup_desktop_request(app, "")
+	testing.expect(t, app.startup.failed && !lifetime.reading.load(.Acquire) && !lifetime.pending.load(.Acquire))
+	testing.expect_value(t, intrinsics.atomic_load(&lifetime.refs), 1)
+}
+
+@(test)
+darwin_startup_definition_separates_flags_from_runtime_state :: proc(t: ^testing.T) {
+	item: Startup_Agent
+	state := startup_agent_decode(&item, transmute([]u8) STARTUP_FIXTURE_SYNC, context.temp_allocator)
+	testing.expect_value(t, state, .Readable)
+	testing.expect_value(t, item.label, "org.example.illustration.sync")
+	testing.expect_value(t, item.executable, "/Library/Application Support/Illustration/Sync")
+	testing.expect_value(t, item.disabled_by_definition, Maybe(bool)(true))
+	testing.expect_value(t, item.run_at_load, Maybe(bool)(false))
+}
+
+@(test)
+darwin_startup_uses_first_argument_when_program_is_absent :: proc(t: ^testing.T) {
+	item: Startup_Agent
+	state := startup_agent_decode(&item, transmute([]u8) STARTUP_FIXTURE_THUMBNAIL, context.temp_allocator)
+	testing.expect_value(t, state, .Readable)
+	testing.expect_value(t, item.executable, "/Library/Application Support/Illustration/Thumbnail")
+	testing.expect_value(t, item.disabled_by_definition, Maybe(bool)(nil))
+	testing.expect_value(t, item.run_at_load, Maybe(bool)(nil))
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	darwin_startup_reads_a_binary_definition :: proc(t: ^testing.T) {
+		item: Startup_Agent
+		state := startup_agent_decode_binary_fixture(&item, STARTUP_FIXTURE_SYNC, context.temp_allocator)
+		testing.expect_value(t, state, .Readable)
+		testing.expect_value(t, item.label, "org.example.illustration.sync")
+		testing.expect_value(t, item.executable, "/Library/Application Support/Illustration/Sync")
+	}
+}
+
+@(test)
+darwin_startup_refuses_a_non_string_label :: proc(t: ^testing.T) {
+	item: Startup_Agent
+	state := startup_agent_decode(&item, transmute([]u8) STARTUP_FIXTURE_INVALID, context.temp_allocator)
+	testing.expect_value(t, state, .Invalid)
+	testing.expect_value(t, item.label, "")
+	testing.expect_value(t, item.executable, "")
+}
+
+@(test)
+darwin_startup_keeps_readable_rows_after_a_partial_failure :: proc(t: ^testing.T) {
+	arena: mem.Growing_Arena
+	defer mem.destroy(&arena)
+	allocator := arena_allocator(&arena)
+	snapshot  := Startup_Snapshot {items = collections.array_make(Startup_Agent, 0, allocator)}
+	stopping: Atomic(bool)
+	// The three checked-in fixtures are all smaller than this test buffer.
+	FIXTURE_BUFFER_BYTES :: 1024
+	FIXTURE\       _COUNT :: 3
+	INVALID_FIXTURE_COUNT :: 1
+	buffer: [FIXTURE_BUFFER_BYTES]u8
+	problem := startup_agent_folder(&snapshot, .User, STARTUP_FIXTURE_DIRECTORY, buffer, &stopping, allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, snapshot.items.count, FIXTURE_COUNT)
+	testing.expect_value(t, snapshot.unreadable, INVALID_FIXTURE_COUNT)
+
+	for item in collections.to_slice(&snapshot.items) {
+		testing.expect(t, item.path != "")
+		testing.expect_value(t, item.scope, .User)
+	}
+
+	problem = startup_agent_folder(&snapshot, .Apple, STARTUP_FIXTURE_DIRECTORY + "/org.example.illustration.sync.plist", buffer, &stopping, allocator)
+	testing.expect(t, problem != "")
+	testing.expect_value(t, snapshot.items.count, FIXTURE_COUNT)
+	stopping.store(true, .Release)
+	_ = startup_agent_folder(&snapshot, .Local, STARTUP_FIXTURE_DIRECTORY, buffer, &stopping, allocator)
+	testing.expect_value(t, snapshot.items.count, FIXTURE_COUNT)
+}
+
+@(test)
+darwin_startup_refuses_desktop_actions_without_a_live_window :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false); return }
+	defer mem.free(app, context.allocator)
+	app.tab = .Startup
+	testing.expect(t, !startup_login_settings_can(app))
+	testing.expect(t, !startup_can(app, .Startup_Enable))
+	testing.expect(t, !startup_can(app, .Startup_Open))
+}
+
+@(private = "file")
+startup_test_folder :: proc(t: ^testing.T) -> string {
+	folder, create_error := os.make_directory_temp("", "inspecteur-startup-", context.temp_allocator)
+	if !testing.expect(t, create_error == .None) do return ""
+	// macOS can return a temporary path under the /var symlink.
+	path, path_error := os.canonical_path(folder, context.temp_allocator)
+	if !testing.expect(t, path_error == .None) {
+		_ = os.remove_all(folder)
+		return ""
+	}
+	return path
+}
+
+@(test)
+darwin_startup_links_keep_only_the_definition_path :: proc(t: ^testing.T) {
+	root := startup_test_folder(t)
+	if root == "" do return
+	defer _ = os.remove_all(root)
+	folder      := fmt.temp("{}/LaunchAgents", root)
+	folder_link := fmt.temp("{}/LinkedLaunchAgents", root)
+	target      := fmt.temp("{}/target.plist", root)
+	link        := fmt.temp("{}/external.plist", folder)
+	dangling    := fmt.temp("{}/dangling.plist", folder)
+	direct      := fmt.temp("{}/direct.plist", folder)
+	special     := fmt.temp("{}/folder.plist", folder)
+	if !testing.expect(t, os.make_directory_all(special) == .None) do return
+	if !testing.expect(t, os.write_entire_file(target, transmute([]u8) STARTUP_FIXTURE_SYNC) == .None) do return
+	if !testing.expect(t, os.write_entire_file(direct, transmute([]u8) STARTUP_FIXTURE_SYNC) == .None) do return
+	if !testing.expect(t, os.symlink(target, link) == .None) do return
+	if !testing.expect(t, os.symlink(fmt.temp("{}/missing.plist", root), dangling) == .None) do return
+	if !testing.expect(t, os.symlink(folder, folder_link) == .None) do return
+
+	allocator := context.temp_allocator
+	snapshot  := Startup_Snapshot {items = collections.array_make(Startup_Agent, allocator = allocator)}
+	stopping: Atomic(bool)
+	// The fixture is a valid plist. The buffer must hold all of it.
+	buffer: [len(STARTUP_FIXTURE_SYNC)]u8
+	testing.expect(t, startup_agent_folder(&snapshot, .User, folder_link, buffer, &stopping, allocator) != "")
+	testing.expect_value(t, snapshot.items.count, 0)
+	testing.expect_value(t, startup_agent_folder(&snapshot, .User, folder, buffer, &stopping, allocator), "")
+	EXPECTED_ITEMS :: 4 // A regular file, two links and a directory with a plist name.
+	testing.expect_value(t, snapshot.items.count, EXPECTED_ITEMS)
+	testing.expect_value(t, snapshot.unreadable, EXPECTED_ITEMS - 1)
+
+	for item in collections.to_slice(&snapshot.items) {
+		reveal, parent := startup_reveal_target(item.path)
+		switch item.path {
+		case link, dangling:
+			testing.expect_value(t, item.state, .Symbolic_Link)
+			testing.expect_value(t, item.label, "")
+			testing.expect_value(t, item.executable, "")
+			testing.expect(t, parent && reveal == folder, "Finder must receive only the containing folder")
+		case direct:
+			testing.expect_value(t, item.state, .Readable)
+			testing.expect_value(t, item.label, "org.example.illustration.sync")
+			testing.expect(t, !parent && reveal == direct)
+		case special:
+			testing.expect_value(t, item.state, .Special)
+			testing.expect_value(t, reveal, "")
+		case: testing.expect(t, false, "unexpected fixture path")
+		}
+	}
+
+	reveal, _ := startup_reveal_target(fmt.temp("{}/direct.plist", folder_link))
+	testing.expect_value(t, reveal, "")
+}
+
+@(test)
+darwin_startup_reports_only_actual_scan_truncation :: proc(t: ^testing.T) {
+	folder := startup_test_folder(t)
+	if folder == "" do return
+	defer _ = os.remove_all(folder)
+
+	for index in 0..<STARTUP_FOLDER_ENTRY_LIMIT {
+		name := fmt.temp("{}/{}.fixture", folder, index)
+		if !testing.expect(t, os.write_entire_file(name, nil) == .None) do return
+	}
+
+	snapshot: Startup_Snapshot
+	stopping: Atomic(bool)
+	testing.expect_value(t, startup_agent_folder(&snapshot, .User, folder, nil, &stopping, context.temp_allocator), "")
+	if !testing.expect(t, os.write_entire_file(fmt.temp("{}/extra.fixture", folder), nil) == .None) do return
+	problem := startup_agent_folder(&snapshot, .User, folder, nil, &stopping, context.temp_allocator)
+	testing.expect(t, problem != "")
+	testing.expect_value(t, snapshot.items.count, 0)
+}
+
+@(private = "file")
+startup_test_project :: proc(app: ^App, query: string, read := false, demo := true) -> ^Startup_Projection {
+	heap    := os.heap_allocator()
+	request := mem.new(Startup_Projection, heap) or_else nil
+	owned   := strings.clone(query, heap) or_else ""
+	s       := &app.startup
+	table   := &s.rows.table
+	request^ = {.app, lifetime = s.lifetime, .read, .demo, offscreen = true,
+		query = owned, sort = table.sort, descending = table.descending, retired = s.retired, retired_rows = s.retired_rows}
+	s.retired, s.retired_rows = nil, {}
+	if s.unprojected != nil {
+		request.list, s.unprojected = s.unprojected, nil
+	} else if !read {
+		request.list = s.list
+		_ = intrinsics.atomic_add(&s.list.refs, 1)
+	}
+	_ = intrinsics.atomic_add(&s.lifetime.refs, 1)
+	startup_project_work(request)
+	return request
+}
+
+@(private = "file")
+startup_test_deliver :: proc(app: ^App, request: ^Startup_Projection) {
+	// Tests deliver exactly one result at a time without submitting a job to the window.
+	lifetime := app.startup.lifetime
+	app.startup.lifetime = nil
+	startup_project_posted(request, 0)
+	app.startup.lifetime = lifetime
+}
+
+@(private = "file")
+startup_test_mission_reveal :: proc(app: ^App, path: string) -> bool {
+	// tab_show normally queues a fresh read. The test delivers its chosen reading.
+	lifetime := app.startup.lifetime
+	app.startup.lifetime = nil
+	defer app.startup.lifetime = lifetime
+	return startup_mission_reveal(app, path)
+}
+
+@(test)
+darwin_startup_projection_keeps_current_selection :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	app.tab   = .Startup
+	app.query = "org.example"
+
+	first    := startup_test_project(app, "", read = true)
+	snapshot := first.list
+	startup_test_deliver(app, first)
+	if !testing.expect(t, app.startup.list == nil && app.startup.unprojected == snapshot && snapshot != nil) do return
+	startup_test_deliver(app, startup_test_project(app, app.query))
+	testing.expect(t, app.startup.list == snapshot, "the current projection reused the completed scan")
+
+	table := &app.startup.rows.table
+	// Select the second row to distinguish retaining a path from selecting the first match.
+	SECOND_ROW :: 1
+	ui.list_select(&table.vl, SECOND_ROW)
+	item, selected := startup_agent_selected(app)
+	if !testing.expect(t, selected && item.path != "") do return
+	index, version := table.vl.sel, table.vl.version
+	before         := startup_test_project(app, "sketch")
+	app.query       = "example"
+	startup_test_deliver(app, before)
+	testing.expect_value(t, table.vl.sel, index)
+	testing.expect_value(t, table.vl.version, version)
+
+	reversed        := startup_test_project(app, app.query)
+	table.descending = !table.descending
+	startup_test_deliver(app, reversed)
+	testing.expect_value(t, table.vl.sel, index)
+	testing.expect_value(t, table.vl.version, version)
+
+	startup_test_deliver(app, startup_test_project(app, app.query))
+	current, ok := startup_agent_selected(app)
+	testing.expect(t, ok)
+	testing.expect_value(t, current.path, item.path)
+}
+
+@(test)
+darwin_startup_palette_tracks_pending_filter_and_row :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	// Only command predicates see this stand-in. No native window or desktop action is created.
+	window: platform.Window
+	app.main.win = &window
+	app.tab      = .Startup
+	app.query    = "sketch"
+	request     := startup_test_project(app, app.query, read = true)
+
+	for &item in collections.to_slice(&request.list.items) {
+		if strings.contains(item.label, "thumbnail.index") { item.state = .Special }
+		if strings.contains(item.label, "session.preview") { item.state = .Symbolic_Link }
+	}
+
+	startup_test_deliver(app, request)
+	table := &app.startup.rows.table
+	if !testing.expect(t, cmd_can(app, .Startup_Open)) do return
+	before         := palette_can(app)
+	before_version := table.vl.version
+	app.query       = "thumbnail.index"
+	pending        := palette_can(app)
+	testing.expect(t, before != pending && !cmd_can(app, .Startup_Open))
+	testing.expect(t, !cmd_can(app, .Startup_Copy) && cmd_can(app, .Startup_Login_Items))
+	startup_test_deliver(app, startup_test_project(app, app.query))
+	testing.expect_value(t, table.vl.sel, 0)
+	testing.expect(t, table.vl.version != before_version && palette_can(app) != pending)
+	testing.expect(t, !cmd_can(app, .Startup_Open) && cmd_can(app, .Startup_Copy))
+	app.query = "session.preview"
+	startup_test_deliver(app, startup_test_project(app, app.query))
+	testing.expect(t, cmd_can(app, .Startup_Open), "a link can reveal only its containing folder")
+}
+
+@(test)
+darwin_startup_mission_reveal_keeps_a_matching_filter :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	defer query_set(app, "")
+	defer ui.line_edit_destroy(&app.search)
+	app.tab = .Mission_Control
+	query_set(app, "org.example")
+	ui.line_edit_set(&app.search, app.query)
+	startup_test_deliver(app, startup_test_project(app, app.query, read = true))
+	testing.expect(t, startup_mission_can(app, STARTUP_DEMO_THUMBNAIL_PATH))
+	if !testing.expect(t, startup_test_mission_reveal(app, STARTUP_DEMO_THUMBNAIL_PATH)) do return
+	testing.expect_value(t, app.tab, .Startup)
+	testing.expect_value(t, ui.line_edit_string(&app.search), "org.example")
+	item, selected := startup_agent_selected(app)
+	testing.expect(t, selected && app.startup.rows.table.vl.reveal > 0)
+	testing.expect_value(t, item.path, STARTUP_DEMO_THUMBNAIL_PATH)
+}
+
+@(test)
+darwin_startup_mission_reveal_waits_for_matching_rows :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	defer query_set(app, "")
+	defer ui.line_edit_destroy(&app.search)
+	app.tab = .Mission_Control
+	query_set(app, "sketch")
+	ui.line_edit_set(&app.search, app.query)
+	startup_test_deliver(app, startup_test_project(app, app.query, read = true))
+
+	stale := startup_test_project(app, app.query)
+	testing.expect(t, startup_mission_can(app, STARTUP_DEMO_THUMBNAIL_PATH), "the menu can reveal a hidden definition")
+	testing.expect(t, startup_test_mission_reveal(app, STARTUP_DEMO_THUMBNAIL_PATH))
+	testing.expect_value(t, app.query, "")
+	testing.expect_value(t, ui.line_edit_string(&app.search), "")
+	startup_test_deliver(app, stale)
+	testing.expect_value(t, app.startup.reveal_path, STARTUP_DEMO_THUMBNAIL_PATH)
+	_, selected := startup_agent_selected(app)
+	testing.expect(t, !selected, "the old projection cannot act on the filter's first row")
+
+	startup_test_deliver(app, startup_test_project(app, app.query))
+	item, ready := startup_agent_selected(app)
+	testing.expect(t, ready && app.startup.rows.table.vl.reveal > 0)
+	testing.expect_value(t, item.path, STARTUP_DEMO_THUMBNAIL_PATH)
+	testing.expect_value(t, app.startup.reveal_path, "")
+}
+
+@(test)
+darwin_startup_mission_reveal_refuses_a_missing_path :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	defer query_set(app, "")
+	app.tab = .Mission_Control
+	query_set(app, "sketch")
+	startup_test_deliver(app, startup_test_project(app, app.query, read = true))
+
+	// The same file name in another scope must not resolve to the existing definition.
+	ABSENT_PATH :: "/Users/demo/Library/LaunchAgents/org.example.thumbnail.index.plist"
+	testing.expect(t, !startup_mission_can(app, ABSENT_PATH))
+	testing.expect(t, !startup_test_mission_reveal(app, ABSENT_PATH))
+	testing.expect_value(t, app.tab, .Mission_Control)
+	testing.expect_value(t, app.query, "sketch")
+
+	testing.expect(t, startup_test_mission_reveal(app, STARTUP_DEMO_THUMBNAIL_PATH))
+	// A new offscreen reading has no definitions and does not touch the host.
+	startup_test_deliver(app, startup_test_project(app, app.query, read = true, demo = false))
+	testing.expect_value(t, app.startup.reveal_path, "")
+	testing.expect(t, !startup_mission_can(app, STARTUP_DEMO_THUMBNAIL_PATH), "the open menu loses its action")
+	_, selected := startup_agent_selected(app)
+	testing.expect(t, !selected)
+}
+
+@(test)
+darwin_startup_demo_draws_definition_rows_and_mission_entries :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	startup_init(&app.startup, app)
+	defer startup_destroy(&app.startup)
+	demo: Demo
+	window: platform.Window
+	window.offscreen = true
+	app.demo, app.main.win, app.tab = &demo, &window, .Startup
+	app.query = "org.example"
+	startup_test_deliver(app, startup_test_project(app, app.query, read = true))
+	if !testing.expect(t, app.startup.list != nil && app.startup.list.problem == "") do return
+	DEMO_SCOPE_COUNT :: 3 // Each scope supplies one made-up definition.
+	testing.expect_value(t, app.startup.rows.table.rows.count, DEMO_SCOPE_COUNT)
+	testing.expect(t, !cmd_can(app, .Startup_Open) && !cmd_can(app, .Startup_Copy) && !cmd_can(app, .Startup_Login_Items))
+	// The default window size fits the Startup list beside the narrow Mission Control panel.
+	s := session.start(t, {size = WINDOW_SIZE, user = app, no_renderer = true,
+			build = proc(s: ^session.Session) {
+				app := (^App)(s.user)
+				if ui.row(id = "###fixture") {
+					// Give most of the width to the table so the row labels fit.
+					TABLE_WIDTH_SHARE :: 0.7
+					ui.next({width = ui.pct(TABLE_WIDTH_SHARE), height = ui.fill()})
+					if ui.column(id = "###startup_fixture") { build_startup(app, ui.font_size()) }
+					ui.next({width = ui.fill(), height = ui.fill()})
+					if ui.column(id = "###mission_fixture") { mission_startup_panel(app, ui.font_size()) }
+				}
+			}})
+	rows := session.get(s, "rows")
+
+	for index in 0..<DEMO_SCOPE_COUNT {
+		row := session.get(s, fmt.temp("lrow_{}", index), within = rows)
+		testing.expect(t, session.find(s, "c0", within = row) != nil)
+	}
+
+	for item in collections.to_slice(&app.startup.list.items) {
+		row := session.get(s, fmt.temp("mc_agent_{}", name_id(item.path)))
+		testing.expect_value(t, session.get(s, "n", within = row).text, item.label)
+	}
+
+	session.click(s, fmt.temp("mc_agent_{}", name_id(STARTUP_DEMO_THUMBNAIL_PATH)))
+	item, selected := startup_agent_selected(app)
+	testing.expect(t, selected)
+	testing.expect_value(t, item.path, STARTUP_DEMO_THUMBNAIL_PATH)
+}

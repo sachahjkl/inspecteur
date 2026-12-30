@@ -1,0 +1,72 @@
+#+build darwin
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:testing"
+#import "trame:ui"
+config :: #import "trame:config"
+
+@(test)
+shell_darwin_menu_tracks_the_shared_commands_and_keymap :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	defer ui.keymap_destroy(&app.keymap)
+	app.tab    = .Processes
+	app.paused = true
+	ui.keymap_known(&app.keymap, (COMMANDS)[:])
+	scope    := Darwin_Shell_Menu_Context {tab = app.tab}
+	items    := darwin_shell_menu_model(app, scope)
+	go_count := 0
+	found_settings, found_pause, found_palette := false, false, false
+
+	for item in items {
+		if item.menu == .Go && item.command != COMMANDS[.Next_Section].id && item.command != COMMANDS[.Previous_Section].id {
+			go_count += 1
+			testing.expect_value(t, item.checked, item.command == COMMANDS[.Show_Processes].id)
+		}
+		if item.command == COMMANDS[.Settings].id {
+			found_settings = item.menu == .Application && item.key == "," && item.mods == {.Ctrl}
+		}
+		if item.command == COMMANDS[.Pause_Refresh].id { found_pause = item.checked && !item.disabled }
+		if item.command == ui.palette_command().id { found_palette = !item.disabled }
+		testing.expect(t, item.command != COMMANDS[.About].id)
+	}
+
+	testing.expect_value(t, go_count, len(TAB_LABELS))
+	testing.expect(t, found_settings && found_pause && found_palette)
+
+	ui.keymap_read(&app.keymap, "settings=Ctrl+Shift+G;filter=Ctrl+C", "")
+
+	for item in darwin_shell_menu_model(app, scope) {
+		if item.command == COMMANDS[.Settings].id { testing.expect(t, item.key == "g" && item.mods == { .Ctrl, .Shift }) }
+		if item.command == COMMANDS[.Filter].id { testing.expect(t, item.key == "", "AppKit retains its copy shortcut") }
+	}
+}
+
+@(test)
+shell_darwin_menu_revalidates_current_context :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	defer mem.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	config.register(&app.prefs, PREF_DEFS_AFTER)
+	defer ui.status_destroy(&app.status)
+	app.tab = .Performance
+	app.settings_open = true
+	old     := Darwin_Shell_Menu_Context {tab = .Processes}
+	current := Darwin_Shell_Menu_Context {tab = app.tab, settings = true, editing = true}
+	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Next_Section].id, old, current))
+	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Clear_Filter].id, current, current))
+	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Kill].id, current, current))
+	testing.expect(t, darwin_shell_menu_choose(app, COMMANDS[.Show_Processes].id, current, current))
+	testing.expect_value(t, app.tab, Tab.Processes)
+	testing.expect(t, !app.settings_open)
+
+	current = {tab = app.tab, modal = true}
+	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Pause_Refresh].id, current, current))
+	current.modal = false
+	testing.expect(t, darwin_shell_menu_choose(app, COMMANDS[.Pause_Refresh].id, current, current))
+	testing.expect(t, app.paused)
+	app.closing = true
+	testing.expect(t, !darwin_shell_menu_choose(app, COMMANDS[.Settings].id, current, current))
+}

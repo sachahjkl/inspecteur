@@ -1,0 +1,6 @@
+#+build !darwin
+#module inspecteur
+
+demo_counter_extra :: proc(_: ^Proc_Counters) {}
+
+demo_facts_extra :: proc(_: ^Proc_Facts) {}

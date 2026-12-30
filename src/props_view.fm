@@ -9,9 +9,6 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
-mem :: #import "std:memory"
-#import "std:slice"
-#import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 timefmt :: #import "trame:timefmt"
@@ -37,7 +34,8 @@ props_view :: proc(v: ^ui.View, app: ^App) {
 	// (the toolkit gives its keys to it while it has the keyboard, and to a question opened over it first)
 	if v.shown { props_keys(app) }
 	p := find_proc(&app.sampler, pp.pid, pp.start)
-	if p != nil && !pp.gone && (pp.data == nil || pp.tab != pp.data.read_tab) { props_read(app) } // (a tab shown is read at once)
+	props_observe_sample(pp, p != nil)
+	if !pp.gone && props_read_needed(pp) { props_read(app) }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(id = "###props") {
 		props_title(app, p, em)
@@ -50,32 +48,31 @@ props_view :: proc(v: ^ui.View, app: ^App) {
 
 			sel := int(pp.tab)
 			nothing: []string
-			if ui.tabs("props_tab", slice.enumerated_array(&labels), nothing, &sel) { pp.tab = Props_Tab(sel) }
+			if ui.tabs("props_tab", props_platform_labels(&labels), nothing, &sel) { pp.tab = Props_Tab(sel) }
 			// (each tab's tooltip says the keys that go from tab to tab)
 			tabs_tip := fmt.temp("{} ({}), {} ({})", cmd_label(.Props_Next_Tab), ui.command_shortcut(COMMANDS[.Props_Next_Tab]), cmd_label(.Props_Previous_Tab), ui.command_shortcut(COMMANDS[.Props_Previous_Tab]))
 
-			for i in 0..<len(Props_Tab) { hover_tip(fmt.temp("props_tab_{}", i), tabs_tip) }
+			for i in 0..<len(labels) { hover_tip(fmt.temp("props_tab_{}", i), tabs_tip) }
 
 			ui.spacer(ui.fill())
 			if props_tab_listed(pp.tab) { props_filter_field(app, em) }
 		}
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column(id = "###props_body") {
-			if p == nil || pp.gone {
-				props_note(i18n.tr("The process has ended."), em)
+			if note := props_exit_note(pp); note != "" {
+				props_note(note, em)
 			} else {
-				switch pp.tab {
-				case .General: props_general(app, p, em)
-				case .History: props_history(app, p, em)
-				case .Threads: props_threads(app, em)
-				case .Files: props_files(app, em)
-				case .Modules: props_modules(app, em)
-				case .Environment: props_env(app, em)
-				}
+				props_platform_view(app, p, em)
 			}
 		}
 		props_actions(app, p, em)
 	}
+}
+
+props_exit_note :: proc(p: ^Props) -> string {
+	if p.gone do return props_platform_exit_note(p.data)
+	if p.checking_exit do return props_platform_exit_note(nil)
+	return ""
 }
 
 // The process: its name, its pid and its state, under the view's header (which says Properties, and closes it).
@@ -84,7 +81,7 @@ props_title :: proc(app: ^App, p: ^Proc, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.6))})
 	if ui.row(.Center, {}, "###props_title") {
 		ui.space(ui.SPACE_4)
-		name := p != nil ?p.name: "?"
+		name, state_str := props_platform_title(&app.props, p)
 		// (content: its name, its PID and state, to copy)
 		ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.25, text_pad = 0, flags = {.Selectable}})
 		ui.label(fmt.temp("{}###props_name", ui.text_shown(name)))
@@ -92,14 +89,12 @@ props_title :: proc(app: ^App, p: ^Proc, em: f32) {
 			ui.space(ui.SPACE_2)
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
 			pid\ _str := fmt.temp(i18n.tr("PID {}"), app.props.pid)
-			state_str := p != nil ?fmt.temp("  ·  {}", state_text(p.state)): ""
 			ui.label(fmt.temp("{}{}###props_pid", pid_str, state_str))
 		}
 		ui.space(ui.SPACE_2)
 	}
 }
 
-@(private = "file")
 props_note :: proc(text: string, em: f32) {
 	ui.space(ui.SPACE_6)
 	if ui.tags("weak") {
@@ -109,7 +104,6 @@ props_note :: proc(text: string, em: f32) {
 }
 
 // A line of the General tab: its label, its value (wrapped).
-@(private = "file")
 props_line :: proc(label, value: string, em: f32) {
 	ui.next({width = ui.fill(), height = ui.children_sum()})
 	if ui.row(.Start, {}, fmt.temp("###line_{}", label)) {
@@ -126,46 +120,8 @@ props_line :: proc(label, value: string, em: f32) {
 	ui.space(ui.SPACE_1)
 }
 
-@(private = "file")
-props_general :: proc(app: ^App, p: ^Proc, em: f32) {
-	pp := &app.props
-	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.scroll_y("###general") {
-		ui.space(ui.SPACE_3)
-		parent := i18n.tr("none")
-		if q := find_pid(&app.sampler, p.ppid); q != nil { parent = fmt.temp(i18n.tr("{} (PID {})"), q.name, q.pid) }
-		cwd, cpus := "…", ""
-		if d := pp.data; d != nil && d.read_tab == .General {
-			cwd, cpus = d.cwd, d.cpus
-			switch d.cwd_read {
-			case .Read:
-			case .Denied: cwd = i18n.tr("Access denied (another user's process)")
-			case .Gone: cwd = i18n.tr("unknown")
-			}
-		}
-		props_line(i18n.tr("Name"), p.name, em)
-		props_line(i18n.tr("PID"), fmt.temp("{}", p.pid), em)
-		props_line(i18n.tr("Parent"), parent, em)
-		props_line(i18n.tr("User"), p.user != "" ?p.user: i18n.tr("unknown"), em)
-		props_line(i18n.tr("State"), state_text(p.state), em)
-		props_line(i18n.tr("Priority"), priority_text(p.nice), em)
-		props_line(i18n.tr("Affinity"), cpus != "" ?fmt.temp(i18n.tr("processors {}"), cpus): i18n.tr("unknown"), em)
-		props_line(i18n.tr("Started"), started_text(app, p.started), em)
-		props_line(i18n.tr("Executable"), p.exe != "" ?p.exe: i18n.tr("Access denied (another user's process)"), em)
-		props_line(i18n.tr("Command line"), p.cmdline != "" ?p.cmdline: i18n.tr("none"), em)
-		props_line(i18n.tr("Working folder"), cwd, em)
-		props_line(i18n.tr("CPU"), fmt.temp(i18n.tr("{} of the machine"), percent_text(f64(p.cpu), 1)), em)
-		props_line(i18n.tr("Memory"), fmt.temp(i18n.tr("{} private, {} resident (with the pages it shares with other processes)"), timefmt.size(i64(p.private)), timefmt.size(i64(p.resident))), em)
-		if p.gpu_mem > 0 { props_line(i18n.tr("GPU memory"), timefmt.size(i64(p.gpu_mem)), em) }
-		if p.gpu > 0 { props_line(i18n.tr("GPU"), fmt.temp(i18n.tr("{} of a GPU's time"), percent_text(f64(p.gpu))), em) }
-		props_line(i18n.tr("Threads"), fmt.temp("{}", p.threads), em)
-		props_line(i18n.tr("Disk"), !p.io_known ?i18n.tr("Access denied (another user's process)"): fmt.temp(i18n.tr("{} read, {} written since it started"), timefmt.size(i64(p.io_read)), timefmt.size(i64(p.io_write))), em)
-	}
-}
-
 // The History tab: the process's CPU, memory and disk since Inspecteur saw it start (PROC_HISTORY_POINTS samples at
 // most), a graph each with its span, its top and its last value.
-@(private = "file")
 props_history :: proc(app: ^App, p: ^Proc, em: f32) {
 	if p.hist == nil || p.hist.cpu.count < 2 {
 		props_note(i18n.tr("Its history starts at the next samples."), em)
@@ -204,22 +160,26 @@ props_history :: proc(app: ^App, p: ^Proc, em: f32) {
 			ui.space(ui.SPACE_2)
 		}
 		graph("hist_cpu", i18n.tr("CPU"), &h.cpu, hue(app, HUE_CPU), 0, 5, proc(v: f32) -> string { return percent_text(f64(v), 1) }, period, em)
-		graph("hist_memory", i18n.tr("Private memory"), &h.memory, hue(app, HUE_MEMORY), 0, 16 * 1024 * 1024, proc(v: f32) -> string { return timefmt.size(i64(v)) }, period, em)
-		if p.io_known {
+		if label := props_platform_history_memory(app); label != "" {
+			graph("hist_memory", label, &h.memory, hue(app, HUE_MEMORY), 0, 16 * 1024 * 1024, proc(v: f32) -> string { return timefmt.size(i64(v)) }, period, em)
+		}
+		if p.io_known && props_platform_history_disk(app) {
 			graph("hist_disk", i18n.tr("Disk"), &h.disk, hue(app, HUE_DISK), 0, DISK_FLOOR, proc(v: f32) -> string { return timefmt.rate(f64(v)) }, period, em)
 		}
 	}
 }
 
 // A list of the dialog: its titles, then its rows (only those in view are built). `cell` gives a row's cells' texts.
-@(private = "file")
 props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count: proc(d: ^Props_Data) -> int, cell: proc(app: ^App, row, col: int) -> string, em: f32) {
 	pp := &app.props
 	d  := pp.data
 	if d == nil || d.read_tab != pp.tab do return // (its reading comes)
 	switch d.list_read {
-	case .Denied: props_note(fmt.temp(i18n.tr("Access denied: another user's process. Only its owner, or {}, may read it."), ADMIN), em); return
+	case .Denied: props_note(props_platform_denied(), em); return
 	case .Gone: props_note(i18n.tr("The process has ended."), em); return
+	case .Changed: props_note(props_platform_exit_note(d), em); return
+	case .Unavailable: props_note(i18n.tr("Unavailable"), em); return
+	case .Partial: props_note(i18n.tr("Some rows are unavailable."), em)
 	case .Read:
 	}
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * HEADER_EM)), bg = surface("bar")})
@@ -232,30 +192,10 @@ props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count
 			}
 		}
 	}
-	// (the rows the filter keeps, a row whose cells hold its text: made again when the reading, the tab or the filter
-	// changes, not at each frame)
 	n := count(d)
-	q := (strings.to_lower(ui.line_edit_string(&pp.filter), context.temp_allocator) or_else "")
-	if pp.shown_of != pp.serial || pp.shown_tab != pp.tab || pp.shown_query != q {
-		pp.shown_of, pp.shown_tab = pp.serial, pp.tab
-		mem.free(pp.shown_query, context.allocator)
-		pp.shown_query = (strings.clone(q, context.allocator) or_else "")
-		collections.clear(&pp.shown)
-		collections.clear(&pp.shown_ids)
+	shown, ids, q := props_list_rows(app, n, len(titles), cell)
 
-		for i in 0..<n {
-			keep := q == ""
-
-			for k := 0; !keep && k < len(titles); k += 1 { keep = strings.contains((strings.to_lower(cell(app, i, k), context.temp_allocator) or_else ""), q) }
-
-			if keep {
-				_ = collections.append(&pp.shown, i)
-				_ = collections.append(&pp.shown_ids, u64(i) + 1)
-			}
-		}
-	}
-	shown, ids := collections.to_slice(&pp.shown), collections.to_slice(&pp.shown_ids)
-	vl         := &app.props_lists[app.props.tab]
+	vl := &app.props_lists[app.props.tab]
 	rows_look(app, vl)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	rows, ok := ui.vlist(fmt.temp("###{}", id), vl, ids)
@@ -290,96 +230,10 @@ props_list :: proc(app: ^App, id: string, titles: []string, widths: []f32, count
 	}
 }
 
-@(private = "file")
-props_threads :: proc(app: ^App, em: f32) {
-	props_list(app, "threads", []string { i18n.tr("TID"), i18n.tr("Name"), i18n.tr("State"), i18n.tr("CPU time"), i18n.tr(PRIORITY_COLUMN) }, []f32 { 7, 0, 8, 8, 5 }, proc(d: ^Props_Data) -> int { return d.threads.count }, proc(app: ^App, row, col: int) -> string {
-			t := app.props.data.threads.data[row]
-			switch col {
-			case 0: return fmt.temp("{}", t.tid)
-			case 1: return t.name
-			case 2: return state_text(t.state)
-			case 3: return cpu_time_text(t.cpu_ns)
-			}
-			return fmt.temp("{}", t.nice)
-		}, em)
-}
-
-@(private = "file")
-props_files :: proc(app: ^App, em: f32) {
-	props_list(app, "files", []string { i18n.tr("FD"), i18n.tr("What it is open on") }, []f32 { 5, 0 }, proc(d: ^Props_Data) -> int { return d.files.count }, proc(app: ^App, row, col: int) -> string {
-			f := app.props.data.files.data[row]
-			return col == 0 ?fmt.temp("{}", f.fd): f.target
-		}, em)
-}
-
-@(private = "file")
-props_modules :: proc(app: ^App, em: f32) {
-	props_list(app, "modules", []string { i18n.tr("File mapped"), i18n.tr("Size") }, []f32 { 0, 8 }, proc(d: ^Props_Data) -> int { return d.modules.count }, proc(app: ^App, row, col: int) -> string {
-			m := app.props.data.modules.data[row]
-			return col == 0 ?m.path: timefmt.size(i64(m.size))
-		}, em)
-}
-
-@(private = "file")
-props_env :: proc(app: ^App, em: f32) {
-	props_list(app, "environment", []string { i18n.tr("Name"), i18n.tr("Value") }, []f32 { 16, 0 }, proc(d: ^Props_Data) -> int { return d.env.count }, proc(app: ^App, row, col: int) -> string {
-			v  := app.props.data.env.data[row]
-			eq := strings.index_byte(v, '=')
-			if eq < 0 do return col == 0 ?v: ""
-			return col == 0 ?v[:eq]: v[eq + 1:]
-		}, em)
-}
-
 // The dialog's foot: the priority, suspend or resume, end, kill; what the last of them did.
-@(private = "file")
-props_actions :: proc(app: ^App, p: ^Proc, em: f32) {
-	pp := &app.props
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 3.2))})
-	if ui.row(.Center, { .Draw_Side_Top }, "###props_actions") {
-		ui.space(ui.SPACE_4)
-		if p != nil && !pp.gone {
-			if ui.tags("weak") {
-				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.temp("{}###prio_label", i18n.tr("Priority")))
-			}
-			ui.space(ui.CONTROL_GAP)
-			names: [len(PRIORITIES)]string
-
-			for q, i in PRIORITIES { names[i] = i18n.tr(q.name) }
-
-			if !ui.menu_any_open() { pp.nice_sel = priority_index(p.nice) }
-			ui.next({width = ui.px(em * 11), height = ui.px(ui.dense(em * 2.1))})
-			if ui.dropdown("###priority", names, &pp.nice_sel) { set_priority(app, p, PRIORITIES[pp.nice_sel].nice) }
-			hover_tip("priority", fmt.temp("{} ({}), {} ({})", cmd_label(.Props_Raise_Priority), ui.command_shortcut(COMMANDS[.Props_Raise_Priority]), cmd_label(.Props_Lower_Priority), ui.command_shortcut(COMMANDS[.Props_Lower_Priority])))
-			ui.space(ui.CONTROL_GAP)
-			if props_button(app, "props_affinity", lucide.MICROCHIP, i18n.tr("Affinity…"), .Props_Affinity, em) { cmd_run(app, .Props_Affinity) }
-			ui.space(ui.SPACE_3)
-			if ui.tags("weak") {
-				msg := ui.status_text(&app.status)
-				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, font_size = em * 0.9})
-				ui.label_tip(fmt.temp("{}###props_msg", ui.text_shown(msg)))
-			}
-			stopped := p.state == .Stopped
-			if props_button(app, "props_suspend", stopped ?lucide.PLAY: lucide.SQUARE, stopped ?i18n.tr("Resume"): i18n.tr("Suspend"), .Props_Suspend, em, .Primary) { props_suspend(app) }
-			ui.space(ui.CONTROL_GAP)
-			if props_button(app, "props_end", lucide.X, i18n.tr("End task"), .Props_End_Task, em, .Warning) { props_signal(app, false) }
-			ui.space(ui.CONTROL_GAP)
-			if props_button(app, "props_kill", lucide.ZAP, i18n.tr("Kill…"), .Props_Kill, em, .Danger) { props_signal(app, true) }
-		} else {
-			ui.spacer(ui.fill())
-		}
-		ui.space(ui.SPACE_4)
-	}
-}
 
 // A button of the foot: its icon and its label, its colour as strong as what it does (`intent`); its tooltip says its key.
 // It runs its command `c`, which it states (ui.act_command).
-@(private = "file")
-props_button :: proc(_: ^App, id, icon, label: string, c: Cmd, em: f32, intent := ui.Intent.Neutral) -> bool {
-	sig := ui.button(id, label, icon, {.intent, height = ui.dense(em * 2.1), tip = fmt.temp("{} ({})", label, ui.command_shortcut(COMMANDS[c]))})
-	ui.act_command(sig.box, COMMANDS[c].id)
-	return sig.clicked
-}
 
 // The keys of the dialog (the Properties group of commands module). While its filter has the keyboard and some text, the
 // filter keeps its editing keys (Delete erases a character there, not the process).
@@ -389,7 +243,7 @@ props_keys :: proc(app: ^App) {
 	keeps := ui.focus_key() == pp.filter_key && pp.filter_key != 0 && pp.filter.buf.count > 0
 
 	for c in Cmd {
-		if !cmd_is_props(c) || c == .Props_Close do continue // (Escape: the dialog's own)
+		if !cmd_is_props(c) || c == .Props_Close || !props_platform_key(c) do continue // (Escape: the dialog's own)
 		if keeps && (c == .Props_End_Task || c == .Props_Kill) do continue
 		if ui.command_pressed(COMMANDS[c], !cmd_can(app, c)) { cmd_run(app, c) }
 	}

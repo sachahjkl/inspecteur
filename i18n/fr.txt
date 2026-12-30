@@ -67,6 +67,18 @@ fr {} repris
 en Asked {} to end
 fr Fin demandée à {}
 
+en Access denied for {}
+fr Accès refusé pour {}
+
+en Signals sent: {}. Ended or replaced: {}. Access denied: {}. Other failures: {}.
+fr Signaux envoyés : {}. Processus terminés ou remplacés : {}. Accès refusés : {}. Autres échecs : {}.
+
+en Could not send {} to {} (error {})
+fr Impossible d’envoyer {} à {} (erreur {})
+
+en Sent {} to {}
+fr Envoi de {} à {} effectué
+
 en Refused: {} is a critical Windows process (ending it crashes the system)
 fr Refusé : {} est un processus critique de Windows (le terminer plante le système)
 
@@ -187,9 +199,6 @@ fr CPU
 en CPU, 30 s
 fr CPU, 30 s
 
-en Private memory
-fr Mémoire privée
-
 en Resident
 fr Résidente
 
@@ -216,6 +225,9 @@ fr Ligne de commande
 
 en Executable
 fr Exécutable
+
+en Private memory
+fr Mémoire privée
 
 en Working set
 fr Plage de travail
@@ -258,6 +270,27 @@ fr Couleurs sombres
 
 en Colours as the system's
 fr Couleurs comme celles du système
+
+en Job details
+fr Détails de la tâche
+
+en Reveal definition in Finder
+fr Afficher la définition dans le Finder
+
+en Launchd domain…
+fr Domaine launchd…
+
+en Launchd domain
+fr Domaine launchd
+
+en Copy definition path
+fr Copier le chemin de la définition
+
+en System
+fr Système
+
+en GUI login
+fr Session graphique
 
 en Keyboard shortcuts
 fr Raccourcis clavier
@@ -418,15 +451,6 @@ fr Ouvrir dans Processus
 en Copy name
 fr Copier le nom
 
-en Details and journal
-fr Détails et journal
-
-en Open unit file
-fr Ouvrir le fichier d'unité
-
-en System or user services
-fr Services du système ou de l'utilisateur
-
 en Search the journal
 fr Rechercher dans le journal
 
@@ -451,8 +475,8 @@ fr Le journal dans sa propre fenêtre
 en Enable or disable
 fr Activer ou désactiver
 
-en Copy command
-fr Copier la commande
+en Open Login Items
+fr Ouvrir les réglages d’ouverture de session
 
 en Copy address
 fr Copier l'adresse
@@ -480,6 +504,18 @@ fr Priorité
 
 en Refresh every
 fr Intervalle d'actualisation
+
+en Details and journal
+fr Détails et journal
+
+en Open unit file
+fr Ouvrir le fichier d'unité
+
+en System or user services
+fr Services du système ou de l'utilisateur
+
+en Copy command
+fr Copier la commande
 
 en Checking for updates…
 fr Recherche de mises à jour…
@@ -585,11 +621,32 @@ en+ {} sockets, {} listening or open
 fr {} socket, {} à l'écoute ou ouverts
 fr+ {} sockets, {} à l'écoute ou ouverts
 
+en No socket.
+fr Aucun socket.
+
+en No socket in the available data.
+fr Aucun socket dans les données disponibles.
+
 en Reading…
 fr Lecture…
 
-en No socket.
-fr Aucun socket.
+en Socket access denied.
+fr Accès aux sockets refusé.
+
+en Sockets changed before the read finished.
+fr Les sockets ont changé avant la fin de la lecture.
+
+en Socket data unavailable.
+fr Données des sockets indisponibles.
+
+en Partial socket data: access denied for some processes or sockets.
+fr Données partielles : accès refusé à certains processus ou sockets.
+
+en Partial socket data: some processes or sockets changed during the read.
+fr Données partielles : certains processus ou sockets ont changé pendant la lecture.
+
+en Partial socket data: some socket details were unavailable.
+fr Données partielles : certaines informations sur les sockets étaient indisponibles.
 
 en {} processes
 en+ {} processes
@@ -630,6 +687,9 @@ fr Activé (par défaut)
 
 en Waiting
 fr En attente
+
+en CPU utilization unavailable
+fr Taux d’utilisation du processeur indisponible
 
 en The processors are {:.0f}% busy. The busiest: {}.
 fr Les processeurs sont occupés à {:.0f} %. Les plus actifs : {}.
@@ -787,9 +847,6 @@ fr Carte mère
 en Firmware
 fr Micrologiciel
 
-en System
-fr Système
-
 en Model
 fr Modèle
 
@@ -894,6 +951,150 @@ fr {}, noyau {}
 
 en GPU {}
 fr GPU {}
+
+en Access denied
+fr Accès refusé
+
+en Unavailable
+fr Indisponible
+
+en Yes
+fr Oui
+
+en No
+fr Non
+
+en Version
+fr Version
+
+en Build
+fr Numéro de build
+
+en Model identifier
+fr Identifiant du modèle
+
+en Chip
+fr Puce
+
+en Physical cores
+fr Cœurs physiques
+
+en Logical processors
+fr Processeurs logiques
+
+en Installed memory
+fr Mémoire installée
+
+en Graphics access
+fr Accès à l’interface graphique
+
+en Terminal
+fr Terminal
+
+en Remote login
+fr Connexion à distance
+
+en Caller session
+fr Session de l’appelant
+
+en macOS
+fr macOS
+
+en Hardware
+fr Matériel
+
+en Metal devices
+fr Périphériques Metal
+
+en Some device information is unavailable.
+fr Certaines informations sur les périphériques sont indisponibles.
+
+en No Metal devices reported.
+fr Aucun périphérique Metal signalé.
+
+en Name unavailable
+fr Nom indisponible
+
+en Metal device {}
+fr Périphérique Metal {}
+
+en Unified memory
+fr Mémoire unifiée
+
+en Recommended working set
+fr Taille recommandée du jeu de travail
+
+en Maximum buffer size
+fr Taille maximale du tampon
+
+en Metal ray tracing
+fr Lancer de rayons avec Metal
+
+en Additional devices omitted.
+fr D’autres périphériques ne figurent pas dans la liste.
+
+en Live GPU counters
+fr Compteurs du GPU en temps réel
+
+en Public Metal APIs do not report system-wide GPU utilization or device memory use.
+fr Les API publiques de Metal ne fournissent ni le taux d’utilisation global du GPU ni sa consommation de mémoire.
+
+en No online displays reported.
+fr Aucun écran connecté signalé.
+
+en Display information is unavailable in this session.
+fr Les informations sur les écrans sont indisponibles dans cette session.
+
+en Online displays
+fr Écrans connectés
+
+en Display {}
+fr Écran {}
+
+en Built-in display {}
+fr Écran intégré {}
+
+en Current display mode unavailable
+fr Mode d’affichage actuel indisponible
+
+en {}×{} mode size
+fr Résolution du mode : {} × {}
+
+en {}×{} pixels
+fr {} × {} pixels
+
+en {}; {}×{} pixels
+fr {} ; {} × {} pixels
+
+en {}; {:.2f} Hz
+fr {} ; {:.2f} Hz
+
+en {}; refresh rate unavailable
+fr {} ; fréquence de rafraîchissement indisponible
+
+en Additional displays omitted.
+fr D’autres écrans ne figurent pas dans la liste.
+
+en Refresh to read information about this Mac.
+fr Actualisez pour lire les informations sur ce Mac.
+
+en Refreshing…
+fr Actualisation…
+
+en This Mac
+fr Ce Mac
+
+en {}×{} backing pixels
+fr {} × {} pixels de rendu
+
+en No information to copy yet.
+fr Aucune information à copier pour le moment.
+
+en Copy requested
+fr Copie demandée
+
+en Could not queue the clipboard copy.
+fr Impossible de mettre la copie dans le presse-papiers en attente.
 
 en OS build
 fr Build du système
@@ -1043,6 +1244,33 @@ fr un service de l'utilisateur
 en in its state since {}
 fr dans cet état depuis {}
 
+en macOS denied access to this launchd target.
+fr macOS a refusé l’accès à cette cible launchd.
+
+en This launchd domain or job is not present.
+fr Ce domaine ou cette tâche launchd est absent.
+
+en Could not run /bin/launchctl.
+fr Impossible d’exécuter /bin/launchctl.
+
+en launchctl did not respond in time.
+fr launchctl n’a pas répondu dans le délai imparti.
+
+en The launchctl response exceeded the reading limit.
+fr La réponse de launchctl dépasse la limite de lecture.
+
+en launchctl returned a different domain or job.
+fr launchctl a renvoyé un autre domaine ou une autre tâche.
+
+en Inspecteur does not recognize this launchctl response.
+fr Inspecteur ne reconnaît pas cette réponse de launchctl.
+
+en The launchd reading was cancelled.
+fr Lecture des données de launchd annulée.
+
+en launchctl could not read this target.
+fr launchctl n’a pas pu lire cette cible.
+
 en I/O
 fr E/S
 
@@ -1142,6 +1370,9 @@ fr Terminer
 en The demo's processes are not the system's: {} was not sent to {}
 fr Les processus de la démo ne sont pas ceux du système : {} n'a pas été envoyé à {}
 
+en Could not queue the process action. Try again.
+fr Impossible de mettre l’action sur le processus en attente. Réessayez.
+
 en The demo's processes are not the system's: {} does not run at {}
 fr Les processus de la démo ne sont pas ceux du système : {} ne tourne pas à {}
 
@@ -1230,6 +1461,40 @@ fr Ils s'arrêtent et redémarrent.
 en It stops and starts again.
 fr Il s'arrête et redémarre.
 
+en Nothing matches “{}”.
+fr Rien ne correspond à « {} ».
+
+en The demo has no launchd jobs.
+fr La démo ne contient aucune tâche launchd.
+
+en Launchd ({}): {} job, {} running
+en+ Launchd ({}): {} jobs, {} running
+fr launchd ({}) : {} tâche, {} en cours
+fr+ launchd ({}) : {} tâches, {} en cours
+
+en {} Showing the last reading.
+fr {} Affichage du dernier relevé.
+
+en Reading launchd jobs…
+fr Lecture des tâches launchd…
+
+en Show in Services
+fr Afficher dans Services
+
+en Could not refresh LaunchAgents.
+fr Impossible d’actualiser les LaunchAgents.
+
+en {} readable LaunchAgent definition
+en+ {} readable LaunchAgent definitions
+fr {} définition de LaunchAgent lisible
+fr+ {} définitions de LaunchAgent lisibles
+
+en Some LaunchAgent definitions could not be read.
+fr Certaines définitions de LaunchAgent sont illisibles.
+
+en Show in Startup
+fr Afficher dans Démarrage
+
 en Machine
 fr Machine
 
@@ -1257,6 +1522,9 @@ fr En difficulté
 en Under strain
 fr Sous tension
 
+en Health unknown
+fr État inconnu
+
 en Healthy
 fr En forme
 
@@ -1266,10 +1534,19 @@ fr Un clic, ou {} : pourquoi c'est lent, en détail.
 en {} now; {} listening, {} connected
 fr {} maintenant ; {} à l'écoute, {} connectés
 
+en {} now
+fr {} actuellement
+
+en {} listening, {} connected
+fr {} en écoute, {} en connexion
+
 en {} socket
 en+ {} sockets
 fr {} socket
 fr+ {} sockets
+
+en Show in Connections
+fr Afficher dans Connexions
 
 en Show in Processes
 fr Afficher dans Processus
@@ -1277,59 +1554,8 @@ fr Afficher dans Processus
 en Show its connections
 fr Afficher ses connexions
 
-en Show in Startup
-fr Afficher dans Démarrage
-
-en CPU % (1 core)
-fr CPU % (1 cœur)
-
-en Resident memory
-fr Mémoire résidente
-
-en CPU time
-fr Temps CPU
-
-en Elapsed
-fr Temps écoulé
-
-en Refresh now
-fr Actualiser
-
-en Previous page
-fr Page précédente
-
-en Next page
-fr Page suivante
-
-en System CPU: {}
-fr CPU du système : {}
-
-en Load (1 / 5 / 15 min): {}
-fr Charge (1 / 5 / 15 min) : {}
-
-en Process list unavailable. Showing the last reading.
-fr Liste des processus indisponible. Le dernier relevé reste affiché.
-
-en Process list unavailable.
-fr Liste des processus indisponible.
-
-en {}–{} of {} processes
-fr {} à {} sur {} processus
-
-en {}: unavailable
-fr {} : indisponible
-
-en No processes in this reading
-fr Aucun processus dans ce relevé
-
-en Reading processes…
-fr Lecture des processus…
-
 en Overall
 fr Global
-
-en Logical processors
-fr Processeurs logiques
 
 en One graph for all the processors ({})
 fr Un graphique pour tous les processeurs ({})
@@ -1337,11 +1563,23 @@ fr Un graphique pour tous les processeurs ({})
 en One graph per logical processor ({})
 fr Un graphique par processeur logique ({})
 
+en Disk devices unavailable
+fr Disques indisponibles
+
+en Network interfaces unavailable
+fr Interfaces réseau indisponibles
+
 en Disk {} ({})
 fr Disque {} ({})
 
+en Transfer rate unavailable
+fr Vitesse de transfert indisponible
+
 en {}  S: {} R: {}
 fr {}  E : {} R : {}
+
+en Throughput unavailable
+fr Débit indisponible
 
 en {}  asleep
 fr {}  en veille
@@ -1402,6 +1640,9 @@ fr Température
 en Up time
 fr Temps d'activité
 
+en Physical memory statistics unavailable
+fr Statistiques de la mémoire physique indisponibles
+
 en Memory usage
 fr Utilisation de la mémoire
 
@@ -1416,6 +1657,9 @@ fr Cache, rendu au besoin
 
 en Free
 fr Libre
+
+en Reclaimable file-backed memory
+fr Mémoire récupérable adossée à des fichiers
 
 en Active time
 fr Temps d'activité du disque
@@ -1477,6 +1721,9 @@ fr inconnu
 en MAC address
 fr Adresse MAC
 
+en Vendor
+fr Fabricant
+
 en Dedicated memory usage
 fr Utilisation de la mémoire dédiée
 
@@ -1491,9 +1738,6 @@ fr Mémoire dédiée
 
 en Power
 fr Puissance
-
-en Vendor
-fr Fabricant
 
 en asleep
 fr en veille
@@ -1531,6 +1775,46 @@ fr {} est épinglé au-dessus des autres
 en {} is unpinned
 fr {} est détaché
 
+en Could not prepare the process action. Try again.
+fr Impossible de préparer l’action sur le processus. Réessayez.
+
+en The process selection changed. Try the action again.
+fr La sélection de processus a changé. Réessayez.
+
+en No selected process can receive this signal
+fr Aucun processus sélectionné ne peut recevoir ce signal
+
+en Send {} to {}?
+fr Envoyer {} à {} ?
+
+en And {} more process
+en+ And {} more processes
+fr Et {} autre processus
+fr+ Et {} autres processus
+
+en {} process cannot receive this signal.
+en+ {} processes cannot receive this signal.
+fr {} processus ne peut pas recevoir ce signal.
+fr+ {} processus ne peuvent pas recevoir ce signal.
+
+en The process rows could not be prepared
+fr Impossible de préparer les lignes du tableau des processus
+
+en The process list is stale.
+fr La liste des processus n’est plus à jour.
+
+en macOS did not return a complete process list.
+fr macOS a renvoyé une liste de processus incomplète.
+
+en There is not enough memory for the process list.
+fr La mémoire disponible ne suffit pas pour la liste des processus.
+
+en Physical footprint
+fr Empreinte mémoire physique
+
+en Memory charged to the process by macOS, including compressed memory.
+fr Mémoire que macOS attribue au processus, y compris la mémoire compressée.
+
 en General
 fr Général
 
@@ -1540,20 +1824,170 @@ fr Historique
 en Open files
 fr Fichiers ouverts
 
+en Permissions
+fr Autorisations
+
+en Runnable
+fr Prêt à s’exécuter
+
+en Stopped
+fr Arrêté
+
+en Uninterruptible
+fr Non interruptible
+
+en Halted
+fr Arrêté
+
+en Unknown
+fr Inconnu
+
+en AppleTalk
+fr AppleTalk
+
+en File or device
+fr Fichier ou périphérique
+
+en Socket
+fr Socket
+
+en Shared memory
+fr Mémoire partagée
+
+en Semaphore
+fr Sémaphore
+
+en kqueue
+fr kqueue
+
+en Pipe
+fr Tube
+
+en File system events
+fr Événements du système de fichiers
+
+en Network policy
+fr Politique réseau
+
+en Channel
+fr Canal
+
+en Nexus
+fr Nexus
+
+en Unknown type ({})
+fr Type inconnu ({})
+
 en Modules
 fr Modules
 
 en Environment
 fr Environnement
 
+en Its history starts at the next samples.
+fr Son historique commence aux prochaines mesures.
+
+en {}, top {}
+fr {}, maximum {}
+
 en The process has ended.
 fr Le processus est terminé.
 
-en Access denied (another user's process)
-fr Accès refusé (processus d'un autre utilisateur)
+en Some rows are unavailable.
+fr Certaines lignes sont indisponibles.
+
+en Filter the list…
+fr Filtrer la liste…
+
+en macOS denied access to this process information.
+fr macOS a refusé l’accès à ces informations sur le processus.
+
+en Reading process information…
+fr Lecture des informations sur le processus…
+
+en Unknown process
+fr Processus inconnu
+
+en Filtering…
+fr Filtrage…
+
+en No history is available for this process.
+fr Aucun historique pour ce processus.
+
+en Thread ID
+fr Identifiant du thread
+
+en CPU time
+fr Temps CPU
+
+en Descriptor
+fr Descripteur
+
+en Kind
+fr Type
+
+en Previous page
+fr Page précédente
+
+en Next page
+fr Page suivante
+
+en {}–{} of {}
+fr {}–{} sur {}
+
+en The PID now belongs to a different process.
+fr Le PID appartient désormais à un autre processus.
+
+en Starting
+fr Démarrage
+
+en Sleeping
+fr En sommeil
+
+en Exited (awaiting parent)
+fr Terminé (en attente du processus parent)
 
 en Parent
 fr Parent
+
+en nice {}
+fr nice {}
+
+en Resident memory
+fr Mémoire résidente
+
+en Unlimited
+fr Illimité
+
+en User ID
+fr Identifiant de l’utilisateur
+
+en {} effective, {} real
+fr {} effectif, {} réel
+
+en Group ID
+fr Identifiant du groupe
+
+en Resource limits
+fr Limites de ressources
+
+en macOS reports resource limits only for Inspecteur itself.
+fr macOS fournit uniquement les limites de ressources d’Inspecteur.
+
+en Soft limit / hard limit
+fr Limite souple / limite stricte
+
+en CPU time (seconds)
+fr Temps processeur (secondes)
+
+en File size (bytes)
+fr Taille du fichier (octets)
+
+en Access denied: another user's process. Only its owner, or {}, may read it.
+fr Accès refusé : processus d'un autre utilisateur. Seul son propriétaire, ou {}, peut le lire.
+
+en Access denied (another user's process)
+fr Accès refusé (processus d'un autre utilisateur)
 
 en processors {}
 fr processeurs {}
@@ -1572,18 +2006,6 @@ fr {} du temps d'un GPU
 
 en {} read, {} written since it started
 fr {} lus, {} écrits depuis son lancement
-
-en Its history starts at the next samples.
-fr Son historique commence aux prochaines mesures.
-
-en {}, top {}
-fr {}, maximum {}
-
-en Access denied: another user's process. Only its owner, or {}, may read it.
-fr Accès refusé : processus d'un autre utilisateur. Seul son propriétaire, ou {}, peut le lire.
-
-en Nothing matches “{}”.
-fr Rien ne correspond à « {} ».
 
 en TID
 fr TID
@@ -1605,9 +2027,6 @@ fr Valeur
 
 en Affinity…
 fr Affinité…
-
-en Filter the list…
-fr Filtrer la liste…
 
 en Elevated
 fr Élevé
@@ -1639,9 +2058,6 @@ fr Groupe svchost
 en Hosted services
 fr Services hébergés
 
-en Access denied
-fr Accès refusé
-
 en {} private, {} working set (peak {}), {} commit
 fr {} privée, {} de plage de travail (pic {}), {} allouée
 
@@ -1657,9 +2073,6 @@ fr {} fils, {} handles
 en Integrity level
 fr Niveau d'intégrité
 
-en Unknown
-fr Inconnu
-
 en Elevation
 fr Élévation
 
@@ -1674,9 +2087,6 @@ fr Processus critique
 
 en Yes (terminating it crashes Windows)
 fr Oui (le terminer plante Windows)
-
-en No
-fr Non
 
 en GDI / USER objects
 fr Objets GDI / USER
@@ -1750,9 +2160,6 @@ fr En transition
 en Deferred ready
 fr Prêt différé
 
-en Sleeping
-fr En sommeil
-
 en Disk wait
 fr Attente disque
 
@@ -1806,6 +2213,72 @@ fr Avertissements
 
 en Errors
 fr Erreurs
+
+en Label
+fr Libellé
+
+en Last exit status
+fr Dernier code de sortie
+
+en {} is not in this launchd view.
+fr {} ne figure pas dans cette vue de launchd.
+
+en The launchd process is absent from the process sample.
+fr Le processus launchd ne figure pas dans le relevé des processus.
+
+en Not running
+fr À l’arrêt
+
+en Could not prepare the Services rows.
+fr Impossible de préparer les lignes du tableau Services.
+
+en The launchd definition path changed. Read the job details again.
+fr Le chemin de la définition launchd a changé. Relisez les détails de la tâche.
+
+en The launchd process changed or is absent from the process sample.
+fr Le processus launchd a changé ou ne figure pas dans le relevé des processus.
+
+en Could not request the launchd path in Finder.
+fr Impossible de demander au Finder d’afficher le chemin launchd.
+
+en Finder could not reveal the launchd path.
+fr Le Finder n’a pas pu afficher le chemin launchd.
+
+en The system's service manager cannot be reached.
+fr Le gestionnaire de services du système est injoignable.
+
+en The user's service manager cannot be reached (no session bus).
+fr Le gestionnaire de services de l'utilisateur est injoignable (pas de bus de session).
+
+en systemd does not list its units
+fr systemd ne liste pas ses unités
+
+en the service manager cannot be reached
+fr le gestionnaire de services est injoignable
+
+en the service manager did not answer
+fr le gestionnaire de services n'a pas répondu
+
+en the service manager did not reload
+fr le gestionnaire de services ne s'est pas rechargé
+
+en not allowed: {} (a system service needs an administrator's permission)
+fr non autorisé : {} (un service du système demande l'autorisation d'un administrateur)
+
+en access denied
+fr accès refusé
+
+en journalctl cannot be run: the journal is not read
+fr journalctl ne peut pas être lancé : le journal n'est pas lu
+
+en journalctl failed
+fr journalctl a échoué
+
+en No entry of this boot that this user may read.
+fr Aucune entrée de ce démarrage que cet utilisateur peut lire.
+
+en No entry in the journal that this user may read.
+fr Aucune entrée du journal que cet utilisateur peut lire.
 
 en Description
 fr Description
@@ -1969,42 +2442,6 @@ fr {} n'est pas parmi les services du système
 en {} is not among the user services
 fr {} n'est pas parmi les services de l'utilisateur
 
-en The system's service manager cannot be reached.
-fr Le gestionnaire de services du système est injoignable.
-
-en The user's service manager cannot be reached (no session bus).
-fr Le gestionnaire de services de l'utilisateur est injoignable (pas de bus de session).
-
-en systemd does not list its units
-fr systemd ne liste pas ses unités
-
-en the service manager cannot be reached
-fr le gestionnaire de services est injoignable
-
-en the service manager did not answer
-fr le gestionnaire de services n'a pas répondu
-
-en the service manager did not reload
-fr le gestionnaire de services ne s'est pas rechargé
-
-en not allowed: {} (a system service needs an administrator's permission)
-fr non autorisé : {} (un service du système demande l'autorisation d'un administrateur)
-
-en access denied
-fr accès refusé
-
-en journalctl cannot be run: the journal is not read
-fr journalctl ne peut pas être lancé : le journal n'est pas lu
-
-en journalctl failed
-fr journalctl a échoué
-
-en No entry of this boot that this user may read.
-fr Aucune entrée de ce démarrage que cet utilisateur peut lire.
-
-en No entry in the journal that this user may read.
-fr Aucune entrée du journal que cet utilisateur peut lire.
-
 en Waiting for the service manager…
 fr En attente du gestionnaire de services…
 
@@ -2083,11 +2520,55 @@ fr+ {} services de l'utilisateur : {} en cours, {} en échec
 en No service failed.
 fr Aucun service en échec.
 
-en Show in Services
-fr Afficher dans Services
-
 en Show its process
 fr Afficher son processus
+
+en {} job, {} running
+en+ {} jobs, {} running
+fr {} tâche, {} en cours
+fr+ {} tâches, {} en cours
+
+en No jobs are loaded in this domain.
+fr Aucune tâche chargée dans ce domaine.
+
+en Hide job details
+fr Masquer les détails de la tâche
+
+en System launch daemons
+fr Démons de lancement du système
+
+en Jobs in your background domain
+fr Tâches de votre domaine d’arrière-plan
+
+en Jobs in your graphical login domain
+fr Tâches du domaine de votre session graphique
+
+en Select a launchd job.
+fr Sélectionnez une tâche launchd.
+
+en Domain
+fr Domaine
+
+en Refresh this domain before using job details.
+fr Actualisez ce domaine avant de consulter les détails de la tâche.
+
+en Reading job details…
+fr Lecture des détails de la tâche…
+
+en No absolute path reported.
+fr Aucun chemin absolu signalé.
+
+en Job path
+fr Chemin de la tâche
+
+en Job control
+fr Gestion des tâches
+
+en Read-only. Inspecteur does not manage launchd jobs.
+fr Lecture seule. Inspecteur ne gère pas les tâches launchd.
+
+en Inspecteur does not manage launchd jobs.
+fr Inspecteur ne gère pas les tâches launchd.
 
 en Waiting for Service Control Manager…
 fr En attente du gestionnaire de contrôle des services…
@@ -2142,9 +2623,6 @@ en+ {} Windows services: {} running, {} automatic stopped
 fr {} service Windows : {} en cours, {} automatique arrêté
 fr+ {} services Windows : {} en cours, {} automatiques arrêtés
 
-en Stopped
-fr Arrêté
-
 en All automatic services are running.
 fr Tous les services automatiques sont en cours d'exécution.
 
@@ -2180,9 +2658,6 @@ fr Automatique (différé)
 
 en Manual
 fr Manuel
-
-en Starting
-fr Démarrage
 
 en Stopping
 fr Arrêt
@@ -2304,14 +2779,26 @@ fr Arborescence
 en Summary
 fr Résumé
 
-en Show the summary of the machine over the Processes table: CPU, memory, disks, network, GPU, temperature and pressure, each with its last minute. Ctrl+B shows or hides it.
-fr Afficher le résumé de la machine au-dessus du tableau des processus : CPU, mémoire, disques, réseau, GPU, température et pression, chacun avec sa dernière minute. Ctrl+B l'affiche ou le masque.
+en Show the machine's measurements and recent history above the Processes table.
+fr Afficher les mesures de la machine et l’historique récent au-dessus du tableau Processus.
 
-en How often the sockets are read again while Connections or Mission Control is shown, in milliseconds. A reading goes through every process's open files: a longer period costs less.
-fr L'intervalle de lecture des sockets tant que Connexions ou Mission Control est affiché, en millisecondes. Une lecture parcourt les fichiers ouverts de chaque processus : un intervalle plus long coûte moins.
+en How often the sockets are read again while Connections or Mission Control is shown, in milliseconds.
+fr Intervalle en millisecondes entre les lectures des sockets quand Connexions ou Mission Control est visible.
 
 en How often the services are read again while their section is shown, in milliseconds.
 fr L'intervalle de lecture des services tant que leur section est affichée, en millisecondes.
+
+en The launchd domain shown in Services: system jobs, your background jobs, or jobs in your graphical login session.
+fr Domaine launchd affiché dans Services : tâches système, tâches en arrière-plan ou tâches de votre session graphique.
+
+en Installation
+fr Installation
+
+en Drag Inspecteur from the disk image to Applications. To install a newer version, quit Inspecteur and replace it in Finder.
+fr Faites glisser Inspecteur de l’image disque vers Applications. Pour installer une version plus récente, quittez Inspecteur et remplacez-le dans le Finder.
+
+en View releases
+fr Voir les versions
 
 en Manager
 fr Gestionnaire
@@ -2415,6 +2902,115 @@ en Disabled {} item: it no longer starts with the session
 en+ Disabled {} items: they no longer start with the session
 fr {} élément désactivé : il ne démarre plus avec la session
 fr+ {} éléments désactivés : ils ne démarrent plus avec la session
+
+en Could not read the LaunchAgents folder.
+fr Impossible de lire le dossier LaunchAgents.
+
+en Access to the LaunchAgents folder was denied.
+fr Accès au dossier LaunchAgents refusé.
+
+en A symbolic link blocks inspection of the LaunchAgents folder.
+fr Un lien symbolique empêche l’examen du dossier LaunchAgents.
+
+en Could not finish reading the LaunchAgents folder.
+fr Impossible de terminer la lecture du dossier LaunchAgents.
+
+en The LaunchAgents folder exceeds the scan limit.
+fr Le dossier LaunchAgents dépasse la limite d’analyse.
+
+en Could not keep all definitions in memory.
+fr Impossible de conserver toutes les définitions en mémoire.
+
+en Could not allocate a buffer to read LaunchAgents.
+fr Impossible d’allouer un tampon pour lire les LaunchAgents.
+
+en Could not find the current user’s LaunchAgents folder.
+fr Impossible de trouver le dossier LaunchAgents de l’utilisateur actuel.
+
+en Scope
+fr Portée
+
+en Definition
+fr Définition
+
+en This offscreen window does not read LaunchAgent definitions.
+fr Cette fenêtre hors écran ne lit pas les définitions de LaunchAgent.
+
+en Current user
+fr Utilisateur actuel
+
+en All users
+fr Tous les utilisateurs
+
+en Readable
+fr Lisible
+
+en Cannot read file
+fr Fichier illisible
+
+en Symbolic link (not read)
+fr Lien symbolique (non lu)
+
+en Special file
+fr Fichier spécial
+
+en File exceeds read limit
+fr Le fichier dépasse la limite de lecture
+
+en Invalid definition
+fr Définition non valide
+
+en Updating…
+fr Mise à jour…
+
+en {} LaunchAgent definition
+en+ {} LaunchAgent definitions
+fr {} définition de LaunchAgent
+fr+ {} définitions de LaunchAgent
+
+en No LaunchAgent definitions found.
+fr Aucune définition de LaunchAgent trouvée.
+
+en No LaunchAgent definitions could be listed.
+fr Impossible de dresser la liste des définitions de LaunchAgent.
+
+en Definitions do not show whether an agent is running or enabled. Use Login Items to view app login items and background permissions.
+fr Une définition ne précise pas si l’agent est actif ou en cours d’exécution. Consultez les réglages d’ouverture de session pour voir les applications et leurs autorisations en arrière-plan.
+
+en {} definition could not be read.
+en+ {} definitions could not be read.
+fr Impossible de lire {} définition.
+fr+ Impossible de lire {} définitions.
+
+en RunAtLoad in file: {}  ·  Disabled in file: {}
+fr RunAtLoad dans le fichier : {}  ·  Disabled dans le fichier : {}
+
+en Unspecified
+fr Non précisé
+
+en Manage launch permissions in Login Items in System Settings.
+fr Gérez les autorisations de lancement dans Réglages Système > Général > Ouverture.
+
+en Copied the definition path
+fr Chemin de la définition copié
+
+en Could not queue the desktop action.
+fr Impossible de mettre la commande du bureau en attente.
+
+en Open System Settings › General › Login Items. Inspecteur could not request the pane.
+fr Ouvrez Réglages Système > Général > Ouverture. Inspecteur n’a pas pu demander l’affichage de ce volet.
+
+en Finder could not reveal the selected definition. Refresh Startup to check the file.
+fr Le Finder n’a pas pu afficher la définition sélectionnée. Actualisez Démarrage pour vérifier le fichier.
+
+en Revealed the definition in Finder
+fr Définition affichée dans le Finder
+
+en Opened the link’s containing folder in Finder
+fr Dossier du lien ouvert dans le Finder
+
+en Requested Login Items in System Settings
+fr Affichage des réglages d’ouverture de session demandé
 
 en Not in this desktop
 fr Pas dans ce bureau
@@ -2555,11 +3151,38 @@ fr Inférieure à la normale (5)
 en Low (10)
 fr Basse (10)
 
-en Idle (19)
-fr Inactive (19)
+en Lowest (20)
+fr La plus basse (20)
 
 en Nice
 fr Nice
+
+en Raising priority or changing another user's process requires root
+fr Pour augmenter la priorité ou modifier le processus d’un autre utilisateur, vous devez disposer des droits root
+
+en macOS did not return the process list (libproc)
+fr macOS n’a pas fourni la liste des processus (libproc)
+
+en NVIDIA utilization is not available on macOS.
+fr Le taux d’utilisation du GPU NVIDIA est indisponible sous macOS.
+
+en Available (estimated)
+fr Disponible (estimation)
+
+en File-backed memory
+fr Mémoire adossée à des fichiers
+
+en Purgeable memory
+fr Mémoire purgeable
+
+en Wired memory
+fr Mémoire verrouillée
+
+en Compressed memory
+fr Mémoire compressée
+
+en Idle (19)
+fr Inactive (19)
 
 en only root may raise a priority, or change another user's process
 fr seul root peut augmenter une priorité, ou changer le processus d'un autre utilisateur
@@ -2569,9 +3192,6 @@ fr Les processus ne peuvent pas être lus (/proc)
 
 en This GPU's numbers come with NVIDIA's driver library (libnvidia-ml), not found or not answering.
 fr Les chiffres de ce GPU viennent de la bibliothèque du pilote NVIDIA (libnvidia-ml), introuvable ou muette.
-
-en nice {}
-fr nice {}
 
 en Available
 fr Disponible
@@ -2587,9 +3207,6 @@ fr Tampons des disques
 
 en Kernel, reclaimable
 fr Noyau, récupérable
-
-en Shared memory
-fr Mémoire partagée
 
 en To be written
 fr À écrire
@@ -2740,9 +3357,6 @@ fr Clair
 
 en Colours: light or dark ({}), the theme
 fr Couleurs : clair ou sombre ({}), le thème
-
-en Version
-fr Version
 
 en Switch light and dark
 fr Basculer entre clair et sombre

@@ -1,37 +1,16 @@
+#+build darwin
 #module inspecteur
 
 #import "std:testing"
 
 @(test)
-process_view_pause_rejects_late_commands_and_keeps_manual_refresh :: proc(t: ^testing.T) {
-	controls := Process_View_Controls {automatic_refresh = true}
-	empty :: 0
-	testing.expect(t, process_view_wants_refresh(controls))
-	testing.expect(t, !process_view_apply(&controls, empty, .Resume), "resume is unavailable while running")
-	testing.expect(t, process_view_apply(&controls, empty, .Pause))
-	testing.expect(t, controls.paused && !controls.automatic_refresh)
-	testing.expect(t, !process_view_apply(&controls, empty, .Pause), "a queued pause does not resume a paused monitor")
-	// A deadline can be delivered before the event loop clears it.
-	controls.automatic_refresh = true
-	testing.expect(t, !process_view_wants_refresh(controls))
-	testing.expect(t, process_view_apply(&controls, empty, .Refresh))
-	testing.expect(t, controls.paused && process_view_wants_refresh(controls))
-	controls.refresh = false // The worker has taken the manual request.
-	testing.expect(t, !process_view_wants_refresh(controls))
-	testing.expect(t, process_view_apply(&controls, empty, .Resume))
-	testing.expect(t, !controls.paused && controls.refresh)
-	testing.expect(t, !process_view_apply(&controls, empty, .Resume), "a queued resume does not pause a running monitor")
-}
-
-@(test)
-process_view_navigation_checks_the_latest_page_bounds :: proc(t: ^testing.T) {
-	// A sample with two full pages and one extra row exercises the partial last page.
+darwin_process_properties_navigation_checks_the_latest_page_bounds :: proc(t: ^testing.T) {
+	// Two full pages and one extra row exercise a partial last page.
 	FULL_PAGES :: 2 * PROCESS_VIEW_PAGE_SIZE
 	WITH_PARTIAL_PAGE :: FULL_PAGES + 1
 	controls: Process_View_Controls
-	empty :: 0
 
-	for count in [empty, PROCESS_VIEW_PAGE_SIZE] {
+	for count in [0, PROCESS_VIEW_PAGE_SIZE] {
 		testing.expect(t, !process_view_apply(&controls, count, .Previous))
 		testing.expect(t, !process_view_apply(&controls, count, .Next))
 		testing.expect_value(t, controls.page, 0)
@@ -49,8 +28,8 @@ process_view_navigation_checks_the_latest_page_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, process_view_apply(&controls, FULL_PAGES, .Previous))
 	testing.expect(t, !process_view_apply(&controls, FULL_PAGES, .Previous))
 
-	testing.expect(t, process_view_apply(&controls, FULL_PAGES, .Next))
-	process_view_take_count(&controls, empty)
+	testing.expect(t, process_view_apply(&controls, WITH_PARTIAL_PAGE, .Next))
+	process_view_take_count(&controls, 0)
 	testing.expect_value(t, controls.page, 0)
-	testing.expect(t, !process_view_apply(&controls, empty, .Previous))
+	testing.expect(t, !process_view_apply(&controls, 0, .Previous))
 }

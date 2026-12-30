@@ -1,7 +1,7 @@
-#+build !windows
+#+build linux
 #module inspecteur
 
-// Linux and macOS specific preferences (systemd manager and journal).
+// The systemd manager and journal have no equivalent in the other service views.
 
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"

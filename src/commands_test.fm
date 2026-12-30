@@ -59,6 +59,9 @@ go_to_ids_read_back :: proc(t: ^testing.T) {
 	testing.expect(t, ok && pid == 4242 && start == 987654321)
 	_, _, bad := go_to_process_parse("x:1")
 	testing.expect(t, !bad)
+	// The first integer outside the PID type must not wrap into a different process.
+	_, _, overflow := go_to_process_parse("2147483648:987654321")
+	testing.expect(t, !overflow)
 }
 
 // Every command has a well-formed id of its own: the person's keys, aliases and the palette's memory are stored under it.

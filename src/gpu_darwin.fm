@@ -1,0 +1,121 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+metal :: #import "std:sys/darwin/metal"
+utf8 :: #import "std:text/utf8"
+#import "trame:base"
+
+// Ventura Metal/MTLDevice.h: https://github.com/alexey-lysiuk/macos-sdk/blob/main/MacOSX13.3.sdk/System/Library/Frameworks/Metal.framework/Versions/A/Headers/MTLDevice.h
+// Foundation NSArray.h and NSString.h declare count, objectAtIndex: and UTF8String:
+// https://github.com/alexey-lysiuk/macos-sdk/tree/main/MacOSX13.3.sdk/System/Library/Frameworks/Foundation.framework/Versions/C/Headers
+// objc.h defines BOOL as C bool on ARM64 macOS:
+// https://github.com/alexey-lysiuk/macos-sdk/blob/main/MacOSX13.3.sdk/usr/include/objc/objc.h
+@(private = "file") darwin_info_metal_framework :: #foreign "/System/Library/Frameworks/Metal.framework/Versions/A/Metal"
+@(private = "file") darwin_info_objc :: #foreign "/usr/lib/libobjc.A.dylib"
+
+#foreign darwin_info_metal_framework {
+	@(link_name = "MTLCopyAllDevices")
+	darwin_info_metal_copy_devices :: proc "c" () -> rawptr ---
+}
+
+#foreign darwin_info_objc {
+	@(link_name = "objc_msgSend")
+	darwin_info_metal_boolean :: proc "c" (receiver, selector: rawptr) -> bool ---
+	@(link_name = "objc_msgSend")
+	darwin_info_metal_utf8 :: proc "c" (receiver, selector: rawptr) -> cstring ---
+}
+
+#assert(size_of(uint) == size_of(u64)) // NSUInteger, LP64
+#assert(size_of(bool) == size_of(u8)) // BOOL, ARM64 macOS
+
+Darwin_Info_Metal_Device :: struct {
+	name:        type_of((Gpu_Read {}).name),
+	name_length: int,
+	unified_memory, ray_tracing: bool,
+	recommended_working_set, maximum_buffer: u64,
+}
+
+Darwin_Info_Metal :: struct {
+	devices:   [GPU_MAX]Darwin_Info_Metal_Device,
+	count:     int,
+	truncated: bool,
+	complete:  bool,
+}
+
+darwin_info_metal_read :: proc() -> (reading: Darwin_Info_Metal) {
+	base.blocking("Inspecteur reads Metal devices")
+	pool := metal.objc_autoreleasePoolPush()
+	defer metal.objc_autoreleasePoolPop(pool)
+	devices := darwin_info_metal_copy_devices()
+	if devices == nil do return
+	defer metal.objc_release(devices)
+
+	count := metal.status(devices, metal.sel_registerName("count"))
+	reading.truncated = count > len(reading.devices)
+	reading.complete  = true
+
+	for index in 0..<min(count, uint(len(reading.devices))) {
+		device := metal.at_index(devices, metal.sel_registerName("objectAtIndex:"), index)
+		if device == nil { reading.complete = false; continue }
+		result        := &reading.devices[reading.count]
+		reading.count += 1
+		name := metal.object(device, metal.sel_registerName("name"))
+		text := darwin_info_metal_utf8(name, metal.sel_registerName("UTF8String"))
+		if text != nil {
+			value := string(text)
+			if len(value) <= len(result.name) && utf8.is_valid_string(value, reject_controls = true) {
+				result.name_length = copy(result.name[:], transmute([]u8) value)
+			}
+		}
+		result.unified_memory = darwin_info_metal_boolean(device, metal.sel_registerName("hasUnifiedMemory"))
+		result.ray_tracing    = darwin_info_metal_boolean(device, metal.sel_registerName("supportsRaytracing"))
+		result.recommended_working_set = u64(metal.status(device, metal.sel_registerName("recommendedMaxWorkingSetSize")))
+		result.maximum_buffer = u64(metal.status(device, metal.sel_registerName("maxBufferLength")))
+	}
+
+	return
+}
+
+Gpu_Reader :: struct {
+	devices:    Darwin_Info_Metal,
+	enumerated: bool,
+}
+
+gpu_reader_close :: proc(reader: ^Gpu_Reader) { reader^ = {} }
+
+gpu_read :: proc(reader: ^Gpu_Reader, snapshot: ^Gpu_Snapshot, _: bool) {
+	if !reader.enumerated {
+		reader.devices    = darwin_info_metal_read()
+		reader.enumerated = reader.devices.complete
+	}
+	snapshot.count      = reader.devices.count
+	snapshot.proc_count = 0
+
+	for index in 0..<snapshot.count {
+		device := &reader.devices.devices[index]
+		// The supported Apple Silicon hosts have only integrated Apple Metal devices.
+		snapshot.gpus[index] = {name = device.name, name_len = device.name_length, vendor = "Apple", inventory_only = true}
+	}
+}
+
+// Native inventory is static on Apple Silicon. A failed enumeration can be retried on the next sample.
+machine_darwin_gpu_sample :: proc(m: ^Machine, demo: ^Demo, history: bool) {
+	if demo == nil && m.gpu_readings > 0 do return
+	if demo != nil && m.demo_gpu_next_ns != 0 && m.last_ns < m.demo_gpu_next_ns do return
+	snapshot := Gpu_Snapshot {readings = m.gpu_readings + 1}
+	if demo == nil {
+		reader: Gpu_Reader
+		gpu_read(&reader, &snapshot, false)
+		if !reader.enumerated do return
+	} else {
+		demo_gpus_read(demo, &snapshot)
+	}
+	if !gpu_sample_read(m, &snapshot, history) do return
+	if demo != nil { m.demo_gpu_next_ns = m.last_ns + i64(GPU_PERIOD) }
+	if collections.resize(&m.gpu_processes, snapshot.proc_count) != .None {
+		collections.clear(&m.gpu_processes)
+		return
+	}
+	copy(collections.to_slice(&m.gpu_processes), snapshot.procs[:snapshot.proc_count])
+}

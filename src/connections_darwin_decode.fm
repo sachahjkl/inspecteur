@@ -1,0 +1,176 @@
+#module inspecteur
+
+#import "std:hash"
+
+// Ventura SDK: https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h
+// Retain the padding, not the file statistics or opaque socket handles.
+DARWIN_CONNECTION_FD_SOCKET :: u32(2) // PROX_FDTYPE_SOCKET
+DARWIN_CONNECTION_KIND_GENERIC :: i32(0) // SOCKINFO_GENERIC
+DARWIN_CONNECTION_KIND_IN :: i32(1) // SOCKINFO_IN
+DARWIN_CONNECTION_KIND_TCP :: i32(2) // SOCKINFO_TCP
+DARWIN_CONNECTION_IPV4 :: u8(1) // INI_IPV4
+DARWIN_CONNECTION_IPV6 :: u8(2) // INI_IPV6
+DARWIN_CONNECTION_CONNECTED :: u16(1 << 1) // SOI_S_ISCONNECTED
+DARWIN_CONNECTION_IPV4_OFFSET :: 12 // in4in6_addr stores IPv4 after three u32 words.
+DARWIN_CONNECTION_FILE_INFO_BYTES :: 24 // proc_fileinfo
+DARWIN_CONNECTION_STAT\    _BYTES :: 136 // vinfo_stat
+DARWIN_CONNECTION_SOCKET_HANDLES :: 2 // soi_so and soi_pcb
+DARWIN_CONNECTION_SOCKET_BUFFERS_BYTES :: 48 // Two sockbuf_info records.
+DARWIN_CONNECTION_PROTOCOL\     _BYTES :: 528 // un_sockinfo is the largest union member.
+DARWIN_CONNECTION_IN_PREFIX\    _BYTES :: 80 // in_sockinfo before the TCP state.
+
+Darwin_Connection_TCP_State :: enum i32 {
+	Closed = 0, Listening = 1, Syn_Sent = 2, Syn_Received = 3, Established = 4,
+	Close_Wait = 5, Fin_Wait_1 = 6, Closing = 7, Last_Ack = 8, Fin_Wait_2 = 9, Time_Wait = 10,
+}
+
+Darwin_Connection_Fd :: struct {
+	descriptor: i32,
+	kind:       u32,
+}
+
+Darwin_Connection_IP :: struct {
+	remote_port:      u16be,
+	remote_port_high: u16,
+	local_port:       u16be,
+	local_port_high:  u16,
+	generation:       u64,
+	flags, flow:      u32,
+	version, ttl:     u8,
+	reserved:         u32,
+	remote, local:    [16]u8,
+}
+
+Darwin_Connection_Socket_Fd :: struct {
+	file:    [DARWIN_CONNECTION_FILE_INFO_BYTES / size_of(u64)]u64,
+	stat:    [DARWIN_CONNECTION_STAT_BYTES / size_of(u64)]u64,
+	handles: [DARWIN_CONNECTION_SOCKET_HANDLES]u64,
+	socket_type, protocol, family: i32,
+	options, linger, state, queue, incomplete_queue, queue_limit, timeout, socket_error: u16,
+	mark:       u32,
+	buffers:    [DARWIN_CONNECTION_SOCKET_BUFFERS_BYTES]u8,
+	kind:       i32,
+	reserved:   u32,
+	ip:         Darwin_Connection_IP,
+	ip_tail:    [DARWIN_CONNECTION_IN_PREFIX_BYTES - size_of(Darwin_Connection_IP)]u8,
+	tcp_state:  Darwin_Connection_TCP_State,
+	union_tail: [DARWIN_CONNECTION_PROTOCOL_BYTES - DARWIN_CONNECTION_IN_PREFIX_BYTES - size_of(i32)]u8,
+}
+
+#assert(size_of(Darwin_Connection_Fd) == 8)
+#assert(offset_of(Darwin_Connection_Fd, kind) == 4)
+#assert(size_of(Darwin_Connection_IP) == 64)
+#assert(offset_of(Darwin_Connection_IP, local_port) == 4)
+#assert(offset_of(Darwin_Connection_IP, generation) == 8)
+#assert(offset_of(Darwin_Connection_IP, version) == 24)
+#assert(offset_of(Darwin_Connection_IP, remote) == 32)
+#assert(offset_of(Darwin_Connection_IP, local) == 48)
+#assert(size_of(Darwin_Connection_Socket_Fd) == 792)
+#assert(align_of(Darwin_Connection_Socket_Fd) == 8)
+#assert(offset_of(Darwin_Connection_Socket_Fd, stat) == 24)
+#assert(offset_of(Darwin_Connection_Socket_Fd, socket_type) == 176)
+#assert(offset_of(Darwin_Connection_Socket_Fd, protocol) == 180)
+#assert(offset_of(Darwin_Connection_Socket_Fd, family) == 184)
+#assert(offset_of(Darwin_Connection_Socket_Fd, state) == 192)
+#assert(offset_of(Darwin_Connection_Socket_Fd, kind) == 256)
+#assert(offset_of(Darwin_Connection_Socket_Fd, ip) == 264)
+#assert(offset_of(Darwin_Connection_Socket_Fd, tcp_state) == 344)
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/socket.h
+DARWIN_CONNECTION_AF_INET :: i32(2)
+DARWIN_CONNECTION_AF_INET6 :: i32(30)
+DARWIN_CONNECTION_STREAM :: i32(1)
+DARWIN_CONNECTION_DATAGRAM :: i32(2)
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/netinet/in.h
+DARWIN_CONNECTION_TCP :: i32(6)
+DARWIN_CONNECTION_UDP :: i32(17)
+
+Darwin_Connection_Decode :: enum { Outside_Scope, Unavailable, Present, Present_Without_Zone }
+
+// XNU can store a zone identifier in the second word of a link-local unicast address.
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/netinet6/scope6.c
+// Match IN6_IS_SCOPE_LINKLOCAL and IN6_IS_ADDR_MC_INTFACELOCAL in XNU's netinet6/in6.h.
+@(private = "file")
+connection_omit_ipv6_zone :: proc(address: ^[16]u8) -> bool {
+	LINK_LOCAL_PREFIX :: u8(0xfe)
+	LINK_LOCAL_MASK :: u8(0xc0)
+	LINK_LOCAL_SUFFIX :: u8(0x80)
+	MULTICAST_PREFIX :: u8(0xff)
+	FLAGS_MASK :: u8(0xf0)
+	SCOPE_MASK :: u8(0x0f)
+	UNICAST_BASED :: u8(0x30) // The transient and prefix flags reserve the next word for a prefix.
+	INTERFACE_LOCAL :: u8(1)
+	LINK\    _LOCAL :: u8(2)
+	ZONE_WORD_START :: size_of(u16)
+	ZONE_WORD_END :: ZONE_WORD_START + size_of(u16)
+
+	if address[0] == MULTICAST_PREFIX {
+		scope := address[1] & SCOPE_MASK
+		if scope != INTERFACE_LOCAL && (scope != LINK_LOCAL || address[1] & FLAGS_MASK == UNICAST_BASED) do return false
+	} else if address[0] != LINK_LOCAL_PREFIX || address[1] & LINK_LOCAL_MASK != LINK_LOCAL_SUFFIX {
+		return false
+	}
+	omitted := false
+
+	for &byte in address[ZONE_WORD_START:ZONE_WORD_END] {
+		omitted ||= byte != 0
+		byte      = 0
+	}
+
+	return omitted
+}
+
+darwin_connection_decode :: proc(info: ^Darwin_Connection_Socket_Fd) -> (socket: Socket, result: Darwin_Connection_Decode) {
+	if info.family != DARWIN_CONNECTION_AF_INET && info.family != DARWIN_CONNECTION_AF_INET6 do return {}, .Outside_Scope
+
+	switch {
+	case info.protocol == DARWIN_CONNECTION_TCP && info.socket_type == DARWIN_CONNECTION_STREAM:
+		if info.kind != DARWIN_CONNECTION_KIND_TCP do return {}, .Unavailable
+		socket.proto = .TCP
+		switch info.tcp_state {
+		case .Closed: socket.state = .Closed
+		case .Listening: socket.state = .Listening
+		case .Syn_Sent: socket.state = .Syn_Sent
+		case .Syn_Received: socket.state = .Syn_Received
+		case .Established: socket.state = .Established
+		case .Close_Wait: socket.state = .Close_Wait
+		case .Fin_Wait_1: socket.state = .Fin_Wait_1
+		case .Closing: socket.state = .Closing
+		case .Last_Ack: socket.state = .Last_Ack
+		case .Fin_Wait_2: socket.state = .Fin_Wait_2
+		case .Time_Wait: socket.state = .Time_Wait
+		}
+	case info.protocol == DARWIN_CONNECTION_UDP && info.socket_type == DARWIN_CONNECTION_DATAGRAM:
+		if info.kind != DARWIN_CONNECTION_KIND_IN do return {}, .Unavailable
+		socket.proto = .UDP
+		socket.state = (info.state & DARWIN_CONNECTION_CONNECTED) != 0 ? .Connected: .Open
+	case:
+		return {}, .Outside_Scope
+	}
+
+	if info.ip.remote_port_high != 0 || info.ip.local_port_high != 0 do return {}, .Unavailable
+	socket.lport = u16(info.ip.local_port)
+	socket.rport = u16(info.ip.remote_port)
+	if info.family == DARWIN_CONNECTION_AF_INET6 && info.ip.version & DARWIN_CONNECTION_IPV6 != 0 {
+		socket.v6 = true
+		socket.local, socket.remote = info.ip.local, info.ip.remote
+		local\  _zone := connection_omit_ipv6_zone(&socket.local)
+		remote\ _zone := connection_omit_ipv6_zone(&socket.remote)
+		if local_zone || remote_zone do return socket, .Present_Without_Zone
+	} else if info.ip.version & DARWIN_CONNECTION_IPV4 != 0 {
+		copy(socket.local[:], info.ip.local[DARWIN_CONNECTION_IPV4_OFFSET:])
+		copy(socket.remote[:], info.ip.remote[DARWIN_CONNECTION_IPV4_OFFSET:])
+	} else {
+		return {}, .Unavailable
+	}
+	return socket, .Present
+}
+
+darwin_connection_row_key :: proc(socket: Socket, descriptor: i32, generation: u64) -> u64 {
+	identity       := [4]u64 {u64(socket.pid), socket.start, u64(descriptor), generation}
+	identity_bytes := (^[size_of(identity)]u8)(&identity)
+	// An absent generation cannot distinguish reuse of a descriptor with a different endpoint.
+	seed := socket_id(socket) if generation == 0 else hash.FNV1A_64_OFFSET
+	key  := hash.fnv1a_64(identity_bytes[:], seed)
+	return key | (u64(1) << 63) // Reserve the shared model's explicit-key bit.
+}

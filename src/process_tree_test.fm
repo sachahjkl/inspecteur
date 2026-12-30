@@ -1,0 +1,105 @@
+#module inspecteur
+
+#import "std:collections"
+#import "std:testing"
+
+@(test)
+process_tree_breaks_cycles_and_invalid_links :: proc(t: ^testing.T) {
+	// Equal stamps permit a cycle. The first process leads into it without belonging to it.
+	STAMP :: u64(100)
+	ROOT :: -1 // A process without a verified live parent.
+	procs := []Proc {
+		{pid = 1, ppid = 2, start = STAMP, entry = -1},
+		{pid = 2, ppid = 3, start = STAMP, entry = 0},
+		{pid = 3, ppid = 4, start = STAMP, entry = -1},
+		{pid = 4, ppid = 2, start = STAMP, entry = -1},
+		{pid = 5, ppid = 2, start = STAMP - 1, entry = -1}, // The parent PID was reused.
+		{pid = 6, ppid = 2, start = STAMP, entry = -1, ended = true},
+		{pid = 7, ppid = 6, start = STAMP, entry = -1}, // The parent ended.
+		{pid = 8, ppid = 2, entry = -1}, // Access to the child was denied.
+		{pid = 9, ppid = 8, start = STAMP, entry = -1}, // Access to the parent was denied.
+		{pid = 10, ppid = 10, start = STAMP, entry = -1},
+		{pid = 11, ppid = 12, start = STAMP, entry = -1}, // Parent absent from the sample.
+	}
+	table := Table {tree = true}
+	defer table_destroy(&table)
+	if !testing.expect(t, table_group(&table, procs), "build the parent index") do return
+	APP :: 1 // PID 2 is the only catalog match.
+	CHILD :: 0
+	testing.expect_value(t, table.parents.data[CHILD], APP)
+	testing.expect_value(t, table.owner.data[CHILD], APP)
+
+	for index in APP..<len(procs) {
+		testing.expect_value(t, table.parents.data[index], ROOT)
+		if index != APP { testing.expect_value(t, table.owner.data[index], ROOT) }
+	}
+
+	sampler: Sampler
+	defer collections.destroy(&sampler.procs)
+	if !testing.expect(t, collections.append_slice(&sampler.procs, procs) == .None) do return
+	if !testing.expect(t, table_rows(&table, &sampler, nil)) do return
+	testing.expect_value(t, table.rows.count, len(procs))
+	testing.expect(t, table.rows.data[0].branch && table.rows.data[1].depth == 1, "only the verified child is nested")
+}
+
+@(test)
+process_tree_keeps_a_deep_chain_and_filters_its_leaf :: proc(t: ^testing.T) {
+	// The first row in PID order is the deepest leaf. Walk the whole chain before reaching its root.
+	COUNT :: 32_768
+	LEAF :: 0
+	LAST :: COUNT - 1
+	sampler: Sampler
+	defer collections.destroy(&sampler.procs)
+	if !testing.expect(t, collections.resize(&sampler.procs, COUNT) == .None) do return
+
+	for &process, index in collections.to_slice(&sampler.procs) {
+		pid    := i32(index + 1)
+		process = {.pid, ppid = pid + 1, start = u64(COUNT - index), entry = -1}
+	}
+
+	sampler.procs.data[LEAF].search = "leaf"
+	sampler.procs.data[LAST].ppid   = 0
+	sampler.procs.data[LAST].entry  = 0
+	table := Table {tree = true}
+	defer table_destroy(&table)
+	if !testing.expect(t, table_group(&table, collections.to_slice(&sampler.procs))) do return
+	testing.expect_value(t, table.owner.data[LEAF], LAST)
+	table.query = "leaf"
+	defer table.query = ""
+	if !testing.expect(t, table_rows(&table, &sampler, nil)) do return
+	if !testing.expect(t, table.rows.count == COUNT, "the filter keeps every ancestor") do return
+	testing.expect_value(t, table.rows.data[LEAF].index, i32(LAST))
+	testing.expect_value(t, table.rows.data[LAST].index, i32(LEAF))
+	testing.expect_value(t, table.rows.data[LAST].depth, u8(TREE_DEPTH_MAX))
+}
+
+@(test)
+process_tree_keeps_equal_values_in_pid_order :: proc(t: ^testing.T) {
+	// Two high readings tie. A lower reading changes sides when the sort direction changes.
+	HIGH :: 10
+	LOW :: HIGH / 2
+	procs := []Proc {
+		{pid = 1, start = 1, entry = -1, private = HIGH},
+		{pid = 2, start = 1, entry = -1, private = LOW},
+		{pid = 3, start = 1, entry = -1, private = HIGH},
+	}
+
+	for &process in procs { process_test_measured(&process) }
+
+	sampler: Sampler
+	defer collections.destroy(&sampler.procs)
+	if !testing.expect(t, collections.append_slice(&sampler.procs, procs) == .None) do return
+	table := Table {tree = true}
+	defer table_destroy(&table)
+	table.layout.sort = int(Column.Memory)
+	if !testing.expect(t, table_group(&table, procs)) do return
+	directions := [false, true]
+
+	for descending in directions {
+		table.layout.descending = descending
+		if !testing.expect(t, table_rows(&table, &sampler, nil)) do return
+		first := descending ?0: 1
+		testing.expect_value(t, table.rows.data[first].index, i32(0))
+		testing.expect_value(t, table.rows.data[first + 1].index, i32(2))
+	}
+}

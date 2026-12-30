@@ -24,6 +24,10 @@ apps_take_their_children :: proc(t: ^testing.T) {
 		{pid = 20, ppid = 1, entry = -1},
 		{pid = 30, ppid = 1, entry = 0},
 	}
+
+	// Each parent starts before its children in this fixture.
+	for &process in procs { process.start = u64(process.pid) }
+
 	tb: Table
 	defer table_destroy(&tb)
 	table_group(&tb, procs)

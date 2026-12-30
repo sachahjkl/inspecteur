@@ -8,7 +8,6 @@ mem :: #import "std:memory"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
 Cmd :: enum u8 {
@@ -28,7 +27,7 @@ Cmd :: enum u8 {
 	Service_Start, Service_Stop, Service_Restart, Service_Enable, Service_Disable, Service_Open, Service_Copy, Service_Details,
 	Service_Open_File, Service_Manager, Journal_Search, Journal_Level, Journal_Boot, Journal_Follow, Journal_Copy, Journal_Copy_Entry, Journal_Window,
 	// Startup
-	Startup_Enable, Startup_Disable, Startup_Toggle, Startup_Open, Startup_Copy,
+	Startup_Enable, Startup_Disable, Startup_Toggle, Startup_Open, Startup_Copy, Startup_Login_Items,
 	// Connections
 	Socket_End_Task, Socket_Kill, Socket_Open, Socket_Copy,
 	// Information
@@ -43,7 +42,7 @@ COMMANDS := [Cmd]ui.Command {
 	.About = {id = "about", icon = lucide.INFO, label = i18n.later("About Inspecteur"), group = i18n.later("Window"), keys = {{.F1, {.Shift}}}, tags = {"version", "licence", "info"}, scope = .Window},
 	.Filter = {id = "filter", icon = lucide.FILTER, label = i18n.later("Filter"), group = i18n.later("Window"), keys = {{.F, {.Ctrl}}}},
 	.Clear_Filter = {id = "clear_filter", icon = lucide.X, label = i18n.later("Clear the filter"), group = i18n.later("Window"), keys = {{.Escape, {}}}},
-	.Read_Again = {id = "read_again", icon = lucide.REFRESH_CW, label = i18n.later("Read again"), group = i18n.later("Window"), keys = {{.F5, {}}}, tags = {"refresh", "reload"}},
+	.Read_Again = {id = "read_again", icon = lucide.REFRESH_CW, label = i18n.later("Read again"), group = i18n.later("Window"), keys = COMMAND_REFRESH_KEYS[:], tags = {"refresh", "reload"}},
 	.Pause_Refresh = {id = "pause_refresh", icon = lucide.PAUSE, label = i18n.later("Pause or resume the refresh"), group = i18n.later("Window"), keys = {{.Space, {.Ctrl}}}, tags = {"freeze", "stop updating"}},
 	.Refresh_Speed = {id = "refresh_speed", icon = lucide.GAUGE, label = i18n.later("Refresh speed…"), group = i18n.later("Window"), keys = {{.R, {.Ctrl, .Shift}}}, tags = {"interval", "update", "period"}, arguments = REFRESH_ARGUMENTS[:]},
 	.Zoom_In = {id = "zoom_in", icon = lucide.ZOOM_IN, label = i18n.later("Zoom in"), group = i18n.later("Window"), keys = ui.ZOOM_IN_KEYS[:]},
@@ -102,9 +101,9 @@ COMMANDS := [Cmd]ui.Command {
 	.Service_Disable = {id = "service_disable", icon = lucide.X, label = i18n.later("Disable"), group = i18n.later("Services"), keys = {{.D, {.Ctrl}}}, tags = {"boot", "autostart"}},
 	.Service_Open = {id = "service_open", icon = lucide.LAYOUT_LIST, label = i18n.later("Open in Processes"), group = i18n.later("Services"), keys = {{.Return, {}}}},
 	.Service_Copy = {id = "service_copy", icon = lucide.COPY, label = i18n.later("Copy name"), group = i18n.later("Services"), keys = {{.C, {.Ctrl}}}},
-	.Service_Details = {id = "service_details", icon = lucide.PANEL_BOTTOM, label = i18n.later("Details and journal"), group = i18n.later("Services"), keys = {{.I, {.Ctrl}}}, tags = {"log", "journal", "status"}},
-	.Service_Open_File = {id = "service_open_file", icon = lucide.FILE_TEXT, label = i18n.later("Open unit file"), group = i18n.later("Services"), keys = {{.O, {.Ctrl}}}},
-	.Service_Manager = {id = "service_manager", icon = lucide.USER, label = i18n.later("System or user services"), group = i18n.later("Services"), keys = {{.U, {.Ctrl}}}},
+	.Service_Details = {id = "service_details", icon = lucide.PANEL_BOTTOM, label = SERVICE_DETAILS_COMMAND_LABEL, group = i18n.later("Services"), keys = {{.I, {.Ctrl}}}, tags = SERVICE_DETAILS_COMMAND_TAGS[:]},
+	.Service_Open_File = {id = "service_open_file", icon = lucide.FILE_TEXT, label = SERVICE_FILE_COMMAND_LABEL, group = i18n.later("Services"), keys = {{.O, {.Ctrl}}}},
+	.Service_Manager = {id = "service_manager", icon = lucide.USER, label = SERVICE_MANAGER_COMMAND_LABEL, group = i18n.later("Services"), keys = {{.U, {.Ctrl}}}, arguments = SERVICE_MANAGER_COMMAND_ARGUMENTS[:]},
 	.Journal_Search = {id = "journal_search", icon = lucide.SEARCH, label = i18n.later("Search the journal"), group = i18n.later("Services"), keys = {{.J, {.Ctrl}}}},
 	.Journal_Level = {id = "journal_level", icon = lucide.FILTER, label = i18n.later("Journal: all, warnings, errors"), group = i18n.later("Services"), keys = {{.L, {.Alt}}}},
 	.Journal_Boot = {id = "journal_boot", icon = lucide.POWER, label = i18n.later("Journal: this boot or every boot"), group = i18n.later("Services"), keys = {{.B, {.Alt}}}},
@@ -116,8 +115,9 @@ COMMANDS := [Cmd]ui.Command {
 	.Startup_Enable = {id = "startup_enable", icon = lucide.CHECK, label = i18n.later("Enable"), group = i18n.later("Startup"), keys = {{.E, {.Ctrl}}}},
 	.Startup_Disable = {id = "startup_disable", icon = lucide.X, label = i18n.later("Disable"), group = i18n.later("Startup"), keys = {{.D, {.Ctrl}}}},
 	.Startup_Toggle = {id = "startup_toggle", icon = lucide.ARROW_UP_DOWN, label = i18n.later("Enable or disable"), group = i18n.later("Startup"), keys = {{.Space, {}}}, tags = {"autostart", "login", "boot"}},
-	.Startup_Open = {id = "startup_open", icon = lucide.FOLDER_OPEN, label = i18n.later("Open file location"), group = i18n.later("Startup"), keys = {{.Return, {}}}},
-	.Startup_Copy = {id = "startup_copy", icon = lucide.COPY, label = i18n.later("Copy command"), group = i18n.later("Startup"), keys = {{.C, {.Ctrl}}}},
+	.Startup_Open = {id = "startup_open", icon = lucide.FOLDER_OPEN, label = STARTUP_OPEN_COMMAND_LABEL, group = i18n.later("Startup"), keys = {{.Return, {}}}},
+	.Startup_Copy = {id = "startup_copy", icon = lucide.COPY, label = STARTUP_COPY_COMMAND_LABEL, group = i18n.later("Startup"), keys = {{.C, {.Ctrl}}}},
+	.Startup_Login_Items = {id = "startup_login_items", icon = lucide.SETTINGS, label = i18n.later("Open Login Items"), group = i18n.later("Startup")},
 
 	.Socket_End_Task = {id = "socket_end_task", icon = lucide.X, label = i18n.later("End task"), group = i18n.later("Connections"), keys = {{.Delete, {}}}},
 	.Socket_Kill = {id = "socket_kill", icon = lucide.ZAP, label = i18n.later("Kill…"), group = i18n.later("Connections"), keys = {{.Delete, {.Shift}}}},
@@ -166,6 +166,8 @@ command_choices :: proc(_: rawptr, _: int, argument: string) -> (labels, values:
 		values = (mem.make_slice(string, len(REFRESH_SPEEDS), context.temp_allocator) or_else nil)
 
 		for sp, i in REFRESH_SPEEDS { labels[i], values[i] = sp.name, fmt.temp("{}", sp.ms) }
+	case:
+		return platform_command_choices(argument)
 	}
 	return
 }
@@ -188,7 +190,7 @@ cmd_run_with :: proc(app: ^App, c: Cmd, arguments: []string) {
 	case .Refresh_Speed:
 		for sp in REFRESH_SPEEDS { if fmt.temp("{}", sp.ms) == value { refresh_speed_set(app, sp.ms); return } }
 	case:
-		cmd_run(app, c)
+		platform_command_run_with(app, c, value)
 	}
 }
 
@@ -200,7 +202,7 @@ cmd_tab :: proc(c: Cmd) -> Maybe(Tab) {
 	case c <= .Previous_Device: return .Performance
 	case c <= .Mission_Reset: return .Mission_Control
 	case c <= .Journal_Window: return .Services
-	case c <= .Startup_Copy: return .Startup
+	case c <= .Startup_Login_Items: return .Startup
 	case c <= .Socket_Copy: return .Connections
 	case c == .Info_Copy: return .Information
 	}
@@ -220,87 +222,78 @@ Palette_Can :: struct {
 	selection: [2]u64, // the processes': the active row, the selection's version
 	tree, filtered, paused, updater: bool,
 	zoom:     f32, // appearance.zoom
-	services: [3]u64, // the active row, the selection's version, an action pending
+	services: [2]u64, // the active row and the selection's version
 	services_list: rawptr,
 	details:       bool,
-	pane:         int, // the details' readings
-	startup:      [3]u64,
-	startup_list: rawptr,
-	sockets:      [3]u64, // the active row, the selection's version, how many sockets
-	props:        bool,
-	props_pid:    i32,
-	props_start:  u64,
-	props_tab:    Props_Tab,
-	props_gone:   bool,
+	platform:      Platform_Command_State,
+	startup:       [3]u64,
+	startup_list:  rawptr,
+	sockets:       [3]u64, // the active row, the selection's version, how many sockets
+	props:         bool,
+	props_pid:     i32,
+	props_start:   u64,
+	props_tab:     Props_Tab,
+	props_gone:    bool,
+	info_ready:    bool,
 }
 
 palette_can :: proc(app: ^App) -> Palette_Can {
 	s, st, sk := &app.services, &app.startup, &app.connections.rows.table.vl
 	sv, tv    := &s.rows.table.vl, &st.rows.table.vl
+	pending   := startup_action_pending(st)
 	return {
 		tab = app.tab, refreshes = app.refreshes, rows = app.rows_made, selection = {u64(app.vl.sel), app.vl.version},
 		tree = app.table.tree, filtered = app.search.buf.count > 0, paused = app.paused, updater = app.updates.updater != nil,
 		zoom = ui.zoom(&app.main.state),
-		services = {u64(sv.sel), sv.version, u64(s.pending)}, services_list = s.list,
-		details = service_details_shown(app), pane = s.pane.serial,
-		startup = {u64(tv.sel), tv.version, st.pending ?1: 0}, startup_list = st.list,
+		services = {u64(sv.sel), sv.version}, services_list = s.list,
+		details = service_details_shown(app), platform = platform_command_state(app),
+		startup = {u64(tv.sel), tv.version, pending ?1: 0}, startup_list = st.list,
 		sockets = {u64(sk.sel), sk.version, u64(app.connections.sockets.count)},
 		props = props_shown(app), props_pid = app.props.pid, props_start = app.props.start, props_tab = app.props.tab, props_gone = app.props.gone,
+		info_ready = info_copy_ready(app),
 	}
 }
 
 // Whether the command can act now.
 cmd_can :: proc(app: ^App, c: Cmd) -> bool {
+	if !cmd_listed(c) do return false
 	p := selected_proc(app)
-	switch c {
+	#partial switch c {
 	case .Shortcuts, .About, .Filter, .Read_Again, .Light_Dark, .Settings, .Pause_Refresh, .Refresh_Speed, .Diagnose: return true
-	case .Check_Updates: return app.updates.updater != nil
 	case .Zoom_In: return ui.zoom(&app.main.state) < ui.ZOOM_MAX
 	case .Zoom_Out: return ui.zoom(&app.main.state) > ui.ZOOM_MIN
 	case .Zoom_Reset: return ui.zoom(&app.main.state) != 1
 	case .Clear_Filter: return app.search.buf.count > 0
 	case .Show_Mission_Control, .Show_Processes, .Show_Performance, .Show_Services, .Show_Startup, .Show_Connections, .Show_Information, .Next_Section, .Previous_Section: return true
-	case .End_Task, .Kill, .End_Tree: return p != nil || app.vl.selected.count > 0
+	case .End_Task, .Kill, .End_Tree: return process_selection_can_act(app)
 	case .Select_All: return app.table.rows.count > 0
-	case .Properties, .Search_Online: return p != nil
-	case .Affinity: return p != nil && selected_is_process(app)
-	case .Go_To_Service: return p != nil && selected_is_process(app) && p.unit != ""
-	case .Send_Signal: return p != nil
-	case .Show_Window: r, ok := selected_row(app); return ok && len(windows_of(app, row_entry(app, r))) > 0
-	case .Dump: return p != nil && selected_is_process(app)
+	case .Properties: return process_properties_can(p)
+	case .Search_Online: return p != nil
+	case .Send_Signal: return process_selection_can_act(app)
 	case .Tree_View: return true
-	case .Pin: return pin_name(app) != "" && !app.table.tree
-	case .Suspend: return p != nil && selected_is_process(app)
+	case .Pin: return process_pin_can(app) && pin_name(app) != "" && !app.table.tree
+	case .Suspend: return p != nil && process_cursor_can_act(app)
 	case .Open_Location: return p != nil && p.exe != ""
 	case .Copy_Command: return p != nil && p.cmdline != ""
-	case .Default_Action: return p != nil
+	case .Default_Action:
+		row, selected := selected_row(app)
+		return selected && (row.kind == .App || process_properties_can(p))
 	case .Open_Group, .Close_Group: return group_can_toggle(app, c == .Open_Group)
-	case .Raise_Priority, .Lower_Priority, .Set_Priority: return p != nil && selected_is_process(app)
+	case .Raise_Priority, .Lower_Priority, .Set_Priority: return p != nil && process_cursor_can_act(app)
 	case .Columns, .Summary: return true
 	case .Cpu_Grid, .Next_Device, .Previous_Device: return true
 	case .Mission_Panels, .Mission_Reset: return true
-	case .Service_Start, .Service_Stop, .Service_Restart, .Service_Enable, .Service_Disable, .Service_Open, .Service_Copy, .Service_Open_File: return service_can(app, c)
 	case .Service_Details: return true
-	case .Service_Manager: return true
-	case .Journal_Search, .Journal_Level, .Journal_Boot, .Journal_Follow, .Journal_Copy, .Journal_Copy_Entry, .Journal_Window: return journal_can(app, c)
-	case .Startup_Enable, .Startup_Disable, .Startup_Toggle, .Startup_Open, .Startup_Copy: return startup_can(app, c)
-	case .Socket_End_Task, .Socket_Kill, .Socket_Open:
-		s, ok := selected_socket(app)
-		return ok && s.pid > 0
-	case .Socket_Copy:
-		_, ok := selected_socket(app)
-		return ok
-	case .Info_Copy: return true
-	case .Props_Suspend, .Props_End_Task, .Props_Kill, .Props_Raise_Priority, .Props_Lower_Priority, .Props_Affinity:
-		return props_shown(app) && find_proc(&app.sampler, app.props.pid, app.props.start) != nil
+	case .Info_Copy: return info_copy_ready(app)
 	case .Props_Filter: return props_shown(app) && props_tab_listed(app.props.tab)
 	case .Props_Next_Tab, .Props_Previous_Tab, .Props_Close: return props_shown(app)
+	case: return platform_command_can(app, c, p)
 	}
-	return false
 }
 
 cmd_run :: proc(app: ^App, c: Cmd) {
-	switch c {
+	if !cmd_can(app, c) do return
+	#partial switch c {
 	case .Shortcuts: shortcuts_open(app)
 	case .About: app.about_open = !app.about_open
 		// (its text selected: what is typed then replaces it, as in a browser's Ctrl+F)
@@ -314,8 +307,6 @@ cmd_run :: proc(app: ^App, c: Cmd) {
 	case .Zoom_Reset: ui.set_zoom(&app.main.state, 1)
 	case .Light_Dark: light_dark_switch(app)
 	case .Settings: settings_toggle(app)
-	case .Check_Updates:
-		if prefs_page.update_check(app.updates.updater) { say(app, i18n.tr("Checking for updates…")) }
 	case .Diagnose: diagnosis_open(app)
 	case .Show_Mission_Control: tab_show(app, .Mission_Control)
 	case .Show_Processes: tab_show(app, .Processes)
@@ -339,13 +330,9 @@ cmd_run :: proc(app: ^App, c: Cmd) {
 	case .Close_Group: group_set(app, false)
 	case .Raise_Priority: if p := selected_proc(app); p != nil { priority_step(app, p, -1) }
 	case .Lower_Priority: if p := selected_proc(app); p != nil { priority_step(app, p, 1) }
-		// (without its form's value: the Properties, whose foot chooses the priority)
-	case .Set_Priority: props_selected(app)
-	case .Affinity: if p := selected_proc(app); p != nil { affinity_open(app, p) }
-	case .Go_To_Service: if p := selected_proc(app); p != nil { go_to_service(app, p) }
-	case .Show_Window: if r, ok := selected_row(app); ok { window_show(app, row_entry(app, r)) }
+		// Use the platform's control when there is no palette value.
+	case .Set_Priority: priority_menu_open(app)
 	case .Send_Signal: tab_show(app, .Processes); row_menu_open(app, {app.sel_rect.min.x + ui.font_size() * 2.5, app.sel_rect.max.y}, from_keyboard = true)
-	case .Dump: if p := selected_proc(app); p != nil { dump_ask(app, p) }
 	case .Search_Online: search_online(app)
 	case .Tree_View: tree_view_switch(app)
 	case .Columns: columns_menu_open(app)
@@ -356,20 +343,10 @@ cmd_run :: proc(app: ^App, c: Cmd) {
 	case .Cpu_Grid: cpu_grid_switch(app)
 	case .Next_Device: device_step(app, 1)
 	case .Previous_Device: device_step(app, -1)
-	case .Service_Start: service_do(app, .Start)
-	case .Service_Stop: service_do(app, .Stop)
-	case .Service_Restart: service_do(app, .Restart)
-	case .Service_Enable: service_do(app, .Enable)
-	case .Service_Disable: service_do(app, .Disable)
 	case .Service_Open: service_reveal(app)
 	case .Service_Copy: service_copy(app)
 	case .Service_Details: service_details_switch(app)
 	case .Service_Open_File: service_open_file(app)
-	case .Service_Manager: services_switch(app, app.services.manager == .System ? .User: .System)
-	case .Journal_Search, .Journal_Level, .Journal_Boot, .Journal_Follow, .Journal_Copy, .Journal_Copy_Entry, .Journal_Window: journal_run(app, c)
-	case .Startup_Enable: startup_toggle(app, true)
-	case .Startup_Disable: startup_toggle(app, false)
-	case .Startup_Toggle: if it, ok := selected_startup(app); ok { startup_toggle(app, !it.enabled) }
 	case .Startup_Open: startup_open(app)
 	case .Startup_Copy: startup_copy(app)
 	case .Socket_End_Task: connection_signal(app, false)
@@ -377,15 +354,28 @@ cmd_run :: proc(app: ^App, c: Cmd) {
 	case .Socket_Open: connection_reveal(app)
 	case .Socket_Copy: connection_copy(app)
 	case .Info_Copy: info_copy(app)
-	case .Props_Suspend: props_suspend(app)
-	case .Props_End_Task: props_signal(app, false)
-	case .Props_Kill: props_signal(app, true)
-	case .Props_Raise_Priority: if p := find_proc(&app.sampler, app.props.pid, app.props.start); p != nil { priority_step(app, p, -1) }
-	case .Props_Lower_Priority: if p := find_proc(&app.sampler, app.props.pid, app.props.start); p != nil { priority_step(app, p, 1) }
-	case .Props_Affinity: if p := find_proc(&app.sampler, app.props.pid, app.props.start); p != nil { affinity_open(app, p) }
 	case .Props_Filter: props_filter_focus(app)
 	case .Props_Next_Tab: app.props.tab = Props_Tab((int(app.props.tab) + 1) % len(PROPS_TAB_LABELS))
 	case .Props_Previous_Tab: app.props.tab = Props_Tab((int(app.props.tab) + len(PROPS_TAB_LABELS) - 1) % len(PROPS_TAB_LABELS))
 	case .Props_Close: ui.view_close(&app.views, PROPS_VIEW)
+	case: platform_command_run(app, c)
 	}
+}
+
+palette_form_bind_native :: proc(app: ^App, binding: ^Palette_Form_Target) -> bool {
+	if binding.command == .Send_Signal {
+		rows  := process_rows(app)
+		count := ui.item_selection_count(&app.vl.selection, rows)
+		p     := selected_proc(app)
+		if p != nil && selected_is_process(app) && count <= 1 &&
+		(count == 0 || ui.item_selection_has(&app.vl.selection, rows, app.vl.sel)) {
+			if p.pid <= 0 || p.start == 0 do return false
+			binding.process = {p.pid, p.start}
+		} else {
+			// The reading and selection together fix the batch without expanding it in the form.
+			binding.cursor, binding.selection = app.vl.sel, app.vl.version
+			binding.reading, binding.rows     = u64(app.refreshes), app.rows_made
+		}
+	}
+	return true
 }

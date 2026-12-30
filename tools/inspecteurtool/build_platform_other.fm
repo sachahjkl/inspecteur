@@ -1,0 +1,9 @@
+#+build !darwin
+#module inspecteurtool
+
+#import "std:collections"
+toolbox :: #import "trame:toolbox"
+
+platform_build_commands :: proc() -> [3]toolbox.Command { return toolbox.build_commands(build_options()) }
+
+platform_commands :: proc(_: ^collections.Array(toolbox.Command)) {}

@@ -1,6 +1,6 @@
 # inspecteur
 
-A system monitor for Linux (Wayland first) and Windows (10 / 11), in Formula, on the `ext/trame` submodule (Trame, collections `trame` and `vendor`).
+A system monitor for Linux, Windows and macOS, in Formula, on the `ext/trame` submodule (Trame, collections `trame` and `vendor`).
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/architecture.md](docs/architecture.md),
 [docs/development.md](docs/development.md).
@@ -13,7 +13,7 @@ Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `to
 
 - `build [release]` builds `build/inspecteur` (`build.sh` / `build.bat` are shortcuts).
 - `check`: `formula check` for Linux and Windows and of `tools/inspecteurtool`, the unit tests, THIRD-PARTY-NOTICES up to date, a release build. `live`: the real program
-  in a headless sway (310 checks).
+  in a headless sway (310 checks). On macOS, `verify-darwin` runs the native test groups. Only CI runs `capture-darwin`.
 - `shots` makes the pictures of the documentation from `inspecteur --demo` (no data of the machine in them); `bench`
   measures the cold start and the CPU use at rest. `desktop_files <prefix>`: the Nix package's entry and icons.
   `notices`: THIRD-PARTY-NOTICES.
@@ -29,10 +29,10 @@ Every step is a command of `tools/inspecteurtool` (`help` lists them). Build `to
   an autostart entry, an app's group or a desktop entry only when it made it itself (an app's group: a scope it made,
   checked to hold its own processes alone). A key that changes something is pressed only after a check that the
   selected row is the test's own (`select_child`, `select_unit`), and the test stops when that check fails.
-- Every reader of the system is in a `*_linux.fm` or `*_windows.fm` file behind plain structs, with its demo's counterpart in
+- Every reader of the system is in a `*_linux.fm`, `*_windows.fm` or `*_darwin.fm` file behind plain structs, with its demo's counterpart in
   `src/demo.fm`; the models and views have no OS checks in them ([src/md/infrastructure/porting.md](src/md/infrastructure/porting.md)).
 - An action is a command of `COMMANDS` (`src/commands.fm`): its key, menu line and tooltip come from there.
-- A picture of the documentation shows the demo only: `live`'s pictures stay in `build/live`.
+- A picture of the documentation shows the demo only. Capture live macOS readings only on the disposable CI runner.
 - Automation is a command of `tools/inspecteurtool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.

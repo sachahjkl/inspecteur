@@ -19,16 +19,34 @@ Use an Apple Silicon Mac with macOS 13 or later. Install the Xcode command line 
 mkdir -p build
 formula build tools/inspecteurtool --target darwin --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor -o build/inspecteurtool.o
 clang -arch arm64 -mmacosx-version-min=13.0 build/inspecteurtool.o -o build/inspecteurtool
-./build/inspecteurtool build
+./build/inspecteurtool build debug
 ./build/inspecteur --version
-FORMULA_TEST_FILTER=darwin_ ./build/inspecteurtool test darwin_
+./build/inspecteurtool verify-darwin
 ```
 
-The tool uses Trame's AppKit and Metal build plan and generates the Lucide subset. The version command does not open a window or start a reader. The native tests enumerate PIDs, collect metrics only for the test process and read aggregate host statistics.
+The tool uses Trame's AppKit and Metal build plan. Inspecteur adds IOKit for disk counters and Security for session information.
+Both the app and its tests link these frameworks. The version command exits without opening a window or starting a reader.
 
-The macOS executable opens a read-only Processes view. It starts with named processes in natural name order, followed by unnamed processes. Select a column header to sort across all pages. The view samples once per second and supports pause and manual refresh. The dash marks an unavailable name or measurement. CPU use is relative to one logical CPU. Resident memory can include shared pages. Elapsed time is wall time since creation. The summary shows aggregate CPU use and the 1-, 5- and 15-minute load averages.
+`verify-darwin` builds debug tests and requires an exact positive total for each filter. It enables
+`TRAME_DARWIN_DESKTOP_TEST` for the binary plist fixture. The app builds omit this define.
+The tests use temporary settings. They signal only owned child processes and do not load or change launchd jobs.
+To run one group, set `FORMULA_TEST_FILTER` and pass a positional argument to select the application test package, for example:
 
-macOS does not provide the other Inspecteur views, process actions, app grouping, setup or updates. The headless sway commands are Linux-only. See [the macOS intent](../src/md/features/darwin_processes.md) for the sampling and list boundaries.
+```sh
+FORMULA_TEST_FILTER=darwin_startup_ ./build/inspecteurtool test application
+```
+
+The [Apple Silicon workflow](../.github/workflows/darwin.yml) uses `capture-darwin` on a disposable macOS 26 runner.
+It drives the debug app through Trame DevTools. It waits for native readings in all seven sections and checks the app's own loopback listener.
+It uploads the seven PNGs as `inspecteur-native-sections`. These captures show the runner's live readings.
+
+The workflow separately builds the release app and packages `Inspecteur.dmg`. Trame verifies the image and the signature of the installed copy.
+It runs `--version`, launches the installed app through LaunchServices, captures the decorated native window, and checks normal quit.
+The workflow uploads `inspecteur-window` and `inspecteur-darwin-arm64` only after it verifies their files.
+
+The headless sway commands are Linux-only. A Linux cross-build can check the Darwin objects and test symbols.
+SDK linking, native test execution, window captures, and installation require macOS.
+See the [macOS intent](../src/md/features/darwin_processes.md) for provider and permission limits.
 
 ## inspecteurtool
 
@@ -133,7 +151,7 @@ build/trame cdp --port 9222 tree , shot window.png
   it).
 - An action is a command of `COMMANDS` (`src/commands.fm`): its key, its menu line and its tooltip come from there, and
   the palette and the sheet of the keys list it. A test checks that no key does two things in one place.
-- A reading of the system goes in a `*_linux.fm` or `*_windows.fm` file, behind the plain structs of its model, and gets its demo's
+- A reading of the system goes in a `*_linux.fm`, `*_windows.fm` or `*_darwin.fm` file, behind the plain structs of its model, and gets its demo's
   counterpart in `src/demo.fm` (see [src/md/infrastructure/porting.md](../src/md/infrastructure/porting.md)).
 - What another program could use goes in trame, generic, with its documentation, its test and its changelog
   fragment; inspecteur then points to the toolkit's new tag.

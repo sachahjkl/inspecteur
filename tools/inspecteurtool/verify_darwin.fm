@@ -1,0 +1,65 @@
+#module inspecteurtool
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+DARWIN_SUITE_WAIT :: 2 * time.Minute // Bound each filter independently so its log identifies a stuck group.
+DARWIN_TEMP_DIR :: "/private/tmp" // Use a short socket path without the /tmp symbolic link.
+
+platform_commands :: proc(commands: ^collections.Array(toolbox.Command)) {
+	_ = collections.append_slice(commands, []toolbox.Command {
+			{name = "verify-darwin", usage = ": run the native macOS test groups with exact totals", run = verify_darwin, checked = true},
+			{name = "capture-darwin", usage = ": capture all seven sections of the debug app on a GitHub macOS runner", run = capture_darwin, checked = true},
+		})
+}
+
+Darwin_Test_Filter :: struct { name: string, count: int }
+
+// Formula matches a substring of the test name. The counts come from the Darwin application test object.
+// Some shared filters also match tests in darwin_; retaining both lets the shared groups fail independently.
+DARWIN_APP_FILTERS := []Darwin_Test_Filter {
+	{"darwin_", 105}, {"shell_shared_", 1},
+	{"process_view_", 5}, {"process_selection_", 8}, {"process_tree_", 3}, {"process_sampling_", 2},
+	{"action_targets_", 4}, {"props_request_", 2},
+	{"launchd_print_", 7}, {"machine_", 18}, {"gpu_", 3},
+	{"information_copy_text", 1}, {"connections_coverage", 1},
+}
+
+verify_darwin :: proc(_: []string) -> cli.Exit {
+	root := os.make_directory_temp(DARWIN_TEMP_DIR, "inspecteur-tests-*", context.temp_allocator) or { return toolbox.done("cannot create the macOS test directory") }
+	defer _ = os.remove_all(root)
+	if !darwin_build_app(DARWIN_APP_TESTS, test = true) || !darwin_build_tool_tests() do return .Failed
+
+	for filter in DARWIN_APP_FILTERS {
+		if !darwin_run_filter(DARWIN_APP_TESTS, root, filter) do return .Failed
+	}
+
+	return toolbox.ended(darwin_run_filter(DARWIN_TOOL_TESTS, root, {"inspecteur_darwin_build_uses_the_macos_sdk", 1}))
+}
+
+darwin_run_filter :: proc(executable, root: string, filter: Darwin_Test_Filter) -> bool {
+	home := fmt.temp("{}/{}", root, filter.name)
+	if os.make_directory(home) != .None do return false
+	log := fmt.temp("{}/tests.log", home)
+	env := toolbox.env_with({"FORMULA_TEST_TRAP", "TRAME_DEVTOOLS"},
+		fmt.temp("HOME={}", home), fmt.temp("TMPDIR={}", home), fmt.temp("FORMULA_TEST_FILTER={}", filter.name))
+	_        = os.write_standard_output(fmt.temp("macOS tests: {}\n", filter.name))
+	success := toolbox.run({executable}, {.log, limit = DARWIN_SUITE_WAIT, .env})
+	data    := os.read_entire_file(log, context.temp_allocator) or { return false }
+	_        = os.write_standard_output(string(data))
+	if !success || filter.count <= 0 do return false
+	expected := fmt.temp("PASS {} FAIL 0 TOTAL {}", filter.count, filter.count)
+	text     := string(data)
+
+	for line in strings.lines_iterator(&text) {
+		if line == expected do return true
+	}
+
+	_ = os.write_standard_error(fmt.temp("{}: expected {}\n", filter.name, expected))
+	return false
+}

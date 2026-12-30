@@ -124,11 +124,15 @@ proc_free :: proc(p: ^Proc) {
 // The processes of a reading. `d_total_ns`: the time of all the machine's processors since the last
 // sample: a process's CPU % is its share. `catalog`: matches each new process to an app (nil: none).
 // The reading's `ask.history`: the sample is one of the period's, which the processes' histories get a point of.
-sampler_apply :: proc(s: ^Sampler, r: ^Reading, d_total_ns: u64, catalog: ^Catalog) {
+sampler_apply :: proc(s: ^Sampler, r: ^Reading, d_total_ns: u64, catalog: ^Catalog) -> bool {
 	dt        := s.last_ns > 0 ?f64(r.now_ns - s.last_ns) / 1e9: 0
-	s.last_ns  = r.now_ns
 	s.samples += 1
-	procs_merge(s, collections.to_slice(&r.procs), collections.to_slice(&r.facts), dt, d_total_ns, catalog, r.ask.history, r.now_ns)
+	if !procs_merge(s, collections.to_slice(&r.procs), collections.to_slice(&r.facts), dt, d_total_ns, catalog, r.ask.history, r.now_ns) {
+		s.samples -= 1
+		return false
+	}
+	s.last_ns = r.now_ns
+	return true
 }
 
 // How long a process that ended keeps its row (in red, fading: table view module), its rates at 0.
@@ -149,9 +153,10 @@ proc_ended :: proc(p: ^Proc, now_ns: i64) -> bool {
 // The processes from a reading (sorted by pid): those already known keep what was learnt of them and get their rates;
 // a new one (a new pid, or a pid with another start) is learnt from its facts (`facts`, beside `counters`: those the
 // reader read; none, or not read: its command name alone).
-procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts, dt: f64, d_total_ns: u64, catalog: ^Catalog, history := true, now_ns: i64 = 0) {
+procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts, dt: f64, d_total_ns: u64, catalog: ^Catalog, history := true, now_ns: i64 = 0) -> bool {
 	collections.clear(&s.scratch)
-	_        = collections.reserve(&s.scratch, len(counters))
+	// All previous rows can still be fading. Reserve before transferring any of their owned fields.
+	if collections.reserve(&s.scratch, len(counters) + s.procs.count) != .None do return false
 	old     := 0
 	changed := false
 
@@ -163,10 +168,11 @@ procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts,
 		}
 
 		p: Proc
-		known := old < s.procs.count && s.procs.data[old].pid == c.pid && s.procs.data[old].start == c.start && !s.procs.data[old].ended
+		known := c.start != 0 && old < s.procs.count && s.procs.data[old].pid == c.pid && s.procs.data[old].start == c.start && !s.procs.data[old].ended
 		if known {
 			p = s.procs.data[old]
 			if p.ppid != c.ppid { changed = true }
+			if i < len(facts) && facts[i].read && proc_refresh_facts(&p, facts[i], catalog) { changed = true }
 			old += 1
 		} else {
 			if old < s.procs.count && s.procs.data[old].pid == c.pid { // (the pid of a process that ended, used again)
@@ -184,9 +190,7 @@ procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts,
 		// avoids allocating 3.6 KiB per short-lived process that disappears before its second sample)
 		if history && known {
 			if p.hist == nil { p.hist = (mem.new(Proc_History, context.allocator) or_else nil) }
-			ui.value_history_push(&p.hist.cpu, p.cpu)
-			ui.value_history_push(&p.hist.memory, f32(p.private))
-			ui.value_history_push(&p.hist.disk, f32(p.read_rate + p.write_rate))
+			if p.hist != nil { process_history_push(&p) }
 		}
 		_ = collections.append(&s.scratch, p)
 	}
@@ -198,6 +202,7 @@ procs_merge :: proc(s: ^Sampler, counters: []Proc_Counters, facts: []Proc_Facts,
 
 	s.procs, s.scratch = s.scratch, s.procs
 	if changed { s.changes += 1 }
+	return true
 }
 
 @(private = "file")
@@ -209,12 +214,13 @@ proc_learn :: proc(p: ^Proc, c: Proc_Counters, f: Proc_Facts, catalog: ^Catalog)
 	if strings.has_suffix(f.scope, ".service") { p.unit, p.unit_user = (strings.clone(f.scope, context.allocator) or_else ""), f.user_unit }
 	joined, _ := strings.concatenate([]string {p.name, " ", p.cmdline}, context.temp_allocator)
 	p.search   = (strings.to_lower(joined, context.allocator) or_else "")
-	p.entry    = catalog != nil ?catalog_match(catalog, p.name, p.exe, f.scope, p.cmdline): -1
+	p.entry    = proc_catalog_entry(catalog, p, f)
 	proc_learn_extra(p, c, f)
 }
 
 // What moves: the counters of this sample, and the rates since the last one (none for a process seen for the first time).
 proc_update :: proc(p: ^Proc, c: Proc_Counters, known: bool, dt: f64, d_total_ns: u64) {
+	proc_update_interval(p, c, known, dt, d_total_ns)
 	p.ppid, p.threads, p.state, p.nice = c.ppid, c.threads, c.state, c.nice
 	p.resident, p.private = c.resident, c.private
 	p.cpu      = known && d_total_ns > 0 ?f32(100 * f64(c.cpu_ns - min(p.cpu_ns, c.cpu_ns)) / f64(d_total_ns)): 0

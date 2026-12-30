@@ -1,51 +1,34 @@
+#+build darwin
 #module inspecteur
 
-// Bound Trame's public list index updates to a few screens. Sorting covers all pages.
+// Bound each Properties list index update to a few screens. Filtering covers all pages.
 PROCESS_VIEW_PAGE_SIZE :: 128
 
-Process_View_Action :: enum { Refresh, Pause, Resume, Previous, Next }
+Process_View_Action :: enum { Previous, Next }
 Process_View_Actions :: bit_set[Process_View_Action]
 
-Process_View_Controls :: struct {
-	page: int,
-	paused, refresh, automatic_refresh: bool,
-}
+Process_View_Controls :: struct { page: int }
 
+@(private = "file")
 process_view_last_page :: proc(count: int) -> int {
 	return max(0, count - 1) / PROCESS_VIEW_PAGE_SIZE
 }
 
-process_view_actions :: proc(controls: Process_View_Controls, count: int) -> Process_View_Actions {
-	actions := Process_View_Actions {.Refresh}
-	actions += controls.paused ? {.Resume}: {.Pause}
+process_view_actions :: proc(controls: Process_View_Controls, count: int) -> (actions: Process_View_Actions) {
 	if controls.page > 0 { actions += { .Previous } }
 	if controls.page < process_view_last_page(count) { actions += { .Next } }
-	return actions
+	return
 }
 
 process_view_apply :: proc(controls: ^Process_View_Controls, count: int, action: Process_View_Action) -> bool {
 	if action not_in process_view_actions(controls^, count) do return false
 	switch action {
-	case .Refresh:
-		controls.refresh = true
-	case .Pause:
-		controls.paused = true
-		controls.automatic_refresh = false
-	case .Resume:
-		controls.paused  = false
-		controls.refresh = true
-	case .Previous:
-		controls.page -= 1
-	case .Next:
-		controls.page += 1
+	case .Previous: controls.page -= 1
+	case .Next: controls.page += 1
 	}
 	return true
 }
 
 process_view_take_count :: proc(controls: ^Process_View_Controls, count: int) {
 	controls.page = min(controls.page, process_view_last_page(count))
-}
-
-process_view_wants_refresh :: proc(controls: Process_View_Controls) -> bool {
-	return controls.refresh || (!controls.paused && controls.automatic_refresh)
 }

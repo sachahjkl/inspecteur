@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // The Startup section's model: what starts with the user's session, whether it is on, and turning it on or off. The
@@ -180,7 +181,7 @@ startup_work :: proc(data: rawptr) {
 startup_posted :: proc(data: rawptr, _: u64) {
 	l   := (^Startup_List)(data)
 	app := the_app
-	if app == nil { startup_list_free(l); return }
+	if app == nil || app.closing { startup_list_free(l); return }
 	s := &app.startup
 	startup_list_free(s.list)
 	s.list = l

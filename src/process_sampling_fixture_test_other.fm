@@ -1,0 +1,10 @@
+#+build !darwin
+#module inspecteur
+
+#import "std:testing"
+
+process_sampling_check_demo :: proc(_: ^testing.T, _: ^Demo, _: []Proc_Counters) {}
+
+process_test_measured :: proc(_: ^Proc) {}
+
+process_test_cpu_counter :: proc(_: ^Proc_Counters) {}

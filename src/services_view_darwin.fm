@@ -1,0 +1,224 @@
+#module inspecteur
+
+fmt :: #import "std:format"
+time :: #import "std:temporal"
+#import "trame:i18n"
+#import "trame:lucide"
+#import "trame:ui"
+
+@(private = "file")
+SERVICE_MENU :: "inspecteur_launchd_menu"
+
+build_services :: proc(app: ^App, em: f32) {
+	s := &app.services
+	launchd_services_update(app)
+	note := i18n.tr("Reading launchd jobs…")
+	switch {
+	case s.demo: note = i18n.tr("The demo has no launchd jobs.")
+	case s.problem != .Ready:
+		note = launchd_read_problem(s.problem)
+		if s.list != nil { note = fmt.temp(i18n.tr("{} Showing the last reading."), note) }
+	case s.list != nil:
+		count := s.list.units.count
+		note   = fmt.temp(i18n.tr(count, "{} job, {} running", "{} jobs, {} running"), count, s.list.running)
+	}
+	section_bar(app, i18n.tr("Services"), note if s.projected else "", em, launchd_services_actions, launchd_services_domains)
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.views_dock(&app.views, SERVICES_SPACE, { content = true }) {
+		if !s.projected {
+			ui.next({width = ui.fill(), height = ui.fill()})
+			ui.label(fmt.temp("{}###launchd_empty", ui.text_shown(note)))
+		} else {
+			event := section_table_build(&s.rows, i18n.tr("No jobs are loaded in this domain."))
+			if event.sorted || event.resized || event.moved { section_layout_save(&s.rows, &app.prefs, "services") }
+			launchd_services_column_menu(app, event, em)
+			if event.activated {
+				if service_can(app, .Service_Open) { service_reveal(app) }
+				else if !service_details_shown(app) { service_details_switch(app) }
+			}
+			if event.menu { services_menu_open(app, event.menu_at) }
+		}
+	}
+	if ui.menu(SERVICE_MENU) {
+		if _, ok := selected_service(app); !ok { ui.menu_close(); return }
+		cmd_item(app, .Service_Open)
+		cmd_item(app, .Service_Copy)
+		cmd_item(app, .Service_Open_File)
+		ui.menu_separator()
+		title := i18n.tr("Job details")
+		if service_details_shown(app) { title = i18n.tr("Hide job details") }
+		cmd_item(app, .Service_Details, title)
+	}
+}
+
+@(private = "file")
+launchd_services_column_menu :: proc(app: ^App, event: ui.Table_Events, em: f32) {
+	menu :: "inspecteur_launchd_columns"
+	if event.columns { ui.menu_open(menu, ui.mouse_pos()) }
+	if ui.menu(menu, em * 16) {
+		changed, _ := ui.table_menu_items(&app.services.rows.table.layout)
+		if changed { section_layout_save(&app.services.rows, &app.prefs, "services") }
+	}
+}
+
+@(private = "file")
+launchd_services_actions :: proc(app: ^App, em: f32) {
+	cmd_button(app, "svc_open", lucide.LAYOUT_LIST, .Service_Open, em)
+	cmd_button(app, "svc_copy", lucide.COPY, .Service_Copy, em)
+	cmd_button(app, "svc_details", lucide.PANEL_BOTTOM, .Service_Details, em)
+}
+
+@(private = "file")
+launchd_services_domains :: proc(app: ^App, em: f32) {
+	labels := [Manager]string {
+		.System = i18n.tr("System"), .User = i18n.tr("User"), .Gui = i18n.tr("GUI login"),
+	}
+	tips := [Manager]string {
+		.System = i18n.tr("System launch daemons"),
+		.User = i18n.tr("Jobs in your background domain"),
+		.Gui = i18n.tr("Jobs in your graphical login domain"),
+	}
+	sel := int(app.services.manager)
+	ui.next({height = ui.px(ui.dense(em * 2))})
+	if ui.segmented("svc_domains", labels[:], &sel, tips[:]) { services_switch(app, Manager(sel)) }
+}
+
+service_register :: proc(app: ^App) {
+	ui.view_register(&app.views, SERVICE_VIEW, launchd_service_view, ui.View_Options {
+			title = i18n.later("Job details"), icon = lucide.PANEL_BOTTOM, home = .Panel,
+			panel  = {place = {space = SERVICES_SPACE, edge = .Bottom}, extent_em = 16},
+			dialog = {width_em = 64, height_em = 24},
+		})
+}
+
+service_details_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, SERVICE_VIEW) }
+
+service_details_seen :: proc(app: ^App) -> bool {
+	return service_details_shown(app) && (app.tab == .Services || ui.view_presentation(&app.views, SERVICE_VIEW) != .Panel)
+}
+
+service_details_switch :: proc(app: ^App) {
+	app.services.detail_for         = 0
+	app.services.detail_generation += 1
+	if service_details_shown(app) {
+		ui.view_close(&app.views, SERVICE_VIEW)
+	} else {
+		ui.view_open(&app.views, SERVICE_VIEW, app, owner = &app.main.state)
+	}
+	tab_show(app, .Services)
+}
+
+@(private = "file")
+launchd_service_view :: proc(view: ^ui.View, app: ^App) {
+	em := ui.font_size()
+	launchd_services_update(app)
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = surface("well")})
+	body := ui.build_box({.Clip, .Draw_Background, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y}, "###launchd_details")
+	if ui.parent(body) { launchd_service_content(view, app, em) }
+}
+
+@(private = "file")
+launchd_service_content :: proc(view: ^ui.View, app: ^App, em: f32) {
+	s := &app.services
+	job, selected := selected_service(app)
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
+	if ui.row(.Center, {}, "###launchd_details_head") {
+		ui.view_drag_handle(view, ui.parent_box())
+		ui.space(ui.SPACE_3)
+		title := job.name if selected else i18n.tr("Select a launchd job.")
+		ui.next({width = ui.fill(), height = ui.pct(1)})
+		ui.label_tip(fmt.temp("{}###launchd_details_title", ui.text_shown(title)))
+		if selected { cmd_button(app, "svc_file", lucide.FOLDER_OPEN, .Service_Open_File, em) }
+		if view.presentation == .Panel && tool_button("svc_details_close", lucide.X, i18n.tr("Hide job details"), true, em) { service_details_switch(app) }
+	}
+	if !selected do return
+	launchd_service_line(i18n.tr("Domain"), job.description, em)
+	if s.problem != .Ready {
+		launchd_service_line(i18n.tr("Access"), i18n.tr("Refresh this domain before using job details."), em)
+		return
+	}
+	if s.detail_for != launchd_services_selection_id(app) {
+		launchd_service_line(i18n.tr("State"), i18n.tr("Reading job details…"), em)
+		return
+	}
+	if s.detail_problem != .Ready {
+		launchd_service_line(i18n.tr("Access"), launchd_read_problem(s.detail_problem), em)
+		return
+	}
+	details := s.details
+	launchd_service_line(i18n.tr("State"), details.state, em)
+	if details.kind != "" { launchd_service_line(i18n.tr("Type"), details.kind, em) }
+	if details.pid > 0 { launchd_service_line(i18n.tr("PID"), uint_text(u64(details.pid)), em) }
+	if status, known := details.exit_status.?; known { launchd_service_line(i18n.tr("Last exit status"), fmt.temp("{}", status), em) }
+	path := details.path if details.path != "" else i18n.tr("No absolute path reported.")
+	launchd_service_line(i18n.tr("Job path"), path, em)
+	launchd_service_line(i18n.tr("Job control"), i18n.tr("Read-only. Inspecteur does not manage launchd jobs."), em)
+}
+
+@(private = "file")
+launchd_service_line :: proc(label, value: string, em: f32) {
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.65))})
+	if ui.row(.Center, {}, fmt.temp("###launchd_field_{}", label)) {
+		ui.space(ui.SPACE_3)
+		ui.next({width = ui.px(em * 10), height = ui.pct(1)})
+		ui.label_tip(fmt.temp("{}###name", ui.text_shown(label)))
+		ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})
+		ui.label_tip(fmt.temp("{}###value", ui.text_shown(value)))
+	}
+}
+
+services_tick :: proc(app: ^App) {
+	s := &app.services
+	if s.demo || (app.tab != .Services && !service_details_seen(app)) || services_busy(app) do return
+	now := time.monotonic_now()
+	if time.monotonic_diff(s.next, now) >= 0 {
+		// A refused submission has no worker reply to set the next deadline.
+		s.next = time.monotonic_advance(now, time.Duration(app.settings.services_ms) * time.Millisecond)
+		services_ask(app)
+	}
+}
+
+services_due_ms :: proc(app: ^App) -> int {
+	s := &app.services
+	if app.paused || app.held || s.demo || services_busy(app) || (app.tab != .Services && !service_details_seen(app)) do return max(int)
+	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), s.next))) + 1, 1)
+}
+
+service_can :: proc(app: ^App, command: Cmd) -> bool {
+	job := selected_service(app) or_return
+	s   := &app.services
+	#partial switch command {
+	case .Service_Copy: return true
+	case .Service_Open: return s.problem == .Ready && !services_busy(app) && job.pid > 0
+	case .Service_Open_File:
+		return s.problem == .Ready && !s.finder_pending.load(.Acquire) && !services_busy(app) && s.detail_for == launchd_services_selection_id(app) &&
+		s.detail_problem == .Ready && s.details.path != ""
+	}
+	return false
+}
+
+service_reveal :: proc(app: ^App) { launchd_services_schedule_action(app, .Service_Open) }
+
+service_open_file :: proc(app: ^App) { launchd_services_schedule_action(app, .Service_Open_File) }
+
+service_copy :: proc(app: ^App) {
+	job, ok := selected_service(app)
+	if !ok do return
+	ui.window_clipboard_set(job.name)
+	announce(app, i18n.tr("Copied"), job.name)
+}
+
+services_menu_open :: proc(app: ^App, position: ui.Vec2, from_keyboard := false) {
+	if _, ok := selected_service(app); ok { ui.menu_open(SERVICE_MENU, position, from_keyboard = from_keyboard) }
+}
+
+// The shared dispatcher still names these actions on macOS. None can start a mutation.
+service_do :: proc(app: ^App, _: Service_Action) {
+	say(app, i18n.tr("Inspecteur does not manage launchd jobs."))
+}
+
+service_act_now :: proc(app: ^App, action: Service_Action, _: []string) { service_do(app, action) }
+
+services_search_focused :: proc(_: ^App) -> bool { return false }
+
+services_search_escape :: proc(_: ^App) -> bool { return false }

@@ -1,0 +1,285 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:tasks"
+#import "trame:ui"
+
+@(private = "file") PUBLICATION_LIMIT :: 5 * time.Second // Only synthetic rows and the chore queue run.
+@(private = "file") MATCH_FIRST :: i32(51) // The ascending PID sort would select this match first.
+@(private = "file") MATCH_SECOND :: i32(52)
+@(private = "file") EXCLUDED :: i32(53)
+@(private = "file") PUBLICATION_STAMP :: u64(1) // Any positive stamp makes these fixture identities stable.
+
+@(private = "file")
+publication_reading :: proc() -> ^Reading {
+	reading   := mem.new(Reading, os.heap_allocator()) or { return nil }
+	allocator := arena_allocator(&reading.arena)
+	processes := []Proc {
+		{pid = MATCH_FIRST, start = PUBLICATION_STAMP, entry = -1, name = "match first", search = "match first"},
+		{pid = MATCH_SECOND, start = PUBLICATION_STAMP, entry = -1, name = "match second", search = "match second"},
+		{pid = EXCLUDED, start = PUBLICATION_STAMP, entry = -1, name = "other", search = "other"},
+	}
+	reading.display.sampler.procs = collections.array_make(Proc, len(processes), allocator)
+	if collections.append_slice(&reading.display.sampler.procs, processes) != .None {
+		reading_free(reading)
+		return nil
+	}
+	return reading
+}
+
+@(private = "file")
+publication_fixture :: proc(t: ^testing.T, run: proc(test: ^testing.T, app: ^App, pool: ^tasks.Pool)) {
+	app := mem.new(App, os.heap_allocator()) or {
+		testing.expect(t, false, "allocate the owner")
+		return
+	}
+	app.vl.multi, app.vl.sel = true, -1
+	app.table.layout.sort    = int(Column.PID)
+	app.own_pid = EXCLUDED + 1 // The worker need not ask the system for its PID.
+	app.paused  = true
+	state      := &app.main.state
+	ui.post_configure(state)
+	pool := ui.chores()
+	defer {
+		app.closing = true
+		ui.post_close(state)
+		if testing.expect(t, ui.chores_stop(PUBLICATION_LIMIT), "join the projection and retirement work") {
+			process_view_stop(app)
+			process_view_destroy(app)
+			ui.status_destroy(&app.status)
+			ui.vlist_destroy(&app.vl)
+			ui.destroy(state)
+			machine_destroy(&app.machine)
+			sampling_destroy(&app.sampling)
+			mem.free(app, os.heap_allocator())
+		}
+	}
+	process_view_activate(app)
+	reading := publication_reading()
+	if !testing.expect(t, reading != nil, "allocate the first reading") do return
+	app.sampling.ready.store(reading, .Release)
+	app.sampling.asked = true
+	sample_take(app)
+	process_view_tick(app)
+	if !publication_wait(t, app, pool) do return
+	process_view_tick(app)
+	if !testing.expect(t, app.sampling.display.current == reading, "the owner installs the first reading") do return
+	run(t, app, pool)
+}
+
+@(private = "file")
+publication_wait :: proc(t: ^testing.T, app: ^App, pool: ^tasks.Pool) -> bool {
+	if !testing.expect(t, tasks.wait_rest(pool, PUBLICATION_LIMIT), "the actual chore returned") do return false
+	if !testing.expect(t, ui.posts_pending(&app.main.state), "the worker queued a wake for the owner") do return false
+	_ = ui.drain_posts(&app.main.state)
+	return testing.expect(t, app.process_view.completed.load(.Acquire) != nil, "the worker handed off its result")
+}
+
+@(test)
+darwin_installed_window_waits_for_the_current_processes :: proc(t: ^testing.T) {
+	publication_fixture(t, proc(test: ^testing.T, app: ^App, _: ^tasks.Pool) {
+			app.tab = .Processes
+			testing.expect(test, darwin_processes_visible(app), "the first real projection is visible")
+			app.settings_open = true
+			testing.expect(test, !darwin_processes_visible(app), "settings cover the rows")
+			app.settings_open = false
+			app.tab = .Performance
+			testing.expect(test, !darwin_processes_visible(app), "another section is visible")
+			app.tab = .Processes
+			process_view_filter(app, "match")
+			testing.expect(test, !darwin_processes_visible(app), "previous rows cannot prove a pending filter")
+		})
+}
+
+@(test)
+darwin_action_resolution_refusal_supersedes_a_queued_reply :: proc(t: ^testing.T) {
+	publication_fixture(t, proc(test: ^testing.T, app: ^App, pool: ^tasks.Pool) {
+			demo: Demo // A regression must never send a real signal.
+			app.demo = &demo
+			defer { app.demo = nil }
+			app.tab     = .Processes
+			projection := app.process_view.current
+			references := projection.references.load(.Acquire)
+			select_row(app, projection.first_process)
+			if !testing.expect(test, process_selection_can_act(app), "select a fixture process") do return
+			end_selected(app)
+			if !testing.expect(test, tasks.wait_rest(pool, PUBLICATION_LIMIT), "resolve the first action") do return
+			state := &app.main.state
+			if !testing.expect(test, ui.posts_pending(state), "the first action has a reply") do return
+
+			{
+				sync.mutex_lock(&pool.lock)
+				defer sync.mutex_unlock(&pool.lock)
+
+				for _ in pool.submissions {
+					if !testing.expect(test, ui.chore_submit(proc(_: rawptr) {}, nil), "fill an ingress slot") do return
+				}
+
+				admitted := pool.submission_head
+				end_selected(app)
+				testing.expect_value(test, app.status.text, "Could not queue the process action. Try again.")
+				testing.expect_value(test, pool.submission_head, admitted)
+			}
+
+			_ = ui.drain_posts(state)
+			testing.expect_value(test, app.status.text, "Could not queue the process action. Try again.")
+			testing.expect_value(test, app.menu.confirm.act, Confirm_Act.None)
+			if !testing.expect(test, tasks.wait_rest(pool, PUBLICATION_LIMIT), "reclaim the superseded target resolution") do return
+			testing.expect_value(test, projection.references.load(.Acquire), references)
+		})
+}
+
+@(test)
+process_view_paused_sample_survives_full_ingress_after_filter_and_sort :: proc(t: ^testing.T) {
+	publication_fixture(t, proc(test: ^testing.T, app: ^App, pool: ^tasks.Pool) {
+			view     := &app.process_view
+			original := view.current
+			process_view_filter(app, "match")
+			process_view_tick(app)
+			if !testing.expect(test, view.busy, "start the filter") do return
+			reading := publication_reading()
+			if !testing.expect(test, reading != nil, "allocate the F5 reading") do return
+			app.sampling.ready.store(reading, .Release)
+			app.sampling.asked = true
+			sample_take(app)
+			testing.expect(test, app.sampling.ready.load(.Acquire) == reading, "the filter keeps the ready slot intact")
+			app.table.layout.descending = true
+			process_view_request(app)
+			if !publication_wait(test, app, pool) do return
+
+			{
+				// Hold ingress consumption while the owner handles the stale completion.
+				sync.mutex_lock(&pool.lock)
+				defer sync.mutex_unlock(&pool.lock)
+
+				for _ in 0..<len(pool.submissions) {
+					if !testing.expect(test, ui.chore_submit(proc(_: rawptr) {}, nil), "fill one ingress slot") do return
+				}
+
+				process_view_tick(app)
+				testing.expect(test, !view.busy && view.failures == 1, "the replacement was refused")
+				testing.expect(test, app.sampling.ready.load(.Acquire) == nil && !app.sampling.asked, "the owner took the F5 reading")
+				testing.expect(test, view.pending == reading && view.current == original && view.retired != nil,
+					"refusal retains the reading and defers retirement")
+				testing.expect(test, process_view_due_ms(app) < max(int), "a retry is due even while paused")
+			}
+
+			if !testing.expect(test, tasks.wait_rest(pool, PUBLICATION_LIMIT), "ingress drains") do return
+			process_view_tick(app, view.retry_at)
+			if !publication_wait(test, app, pool) do return
+			process_view_tick(app)
+			testing.expect(test, app.paused && view.pending == nil && app.sampling.display.current == reading,
+				"the retry installs the same reading while paused")
+			testing.expect(test, process_view_current(app) && view.current != original)
+			row := view.current.first_process
+			if !testing.expect(test, row >= 0) do return
+			testing.expect_value(test, view.current.row_identities[row].process.pid, MATCH_SECOND)
+		})
+}
+
+@(test)
+process_view_new_selection_intent_supersedes_filter_default :: proc(t: ^testing.T) {
+	publication_fixture(t, proc(test: ^testing.T, app: ^App, pool: ^tasks.Pool) {
+			view   := &app.process_view
+			before := view.current
+			key    := proc_key(Proc {pid = MATCH_SECOND, start = PUBLICATION_STAMP})
+			row    := collections.get(&before.visible_positions, key) or_else -1
+			if !testing.expect(test, row >= 0) do return
+			select_row(app, row)
+			version := app.vl.version
+			process_view_filter(app, "match")
+			process_view_tick(app)
+			if !publication_wait(test, app, pool) do return
+			completed := view.completed.load(.Acquire)
+			forced_row, forced := completed.force_row.?
+			if !testing.expect(test, completed.ready && forced && forced_row == completed.after.first_process,
+				"the original result would select the first match") do return
+
+			// Press the same row again. Trame leaves its selection version unchanged.
+			select_row(app, row)
+			process_view_selection_gesture(app)
+			testing.expect_value(test, app.vl.version, version)
+			process_view_tick(app)
+			testing.expect(test, view.current == before && view.busy, "discard the old default and reproject")
+			if !publication_wait(test, app, pool) do return
+			process_view_tick(app)
+			if !testing.expect(test, process_view_current(app) && view.current != before && app.vl.sel >= 0) do return
+			testing.expect_value(test, view.current.row_identities[app.vl.sel].process, Target {MATCH_SECOND, PUBLICATION_STAMP})
+		})
+}
+
+@(test)
+process_view_permanent_refusal_stops_retry_and_new_request_recovers :: proc(t: ^testing.T) {
+	publication_fixture(t, proc(test: ^testing.T, app: ^App, _: ^tasks.Pool) {
+			if !testing.expect(test, ui.chores_stop(PUBLICATION_LIMIT), "stop admission") do return
+			view   := &app.process_view
+			before := view.current
+			process_view_filter(app, "match")
+			reading := publication_reading()
+			if !testing.expect(test, reading != nil) do return
+			if !testing.expect(test, process_view_resample(app, reading), "transfer before admission") {
+				reading_free(reading)
+				return
+			}
+			ATTEMPTS :: 4 // One initial attempt and three retries before the owner reports failure.
+
+			for _ in 0..<ATTEMPTS {
+				process_view_tick(app, view.retry_at)
+			}
+
+			if !testing.expect(test, view.failed && view.failures == ATTEMPTS, "the owner exhausts its retry budget") do return
+
+			for _ in 0..<ATTEMPTS {
+				process_view_tick(app, view.retire_at)
+			}
+
+			testing.expect_value(test, process_view_due_ms(app, view.retire_at), max(int))
+			testing.expect(test, view.pending == reading && view.current == before && view.retired != nil)
+			testing.expect(test, !process_view_current(app), "failure does not mark the requested rows as applied")
+			pool := ui.chores()
+			app.table.layout.descending = true
+			process_view_request(app)
+			process_view_tick(app)
+			if !publication_wait(test, app, pool) do return
+			process_view_tick(app)
+			testing.expect(test, process_view_current(app) && !view.failed && view.pending == nil)
+			testing.expect(test, app.sampling.display.current == reading, "a new request uses the pending reading")
+		})
+}
+
+@(test)
+process_view_shutdown_retires_unpublished_reading_and_rows :: proc(t: ^testing.T) {
+	publication_fixture(t, proc(test: ^testing.T, app: ^App, pool: ^tasks.Pool) {
+			view    := &app.process_view
+			before  := view.current
+			reading := publication_reading()
+			if !testing.expect(test, reading != nil) do return
+			if !testing.expect(test, process_view_resample(app, reading)) {
+				reading_free(reading)
+				return
+			}
+			{
+				// Close the post queue before the worker can take the admitted job.
+				sync.mutex_lock(&pool.lock)
+				defer sync.mutex_unlock(&pool.lock)
+				process_view_tick(app)
+				if !testing.expect(test, view.busy) do return
+				app.closing = true
+				ui.post_close(&app.main.state)
+			}
+			if !testing.expect(test, ui.chores_stop(PUBLICATION_LIMIT), "closing the post queue cannot strand the worker") do return
+			complete := view.completed.load(.Acquire)
+			if !testing.expect(test, complete != nil && complete.ready, "a completed projection awaits disposal") do return
+			process_view_stop(app)
+			testing.expect(test, view.completed.load(.Acquire) == nil && view.retired == complete)
+			testing.expect(test, view.detached == before && view.current == nil && app.vl.prepared.ids == nil)
+			testing.expect(test, view.pending == nil && app.sampling.display.retired.load(.Acquire) == reading)
+			testing.expect(test, app.sampling.display.current != reading, "shutdown does not install an unpublished reading")
+		})
+}

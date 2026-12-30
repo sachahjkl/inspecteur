@@ -16,6 +16,13 @@ rows_are_filtered_and_sorted :: proc(t: ^testing.T) {
 		{pid = 20, ppid = 1, entry = -1, name = "daemon", search = "daemon --x", private = 500, cpu = 9},
 		{pid = 21, ppid = 1, entry = -1, name = "cron", search = "cron", private = 50, cpu = 0},
 	}
+
+	// The helper starts after the application and inherits its catalog entry.
+	for &process in procs {
+		process.start = u64(process.pid)
+		process_test_measured(&process)
+	}
+
 	s := Sampler {procs = collections.array_make(Proc, 0, context.temp_allocator)}
 	_  = collections.append_slice(&s.procs, procs)
 	tb: Table

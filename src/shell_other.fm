@@ -1,0 +1,35 @@
+#+build !darwin
+#module inspecteur
+
+#import "trame:cli"
+#import "trame:host"
+#import "trame:setup"
+
+shell_run :: proc(raw: []string) -> cli.Exit {
+	startup: Run_Startup
+	defer run_startup_destroy(&startup)
+	exit, open := run_prepare(raw, &startup)
+	if !open do return exit
+	return app_run_kept(&startup.prefs, startup.opts) ? .Done: .Failed
+}
+
+shell_usage :: proc() -> string { return USAGE }
+
+shell_early_command :: proc(_: []string) -> (cli.Exit, bool) { return {}, false }
+
+shell_setup_command :: proc(_: setup.Command) -> (cli.Exit, bool) { return {}, false }
+
+shell_self_install :: proc() -> bool { return true }
+
+shell_window_build :: proc(h: ^host.Host, size: host.Vec2) { view_build(h, size) }
+
+shell_window_attach :: proc(_: ^App) -> bool { return true }
+
+shell_window_take :: proc(_: ^App) {}
+
+shell_window_detach :: proc(_: ^App) {}
+
+shell_title_has_name :: proc(_: ^App) -> bool { return true }
+
+Darwin_Shell_Instance :: struct {}
+Darwin_Shell_Menu_Context :: struct {}

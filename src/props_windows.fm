@@ -128,7 +128,7 @@ Props :: struct {
 	data:        ^Props_Data,
 	serial:      int,
 	read_at:     time.Monotonic_Instant,
-	reading:     bool,
+	read_task:   ui.Task_Slot,
 	gone:        bool,
 	nice_sel:    int,
 	filter:      ui.Line_Edit,
@@ -141,6 +141,7 @@ Props :: struct {
 }
 
 props_destroy :: proc(p: ^Props) {
+	ui.task_cancel(&p.read_task)
 	props_data_free(p.data)
 	ui.line_edit_destroy(&p.filter)
 	collections.destroy(&p.shown)
@@ -200,12 +201,12 @@ Props_Reading :: struct {
 
 props_read :: proc(app: ^App) {
 	p := &app.props
-	if p.reading do return
-	p.reading = true
+	if app.closing || ui.task_pending(&p.read_task) do return
 	p.read_at = time.monotonic_now()
-	r        := (mem.new(Props_Reading, context.allocator) or_else nil)
-	r^        = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = (mem.new(Props_Data, context.allocator) or_else nil)}
-	ui.task(&app.main.state, props_work, props_done, r, props_lost)
+	r        := mem.new(Props_Reading, context.allocator) or { return }
+	d        := mem.new(Props_Data, context.allocator) or { mem.free(r, context.allocator); return }
+	r^        = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = d}
+	ui.task_latest(&app.main.state, &p.read_task, props_work, props_done, r, props_lost)
 }
 
 @(private = "file")
@@ -254,9 +255,9 @@ props_done :: proc(data: rawptr, _: u64) {
 	defer mem.free(r, context.allocator)
 	app := the_app
 	if app == nil { props_data_free(r.data); return }
-	p        := &app.props
-	p.reading = false
-	if !props_shown(app) || p.pid != r.pid || p.start != r.start { props_data_free(r.data); return }
+	p := &app.props
+	ui.task_cancel(&p.read_task)
+	if app.closing || !props_shown(app) || p.pid != r.pid || p.start != r.start { props_data_free(r.data); return }
 	props_data_free(p.data)
 	p.data    = r.data
 	p.serial += 1

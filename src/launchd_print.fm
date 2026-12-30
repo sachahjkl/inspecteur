@@ -1,0 +1,144 @@
+#module inspecteur
+
+#import "std:collections"
+#import "std:strings"
+#import "std:text/strconv"
+#import "std:text/utf8"
+
+Launchd_Job :: struct {
+	label:       string,
+	pid:         i32,
+	exit_status: Maybe(i32),
+}
+
+Launchd_Details :: struct {
+	path, state, kind: string,
+	pid:         i32,
+	exit_status: Maybe(i32),
+}
+
+Launchd_Parse :: enum { Valid, Unexpected, Wrong_Target }
+
+Launchd_Read :: enum { Ready, Denied, Missing, Unavailable, Timeout, Too_Large, Format, Wrong_Target, Cancelled, Failed }
+
+launchd_print_refusal :: proc(text: string) -> Launchd_Read {
+	diagnostic, _, _ := strings.cut_byte(strings.trim_space(text), '\n')
+	if strings.contains(diagnostic, "Permission denied") || strings.contains(diagnostic, "Operation not permitted") do return .Denied
+	if strings.has_prefix(diagnostic, "Could not find domain") || strings.has_prefix(diagnostic, "Could not find service") do return .Missing
+	return .Failed
+}
+
+@(private = "file")
+launchd_print_header :: proc(text, expected: string) -> (body: string, result: Launchd_Parse) {
+	header, rest, found := strings.cut_byte(text, '\n')
+	opener :: " = {"
+	if !found || !strings.has_suffix(header, opener) || !strings.has_suffix(rest, "}\n") do return "", .Unexpected
+	target := header[:len(header) - len(opener)]
+	if target != expected do return "", .Wrong_Target
+	return rest, .Valid
+}
+
+// launchctl service targets place the label after the final slash. Never accept separators or control bytes.
+launchd_print_label_ok :: proc(label: string) -> bool {
+	// Keep an outlying label from expanding the width and query work of a visible cell.
+	label_limit :: 1024
+	if label == "" || len(label) > label_limit || !utf8.is_valid_string(label, reject_controls = true) do return false
+
+	for c in label {
+		if c == '/' || c == '\\' do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+launchd_print_i32 :: proc(text: string) -> (i32, bool) {
+	value, ok := strconv.parse_int(text, 10)
+	if !ok || value < int(min(i32)) || value > int(max(i32)) do return 0, false
+	return i32(value), true
+}
+
+// Only the first-level services table describes these jobs. Endpoint and subdomain tables are different namespaces.
+// Text fields borrow the input. The caller must discard the result on any format error.
+launchd_print_jobs :: proc(text, expected: string, jobs: ^collections.Array(Launchd_Job), allocator: Allocator) -> Launchd_Parse {
+	body, state := launchd_print_header(text, expected)
+	if state != .Valid do return state
+	table_open   := false
+	table_closed := false
+	seen         := collections.map_make(string, bool, allocator = allocator)
+	defer collections.destroy(&seen)
+
+	for body != "" {
+		line, rest, _ := strings.cut_byte(body, '\n')
+		body = rest
+		if line == "\tservices = {" {
+			if table_open || table_closed do return .Unexpected
+			table_open = true
+			continue
+		}
+		if !table_open do continue
+		if line == "\t}" {
+			table_open   = false
+			table_closed = true
+			continue
+		}
+		if !strings.has_prefix(line, "\t\t") do return .Unexpected
+		pid_column, columns, have_pid     := strings.cut_byte(line[2:], '\t')
+		status_column, label, have_status := strings.cut_byte(columns, '\t')
+		if !have_pid || !have_status do return .Unexpected
+		if !launchd_print_label_ok(label) || collections.has(&seen, label) do return .Unexpected
+		if collections.set(&seen, label, true) != .None do return .Unexpected
+		pid\  _text := strings.trim(pid_column, " ")
+		status_text := strings.trim(status_column, " ")
+		job         := Launchd_Job {.label}
+		if pid_text != "-" {
+			pid, ok := launchd_print_i32(pid_text)
+			// A numeric zero in this table also denotes a job with no backing process.
+			if !ok || pid < 0 do return .Unexpected
+			job.pid = pid
+		}
+		if status_text != "-" {
+			status, ok := launchd_print_i32(status_text)
+			if !ok do return .Unexpected
+			job.exit_status = status
+		}
+		if collections.append(jobs, job) != .None do return .Unexpected
+	}
+
+	return .Valid if table_closed else .Unexpected
+}
+
+// Ignore nested dictionaries. In particular, do not inspect ProgramArguments or environment values.
+launchd_print_details :: proc(text, expected: string) -> (details: Launchd_Details, result: Launchd_Parse) {
+	body, state := launchd_print_header(text, expected)
+	if state != .Valid do return {}, state
+	have_state := false
+
+	for body != "" {
+		line, rest, _ := strings.cut_byte(body, '\n')
+		body = rest
+		if !strings.has_prefix(line, "\t") || strings.has_prefix(line, "\t\t") do continue
+		field, value := strings.cut(line[1:], " = ") or_continue
+		switch field {
+		case "state": details.state = value; have_state = launchd_print_detail_word(value)
+		case "type": if launchd_print_detail_word(value) { details.kind = value }
+		case "path":
+			if strings.has_prefix(value, "/") && utf8.is_valid_string(value, reject_controls = true) { details.path = value }
+		case "pid":
+			pid, ok := launchd_print_i32(value)
+			if !ok || pid <= 0 do return {}, .Unexpected
+			details.pid = pid
+		case "last exit code":
+			if status, ok := launchd_print_i32(value); ok { details.exit_status = status }
+		}
+	}
+
+	return details, (.Valid if have_state else .Unexpected)
+}
+
+@(private = "file")
+launchd_print_detail_word :: proc(value: string) -> bool {
+	// Launchd uses short descriptions here. Reject a nested dictionary or arbitrary long text.
+	detail_word_limit :: 128
+	return value != "" && value != "{" && len(value) <= detail_word_limit && utf8.is_valid_string(value, reject_controls = true)
+}

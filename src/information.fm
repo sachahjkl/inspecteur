@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // The Information section's model: what the system is. What does not change while the program runs (the system, the
@@ -7,27 +8,8 @@
 // does not answer must not stop the window. What changes (the uptime, the memory, the network's addresses) comes from the
 // last sample of Performance when the section is built.
 
-#import "std:collections"
 mem :: #import "std:memory"
 #import "trame:ui"
-
-Info_Gpu :: struct { name, vendor, ids, driver, slot: string, named: bool } // named: the device's own name is known
-Info_Fs :: struct { mount, device, kind: string, size, free: u64 }
-Info_Screen :: struct { connector, name, mode: string }
-Info_Battery :: struct { name, status, model, technology: string, capacity, health: int } // health -1: not told
-
-// What is read on the thread: all of its texts in its arena.
-Info_Static :: struct {
-	arena: mem.Growing_Arena,
-	os_name, kernel, arch, hostname: string,
-	computer, board, firmware:       string,
-	desktop, session, display:       string,
-	cpu:       Cpu_Info,
-	gpus:      collections.Array(Info_Gpu),
-	fss:       collections.Array(Info_Fs),
-	screens:   collections.Array(Info_Screen),
-	batteries: collections.Array(Info_Battery),
-}
 
 Information :: struct {
 	busy:  Atomic(bool),

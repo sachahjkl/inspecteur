@@ -1,0 +1,760 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "trame:ui"
+process :: #import "trame:process"
+i18n :: #import "trame:i18n"
+
+Process_View :: struct {
+	current:  ^Process_Projection,
+	detached: ^Process_Projection,
+	detached_selection: ui.Item_Selection,
+	pending:   ^Reading,
+	completed: Atomic(^Process_View_Job),
+	reproject: ^Process_View_Job,
+	retired:   ^Process_View_Job,
+	wake:      ^ui.Task_Box,
+	action_request: Atomic(u64),
+	active, busy:   bool,
+	failed:         bool,
+	failures, retire_failures: int,
+	retry\  _at:      time.Monotonic_Instant,
+	retire\ _at:      time.Monotonic_Instant,
+	request, applied: u64,
+	selection_epoch, intent_epoch, intent_version: u64,
+	query:      string,
+	reveal:     Maybe(Target),
+	disclosure: Maybe(Process_Disclosure),
+}
+
+Process_Disclosure :: struct {
+	key:         u64,
+	group, open: bool,
+	identity:    Target,
+}
+
+Process_Projection :: struct {
+	references: Atomic(int),
+	arena:      mem.Growing_Arena,
+	table:      Table,
+	fixed:      ^Process_Fixed_Rows,
+	nodes:      []Process_Node,
+	row_identities:    []Process_Row_Identity,
+	visible_positions: collections.Map(u64, int),
+	parents:         []int,
+	first_child:     []int,
+	next_sibling:    []int,
+	display_parents: []int,
+	group_graphs:    []Process_Group_Graph,
+	first_process:   int,
+	changes:         u64,
+}
+
+Process_Fixed_Rows :: struct {
+	references: Atomic(int),
+	rows:       ui.Fixed_Rows,
+}
+
+Process_Row_Identity :: struct {
+	process: Target,
+	group:   string,
+}
+
+@(private = "file") process_row_serial: Atomic(u64)
+
+Process_Node :: struct {
+	identity:         Target,
+	name, user, unit: string,
+	available, allowed: bool,
+}
+
+Process_View_Job :: struct {
+	next:    ^Process_View_Job,
+	app:     ^App,
+	sampler: ^Sampler,
+	catalog: ^Catalog,
+	// The owner keeps this reading until the matching projection publishes.
+	reading: ^Reading,
+	legacy:  Table,
+	pinned:  collections.Map(string, bool),
+	expanded, collapsed: collections.Map(u64, bool),
+	query: string,
+	tree, descending: bool,
+	sort: int,
+	own_pid, display_server: i32,
+	disclosure:    Maybe(Process_Disclosure),
+	reveal:        Maybe(Target),
+	request:       u64,
+	before, after: ^Process_Projection,
+	selection:     ui.Item_Selection_Snapshot,
+	version:       u64,
+	epoch:         u64,
+	preserve_selection: bool,
+	projected: ui.Item_Selection_Projection,
+	force_row: Maybe(int),
+	project:   bool,
+	ready:     bool,
+}
+
+process_projection_hold :: proc(projection: ^Process_Projection) -> ^Process_Projection {
+	if projection != nil { _ = projection.references.add(1, .Relaxed) }
+	return projection
+}
+
+process_projection_release :: proc(data: rawptr) {
+	projection := (^Process_Projection)(data)
+	if projection == nil || projection.references.sub(1, .Acq_Rel) != 1 do return
+	if fixed := projection.fixed; fixed != nil && fixed.references.sub(1, .Acq_Rel) == 1 {
+		ui.fixed_rows_destroy(&fixed.rows)
+		mem.free(fixed, os.heap_allocator())
+	}
+	mem.growing_arena_destroy(&projection.arena)
+	mem.free(projection, os.heap_allocator())
+}
+
+process_view_activate :: proc(app: ^App) { app.process_view.active = true }
+
+process_view_busy :: proc(app: ^App) -> bool { return app.process_view.busy }
+
+// A gesture can reaffirm the current row without changing Trame's selection version.
+process_view_selection_gesture :: proc(app: ^App) { app.process_view.selection_epoch += 1 }
+
+process_view_current :: proc(app: ^App) -> bool {
+	view := &app.process_view
+	return !view.active || (view.current != nil && view.applied == view.request)
+}
+
+// Run on the shutdown worker after the owner detaches the display.
+process_view_destroy :: proc(app: ^App) {
+	view := &app.process_view
+	assert(!view.active, "detach the process display before reclaiming it")
+	process_view_drop(view.retired)
+	ui.item_selection_destroy(&view.detached_selection)
+	process_projection_release(view.detached)
+	mem.free(view.query, os.heap_allocator())
+	view^ = {}
+}
+
+// The chores must have stopped. Detach the display on the UI thread before destroying its list.
+process_view_stop :: proc(app: ^App) {
+	view := &app.process_view
+	_     = view.action_request.add(1, .Relaxed)
+	ui.task_link_release(view.wake)
+	view.wake = nil
+	process_view_retire(view, view.completed.exchange(nil, .Acq_Rel))
+	process_view_retire(view, view.reproject)
+	view.reproject = nil
+	if view.pending != nil {
+		darwin_reading_retire(&app.sampling.display, view.pending)
+		view.pending = nil
+	}
+	if view.current != nil {
+		// The projection owns these arrays; the table and list only borrow them.
+		view.detached_selection, app.vl.selection = app.vl.selection, {}
+		empty: ui.Fixed_Rows
+		_ = ui.vlist_replace_fixed(&app.vl, &empty)
+		process_view_table_clear(&app.table)
+		view.detached, view.current = view.current, nil
+	}
+	view.active, view.busy = false, false
+}
+
+@(private = "file")
+process_view_table_clear :: proc(table: ^Table) {
+	table.rows, table.ids, table.selectable = {}, {}, {}
+	table.groups, table.members, table.background, table.owner, table.parents = {}, {}, {}, {}, {}
+	table.at, table.group_of, table.path = {}, {}, {}
+	table.expanded, table.collapsed      = {}, {}
+	table.query = ""
+}
+
+// True transfers the reading even if the task queue refuses the job.
+process_view_resample :: proc(app: ^App, reading: ^Reading) -> bool {
+	if process_view_busy(app) || app.closing do return false
+	view := &app.process_view
+	if view.pending != nil {
+		darwin_reading_retire(&app.sampling.display, view.pending)
+	}
+	view.pending = reading
+	view.failed, view.failures, view.retry_at = false, 0, {}
+	return true
+}
+
+process_view_request :: proc(app: ^App) {
+	view         := &app.process_view
+	view.request += 1
+	view.failed, view.failures, view.retry_at = false, 0, {}
+}
+
+process_view_filter :: proc(app: ^App, query: string) {
+	view := &app.process_view
+	if view.query == query do return
+	next := strings.clone(query, os.heap_allocator()) or { return }
+	mem.free(view.query, os.heap_allocator())
+	view.query  = next
+	view.reveal = nil
+	view.intent_version, view.intent_epoch = app.vl.version, view.selection_epoch
+	process_view_request(app)
+}
+
+process_view_disclose :: proc(app: ^App, row: Row) {
+	view := &app.process_view
+	if !process_view_current(app) do return
+	if row.kind == .App {
+		view.disclosure = Process_Disclosure {key = app.table.groups.data[row.index].key, group = true, open = !row_open(app, row)}
+	} else if row.branch {
+		process        := app.sampler.procs.data[row.index]
+		view.disclosure = Process_Disclosure {key = proc_key(process), open = !row_open(app, row), identity = {process.pid, process.start}}
+	} else {
+		return
+	}
+	process_view_request(app)
+}
+
+process_view_reveal :: proc(app: ^App, process: Target) {
+	view := &app.process_view
+	mem.free(view.query, os.heap_allocator())
+	view.query  = ""
+	view.reveal = process
+	view.intent_version, view.intent_epoch = app.vl.version, view.selection_epoch
+	process_view_request(app)
+}
+
+@(private = "file")
+process_view_capture_selection :: proc(job: ^Process_View_Job) -> bool {
+	app        := job.app
+	view       := &app.process_view
+	job.version = app.vl.version
+	job.epoch   = view.selection_epoch
+	job.preserve_selection = job.version != view.intent_version || job.epoch != view.intent_epoch
+	if job.before == nil do return true
+	ok: bool
+	job.selection, ok = ui.item_selection_snapshot(&app.vl.selection, process_rows(app))
+	return ok
+}
+
+@(private = "file")
+process_view_prepare :: proc(app: ^App) -> ^Process_View_Job {
+	view   := &app.process_view
+	job    := mem.new(Process_View_Job, os.heap_allocator()) or { return nil }
+	job.app = app
+	job.query = strings.clone(view.query, os.heap_allocator()) or {
+		process_view_retire(view, job)
+		return nil
+	}
+	job.reading = view.pending
+	job.sampler, job.catalog = &app.sampler, &app.catalog
+	if reading := job.reading; reading != nil {
+		job.sampler, job.catalog = &reading.display.sampler, &reading.display.catalog
+	}
+	table := &app.table
+	job.tree, job.sort, job.descending      = app.settings.tree, table.layout.sort, table.layout.descending
+	job.pinned, job.expanded, job.collapsed = table.pinned, table.expanded, table.collapsed
+	job.own_pid, job.display_server         = app.own_pid, app.display_server
+	job.request, job.disclosure, job.reveal = view.request, view.disclosure, view.reveal
+	job.before = process_projection_hold(view.current)
+	return job
+}
+
+@(private = "file")
+process_view_drop :: proc(data: rawptr) {
+	job := (^Process_View_Job)(data)
+
+	for job != nil {
+		next := job.next
+		ui.item_selection_snapshot_destroy(&job.selection)
+		ui.item_selection_projection_destroy(&job.projected)
+		process_projection_release(job.before)
+		process_projection_release(job.after)
+		table_destroy(&job.legacy)
+		mem.free(job.query, os.heap_allocator())
+		mem.free(job, os.heap_allocator())
+		job = next
+	}
+}
+
+@(private = "file")
+process_view_retire :: proc(view: ^Process_View, job: ^Process_View_Job) {
+	if job == nil do return
+	job.next, view.retired = view.retired, job
+	view.retire_failures, view.retire_at = 0, {}
+}
+
+// Give the ingress ring time to drain without tying the retry to the sample rate.
+@(private = "file") PROCESS_VIEW_RETRY_DELAY :: 50 * time.Millisecond
+// One initial attempt and three retries cover transient failures without polling persistent failures.
+@(private = "file") PROCESS_VIEW_ATTEMPTS :: 4
+
+@(private = "file")
+process_view_needs_work :: proc(view: ^Process_View) -> bool {
+	return !view.busy && !view.failed && (view.pending != nil || view.applied != view.request)
+}
+
+process_view_due_ms :: proc(app: ^App, now := time.monotonic_now()) -> int {
+	view := &app.process_view
+	if app.closing || !view.active do return max(int)
+	if view.completed.load(.Acquire) != nil do return 1
+	due := max(int)
+	if process_view_needs_work(view) {
+		due = max(int(time.duration_milliseconds(time.monotonic_diff(now, view.retry_at))) + 1, 1)
+	}
+	if view.retired != nil && view.retire_failures < PROCESS_VIEW_ATTEMPTS {
+		due = min(due, max(int(time.duration_milliseconds(time.monotonic_diff(now, view.retire_at))) + 1, 1))
+	}
+	return due
+}
+
+@(private = "file")
+process_view_failed_attempt :: proc(app: ^App, now: time.Monotonic_Instant) {
+	view := &app.process_view
+	view.failures += 1
+	view.retry_at  = time.monotonic_advance(now, PROCESS_VIEW_RETRY_DELAY)
+	if view.failures < PROCESS_VIEW_ATTEMPTS do return
+	view.failed = true
+	process_view_retire(view, view.reproject)
+	view.reproject = nil
+	say(app, i18n.tr("The process rows could not be prepared"))
+	app.main.settle = max(app.main.settle, 1)
+}
+
+// Run between builds, even when automatic sampling is paused.
+process_view_tick :: proc(app: ^App, now := time.monotonic_now()) {
+	view := &app.process_view
+	if app.closing || !view.active do return
+	if job := view.completed.exchange(nil, .Acq_Rel); job != nil {
+		process_view_done(job, now)
+		sample_take(app)
+	}
+	if job := view.reproject; job != nil && (job.request != view.request || job.reading != view.pending) {
+		process_view_retire(view, job)
+		view.reproject = nil
+	}
+	if process_view_needs_work(view) && time.monotonic_diff(view.retry_at, now) >= 0 {
+		if !process_view_admit(app) { process_view_failed_attempt(app, now) }
+	}
+	if view.retired != nil && view.retire_failures < PROCESS_VIEW_ATTEMPTS && time.monotonic_diff(view.retire_at, now) >= 0 {
+		retired := view.retired
+		if ui.chore_submit(process_view_drop, retired) {
+			view.retired = nil
+		} else {
+			view.retire_failures += 1
+			view.retire_at        = time.monotonic_advance(now, PROCESS_VIEW_RETRY_DELAY)
+		}
+	}
+}
+
+@(private = "file")
+process_view_admit :: proc(app: ^App) -> bool {
+	view := &app.process_view
+	if view.wake == nil {
+		view.wake = ui.task_link(&app.main.state)
+		if view.wake == nil do return false
+	}
+	job := view.reproject
+	view.reproject = nil
+	if job == nil { job = process_view_prepare(app) }
+	if job == nil do return false
+	ui.item_selection_projection_destroy(&job.projected)
+	ui.item_selection_snapshot_destroy(&job.selection)
+	job.ready = false
+	if process_view_capture_selection(job) && ui.chore_submit(process_view_run, job) {
+		view.busy = true
+		return true
+	}
+	if job.after != nil {
+		view.reproject = job
+	} else {
+		process_view_retire(view, job)
+	}
+	return false
+}
+
+@(private = "file")
+process_view_run :: proc(data: rawptr) {
+	job  := (^Process_View_Job)(data)
+	view := &job.app.process_view
+	wake := view.wake
+	if job.after == nil {
+		process_view_work(job)
+	} else {
+		process_view_project_selection(job)
+	}
+	view.completed.store(job, .Release)
+	ui.task_link_wake(wake)
+}
+
+@(private)
+process_view_work :: proc(data: rawptr) {
+	job        := (^Process_View_Job)(data)
+	projection := mem.new(Process_Projection, os.heap_allocator()) or { return }
+	job.after   = projection
+	projection.references.store(1, .Relaxed)
+	allocator := arena_allocator(&projection.arena)
+	scoped    := context
+	scoped.allocator = allocator
+	context = scoped
+	table  := &projection.table
+	table.tree, table.pinned = job.tree, job.pinned
+	defer table.pinned = {}
+	table.layout.sort, table.layout.descending = job.sort, job.descending
+	table.query = strings.clone(job.query, allocator) or { return }
+
+	for entry in job.expanded.entries {
+		if entry.state == .Occupied && collections.set(&table.expanded, entry.key, entry.value) != nil do return
+	}
+
+	for entry in job.collapsed.entries {
+		if entry.state != .Occupied do continue
+		if job.before != nil {
+			// A reused PID can have the same low bits in its packed tree key.
+			pid := i32(entry.key >> 32)
+			old := collections.get(&job.before.table.at, pid) or_else -1
+			if old < 0 || find_proc(job.sampler, pid, job.before.nodes[old].identity.start) == nil do continue
+		}
+		if collections.set(&table.collapsed, entry.key, entry.value) != nil do return
+	}
+
+	if disclosure, pending := job.disclosure.?; pending {
+		if disclosure.group || find_proc(job.sampler, disclosure.identity.pid, disclosure.identity.start) != nil {
+			map  := disclosure.group ? & table.expanded: &table.collapsed
+			mark := disclosure.group == disclosure.open
+			if mark {
+				if collections.set(map, disclosure.key, true) != nil do return
+			} else {
+				collections.remove(map, disclosure.key)
+			}
+		}
+	}
+	sampler := job.sampler
+	procs   := collections.to_slice(&sampler.procs)
+	if !table_group(table, procs) do return
+	projection.parents = collections.to_slice(&table.parents)
+	if len(projection.parents) != len(procs) do return
+	projection.group_graphs = mem.make_slice(Process_Group_Graph, table.groups.count, allocator) or { return }
+
+	for group, i in collections.to_slice(&table.groups) {
+		graph      := &projection.group_graphs[i]
+		graph.count = process_group_graph(sampler, table, group, graph.values)
+	}
+
+	own_pid := job.own_pid > 0 ?job.own_pid: i32(os.pid())
+	if !process_projection_nodes(projection, procs, own_pid, job.display_server, allocator) do return
+	if reveal, pending := job.reveal.?; pending {
+		if !process_projection_open(projection, procs, reveal) do return
+	}
+	if !table_rows(table, sampler, job.catalog) do return
+	if !process_projection_rows(projection, job.catalog, job.before, allocator) do return
+	projection.changes = sampler.changes
+	process_view_project_selection(job)
+}
+
+@(private = "file")
+process_projection_open :: proc(projection: ^Process_Projection, procs: []Proc, target: Target) -> bool {
+	table := &projection.table
+	index, present := collections.get(&table.at, target.pid)
+	if !present || projection.nodes[index].identity != target || !projection.nodes[index].available do return true
+	if table.tree {
+		for parent, remaining := projection.parents[index], len(procs); parent >= 0 && remaining > 0; remaining -= 1 {
+			collections.remove(&table.collapsed, proc_key(procs[parent]))
+			parent = projection.parents[parent]
+		}
+	} else if owner := table.owner.data[index]; owner >= 0 {
+		return collections.set(&table.expanded, u64(procs[owner].entry) | APP_ID_MARK, true) == nil
+	}
+	return true
+}
+
+@(private = "file")
+process_projection_nodes :: proc(projection: ^Process_Projection, procs: []Proc, own_pid, display_server: i32, allocator: Allocator) -> bool {
+	count := len(procs)
+	projection.nodes        = mem.make_slice(Process_Node, count, allocator) or { return false }
+	projection.first_child  = mem.make_slice(int, count, allocator) or { return false }
+	projection.next_sibling = mem.make_slice(int, count, allocator) or { return false }
+
+	for process, i in procs {
+		available := process.pid > 0 && process.start != 0 && !process.ended
+		node      := &projection.nodes[i]
+		node^ = {
+			identity = {process.pid, process.start},
+			name     = strings.clone(process.name, allocator) or { return false },
+			user     = strings.clone(process.user, allocator) or { return false },
+			unit     = strings.clone(process.unit, allocator) or { return false },
+			.available,
+			allowed = available && process.pid > 1 && process.pid != own_pid && process.pid != display_server,
+		}
+		projection.first_child[i], projection.next_sibling[i] = -1, -1
+	}
+
+	// Reverse insertion keeps children in the sample's PID order.
+	for i := count - 1; i >= 0; i -= 1 {
+		parent := projection.parents[i]
+		if parent < 0 do continue
+		projection.next_sibling[i]     = projection.first_child[parent]
+		projection.first_child[parent] = i
+	}
+
+	if own, present := collections.get(&projection.table.at, own_pid); present {
+		// Protect the session's entire ancestor chain, even if a process lacks an action stamp.
+		for index, remaining := own, count; index >= 0 && remaining > 0; remaining -= 1 {
+			projection.nodes[index].allowed = false
+			next, found := collections.get(&projection.table.at, procs[index].ppid)
+			if !found || next == index do break
+			index = next
+		}
+	}
+	return true
+}
+
+@(private = "file")
+process_projection_rows :: proc(projection: ^Process_Projection, catalog: ^Catalog, before: ^Process_Projection, allocator: Allocator) -> bool {
+	table      := &projection.table
+	rows       := collections.to_slice(&table.rows)
+	ids        := collections.to_slice(&table.ids)
+	stable_ids := mem.make_slice(u64, len(rows), context.temp_allocator) or { return false }
+	projection.first_process   = -1
+	projection.row_identities  = mem.make_slice(Process_Row_Identity, len(rows), allocator) or { return false }
+	projection.display_parents = mem.make_slice(int, len(rows), allocator) or { return false }
+	process_rows := collections.map_make(int, int, len(rows), context.temp_allocator)
+	group_row    := -1
+	same         := before != nil && len(before.row_identities) == len(rows)
+
+	for row, i in rows {
+		identity := &projection.row_identities[i]
+		parent   := -1
+		switch row.kind {
+		case .Section: group_row = -1
+		case .App:
+			entry         := table.groups.data[row.index].entry
+			identity.group = strings.clone(catalog.entries.data[entry].id, allocator) or { return false }
+			group_row      = i
+		case .Process:
+			identity.process = projection.nodes[row.index].identity
+			if projection.first_process < 0 do projection.first_process = i
+			if table.tree {
+				parent = collections.get(&process_rows, projection.parents[row.index]) or_else -1
+				if collections.set(&process_rows, int(row.index), i) != nil do return false
+			} else if row.depth > 0 {
+				parent = group_row
+			}
+		}
+		projection.display_parents[i] = parent
+		stable := u64(0)
+		if before != nil && (row.kind != .Process || identity.process.start != 0) {
+			old := collections.get(&before.visible_positions, ids[i]) or_else -1
+			if old >= 0 && identity^ == before.row_identities[old] do stable = before.fixed.rows.ids[old]
+		}
+		if stable == 0 do stable = process_row_serial.add(1, .Relaxed) + 1
+		stable_ids[i] = stable
+		if collections.set(&projection.visible_positions, ids[i], i) != nil do return false
+		if same && stable != before.fixed.rows.ids[i] do same = false
+	}
+
+	if same {
+		projection.fixed = before.fixed
+		_ = projection.fixed.references.add(1, .Relaxed)
+		return true
+	}
+	fixed := mem.new(Process_Fixed_Rows, os.heap_allocator()) or { return false }
+	fixed.references.store(1, .Relaxed)
+	projection.fixed = fixed
+	prepared, ok    := ui.fixed_rows_prepare(stable_ids, collections.to_slice(&table.selectable), os.heap_allocator(), virtual_selection = true)
+	fixed.rows       = prepared
+	return ok
+}
+
+@(private)
+process_view_project_selection :: proc(data: rawptr) {
+	job := (^Process_View_Job)(data)
+	after, before := job.after, job.before
+	job.force_row, job.project = nil, false
+	if reveal, pending := job.reveal.?; pending && !job.preserve_selection {
+		id    := proc_key(Proc {pid = reveal.pid, start = reveal.start})
+		index := collections.get(&after.visible_positions, id) or_else -1
+		job.force_row = index >= 0 && after.row_identities[index].process == reveal ?index: -1
+	} else if !job.preserve_selection && after.table.query != "" && (before == nil || before.table.query != after.table.query) {
+		job.force_row = after.first_process
+	} else if before != nil && before.fixed != after.fixed {
+		job.project = true
+		job.projected, job.ready = ui.item_selection_project(job.selection, ui.fixed_rows_items(&after.fixed.rows))
+		return
+	}
+	job.ready = true
+}
+
+@(private = "file")
+process_view_done :: proc(job: ^Process_View_Job, now: time.Monotonic_Instant) {
+	app      := job.app
+	view     := &app.process_view
+	view.busy = false
+	if job.request != view.request {
+		process_view_retire(view, job)
+		return
+	}
+	if job.ready && (job.version != app.vl.version || job.epoch != view.selection_epoch) {
+		view.reproject = job
+		return
+	}
+	if job.ready && process_view_publish(job) {
+		view.applied = job.request
+		view.failures, view.retry_at = 0, {}
+		// The list's internal remap is not a selection gesture.
+		if !job.preserve_selection { view.intent_version = app.vl.version }
+		if view.pending != nil {
+			view.pending = nil
+			if job.reading != nil { darwin_reading_retire(&app.sampling.display, job.reading) }
+			job.reading = nil
+		}
+		if reveal, pending := job.reveal.?; pending {
+			if row, forced := job.force_row.?; forced && row < 0 {
+				say(app, i18n.tr("PID {} is not in the processes' last sample"), reveal.pid)
+			}
+		}
+		view.reveal, view.disclosure = nil, nil
+		app.main.settle = max(app.main.settle, 1)
+	} else {
+		process_view_failed_attempt(app, now)
+	}
+	process_view_retire(view, job)
+}
+
+@(private)
+process_view_publish :: proc(job: ^Process_View_Job) -> bool {
+	began      := time.monotonic_now()
+	app        := job.app
+	projection := job.after
+	table      := &app.table
+	if job.before == nil || job.before.fixed != projection.fixed {
+		next := projection.fixed.rows
+		if job.project {
+			_ = ui.vlist_replace_fixed_projected(&app.vl, &next, &job.projected) or_return
+		} else {
+			_ = ui.vlist_replace_fixed(&app.vl, &next)
+		}
+	}
+	installed := job.reading
+	if installed != nil { job.reading = darwin_sample_install(app, installed) }
+	if job.before == nil {
+		// The demo's startup preroll can have made legacy rows before the window opened.
+		job.legacy = table^
+		job.legacy.layout, job.legacy.pinned = {}, {}
+		table.prev_ids = {}
+	}
+	if row, force := job.force_row.?; force {
+		select_row(app, row)
+	} else if !job.preserve_selection && app.vl.sel < 0 && projection.table.query != "" && process_selection_count(app) == 0 {
+		select_row(app, projection.first_process)
+	}
+	prepared := &projection.table
+	table.rows, table.ids, table.selectable = prepared.rows, prepared.ids, prepared.selectable
+	table.groups, table.members, table.background, table.owner = prepared.groups, prepared.members, prepared.background, prepared.owner
+	table.parents = prepared.parents
+	table.at, table.group_of = prepared.at, prepared.group_of
+	table.path = prepared.path
+	table.expanded, table.collapsed, table.query = prepared.expanded, prepared.collapsed, prepared.query
+	table.shown_apps, table.shown_background     = prepared.shown_apps, prepared.shown_background
+	table.shown_pinned, table.shown_tree         = prepared.shown_pinned, prepared.shown_tree
+	table.tree       = prepared.tree
+	app.rows_made   += 1
+	app.rows_changes = projection.changes
+	old := app.process_view.current
+	app.process_view.current, job.after = projection, nil
+	// The job still holds the old projection until worker retirement.
+	process_projection_release(old)
+	if installed != nil { sample_presented(app, installed, began) }
+	return true
+}
+
+process_selection_can_act_here :: proc(app: ^App) -> bool { return process_selection_can_act(app) }
+
+process_action_has_identity :: proc(p: Proc) -> bool { return p.start != 0 }
+
+process_properties_available :: proc(p: ^Proc) -> bool { return process_properties_can(p) }
+
+process_action_request :: proc(app: ^App, sig: process.Signal, tree := false) -> bool {
+	if !app.process_view.active do return false
+	process_action_prepare(app, sig, tree = tree)
+	return true
+}
+
+signal_targets_copy :: proc(_: ^App, c: ^Chosen, a: ^Act) -> bool {
+	a.targets, c.targets = c.targets, {}
+	return true
+}
+
+process_view_request_active :: proc(app: ^App) -> bool {
+	if !app.process_view.active do return false
+	process_view_request(app)
+	return true
+}
+
+process_rows :: proc(app: ^App) -> ui.Item_Rows {
+	if app.process_view.active do return ui.list_rows(&app.vl.list)
+	return process_table_rows(app)
+}
+
+process_view_select_parent :: proc(app: ^App) -> bool {
+	if projection := app.process_view.current; projection != nil {
+		parent := projection.display_parents[app.vl.sel]
+		if parent >= 0 { select_row(app, parent) }
+		return true
+	}
+	return false
+}
+
+process_view_reveal_active :: proc(app: ^App, target: Target) -> bool {
+	if app.process_view.active {
+		ui.line_edit_clear(&app.search)
+		query_set(app, "")
+		tab_show(app, .Processes)
+		process_view_reveal(app, target)
+		return true
+	}
+	return false
+}
+
+process_view_disclose_active :: proc(app: ^App, row: Row) -> bool {
+	if !app.process_view.active do return false
+	process_view_disclose(app, row)
+	return true
+}
+
+process_view_status :: proc(app: ^App) -> string {
+	if !app.sampling.display.processes_stale do return ""
+	return app.sampling.display.current == nil ?i18n.tr(PROCS_READ_FAILED): i18n.tr("The process list is stale.")
+}
+
+process_view_filter_active :: proc(app: ^App) -> bool {
+	if !app.process_view.active do return false
+	process_view_filter(app, app.query)
+	return true
+}
+
+process_view_build_rows :: proc(app: ^App, em, row_h, least: f32) {
+	if app.process_view.active {
+		if rows, ok := ui.vlist_fixed("###rows", &app.vl, row_h); ok {
+			build_process_row_slice(app, em, row_h, least, rows.first, rows.last)
+		}
+		return
+	}
+	process_table_build_rows(app, em, row_h, least)
+}
+
+process_table_name :: proc(name: string) -> string {
+	return "—" if name == "" else name
+}
+
+process_column_known :: proc(p: ^Proc, column: Column, group: ^Group) -> bool { return darwin_process_column_known(p^, column, group) }
+
+process_view_group_graph :: proc(app: ^App, index: i32, graph: ^Cpu_Graph_Draw) {
+	if projection := app.process_view.current; projection != nil {
+		prepared := &projection.group_graphs[index]
+		graph.values, graph.count = prepared.values, prepared.count
+	} else if !app.process_view.active {
+		graph.count = process_group_graph(&app.sampler, &app.table, app.table.groups.data[index], graph.values)
+	}
+}

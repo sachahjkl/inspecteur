@@ -1,8 +1,7 @@
 #+build !linux
 #+build !windows
+#+build !darwin
 #module inspecteur
-
-// The sockets on a system not supported yet: none.
 
 #import "std:collections"
 
@@ -10,4 +9,6 @@ Socket_Reader :: struct {}
 
 socket_reader_destroy :: proc(_: ^Socket_Reader) {}
 
-sockets_read :: proc(_: ^Socket_Reader, _: ^collections.Array(Socket)) {}
+sockets_read :: proc(_: ^Socket_Reader, _: ^collections.Array(Socket), _: ^Atomic(bool)) -> Connections_Read_Status {
+	return {issues = {.Unavailable}}
+}

@@ -1,0 +1,239 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+i18n :: #import "trame:i18n"
+process :: #import "trame:process"
+#import "trame:ui"
+
+// Keep the confirmation short enough to read without a second virtual list.
+PROCESS_CONFIRM_PREVIEW :: ui.CONFIRM_LINES_MAX
+
+Process_Action_Job :: struct {
+	app:       ^App,
+	source:    ^Process_Projection,
+	selection: ui.Item_Selection_Snapshot,
+	version, request: u64,
+	action_request:   u64,
+	cursor:  int,
+	signal:  process.Signal,
+	tree:    bool,
+	chosen:  Chosen,
+	preview: [PROCESS_CONFIRM_PREVIEW]Target,
+	preview_names: [PROCESS_CONFIRM_PREVIEW]string,
+	preview_count, blocked: int,
+	resolved: bool,
+}
+
+process_action_prepare :: proc(app: ^App, signal: process.Signal, tree := false) {
+	if !process_selection_can_act(app) do return
+	projection := app.process_view.current
+	if projection == nil do return
+	action_request := app.process_view.action_request.add(1, .Relaxed) + 1
+	job := mem.new(Process_Action_Job, os.heap_allocator()) or {
+		say(app, i18n.tr("Could not prepare the process action. Try again."))
+		return
+	}
+	snapshot, ok := ui.item_selection_snapshot(&app.vl.selection, process_rows(app))
+	if !ok {
+		mem.free(job, os.heap_allocator())
+		say(app, i18n.tr("Could not prepare the process action. Try again."))
+		return
+	}
+	job^ = {
+		.app, source = process_projection_hold(projection), selection = snapshot,
+		version = app.vl.version, request = app.process_view.request, cursor = app.vl.sel,
+		.action_request, .signal, .tree,
+	}
+	if !ui.task(&app.main.state, process_action_work, process_action_prepared, job, process_action_drop) {
+		say(app, i18n.tr("Could not queue the process action. Try again."))
+	}
+}
+
+@(private = "file")
+process_action_work :: proc(data: rawptr) {
+	job := (^Process_Action_Job)(data)
+	if job.action_request == job.app.process_view.action_request.load(.Relaxed) { process_action_resolve(data) }
+}
+
+@(private = "file")
+process_action_drop :: proc(data: rawptr) {
+	job := (^Process_Action_Job)(data)
+	ui.item_selection_snapshot_destroy(&job.selection)
+	process_projection_release(job.source)
+	chosen_free(&job.chosen)
+	mem.free(job, os.heap_allocator())
+}
+
+@(private)
+process_action_resolve :: proc(data: rawptr) {
+	job        := (^Process_Action_Job)(data)
+	projection := job.source
+	ids        := ui.item_selection_snapshot_ids(job.selection, context.temp_allocator)
+	if len(ids) != job.selection.count do return
+	if len(ids) == 0 && job.cursor >= 0 && job.cursor < len(projection.fixed.rows.ids) {
+		ids = projection.fixed.rows.ids[job.cursor:job.cursor + 1]
+	}
+	roots := collections.array_make(int, len(ids), context.temp_allocator)
+	seen  := mem.make_slice(bool, len(projection.nodes), context.temp_allocator) or { return }
+	whole := job.tree || job.signal == .Kill
+	table := &projection.table
+
+	for id in ids {
+		index, found := collections.get(&projection.fixed.rows.positions, id)
+		if !found do return
+		row := table.rows.data[index]
+		switch row.kind {
+		case .Section: continue
+		case .Process:
+			if !process_action_add_root(&roots, seen, int(row.index)) do return
+		case .App:
+			group := table.groups.data[row.index]
+
+			for member in table.members.data[group.first:group.first + group.count] {
+				if !whole && table.owner.data[member] != member do continue
+				if !process_action_add_root(&roots, seen, member) do return
+			}
+		}
+	}
+
+	order := collections.to_slice(&roots)
+	if job.tree { order = process_action_tree(projection, order, seen) or { return } }
+	process_action_targets(job, order)
+}
+
+@(private = "file")
+process_action_add_root :: proc(roots: ^collections.Array(int), seen: []bool, index: int) -> bool {
+	if seen[index] do return true
+	seen[index] = true
+	return collections.append(roots, index) == nil
+}
+
+// Visit each node once. Emit a parent only after its descendants, regardless of PID order.
+@(private = "file")
+process_action_tree :: proc(projection: ^Process_Projection, roots: []int, visited: []bool) -> ([]int, bool) {
+	Visit :: struct { index, next: int }
+	order := collections.array_make(int, len(roots), context.temp_allocator)
+	stack := collections.array_make(Visit, 0, context.temp_allocator)
+
+	for root in roots { visited[root] = false }
+
+	for root in roots {
+		if visited[root] do continue
+		visited[root] = true
+		if collections.append(&stack, Visit { root, projection.first_child[root] }) != nil do return nil, false
+
+		for stack.count > 0 {
+			parent := &stack.data[stack.count - 1]
+			child  := parent.next
+			if child < 0 {
+				if collections.append(&order, parent.index) != nil do return nil, false
+				stack.count -= 1
+				continue
+			}
+			parent.next = projection.next_sibling[child]
+			if visited[child] do continue
+			visited[child] = true
+			if collections.append(&stack, Visit { child, projection.first_child[child] }) != nil do return nil, false
+		}
+	}
+
+	return collections.to_slice(&order), true
+}
+
+@(private = "file")
+process_action_targets :: proc(job: ^Process_Action_Job, order: []int) {
+	projection    := job.source
+	targets       := collections.array_make(Target, 0, context.allocator)
+	preview_count := 0
+
+	for index in order {
+		node := projection.nodes[index]
+		if !node.allowed {
+			job.blocked += 1
+			continue
+		}
+		if collections.append(&targets, node.identity) != nil {
+			collections.destroy(&targets)
+			return
+		}
+		if preview_count < len(job.preview) {
+			job.preview[preview_count], job.preview_names[preview_count] = node.identity, node.name
+			preview_count += 1
+		}
+	}
+
+	job.chosen.targets, job.preview_count = targets, preview_count
+	job.resolved = true
+}
+
+@(private = "file")
+process_action_prepared :: proc(data: rawptr, _: u64) {
+	job := (^Process_Action_Job)(data)
+	app := job.app
+	defer if !ui.chore_submit(process_action_drop, job) { process_action_drop(job) }
+	if app.closing || app.tab != .Processes || app.settings_open || app.menu.confirm.act != .None do return
+	if job.action_request != app.process_view.action_request.load(.Relaxed) do return
+	if app.process_view.current != job.source || app.process_view.request != job.request || app.vl.version != job.version {
+		say(app, i18n.tr("The process selection changed. Try the action again."))
+		return
+	}
+	if !job.resolved {
+		say(app, i18n.tr("Could not prepare the process action. Try again."))
+		return
+	}
+	count := job.chosen.targets.count
+	if count == 0 {
+		say(app, i18n.tr("No selected process can receive this signal"))
+		return
+	}
+	if count == 1 {
+		job.chosen.name = fmt.to_string(i18n.tr("{} (PID {})"), job.preview_names[0], job.preview[0].pid, allocator = context.allocator)
+	} else {
+		job.chosen.name = fmt.to_string(i18n.tr(count, "{} processes", "{} processes"), count, allocator = context.allocator)
+	}
+	if job.tree || job.signal == .Kill || count > 1 || job.selection.count > 1 || job.blocked > 0 {
+		process_action_confirm(app, job)
+	} else {
+		send_signal(app, &job.chosen, job.signal)
+	}
+}
+
+@(private = "file")
+process_action_confirm :: proc(app: ^App, job: ^Process_Action_Job) {
+	confirmation := &app.menu.confirm
+	confirm_free(confirmation)
+	confirmation.act, confirmation.sig = .Signal, job.signal
+	confirmation.chosen, job.chosen    = job.chosen, {}
+	// Preview only the first targets. The question always states the full count.
+	lines: [PROCESS_CONFIRM_PREVIEW]string
+
+	for i in 0..<job.preview_count {
+		lines[i] = fmt.temp(i18n.tr("{}, PID {}"), job.preview_names[i], job.preview[i].pid)
+	}
+
+	count := confirmation.chosen.targets.count
+	kill  := job.signal == .Kill
+	title := job.signal == .Terminate ?fmt.temp(i18n.tr("End {}?"), confirmation.chosen.name):
+	kill ?fmt.temp(i18n.tr("Kill {}?"), confirmation.chosen.name):
+	fmt.temp(i18n.tr("Send {} to {}?"), signal_name(job.signal), confirmation.chosen.name)
+	note := ""
+	if kill {
+		note = i18n.tr("They end at once, without the chance to save their work. End task asks them to end on their own.")
+	}
+	if remaining := count - job.preview_count; remaining > 0 {
+		more := fmt.temp(i18n.tr(remaining, "And {} more process", "And {} more processes"), remaining)
+		note  = note == "" ?more: fmt.temp("{} {}", note, more)
+	}
+	if job.blocked > 0 {
+		refused := fmt.temp(i18n.tr(job.blocked, "{} process cannot receive this signal.", "{} processes cannot receive this signal."), job.blocked)
+		note     = note == "" ?refused: fmt.temp("{} {}", note, refused)
+	}
+	ui.confirm_open(CONFIRM_VIEW, {
+			.title, .note, lines = lines[:job.preview_count],
+			act = job.tree ?i18n.tr("End tree"): kill ?i18n.tr("Kill"): job.signal == .Terminate ?i18n.tr("End"): i18n.tr("Send"),
+		})
+}

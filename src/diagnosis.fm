@@ -29,7 +29,7 @@ DIAG_HOT_C :: f32(85)
 DIAG_TOP :: 3
 DIAG_W_EM :: 34
 
-Finding_Level :: enum u8 { Fine, Warn, Bad }
+Finding_Level :: enum u8 { Fine, Unknown, Warn, Bad }
 
 Finding :: struct {
 	level: Finding_Level,
@@ -44,7 +44,9 @@ diagnose :: proc(app: ^App) -> []Finding {
 		_ = collections.append(out, Finding {level, fmt.temp(format, ..args)})
 	}
 
-	if m.cpu >= DIAG_CPU_WARN {
+	if !m.cpu_available {
+		add(&out, .Unknown, i18n.tr("CPU utilization unavailable"))
+	} else if m.cpu >= DIAG_CPU_WARN {
 		add(&out, m.cpu >= DIAG_CPU_BAD ? .Bad: .Warn, i18n.tr("The processors are {:.0f}% busy. The busiest: {}."), m.cpu, busiest(app, .Cpu))
 	}
 	if m.has_pressure {
@@ -124,20 +126,20 @@ busy_value :: proc(p: ^Proc, by: Busy_By) -> f64 {
 	return 0
 }
 
-ranking_make :: proc(app: ^App) {
-	r        := &app.ranking
+ranking_make :: proc(r: ^Ranking, sampler: ^Sampler) -> bool {
 	r.threads = 0
 	top_idx: [Busy_By][BUSIEST_KEEP]int
 	top_val: [Busy_By][BUSIEST_KEEP]f64
 	top_len: [Busy_By]int
 
 	// One O(N) pass finds the BUSIEST_KEEP largest processes for each measure instead of three full sorts.
-	for &p, i in collections.to_slice(&app.sampler.procs) {
+	for &p, i in collections.to_slice(&sampler.procs) {
 		r.threads += p.threads
 		if p.ended do continue
 		vals := [Busy_By]f64 {.Cpu = f64(p.cpu), .Memory = f64(p.private), .Disk = p.read_rate + p.write_rate}
 
 		for by in Busy_By {
+			if process_ranking_missing(&p, by) do continue
 			v := vals[by]
 			k := top_len[by]
 			if k == BUSIEST_KEEP && v <= top_val[by][BUSIEST_KEEP - 1] do continue
@@ -157,8 +159,10 @@ ranking_make :: proc(app: ^App) {
 
 	for by in Busy_By {
 		collections.clear(&r.busiest[by])
-		_ = collections.append_slice(&r.busiest[by], top_idx[by][:top_len[by]])
+		if collections.append_slice(&r.busiest[by], top_idx[by][:top_len[by]]) != .None do return false
 	}
+
+	return true
 }
 
 ranking_destroy :: proc(r: ^Ranking) {
@@ -217,8 +221,9 @@ diagnosis_view :: proc(v: ^ui.View, app: ^App) {
 			ui.next({width = ui.fill(), height = ui.children_sum(), cross = .Start})
 			if ui.row(id = fmt.temp("###diag_row{}", i)) {
 				ui.space(ui.SPACE_6)
-				heat := f.level == .Bad ?f32(1): f.level == .Warn ?f32(0.55): f32(0)
-				ui.next({width = ui.px(em * 0.7), height = ui.px(em * 0.7), radius = em * 0.35, bg = heat_hue(heat)})
+				heat  := f.level == .Bad ?f32(1): f.level == .Warn ?f32(0.55): f32(0)
+				color := f.level == .Unknown ?ui.color("border"): heat_hue(heat)
+				ui.next({width = ui.px(em * 0.7), height = ui.px(em * 0.7), radius = em * 0.35, bg = color})
 				ui.build_box({.Draw_Background}, fmt.temp("###diag_dot{}", i))
 				ui.space(ui.ICON_GAP)
 				ui.next({width = ui.fill()})

@@ -1,0 +1,71 @@
+#module inspecteurtool
+
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+DARWIN_APP\  _TESTS :: "build/test_some"
+DARWIN_TOOL\ _TESTS :: "build/test_inspecteurtool"
+DARWIN_ABI\  _TESTS :: "build/test_src_winapi"
+
+platform_build_commands :: proc() -> [3]toolbox.Command {
+	return {
+		{name = "build", usage = "[release|debug]: build Inspecteur", run = darwin_build, checked = true, positionals = -1},
+		{name = "test", usage = "[names]: test Inspecteur (set FORMULA_TEST_FILTER for an application test filter)", run = darwin_test, checked = true, positionals = -1},
+		{name = "check", usage = ": check, test and build Inspecteur", run = darwin_check, checked = true},
+	}
+}
+
+// Trame's pinned project build has no project-specific Darwin linker flags. Reuse its native build and link plan.
+darwin_build_app :: proc(output: string, release: bool = false, test: bool = false) -> bool {
+	p := project()
+	if !toolbox.build_native(p, release) do return false
+	lucide := toolbox.lucide_subset_path()
+	if lucide == "" { _ = os.write_standard_error("build: the Lucide subset is missing\n"); return false }
+	return toolbox.formula_build_exe(darwin_build_options(output, lucide, release, test), {echo = true})
+}
+
+darwin_build :: proc(args: []string) -> cli.Exit {
+	mode := len(args) > 0 ?args[0]: "debug"
+	if len(args) > 1 || (mode != "debug" && mode != "release") do return .Usage
+	if !darwin_build_app(PROGRAM, release = mode == "release") do return .Failed
+	mode_path := PROGRAM + toolbox.MODE_SUFFIX
+	return toolbox.ended(os.write_entire_file(mode_path, transmute([]u8)(mode)) == .None)
+}
+
+darwin_build_tool_tests :: proc() -> bool {
+	return toolbox.formula_build_exe({
+			pkg = TOOL_PACKAGE, out = DARWIN_TOOL_TESTS, target = "darwin",
+			collections = toolbox.project_collections(project()), test = true,
+		}, {echo = true})
+}
+
+darwin_test :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 do return .Usage
+	if !darwin_build_app(DARWIN_APP_TESTS, test = true) || !toolbox.run({ DARWIN_APP_TESTS }, { echo = true }) do return .Failed
+	if len(args) != 0 do return .Done
+	if !toolbox.formula_build_exe({
+			pkg = "src/winapi", out = DARWIN_ABI_TESTS, target = "darwin",
+			collections = toolbox.project_collections(project()), test = true,
+		}, {echo = true}) || !toolbox.run({DARWIN_ABI_TESTS}, {echo = true}) do return .Failed
+	return toolbox.ended(darwin_build_tool_tests() && toolbox.run({DARWIN_TOOL_TESTS}, {echo = true}))
+}
+
+darwin_check :: proc(_: []string) -> cli.Exit {
+	options := build_options()
+	p       := options.project
+	c       := options.changelog_command
+	if c.run_with({ "check" }, c.user) != .Done do return .Failed
+	if !toolbox.check_scopes(p.src, fmt.temp("{}/src", toolbox.toolkit_dir(p))) do return .Failed
+
+	for check in options.checks { if !check(p) do return .Failed }
+
+	catalogue := toolbox.i18n_command(options.catalogues)
+	if catalogue.run_with({ "fr", "-check" }, catalogue.user) != .Done do return .Failed
+	if why := toolbox.third_party_notices(p, toolbox.NOTICES_FILE, check_only = true); why != "" do return toolbox.done(why)
+	if !toolbox.flake_toolkit_check(p) || !toolbox.check_darwin(p) || !toolbox.check_windows(p) do return .Failed
+	if !toolbox.formula_check({ pkg = TOOL_PACKAGE, collections = toolbox.project_collections(p) }, { echo = true }) do return .Failed
+	if darwin_test(nil) != .Done do return .Failed
+	return darwin_build({"release"})
+}

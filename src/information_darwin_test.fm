@@ -1,0 +1,337 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+metal :: #import "std:sys/darwin/metal"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+@(test)
+darwin_information_reads_os_and_own_session :: proc(test: ^testing.T) {
+	read_limit :: 5 * time.Second // Fail if the native Information read never completes.
+	Probe :: struct {
+		snapshot: Darwin_Info_Snapshot,
+		gpu:      Gpu_Snapshot,
+		done:     sync.Sema,
+		pid:      i32,
+		has_default_gpu: bool,
+	}
+	allocator := os.heap_allocator()
+	probe     := mem.new(Probe, allocator) or_else nil
+	if !testing.expect(test, probe != nil) do return
+	_ = ui.chores()
+	defer if ui.chores_stop() {
+		mem.destroy(&probe.snapshot.arena)
+		mem.free(probe, allocator)
+	}
+	if !testing.expect(test, ui.chore_submit(proc(data: rawptr) {
+				probe    := (^Probe)(data)
+				probe.pid = i32(os.pid())
+				if device := metal.MTLCreateSystemDefaultDevice(); device != nil {
+					probe.has_default_gpu = true
+					metal.objc_release(device)
+				}
+				push_context (allocator = arena_allocator(&probe.snapshot.arena)) {
+					probe.snapshot.facts = darwin_info_read(false)
+				}
+				reader: Gpu_Reader
+				gpu_read(&reader, &probe.gpu, false)
+				gpu_reader_close(&reader)
+				sync.sema_post(&probe.done)
+			}, probe)) do return
+	if !testing.expect(test, sync.sema_wait_with_timeout(&probe.done, read_limit)) do return
+
+	facts := &probe.snapshot.facts
+	text  := info_text(darwin_info_groups(facts))
+	testing.expect_value(test, probe.pid, i32(os.pid()))
+	testing.expect(test, probe.pid > 0)
+	testing.expect_value(test, facts.version.access, Darwin_Info_Access.Read)
+	version, parsed := darwin.version_parse(facts.version.value)
+	testing.expect(test, parsed && darwin.version_supported(version))
+	testing.expect_value(test, facts.build.access, Darwin_Info_Access.Read)
+	testing.expect_value(test, facts.model.access, Darwin_Info_Access.Read)
+	testing.expect_value(test, facts.chip.access, Darwin_Info_Access.Read)
+	testing.expect(test, facts.memory.value > 0)
+	testing.expect(test, facts.cores.value > 0)
+	testing.expect(test, facts.logical_processors.value >= facts.cores.value)
+	testing.expect_value(test, facts.session.access, Darwin_Info_Access.Read)
+	testing.expect(test, strings.contains(text, facts.build.value))
+	testing.expect(test, strings.contains(text, facts.chip.value))
+	if probe.has_default_gpu {
+		testing.expect(test, facts.metal.complete)
+		if !testing.expect(test, facts.metal.count > 0) do return
+		testing.expect(test, facts.metal.devices[0].name_length > 0)
+		testing.expect(test, facts.metal.devices[0].maximum_buffer > 0)
+		if !testing.expect(test, probe.gpu.count > 0, "Metal inventory is available with counters disabled") do return
+		testing.expect(test, gpu_name(&probe.gpu.gpus[0]) != "")
+		testing.expect_value(test, probe.gpu.gpus[0].vendor, "Apple")
+		app := mem.new(App, context.allocator) or_else nil
+		if !testing.expect(test, app != nil) do return
+		defer mem.free(app, context.allocator)
+		defer collections.destroy(&app.machine.gpus)
+		defer table_destroy(&app.table)
+		table_columns_init(&app.table)
+		app.machine.gpu.current = &probe.gpu
+
+		for tab in [Tab.Processes, .Mission_Control] {
+			app.tab = tab
+			gpus_want(app)
+			testing.expect_value(test, app.machine.gpu.requested.load(.Acquire), u8(0))
+			gpus_sample(&app.machine, false)
+			testing.expect_value(test, app.machine.gpus.count, probe.gpu.count)
+		}
+	}
+}
+
+@(test)
+darwin_information_keeps_partial_refusals :: proc(test: ^testing.T) {
+	deny :: proc "c" (session: u32, identifier: ^u32, _: ^u32) -> i32 {
+		caller :: max(u32) // AuthSession.h: callerSecuritySession.
+		invalid :: -60500 // AuthSession.h: errSessionInvalidId.
+		denied :: -60502 // AuthSession.h: errSessionAuthorizationDenied.
+		if session != caller || identifier != nil do return invalid
+		return denied
+	}
+	facts := Darwin_Info_Facts {
+		version  = {"13.7.2", .Read}, // A valid product version from the Ventura series.
+		build    = {access = .Denied},
+		session  = darwin_info_session_read(deny),
+		displays = {listed = true, count = 1},
+	}
+	text := info_text(darwin_info_groups(&facts))
+	testing.expect_value(test, facts.session.access, Darwin_Info_Access.Denied)
+	testing.expect(test, strings.contains(text, "macOS 13.7.2"))
+	testing.expect(test, strings.contains(text, "Build: Access denied"))
+	testing.expect(test, strings.contains(text, "Caller session: Access denied"))
+	testing.expect(test, strings.contains(text, "Current display mode unavailable"))
+	testing.expect(test, strings.contains(text, "Some device information is unavailable."))
+	testing.expect(test, !strings.contains(text, "0.00 Hz"))
+	testing.expect(test, !strings.contains(text, "Graphics access: No"))
+}
+
+@(test)
+darwin_information_copy_and_refresh_keep_the_last_report :: proc(test: ^testing.T) {
+	post_limit :: 5 * time.Second // Fail if the test chore or its post never completes.
+	window_size :: [2]int {64, 64} // An offscreen clipboard pump needs a window handle.
+	window := platform.open_window_offscreen("Information clipboard test", window_size)
+	if !testing.expect(test, window != nil) do return
+	defer platform.destroy_window(window)
+	posted: sync.Sema
+	app := mem.new(App, context.allocator) or_else nil
+	if !testing.expect(test, app != nil) do return
+	defer mem.free(app, context.allocator)
+	app.main.win = window
+	app.tab      = .Information
+	ui.init(&app.main.state, nil, nil)
+	defer ui.destroy(&app.main.state)
+	defer information_destroy(&app.information)
+	_ = ui.chores()
+	defer assert(ui.chores_stop(), "the Information worker must stop before its owner is freed")
+	ui.set_post_wake(&app.main.state, proc(data: rawptr) { sync.sema_post((^sync.Sema)(data)) }, &posted)
+	information_init(&app.information, app)
+	info     := &app.information
+	info.demo = true
+
+	testing.expect(test, !info_copy_ready(app))
+	testing.expect_value(test, darwin_info_copy_text(app), "")
+	information_ask(info)
+	information_ask(info) // A second refresh must not start another read before the first is accepted.
+	if !testing.expect(test, sync.sema_wait_with_timeout(&posted, post_limit)) do return
+	testing.expect(test, information_busy(info))
+	testing.expect(test, !info_copy_ready(app))
+	testing.expect_value(test, ui.drain_posts(info.state), 1)
+	testing.expect(test, info_copy_ready(app))
+	testing.expect(test, !information_busy(info))
+	first_reading := info.data
+	report        := darwin_info_copy_text(app)
+	testing.expect(test, strings.contains(report, "macOS 13.4"))
+	testing.expect(test, !strings.contains(report, "This window's screen"))
+
+	information_ask(info)
+	if !testing.expect(test, sync.sema_wait_with_timeout(&posted, post_limit)) do return
+	testing.expect(test, information_busy(info))
+	testing.expect(test, info.data == first_reading)
+	testing.expect_value(test, darwin_info_copy_text(app), report)
+	_ = ui.drain_posts(info.state)
+	testing.expect(test, info.data != first_reading)
+	testing.expect(test, !information_busy(info))
+
+	// A fixed backing size stands in for Trame's display cache. A pacing rate is not a measured refresh rate.
+	backing_size :: [2]int {2880, 1864}
+	pacing_rate :: 120.0
+	info.demo       = false
+	app.screen_size = backing_size
+	app.screen_rate = pacing_rate
+	text := darwin_info_copy_text(app)
+	testing.expect(test, strings.contains(text, "This window's screen: 2880×1864 backing pixels"))
+	testing.expect(test, !strings.contains(text, "120.00 Hz"))
+	cmd_run(app, .Info_Copy)
+	_ = platform.poll_events(window, false)
+	testing.expect_value(test, platform.get_clipboard(window, context.temp_allocator), text)
+
+	last_reading := info.data
+	info.demo     = true
+	ui.post_close(info.state)
+	information_ask(info)
+	assert(ui.chores_stop(), "the Information worker must stop before its owner is freed")
+	testing.expect(test, !information_busy(info))
+	testing.expect(test, info.data == last_reading)
+}
+
+@(test)
+darwin_information_discards_a_reserved_reply_without_swapping_slots :: proc(t: ^testing.T) {
+	state: ui.State
+	info := Information {state = &state, demo = true}
+	defer ui.destroy(&state)
+	defer information_destroy(&info)
+	ring_capacity :: 2 // Fill the ring before the Information worker publishes.
+	ui.post_configure(&state, capacity = ring_capacity, overflow = .Fail)
+
+	for _ in 0..<ring_capacity {
+		testing.expect(t, ui.post(&state, proc(_: rawptr, _: u64) {}))
+	}
+
+	info.data, info.next_second = &info.slots[0], true
+	_ = ui.chores()
+	information_ask(&info)
+	assert(ui.chores_stop(), "finish the demo reading before discarding its reply")
+	testing.expect_value(t, ui.post_stats(&state).spilled, 1)
+	testing.expect(t, information_busy(&info))
+	ui.post_close(&state)
+	testing.expect(t, ui.post_discard_closed(&state))
+	testing.expect(t, !information_busy(&info))
+	testing.expect(t, info.data == &info.slots[0] && info.next_second)
+}
+
+@(test)
+darwin_information_uses_current_language_without_refresh :: proc(test: ^testing.T) {
+	// Localize a report with missing and denied fields so fallback text is tested as well as labels.
+	catalogue :: `language fr
+
+en Build
+fr Compilation
+
+en Model identifier
+fr Identifiant du modèle
+
+en Hardware
+fr Matériel
+
+en Chip
+fr Puce
+
+en Physical cores
+fr Cœurs physiques
+
+en Logical processors
+fr Processeurs logiques
+
+en Installed memory
+fr Mémoire installée
+
+en Caller session
+fr Session du processus
+
+en Graphics
+fr Graphismes
+
+en Metal devices
+fr Appareils Metal
+
+en Some device information is unavailable.
+fr Certaines données des appareils sont indisponibles.
+
+en Live GPU counters
+fr Compteurs GPU en direct
+
+en Public Metal APIs do not report system-wide GPU utilization or device memory use.
+fr Les API publiques de Metal ne renvoient ni l'utilisation GPU globale ni l'utilisation de sa mémoire.
+
+en Displays
+fr Écrans
+
+en Online displays
+fr Écrans connectés
+
+en Display information is unavailable in this session.
+fr Les données des écrans sont indisponibles dans cette session.
+
+en Access denied
+fr Accès refusé
+
+en Unavailable
+fr Indisponible
+
+en This Mac
+fr Ce Mac
+
+en This window's screen
+fr Écran de cette fenêtre
+
+en {}×{} backing pixels
+fr {}×{} pixels physiques
+`
+	french, problems := i18n.load("fr", {{"fr", catalogue}}, with_toolkit = false)
+	if !testing.expect(test, french != nil && len(problems) == 0) do return
+	defer i18n.destroy(french)
+	previous := i18n.current()
+	defer i18n.use(previous)
+	i18n.use(nil)
+
+	app := mem.new(App, context.allocator) or_else nil
+	if !testing.expect(test, app != nil) do return
+	defer mem.free(app, context.allocator)
+	reading := &app.information.slots[0]
+	reading.facts.build.access = .Denied
+	app.information.data       = reading
+	app.screen_size = {2880, 1864} // A Retina mode gives a fixed preview of the screen line.
+
+	english := darwin_info_copy_text(app)
+	testing.expect(test, strings.contains(english, "Build: Access denied"))
+	testing.expect(test, strings.contains(english, "Installed memory: Unavailable"))
+	testing.expect(test, strings.contains(english, "This window's screen: 2880×1864 backing pixels"))
+
+	i18n.use(french)
+	visible := info_text(info_report(app))
+	screen  := info_window_display(app)
+	text    := darwin_info_copy_text(app)
+	testing.expect(test, app.information.data == reading && !app.information.asked)
+	testing.expect_value(test, info_page_subtitle(app), "Ce Mac")
+	testing.expect_value(test, visible, `macOS
+  Version: Indisponible
+  Compilation: Accès refusé
+  Identifiant du modèle: Indisponible
+
+Matériel
+  Puce: Indisponible
+  Cœurs physiques: Indisponible
+  Processeurs logiques: Indisponible
+  Mémoire installée: Indisponible
+
+Session
+  Session du processus: Indisponible
+
+Graphismes
+  Appareils Metal: Certaines données des appareils sont indisponibles.
+  Compteurs GPU en direct: Les API publiques de Metal ne renvoient ni l'utilisation GPU globale ni l'utilisation de sa mémoire.
+
+Écrans
+  Écrans connectés: Les données des écrans sont indisponibles dans cette session.
+`)
+	if !testing.expect(test, screen != nil) do return
+	testing.expect_value(test, screen.?.key, "Écran de cette fenêtre")
+	testing.expect_value(test, screen.?.value, "2880×1864 pixels physiques")
+	testing.expect_value(test, text, fmt.temp("{}  Écran de cette fenêtre: 2880×1864 pixels physiques\n", visible))
+
+	i18n.use(nil)
+	testing.expect_value(test, darwin_info_copy_text(app), english)
+}

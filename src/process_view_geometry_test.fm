@@ -1,6 +1,8 @@
 #module inspecteur
 
 #import "std:collections"
+mem :: #import "std:memory"
+fmt :: #import "std:format"
 #import "std:sync"
 #import "std:testing"
 #import "trame:i18n"
@@ -8,18 +10,16 @@
 #import "trame:ui"
 
 @(test)
-process_view_geometry_keeps_controls_and_table_separate :: proc(t: ^testing.T) {
-	// Match the installed window's captured width. At 400 px the statistics and pagination must wrap.
+process_view_geometry_keeps_summary_and_table_separate :: proc(t: ^testing.T) {
+	// Use a normal width and a width that requires horizontal scrolling.
 	NORMAL_WIDTH :: 1024
 	NARROW_WIDTH :: 400
-	// Leave room for several process rows after the longest header.
-	HEIGHT :: 480
-	// One extra PID keeps both pages reachable without reading any process on the host.
-	COUNT :: PROCESS_VIEW_PAGE_SIZE + 1
-	// Fill the longest process name that the collector can return, with wide glyphs.
+	HEIGHT :: 480 // Leave room for several process rows below the summary.
+	COUNT :: 129 // More rows than one page of the former process monitor.
+	FIRST_PID :: i32(40) // Keep fixture PIDs clear of reserved system PIDs.
+	START_STAMP :: u64(1_700_000_000_000_000) // Give every available row a distinct identity.
+	OWN_PID :: FIRST_PID - 1 // Keep Inspecteur's PID outside the fixture rows.
 	LONG_NAME :: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
-	// Five digits in each load average make the localized summaries compete for width.
-	LONG_LOAD :: Darwin_Load {12345.67, 23456.78, 34567.89}
 
 	french, bad := i18n.load("fr", PROGRAM_CATALOGUES)
 	if !testing.expect(t, french != nil && len(bad) == 0, "French catalogue loads") do return
@@ -27,104 +27,74 @@ process_view_geometry_keeps_controls_and_table_separate :: proc(t: ^testing.T) {
 	previous := i18n.current()
 	defer i18n.use(previous)
 
+	app := mem.new(App, context.allocator) or { return }
+	defer mem.free(app, context.allocator)
+	defer table_destroy(&app.table)
+	defer collections.destroy(&app.sampler.procs)
+	defer ui.vlist_destroy(&app.vl)
+	app.settings.summary = true
+	app.table.tree       = true
+	app.vl.sel = -1
+	table_columns_init(&app.table)
+	app.table.layout.sort       = int(Column.PID)
+	app.table.layout.descending = false
+
+	for offset in 0..<COUNT {
+		process := Proc {pid = FIRST_PID + i32(offset), start = START_STAMP + u64(offset), entry = -1, name = "worker"}
+		if offset == 0 { process.name = LONG_NAME }
+		if offset == 1 { process.name, process.start = "", 0 }
+		_ = collections.append(&app.sampler.procs, process)
+	}
+
+	defer process_view_fixture_destroy(app)
+	if !process_view_fixture_prepare(t, app, OWN_PID) do return
+
+	s := session.start(t, {size = {NORMAL_WIDTH, HEIGHT}, user = app, no_renderer = true,
+			build = proc(s: ^session.Session) {
+				app := (^App)(s.user)
+				app.shared.font = s.state.base_style.font
+				build_processes(app, ui.font_size(), f32(s.win.size[0]))
+			}})
+
 	for language in [nil, french] {
 		i18n.use(language)
-		view: Darwin_Monitor_View
-		darwin_monitor_view_init(&view)
-		defer darwin_monitor_view_destroy(&view)
-		defer collections.destroy(&view.display.rows)
-		defer collections.destroy(&view.display.ids)
-		view.display.read    = true
-		view.display.failed  = true // The previous reading remains visible after a failed sample.
-		view.display.load    = LONG_LOAD
-		view.controls.paused = language != nil // Cover both Pause and Resume.
-		if !testing.expect(t, collections.resize(&view.display.rows, COUNT) == .None &&
-			collections.resize(&view.display.ids, COUNT) == .None, "allocate process fixtures") {return}
-
-		for index in 0..<COUNT {
-			id := u64(index + 1)
-			view.display.ids.data[index]  = id
-			view.display.rows.data[index] = {.id, reading = {pid = i32(id)}}
-		}
-
-		_ = copy(view.display.rows.data[0].reading.name[:], LONG_NAME)
-		s := session.start(t, {size = {NORMAL_WIDTH, HEIGHT}, user = &view, no_renderer = true,
-				build = proc(s: ^session.Session) { darwin_monitor_draw((^Darwin_Monitor_View)(s.user), offscreen = true) } })
-		expected_refresh := "Actualiser" if language != nil else "Refresh now"
 
 		for width in [NORMAL_WIDTH, NARROW_WIDTH] {
 			session.resize(s, {width, HEIGHT})
 			session.wait_until(s, proc(s: ^session.Session) -> bool {
 					return sync.wait_group_count(&s.state.font_jobs) == 0 && !ui.needs_frame(s.state)
 				}, "the layout and font measurements to settle")
-			controls := session.get(s, "controls")
-			stats    := session.get(s, "statistics")
-			error    := session.get(s, "list_error")
-			pages    := session.get(s, "pages")
-			header   := session.get(s, "process_columns")
-			list     := session.get(s, "process_rows")
-			// Trame rounds the rectangle of each box to physical pixels.
-			forward := [controls, stats, error, pages, header, list]
-
-			for a, index in forward[:len(forward) - 1] {
-				b := forward[index + 1]
-				testing.expectf(t, a.rect.max.y <= b.rect.min.y, "{} must end before {} starts at width {}", a.name, b.name, width)
-			}
-
-			refresh       := session.get(s, "refresh", within = controls)
-			refresh_label := session.get(s, "t", within = refresh)
-			testing.expect_value(t, refresh_label.text, expected_refresh)
-
-			for button in [refresh, session.get(s, "sampling", within = controls),
-				session.get(s, "previous", within = pages), session.get(s, "next", within = pages)] {
-				label := session.get(s, "t", within = button)
-				process_view_expect_inside(t, label, button)
-				process_view_expect_inside(t, button, button.parent)
-				testing.expectf(t, label.size.x >= label.text_dim.x, "show the complete button label: {}", label.text)
-			}
-
-			for label in [session.get(s, "cpu", within = stats), session.get(s, "load", within = stats),
-				session.get(s, "page_count", within = pages), session.get(s, "unavailable", within = pages)] {
-				process_view_expect_inside(t, label, label.parent)
-				testing.expectf(t, label.size.x >= label.text_dim.x, "show the complete summary label: {}", label.text)
-			}
-
-			cpu, load := session.get(s, "cpu"), session.get(s, "load")
-			previous_page, next_page := session.get(s, "previous"), session.get(s, "next")
-			count := session.get(s, "page_count")
-			testing.expect(t, cpu.rect.max.x <= load.rect.min.x || cpu.rect.max.y <= load.rect.min.y, "CPU and load are separate")
-			testing.expect(t, previous_page.rect.max.x <= next_page.rect.min.x, "page buttons are side by side")
-			testing.expect(t, next_page.rect.max.x <= count.rect.min.x || next_page.rect.max.y <= count.rect.min.y,
-				"page buttons do not cover the count")
-
-			first      := session.get(s, "lrow_0", within = list)
-			second     := session.get(s, "lrow_1", within = list)
-			name       := session.get(s, "c0", within = first)
-			unknown    := session.get(s, "c0", within = second)
-			name_title := session.get(s, "hd_0", within = header)
-			cpu_cell   := session.get(s, "c2", within = second)
-			testing.expect_value(t, name.text, LONG_NAME)
-			testing.expect_value(t, unknown.text, DARWIN_UNAVAILABLE)
-			testing.expect_value(t, cpu_cell.text, DARWIN_UNAVAILABLE)
+			summary := session.get(s, "summary")
+			bar     := session.get(s, "bar")
+			title   := session.get(s, "bar_title", within = bar)
+			header  := session.get(s, "header")
+			list    := session.get(s, "rows")
+			first   := session.get(s, "lrow_0", within = list)
+			second  := session.get(s, "lrow_1", within = list)
+			name    := session.get(s, "n", within = first)
+			cell    := session.get(s, "c_name", within = first)
+			head    := session.get(s, "hd_0", within = header)
+			testing.expect_value(t, title.text, language != nil ?"Processus": "Processes")
+			testing.expect(t, summary.rect.max.y <= bar.rect.min.y && bar.rect.max.y <= header.rect.min.y &&
+				header.rect.max.y <= list.rect.min.y, "summary, toolbar, header and viewport have separate space")
 			testing.expect(t, first.size.y > 0 && first.size.y == second.size.y && first.rect.max.y <= second.rect.min.y,
 				"each row owns one line of the table")
-			process_view_expect_inside(t, name, first)
-			testing.expect_value(t, name.rect.max.x, name_title.rect.max.x)
-			testing.expect(t, name.size.x < first.size.x && (width == NORMAL_WIDTH || name.size.x < name.text_dim.x),
-				"the long name cannot widen its column")
+			testing.expect_value(t, name.text, LONG_NAME)
+			testing.expect_value(t, cell.rect.max.x, head.rect.max.x)
+			testing.expect(t, name.rect.max.x <= cell.rect.max.x && name.rect.min.x >= cell.rect.min.x,
+				"the long name stays within its column")
 			testing.expect(t, first.size.x == second.size.x && list.rect.max.x <= f32(width), "rows share one bounded viewport")
-			testing.expect_value(t, int(view.layout.sort), int(Monitor_Column.Name))
+			if expected := process_view_fixture_unknown_name(); expected != "" {
+				unknown := session.get(s, "n", within = second)
+				testing.expect_value(t, unknown.text, expected)
+			}
 		}
-
-		session.click(s, "hd_1")
-		testing.expect_value(t, view.layout.sort, int(Monitor_Column.PID))
-		testing.expect(t, !view.layout.descending, "explicit PID order starts with the smallest PID")
 	}
-}
 
-@(private = "file")
-process_view_expect_inside :: proc(t: ^testing.T, child, parent: ^ui.Box) {
-	testing.expectf(t, child.rect.min.x >= parent.rect.min.x && child.rect.max.x <= parent.rect.max.x &&
-		child.rect.min.y >= parent.rect.min.y && child.rect.max.y <= parent.rect.max.y,
-		"{} lies in {}: {} within {}", child.name, parent.name, child.rect, parent.rect)
+	select_row(app, COUNT - 1)
+	session.wait_until(s, fmt.temp("lrow_{}", COUNT - 1), proc(s: ^session.Session, id: string) -> bool {
+			list := session.get(s, "rows")
+			last := session.find(s, id, within = list)
+			return last != nil && last.rect.min.y >= list.rect.min.y && last.rect.max.y <= list.rect.max.y
+		}, "the last process to scroll into view without paging")
 }

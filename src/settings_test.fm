@@ -1,7 +1,10 @@
 #module inspecteur
 
+#import "std:collections"
+fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
+#import "trame:config"
 
 // Every preference has its line in docs/configuration.md: a setting nobody can read about does not exist for the user.
 @(test)
@@ -22,4 +25,52 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 		needle, _ := strings.concatenate([]string {"| `", d.name, "` |"}, context.temp_allocator)
 		testing.expectf(t, strings.contains(doc, needle), "{} is in docs/configuration.md", d.name)
 	}
+}
+
+@(test)
+settings_profile_round_trip :: proc(t: ^testing.T) {
+	REFRESH_MS :: 750 // Within the slider range but different from the default.
+	COMMAND_LINE_REFRESH_MS :: 500 // A one-run override must not replace the saved period.
+	RESIZED_CPU_WIDTH :: f32(12) // Wide enough to differ from the CPU column's own width.
+
+	saved: config.Prefs
+	_, problems := settings_open(&saved, {}, nil)
+	defer config.prefs_destroy(&saved)
+	testing.expect_value(t, problems.count, 0)
+	testing.expect_value(t, config.set_int(&saved, "processes.refresh_ms", REFRESH_MS), config.Set_Error.None)
+	testing.expect(t, pref_set(&saved, "view.section", "mission control"))
+	testing.expect(t, pref_set(&saved, "processes.columns", "cpu,pid"))
+	testing.expect(t, pref_set(&saved, "processes.sort", "cpu"))
+	testing.expect(t, pref_set(&saved, "processes.descending", "true"))
+	testing.expect(t, pref_set(&saved, "processes.order", "name,cpu,pid"))
+	testing.expect(t, pref_set(&saved, "processes.widths", fmt.temp("cpu={}", RESIZED_CPU_WIDTH)))
+
+	initial := prefs_read(&saved)
+	defer settings_free(&initial)
+	table: Table
+	table_layout_load(&table, initial)
+	defer table_destroy(&table)
+	testing.expect_value(t, table.layout.width[int(Column.CPU)], RESIZED_CPU_WIDTH)
+	testing.expect_value(t, table.layout.order[1], int(Column.CPU))
+	testing.expect(t, table.layout.shown[int(Column.CPU)] && table.layout.shown[int(Column.PID)])
+	testing.expect(t, table.layout.sort == int(Column.CPU) && table.layout.descending)
+	table_layout_save(&table, &saved)
+	profile := config.export(&saved, .Own, allocator = context.temp_allocator)
+
+	reopened: config.Prefs
+	_, problems = settings_open(&reopened, {}, nil)
+	defer config.prefs_destroy(&reopened)
+	testing.expect_value(t, problems.count, 0)
+	_, problems = config.load_text(&reopened, profile, .User)
+	testing.expect_value(t, problems.count, 0)
+	tab, valid := tab_of(config.string_of(&reopened, "view.section"))
+	testing.expect(t, valid && tab == .Mission_Control)
+	testing.expect_value(t, config.int_of(&reopened, "processes.refresh_ms"), i64(REFRESH_MS))
+
+	override       := fmt.temp("processes.refresh_ms={}", COMMAND_LINE_REFRESH_MS)
+	rest, problems := config.apply_args(&reopened, {"--demo", "--pref", override}, context.temp_allocator)
+	testing.expect_value(t, problems.count, 0)
+	testing.expect(t, rest.count == 1 && collections.to_slice(&rest)[0] == "--demo")
+	testing.expect_value(t, config.int_of(&reopened, "processes.refresh_ms"), i64(COMMAND_LINE_REFRESH_MS))
+	testing.expect_value(t, config.export(&reopened, .Own, allocator = context.temp_allocator), profile)
 }

@@ -1,0 +1,91 @@
+#+build !darwin
+#module inspecteur
+
+#import "trame:ui"
+process :: #import "trame:process"
+#import "std:collections"
+
+Process_View :: struct {}
+Reading\  _Display :: struct {}
+Sampling\ _Display :: struct {}
+
+process_sort_missing :: proc(_: ^Proc, _: Column, _: ^Group = nil) -> bool { return false }
+
+process_ranking_missing :: proc(_: ^Proc, _: Busy_By) -> bool { return false }
+
+process_history_push :: proc(process: ^Proc) {
+	ui.value_history_push(&process.hist.cpu, process.cpu)
+	ui.value_history_push(&process.hist.memory, f32(process.private))
+	ui.value_history_push(&process.hist.disk, f32(process.read_rate + process.write_rate))
+}
+
+process_selection_can_act_here :: proc(_: ^App) -> bool { return true }
+
+process_action_has_identity :: proc(_: Proc) -> bool { return true }
+
+process_properties_available :: proc(p: ^Proc) -> bool { return p != nil }
+
+process_action_request :: proc(_: ^App, _: process.Signal, tree := false) -> bool {
+	_ = tree
+	return false
+}
+
+signal_targets_copy :: proc(app: ^App, c: ^Chosen, a: ^Act) -> bool {
+	for t in collections.to_slice(&c.targets) {
+		p := find_proc(&app.sampler, t.pid, t.start)
+		if p == nil do continue
+		if collections.append(&a.targets, t) != nil || collections.append(&a.owners, p.user) != nil {
+			return false
+		}
+	}
+
+	return true
+}
+
+process_view_request_active :: proc(_: ^App) -> bool { return false }
+
+process_view_activate :: proc(_: ^App) {}
+
+process_view_tick :: proc(_: ^App) {}
+
+process_view_due_ms :: proc(_: ^App) -> int { return max(int) }
+
+process_view_selection_gesture :: proc(_: ^App) {}
+
+process_rows :: proc(app: ^App) -> ui.Item_Rows {
+	return process_table_rows(app)
+}
+
+process_view_select_parent :: proc(_: ^App) -> bool {
+	return false
+}
+
+process_view_reveal_active :: proc(_: ^App, _: Target) -> bool {
+	return false
+}
+
+process_view_disclose_active :: proc(_: ^App, _: Row) -> bool {
+	return false
+}
+
+process_view_status :: proc(_: ^App) -> string {
+	return ""
+}
+
+process_view_filter_active :: proc(_: ^App) -> bool {
+	return false
+}
+
+process_view_build_rows :: proc(app: ^App, em, row_h, least: f32) {
+	process_table_build_rows(app, em, row_h, least)
+}
+
+process_table_name :: proc(name: string) -> string {
+	return name
+}
+
+process_column_known :: proc(_: ^Proc, _: Column, _: ^Group) -> bool { return true }
+
+process_view_group_graph :: proc(app: ^App, index: i32, graph: ^Cpu_Graph_Draw) {
+	graph.count = process_group_graph(&app.sampler, &app.table, app.table.groups.data[index], graph.values)
+}

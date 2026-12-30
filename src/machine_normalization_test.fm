@@ -1,0 +1,40 @@
+#module inspecteur
+
+time :: #import "std:temporal"
+#import "std:testing"
+
+@(test)
+machine_cpu_normalization_uses_all_logical_processors :: proc(t: ^testing.T) {
+	// Only the first of four logical processors is busy for this sample.
+	LOGICAL_PROCESSORS :: 4
+	BUSY\  _PROCESSORS :: 1
+	INTERVAL :: u64(time.Second)
+	PROCESS_IDENTIFIER :: 1
+	PROCESS_START :: 1
+	machine: Machine
+	sampler: Sampler
+	defer sampler_destroy(&sampler)
+	defer machine_destroy(&machine)
+
+	initial := Machine_Counters {has_cpu = true, cpu_total_ns = LOGICAL_PROCESSORS * INTERVAL, cpu_idle_ns = LOGICAL_PROCESSORS * INTERVAL}
+	machine_take(&machine, initial, 0, false)
+	process := [1]Proc_Counters {{pid = PROCESS_IDENTIFIER, start = PROCESS_START}}
+	facts: [1]Proc_Facts
+	procs_merge(&sampler, process, facts, 0, machine.d_total_ns, nil, false)
+
+	next := Machine_Counters {
+		has_cpu      = true,
+		cpu_total_ns = initial.cpu_total_ns + LOGICAL_PROCESSORS * INTERVAL,
+		cpu_idle_ns  = initial.cpu_idle_ns + (LOGICAL_PROCESSORS - BUSY_PROCESSORS) * INTERVAL,
+	}
+	machine_take(&machine, next, 1, false)
+	process[0].cpu_ns = BUSY_PROCESSORS * INTERVAL
+	procs_merge(&sampler, process, facts, 1, machine.d_total_ns, nil, false)
+	expected := f32(100 * BUSY_PROCESSORS) / LOGICAL_PROCESSORS
+	testing.expect_value(t, machine.d_total_ns, u64(LOGICAL_PROCESSORS * INTERVAL))
+	testing.expect_value(t, machine.cpu, expected)
+	testing.expect(t, sampler.procs.count == len(process))
+	if sampler.procs.count == len(process) {
+		testing.expect_value(t, sampler.procs.data[0].cpu, expected)
+	}
+}

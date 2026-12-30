@@ -1,0 +1,461 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:bytes"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/mach_host.defs
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/processor_info.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/mach_vm.defs
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/sysctl.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/time.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/mach_time.h
+@(private = "file") darwin_machine_system :: #foreign "/usr/lib/libSystem.B.dylib"
+@(private = "file")
+#foreign darwin_machine_system {
+	host_processor_info :: proc "c" (host: u32, flavor: i32, processors: ^u32, records: ^[^]Monitor_Cpu_Ticks, slots: ^u32) -> i32 ---
+	mach_vm_deallocate :: proc "c" (task: u32, address, bytes: u64) -> i32 ---
+	host_statistics64 :: proc "c" (host: u32, flavor: i32, info: ^i32, count: ^u32) -> i32 ---
+	mach_continuous_time :: proc "c" () -> u64 ---
+}
+
+@(private = "file")
+#foreign darwin_machine_system {
+	sysctlbyname :: proc "c" (name: cstring, value: rawptr, size: ^uint, new_value: rawptr, new_size: uint) -> i32 ---
+}
+
+@(private = "file") PROCESSOR_CPU_LOAD_INFO :: i32(2)
+@(private = "file") HOST_VM_INFO64 :: i32(4)
+// Bound the persistent wrap state to 16 KiB of raw records on any supported machine.
+@(private = "file") PROCESSOR_LIMIT :: 1024
+@(private = "file") PROCESSOR_TICK_SLOTS :: u32(len(Monitor_Cpu_State))
+@(private = "file") MODEL_BUFFER_BYTES :: 256
+@(private = "file") HERTZ_PER_MEGAHERTZ :: 1_000_000
+
+@(private = "file")
+Darwin_Machine_Clock_Rate :: struct { frequency, tick, tick_adjustment, statistics_frequency, profiling_frequency: i32 }
+@(private = "file")
+Darwin_Machine_Boot_Time :: struct { seconds: i64, microseconds: i32 }
+@(private = "file")
+Darwin_Machine_Swap :: struct { total, available, used: u64, page_size: u32, encrypted: i32 }
+
+#assert(size_of(Darwin_Machine_Clock_Rate) == 20)
+#assert(size_of(Darwin_Machine_Boot_Time) == 16)
+#assert(offset_of(Darwin_Machine_Boot_Time, microseconds) == 8)
+#assert(size_of(Darwin_Machine_Swap) == 32)
+#assert(offset_of(Darwin_Machine_Swap, available) == 8)
+#assert(offset_of(Darwin_Machine_Swap, used) == 16)
+#assert(offset_of(Darwin_Machine_Swap, page_size) == 24)
+#assert(size_of(Monitor_Cpu_Ticks) == 16)
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/vm_statistics.h
+@(private = "file")
+Darwin_Machine_Vm :: struct {
+	free, active, inactive, wired: u32,
+	zero_fill, reactivations, pageins, pageouts, faults, copy_on_write_faults, lookups, hits, purges: u64,
+	purgeable, speculative: u32,
+	decompressions, compressions, swapins, swapouts: u64,
+	compressor, throttled, external, internal:       u32,
+	uncompressed: u64,
+}
+
+#assert(size_of(Darwin_Machine_Vm) == 152)
+#assert(offset_of(Darwin_Machine_Vm, wired) == 12)
+#assert(offset_of(Darwin_Machine_Vm, purgeable) == 88)
+#assert(offset_of(Darwin_Machine_Vm, speculative) == 92)
+#assert(offset_of(Darwin_Machine_Vm, compressor) == 128)
+#assert(offset_of(Darwin_Machine_Vm, external) == 136)
+
+@(private = "file")
+Darwin_Machine_Cpu :: struct {
+	previous:    Monitor_Cpu_Ticks,
+	total, idle: u64,
+}
+
+Machine_Reader :: struct {
+	processors:        collections.Array(Darwin_Machine_Cpu),
+	links, next_links: collections.Map(u16, Darwin_Machine_Link_Counts),
+	ticks_per_second:  u64,
+	page_bytes, physical_bytes: u64,
+	boot_time: i64,
+	timebase:  Darwin_Timebase,
+}
+
+@(private = "file")
+darwin_machine_sysctl :: proc(name: cstring, value: ^$T) -> bool {
+	size := uint(size_of(T))
+	return sysctlbyname(name, value, &size, nil, 0) == 0 && size == size_of(T)
+}
+
+machine_reader_init :: proc(reader: ^Machine_Reader) {
+	reader.timebase = darwin_process_timebase()
+	clock: Darwin_Machine_Clock_Rate
+	if darwin_machine_sysctl("kern.clockrate", &clock) && clock.frequency > 0 { reader.ticks_per_second = u64(clock.frequency) }
+	page_size: i32
+	if darwin_machine_sysctl("hw.pagesize", &page_size) && page_size > 0 { reader.page_bytes = u64(page_size) }
+	if !darwin_machine_sysctl("hw.memsize", &reader.physical_bytes) { reader.physical_bytes = 0 }
+	boot: Darwin_Machine_Boot_Time
+	if darwin_machine_sysctl("kern.boottime", &boot) { reader.boot_time = boot.seconds }
+}
+
+machine_reader_destroy :: proc(reader: ^Machine_Reader) {
+	collections.destroy(&reader.processors)
+	collections.destroy(&reader.links)
+	collections.destroy(&reader.next_links)
+}
+
+@(private = "file")
+darwin_machine_cpu_read :: proc(reader: ^Machine_Reader, host: u32, counters: ^Machine_Counters, query: type_of(host_processor_info) = host_processor_info) {
+	defer { if !counters.has_cpu { collections.clear(&reader.processors) } }
+	if reader.ticks_per_second == 0 do return
+	processors, slots: u32
+	records: [^]Monitor_Cpu_Ticks
+	status := query(host, PROCESSOR_CPU_LOAD_INFO, &processors, &records, &slots)
+	if status != KERN_SUCCESS || records == nil do return
+	defer _ = mach_vm_deallocate(mach_task_self_, u64(uintptr(records)), u64(slots) * size_of(i32))
+	if processors == 0 || processors > PROCESSOR_LIMIT || slots != processors * PROCESSOR_TICK_SLOTS do return
+	darwin_machine_cpu_counters(reader, records[:int(processors)], counters)
+}
+
+@(private = "file")
+darwin_machine_cpu_counters :: proc(reader: ^Machine_Reader, records: []Monitor_Cpu_Ticks, counters: ^Machine_Counters) {
+	if len(records) != reader.processors.count {
+		collections.clear(&reader.processors)
+		if collections.resize(&reader.processors, len(records)) != .None do return
+
+		for &state in collections.to_slice(&reader.processors) { state = {} }
+	}
+	counters.core_total_ns.allocator = context.temp_allocator
+	counters.core_idle_ns.allocator  = context.temp_allocator
+	if collections.resize(&counters.core_total_ns, len(records)) != .None ||
+	collections.resize(&counters.core_idle_ns, len(records)) != .None {
+		collections.clear(&counters.core_total_ns)
+		collections.clear(&counters.core_idle_ns)
+		return
+	}
+
+	for ticks, index in records {
+		state := &reader.processors.data[index]
+
+		for kind in Monitor_Cpu_State {
+			// Widen a per-state wrap before summing. The previous sum is not a 32-bit counter.
+			before, after := u64(state.previous[kind]), u64(ticks[kind])
+			delta         := after >= before ?after - before: (u64(max(u32)) + 1 - before) + after
+			state.total   += delta
+			if kind == .Idle { state.idle += delta }
+		}
+
+		state.previous = ticks
+		total\ _ns    := u64(u128(state.total) * u128(time.Second) / u128(reader.ticks_per_second))
+		idle\  _ns    := u64(u128(state.idle) * u128(time.Second) / u128(reader.ticks_per_second))
+		counters.core_total_ns.data[index], counters.core_idle_ns.data[index] = total_ns, idle_ns
+		counters.cpu_total_ns += total_ns
+		counters.cpu_idle_ns  += idle_ns
+	}
+
+	counters.has_cpu = true
+}
+
+@(private = "file")
+darwin_machine_memory_fields :: proc(vm: Darwin_Machine_Vm, total, page_bytes: u64) -> (memory: Mem_Fields) {
+	memory.wired      = u64(vm.wired) * page_bytes
+	memory.compressed = u64(vm.compressor) * page_bytes
+	memory.has_wired_compressed = true
+	memory.total = total
+	// Free includes speculative pages. File-backed includes speculative pages as well.
+	free_pages        := vm.free - min(vm.free, vm.speculative)
+	memory.free        = min(total, u64(free_pages) * page_bytes)
+	memory.cached      = u64(vm.external) * page_bytes
+	memory.reclaimable = u64(vm.purgeable) * page_bytes
+	reclaimable_limit := total - min(total, memory.wired + memory.compressed)
+	memory.available   = min(reclaimable_limit, memory.free + memory.cached)
+	memory.free        = min(memory.free, memory.available)
+	return
+}
+
+@(private = "file")
+darwin_machine_read_vm :: proc(reader: ^Machine_Reader, host: u32) -> (memory: Mem_Fields) {
+	if reader.page_bytes == 0 || reader.physical_bytes == 0 do return
+	vm: Darwin_Machine_Vm
+	slots := u32(size_of(Darwin_Machine_Vm) / size_of(i32))
+	count := slots
+	if host_statistics64(host, HOST_VM_INFO64, (^i32)(&vm), &count) != KERN_SUCCESS || count != slots do return
+	return darwin_machine_memory_fields(vm, reader.physical_bytes, reader.page_bytes)
+}
+
+@(private = "file")
+darwin_machine_swap_valid :: proc(swap: Darwin_Machine_Swap) -> bool {
+	return swap.used <= swap.total && swap.available <= swap.total - swap.used
+}
+
+@(private = "file")
+darwin_machine_host_read :: proc(reader: ^Machine_Reader, counters: ^Machine_Counters, query: type_of(host_processor_info) = host_processor_info) {
+	host := mach_host_self()
+	if host != MACH_PORT_NULL && host != MACH_PORT_DEAD {
+		defer _ = mach_port_deallocate(mach_task_self_, host)
+		darwin_machine_cpu_read(reader, host, counters, query)
+		counters.mem = darwin_machine_read_vm(reader, host)
+	} else {
+		collections.clear(&reader.processors)
+	}
+}
+
+machine_read :: proc(reader: ^Machine_Reader, counters: ^Machine_Counters) {
+	darwin_machine_host_read(reader, counters)
+	swap: Darwin_Machine_Swap
+	if darwin_machine_sysctl("vm.swapusage", &swap) && darwin_machine_swap_valid(swap) {
+		counters.mem.swap_total, counters.mem.swap_free = swap.total, swap.total - swap.used
+		counters.mem.has_swap = true
+	}
+	counters.boot_time = reader.boot_time
+	if reader.timebase.denominator > 0 {
+		up := mach_continuous_time()
+		counters.uptime = (f64(up) * f64(reader.timebase.numerator) / f64(reader.timebase.denominator)) / f64(time.Second)
+	}
+	if load, ok := darwin_host_load().?; ok {
+		for value, index in load { counters.load[index] = f32(value) }
+
+		counters.has_load = true
+	}
+
+	counters.disks = collections.array_make(Disk_Counters, 0, context.temp_allocator)
+	counters.nets  = collections.array_make(Net_Counters, 0, context.temp_allocator)
+	darwin_machine_disks(nil, &counters.disks)
+	darwin_machine_network(nil, &counters.nets, reader)
+}
+
+cpu_info_read :: proc() -> (info: Cpu_Info) {
+	model: [MODEL_BUFFER_BYTES]u8
+	size := uint(len(model))
+	if sysctlbyname("machdep.cpu.brand_string", &model, &size, nil, 0) == 0 && size <= uint(len(model)) {
+		text      := bytes.cstring_at(model[:int(size)], 0) or_else ""
+		info.model = strings.clone(text, context.allocator) or_else ""
+	}
+	sockets, cores, logical: i32
+	if darwin_machine_sysctl("hw.packages", &sockets) { info.sockets = int(sockets) }
+	if darwin_machine_sysctl("hw.physicalcpu", &cores) { info.cores = int(cores) }
+	if darwin_machine_sysctl("hw.logicalcpu", &logical) { info.logical = int(logical) }
+	base, maximum: u64
+	if darwin_machine_sysctl("hw.cpufrequency", &base) { info.base_mhz = f32(base) / HERTZ_PER_MEGAHERTZ }
+	if darwin_machine_sysctl("hw.cpufrequency_max", &maximum) { info.max_mhz = f32(maximum) / HERTZ_PER_MEGAHERTZ }
+	info.cache = darwin_machine_cache_totals()
+	return
+}
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/kern/kern_mib.c
+@(private = "file")
+darwin_machine_cache_totals :: proc() -> (totals: [4]u64) {
+	// Ventura declares perflevel0 and perflevel1. Do not mix per-level and aggregate sysctls.
+	VENTURA_PERFORMANCE_LEVELS :: 2
+	levels: i32
+	if !darwin_machine_sysctl("hw.nperflevels", &levels) || levels <= 0 || levels > VENTURA_PERFORMANCE_LEVELS do return
+	complete := [true, true, true]
+
+	for level in 0..<int(levels) {
+		cores, instructions, data, second, third, second_sharing, third_sharing: i32
+		read :: proc(level: int, key: string, value: ^i32) -> bool {
+			path := strings.clone_to_cstring(fmt.temp("hw.perflevel{}.{}", level, key), context.temp_allocator) or_else nil
+			return path != nil && darwin_machine_sysctl(path, value) && value^ >= 0
+		}
+		if !read(level, "physicalcpu_max", &cores) || cores == 0 do return {}
+		if read(level, "l1icachesize", &instructions) && read(level, "l1dcachesize", &data) {
+			totals[0] += u64(cores) * (u64(instructions) + u64(data))
+		} else { complete[0] = false }
+		if read(level, "l2cachesize", &second) && read(level, "cpusperl2", &second_sharing) && second_sharing > 0 && cores % second_sharing == 0 {
+			totals[1] += u64(cores / second_sharing) * u64(second)
+		} else { complete[1] = false }
+		if read(level, "l3cachesize", &third) && read(level, "cpusperl3", &third_sharing) && third_sharing > 0 && cores % third_sharing == 0 {
+			totals[2] += u64(cores / third_sharing) * u64(third)
+		} else { complete[2] = false }
+	}
+
+	for ok, index in complete { if !ok { totals[index] = 0 } }
+
+	return
+}
+
+// Apple Silicon exposes no public per-core instantaneous frequency query.
+cpu_mhz_now :: proc(_: []f32) -> f32 { return 0 }
+
+disks_list :: proc(out: ^collections.Array(Disk_Info)) { darwin_machine_disks(out, nil) }
+
+nets_list :: proc(out: ^collections.Array(Net_Info)) { darwin_machine_network(out, nil, nil) }
+
+@(test)
+darwin_machine_cpu_tick_wrap_and_sampler :: proc(t: ^testing.T) {
+	// At Ventura's 100 Hz, one CPU works for the interval while three stay idle.
+	TICKS_PER_SECOND :: 100
+	LOGICAL_PROCESSORS :: 4
+	BUSY\  _PROCESSORS :: 1
+	BEFORE_WRAP :: 30
+	INTERVAL :: u64(time.Second)
+	PROCESS_IDENTIFIER :: 1
+	PROCESS_START :: 1
+	reader := Machine_Reader {ticks_per_second = TICKS_PER_SECOND}
+	machine: Machine
+	sampler: Sampler
+	defer machine_reader_destroy(&reader)
+	defer machine_destroy(&machine)
+	defer sampler_destroy(&sampler)
+
+	ticks: [LOGICAL_PROCESSORS]Monitor_Cpu_Ticks
+
+	for &tick in ticks { tick[.Idle] = TICKS_PER_SECOND }
+
+	ticks[0][.User] = max(u32) - BEFORE_WRAP
+	initial: Machine_Counters
+	darwin_machine_cpu_counters(&reader, ticks, &initial)
+	machine_take(&machine, initial, 0, false)
+	process := [1]Proc_Counters {{pid = PROCESS_IDENTIFIER, start = PROCESS_START}}
+	facts: [1]Proc_Facts
+	procs_merge(&sampler, process, facts, 0, machine.d_total_ns, nil, false)
+
+	ticks[0][.User] = TICKS_PER_SECOND - BEFORE_WRAP - 1
+
+	for &tick in ticks[BUSY_PROCESSORS:] { tick[.Idle] += TICKS_PER_SECOND }
+
+	sample: Machine_Counters
+	darwin_machine_cpu_counters(&reader, ticks, &sample)
+	machine_take(&machine, sample, 1, true)
+	process[0].cpu_ns = INTERVAL
+	procs_merge(&sampler, process, facts, 1, machine.d_total_ns, nil, false)
+	expected := f32(100 * BUSY_PROCESSORS) / LOGICAL_PROCESSORS
+	testing.expect_value(t, sample.core_total_ns.count, LOGICAL_PROCESSORS)
+	testing.expect_value(t, machine.d_total_ns, u64(LOGICAL_PROCESSORS * INTERVAL))
+	testing.expect_value(t, machine.cpu, expected)
+	testing.expect_value(t, machine.core_cpu.count, LOGICAL_PROCESSORS)
+	if machine.core_cpu.count == LOGICAL_PROCESSORS {
+		testing.expect_value(t, machine.core_cpu.data[0], f32(100))
+
+		for cpu in collections.to_slice(&machine.core_cpu)[BUSY_PROCESSORS:] { testing.expect_value(t, cpu, f32(0)) }
+	}
+	if sampler.procs.count == len(process) { testing.expect_value(t, sampler.procs.data[0].cpu, expected) }
+}
+
+@(test)
+darwin_machine_refused_cpu_query_is_not_idle :: proc(t: ^testing.T) {
+	ticks_per_second :: 100 // Ventura's CPU tick rate.
+	kern_invalid_argument :: i32(4) // mach/kern_return.h: injected refusal.
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate the app"); return }
+	defer mem.free(app, context.allocator)
+	defer machine_destroy(&app.machine)
+	reader := Machine_Reader {.ticks_per_second}
+	defer machine_reader_destroy(&reader)
+	refused: Machine_Counters
+	darwin_machine_cpu_read(&reader, MACH_PORT_NULL, &refused, proc "c" (_: u32, _: i32, _: ^u32, _: ^[^]Monitor_Cpu_Ticks, _: ^u32) -> i32 {
+			return kern_invalid_argument
+		})
+	machine_take(&app.machine, refused, 1, true)
+	if findings := diagnose(app); testing.expect(t, len(findings) > 0) {
+		testing.expect_value(t, findings[0].level, Finding_Level.Unknown)
+	}
+	ticks: [1]Monitor_Cpu_Ticks // One synthetic CPU that is idle throughout.
+
+	for interval in 1..=2 {
+		ticks[0][.Idle] = u32(interval * ticks_per_second)
+		reading: Machine_Counters
+		darwin_machine_cpu_counters(&reader, ticks, &reading)
+		machine_take(&app.machine, reading, 1, true)
+	}
+
+	if findings := diagnose(app); testing.expect(t, len(findings) > 0) {
+		testing.expect_value(t, findings[0].level, Finding_Level.Fine)
+		testing.expect(t, strings.contains(findings[0].text, "0% busy"))
+	}
+}
+
+@(test)
+darwin_machine_memory_avoids_speculative_double_count :: proc(t: ^testing.T) {
+	PAGE_BYTES :: 16 * 1024 // Apple Silicon's VM base page size in this fixture.
+	TOTAL\       _PAGES :: 1000
+	FREE_PAGES :: 300
+	SPECULATIVE\ _PAGES :: 100
+	FILE_PAGES :: 400
+	WIRED\       _PAGES :: 200
+	COMPRESSOR\  _PAGES :: 200
+	vm     := Darwin_Machine_Vm {free = FREE_PAGES, speculative = SPECULATIVE_PAGES, external = FILE_PAGES, wired = WIRED_PAGES, compressor = COMPRESSOR_PAGES}
+	memory := darwin_machine_memory_fields(vm, TOTAL_PAGES * PAGE_BYTES, PAGE_BYTES)
+	testing.expect(t, memory.has_wired_compressed)
+	testing.expect_value(t, memory.free, u64((FREE_PAGES - SPECULATIVE_PAGES) * PAGE_BYTES))
+	testing.expect_value(t, memory.available, u64((FREE_PAGES - SPECULATIVE_PAGES + FILE_PAGES) * PAGE_BYTES))
+	testing.expect_value(t, memory.wired, u64(WIRED_PAGES * PAGE_BYTES))
+	testing.expect_value(t, memory.compressed, u64(COMPRESSOR_PAGES * PAGE_BYTES))
+
+	SWAP_TOTAL      := u64(TOTAL_PAGES * PAGE_BYTES)
+	IMPOSSIBLE_USED := SWAP_TOTAL + PAGE_BYTES
+	testing.expect(t, !darwin_machine_swap_valid({total = SWAP_TOTAL, used = IMPOSSIBLE_USED}))
+	testing.expect(t, darwin_machine_swap_valid({}), "measured zero swap is valid")
+}
+
+@(test)
+darwin_machine_host_sample_counts_processors_and_vm :: proc(t: ^testing.T) {
+	reader: Machine_Reader
+	machine_reader_init(&reader)
+	defer machine_reader_destroy(&reader)
+	host := mach_host_self()
+	if host == MACH_PORT_NULL || host == MACH_PORT_DEAD {
+		testing.expect(t, false, "the native test must obtain the host port")
+		return
+	}
+	defer _ = mach_port_deallocate(mach_task_self_, host)
+	sample: Machine_Counters
+	darwin_machine_cpu_read(&reader, host, &sample)
+	testing.expect(t, sample.core_total_ns.count > 0 && sample.cpu_total_ns > 0, "host_processor_info returns processor ticks")
+	if sample.core_total_ns.count > 0 {
+		testing.expect_value(t, sample.core_total_ns.count, sample.core_idle_ns.count)
+		sum_total, sum_idle: u64
+
+		for total, index in collections.to_slice(&sample.core_total_ns) {
+			sum_total += total
+			sum_idle  += sample.core_idle_ns.data[index]
+		}
+
+		testing.expect_value(t, sample.cpu_total_ns, sum_total)
+		testing.expect_value(t, sample.cpu_idle_ns, sum_idle)
+	}
+	memory := darwin_machine_read_vm(&reader, host)
+	testing.expect(t, memory.total > 0 && memory.wired > 0 && memory.available <= memory.total)
+}
+
+@(private = "file")
+#foreign darwin_machine_system {
+	@(link_name = "mach_port_get_refs")
+	darwin_machine_port_get_refs :: proc "c" (task, name, right: u32, references: ^u32) -> i32 ---
+}
+
+@(test)
+darwin_machine_host_releases_send_right :: proc(t: ^testing.T) {
+	// Keep the port name valid for both reference counts.
+	host := mach_host_self()
+	if !testing.expect(t, host != MACH_PORT_NULL && host != MACH_PORT_DEAD, "Mach supplies the host send right") do return
+	defer testing.expect_value(t, mach_port_deallocate(mach_task_self_, host), KERN_SUCCESS)
+	MACH_PORT_RIGHT_SEND :: u32(0) // mach/port.h: count send rights.
+	KERN_INVALID_ARGUMENT :: i32(4) // mach/kern_return.h: refuse the CPU query in the failure case.
+	before, after: u32
+	if !testing.expect_value(t, darwin_machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &before), KERN_SUCCESS) do return
+	reader: Machine_Reader
+	machine_reader_init(&reader)
+	defer machine_reader_destroy(&reader)
+	success, failure: Machine_Counters
+	darwin_machine_host_read(&reader, &success)
+	testing.expect(t, success.has_cpu, "the native query supplies CPU counters")
+	testing.expect_value(t, darwin_machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &after), KERN_SUCCESS)
+	testing.expect_value(t, after, before)
+
+	darwin_machine_host_read(&reader, &failure, proc "c" (_: u32, _: i32, _: ^u32, _: ^[^]Monitor_Cpu_Ticks, _: ^u32) -> i32 {
+			return KERN_INVALID_ARGUMENT
+		})
+	testing.expect(t, !failure.has_cpu && reader.processors.count == 0, "a refused query clears the wrap baseline")
+	testing.expect_value(t, darwin_machine_port_get_refs(mach_task_self_, host, MACH_PORT_RIGHT_SEND, &after), KERN_SUCCESS)
+	testing.expect_value(t, after, before)
+
+	load, available := darwin_host_load().?
+	testing.expect(t, available, "libc supplies the load averages")
+
+	for average in load { testing.expect(t, average >= 0, "load averages are nonnegative") }
+}

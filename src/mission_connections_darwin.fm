@@ -1,0 +1,380 @@
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "trame:i18n"
+#import "trame:lucide"
+#import "trame:ui"
+
+@(private = "file")
+Connections_Projection_Options :: struct {
+	query:      string,
+	owner:      Target,
+	sort:       int,
+	descending: bool,
+}
+
+Connections_Presentation :: struct {
+	applied:      Connections_Projection_Options,
+	owner:        Target,
+	retired:      Connections_Snapshot,
+	retired_data: Section_Table,
+	retired_rows: ui.Fixed_Rows,
+}
+
+@(private = "file")
+Connections_Projection :: struct {
+	app: ^App,
+	read, ready, offscreen: bool,
+	prior_sockets: []Socket,
+	prior_data:    ^ui.Table_Data,
+	options:       Connections_Projection_Options,
+	retired:       Connections_Snapshot,
+	retired_data:  Section_Table,
+	retired_rows:  ui.Fixed_Rows,
+	result:        Connections_Snapshot,
+	table:         Section_Table,
+	fixed:         ui.Fixed_Rows,
+}
+
+connections_presentation_destroy :: proc(presentation: ^Connections_Presentation) {
+	connections_snapshot_destroy(&presentation.retired)
+	section_table_destroy(&presentation.retired_data)
+	ui.fixed_rows_destroy(&presentation.retired_rows)
+	mem.free(presentation.applied.query, os.heap_allocator())
+}
+
+connections_table_init :: proc(table: ^ui.Table) { table.vl.multi = false }
+
+// The prepared list takes the worker's row positions directly and measures only visible rows.
+connections_table_build :: proc(app: ^App, empty: string) -> (events: ui.Table_Events) {
+	st    := &app.connections.rows
+	table := &st.table
+	em    := ui.font_size()
+	rows_look(app, &table.vl)
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.column(id = "###table") {
+		lead_em :: 0.6 // Match the toolkit's default lead width.
+		ui.next({bg = surface("bar")})
+		header := ui.table_header("###header", &table.layout, lead_em)
+		events.sorted, events.resized, events.moved, events.columns = header.sorted, header.resized, header.moved, header.menu
+		least := ui.table_min_width(&table.layout)
+		ui.next({width = ui.fill(), height = ui.fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
+		if rows, ok := ui.vlist_fixed("###rows", &table.vl, ui.dense(em * ui.TABLE_ROW_EM)); ok {
+			keys := table.vl.focused
+			table.vl.focused = !ui.inactive()
+
+			for index in rows.first..<rows.last {
+				record := table.rows.data[index]
+				name   := ui.table_data_text(&st.data, record, 0)
+				pid    := ui.table_data_text(&st.data, record, 1)
+				ui.next({width = ui.fill_least(least), height = ui.px(ui.dense(em * ui.TABLE_ROW_EM))})
+				row := ui.list_row(&table.vl, index, fmt.temp("{}, {}", name, pid))
+				if ui.parent(row.box) {
+					tip := connections_table_cells(st, record)
+					ui.table_cell_tip(row, tip)
+				}
+				if index == table.vl.sel { table.sel_rect = row.box.rect }
+				if row.double_clicked { events.activated = true }
+				if row.right_clicked { events.menu, events.menu_at = true, ui.mouse_pos() }
+			}
+
+			if keys && table.vl.sel >= 0 && (ui.key_press(.Menu) || ui.key_press(.F10, { .Shift })) {
+				events.menu, events.keyboard = true, true
+				events.menu_at = {table.sel_rect.min.x, table.sel_rect.max.y}
+			}
+			events.activated = events.activated || table.vl.activated
+			if table.rows.count == 0 {
+				message := empty
+				if table.query != "" && app.connections.status.observed { message = fmt.temp(i18n.tr("Nothing matches “{}”."), table.query) }
+				if message != "" {
+					if ui.tags("weak") {
+						ui.next({width = ui.fill(), height = ui.px(ui.dense(em * ui.TABLE_ROW_EM)), text_align = .Center})
+						ui.label(fmt.temp("{}###empty", ui.text_shown(message)))
+					}
+				}
+			}
+		}
+		ui.table_scroll_sync(&table.layout, header.view, &table.vl)
+	}
+	return
+}
+
+@(private = "file")
+connections_table_cells :: proc(st: ^Section_Table, record: int) -> (tip: string) {
+	table := &st.table
+	dim   := st.data.tones.data[record] == .Dim
+
+	for column in table.order {
+		if !table.shown[column] do continue
+		weak := dim || table.columns[column].weak
+		if weak { ui.push_tags("weak") }
+		text := ui.table_data_text(&st.data, record, column)
+		if column == 0 {
+			ui.next({width = ui.table_width(&table.layout, 0), height = ui.pct(1)})
+			if ui.row(.Center, {}, "###connection_owner") {
+				ui.space(ui.SPACE_2)
+				table.lead(table, record, ui.font_size())
+				if ui.table_cell(&table.layout, column, text) { tip = text }
+			}
+		} else if ui.table_cell(&table.layout, column, text) {
+			tip = text
+		}
+		if weak { ui.pop_tags() }
+	}
+
+	ui.table_row_end()
+	return
+}
+
+connections_request :: proc(app: ^App) {
+	connections_submit(app, read = true)
+}
+
+connections_project :: proc(app: ^App) {
+	c := &app.connections
+	if c.presentation.owner.pid != 0 && app.query != fmt.temp("{}", c.presentation.owner.pid) {
+		c.presentation.owner = {}
+	}
+	if c.read && !connections_projection_current(app) { connections_submit(app, read = false) }
+}
+
+connections_sort :: proc(app: ^App) { connections_project(app) }
+
+connections_projection_current :: proc(app: ^App) -> bool {
+	return app.connections.presentation.applied == connections_projection_options(app)
+}
+
+@(private = "file")
+connections_projection_options :: proc(app: ^App) -> Connections_Projection_Options {
+	c := &app.connections
+	return {query = app.query, owner = c.presentation.owner, sort = c.rows.table.sort, descending = c.rows.table.descending}
+}
+
+@(private = "file")
+connections_submit :: proc(app: ^App, read: bool) {
+	c := &app.connections
+	if app.closing || c.stopping.load(.Acquire) || c.busy.load(.Acquire) do return
+	heap    := os.heap_allocator()
+	request := mem.new(Connections_Projection, heap) or { return }
+	options := connections_projection_options(app)
+	options.query = strings.clone(options.query, heap) or {
+		mem.free(request, heap)
+		return
+	}
+	request^ = {.app, .read, .options, prior_sockets = collections.to_slice(&c.sockets), prior_data = &c.rows.data,
+		offscreen = app.main.win == nil || app.main.win.offscreen,
+		retired = c.presentation.retired, retired_data = c.presentation.retired_data, retired_rows = c.presentation.retired_rows}
+	// A refused task calls lost before ui.task returns.
+	c.busy.store(true, .Release)
+	if ui.task(c.state, connections_projection_work, connections_projection_post, request, connections_projection_lost) {
+		c.presentation.retired, c.presentation.retired_data, c.presentation.retired_rows = {}, {}, {}
+	}
+}
+
+@(private = "file")
+connections_projection_work :: proc(data: rawptr) {
+	request := (^Connections_Projection)(data)
+	c       := &request.app.connections
+	connections_snapshot_destroy(&request.retired)
+	section_table_destroy(&request.retired_data)
+	ui.fixed_rows_destroy(&request.retired_rows)
+	if c.stopping.load(.Acquire) do return
+
+	worker := context
+	worker.allocator = os.heap_allocator()
+	context         = worker
+	sockets, cells := request.prior_sockets, request.prior_data
+	table   := &request.table.table
+	options := request.options
+	if request.read {
+		if request.offscreen && c.demo == nil {
+			request.result.status.issues = {.Unavailable}
+		} else {
+			connections_read(c, &request.result)
+		}
+		if c.stopping.load(.Acquire) do return
+		sockets = collections.to_slice(&request.result.sockets)
+		cells   = &request.table.data
+		section_rows_reset(&request.table, len(CONN_COLUMNS))
+
+		for socket in sockets {
+			if c.stopping.load(.Acquire) do return
+			pid  := ""
+			name := "—"
+			if socket.pid > 0 {
+				pid     = fmt.temp("{}", socket.pid)
+				length := strings.index_byte(string(socket.owner_name[:]), 0)
+				name    = string(socket.owner_name[:length]) if length > 0 else pid
+			}
+			connections_row(&request.table, socket, name, pid, {glyph = lucide.SQUARE_TERMINAL})
+		}
+	}
+	ui.table_init(table, CONN_COLUMNS, options.sort, options.descending)
+	// The scratch table applies a query without changing the window's scroll or focus.
+	table.query = strings.clone(options.query, context.allocator) or { return }
+	ui.table_apply(table, cells, options.query)
+	kept := 0
+
+	for id, index in collections.to_slice(&table.ids) {
+		if !connection_owner_keeps(sockets[table.rows.data[index]], options.owner) do continue
+		table.ids.data[kept], table.rows.data[kept] = id, table.rows.data[index]
+		kept += 1
+	}
+
+	table.rows.count, table.ids.count = kept, kept
+	request.fixed, request.ready      = ui.fixed_rows_prepare(collections.to_slice(&table.ids))
+}
+
+@(private = "file")
+connections_projection_post :: proc(data: rawptr, _: u64) {
+	request := (^Connections_Projection)(data)
+	defer connections_projection_free(data)
+	app := request.app
+	c   := &app.connections
+	c.busy.store(false, .Release)
+	if app.closing || !request.ready do return
+
+	table       := &c.rows.table
+	projected   := &request.table.table
+	options     := &c.presentation.applied
+	kept        := -1
+	same_filter := options.query == request.options.query && options.owner == request.options.owner
+	if (same_filter || request.options.query == "") && table.vl.sel >= 0 && table.vl.sel < table.ids.count {
+		kept = collections.get(&request.fixed.positions, table.ids.data[table.vl.sel]) or_else -1
+	}
+	if kept < 0 && request.options.query != "" && projected.ids.count > 0 { kept = 0 }
+
+	if request.read {
+		connections_take(c, &request.result)
+		c.presentation.retired, request.result = request.result, {}
+		c.presentation.retired_data.data, c.rows.data, request.table.data    = c.rows.data, request.table.data, {}
+		c.presentation.retired_data.icons, c.rows.icons, request.table.icons = c.rows.icons, request.table.icons, {}
+	}
+	table.rows, projected.rows   = projected.rows, table.rows
+	table.ids, projected.ids     = projected.ids, table.ids
+	table.query, projected.query = projected.query, table.query
+	table.highlight    = table.query
+	table.ids_version += 1
+	c.presentation.retired_rows = ui.vlist_replace_fixed(&table.vl, &request.fixed)
+	if table.vl.sel != kept { table.vl.version += 1 }
+	table.vl.sel = kept
+	if !same_filter {
+		ui.item_selection_clear(&table.vl.selection)
+		table.vl.sel = kept
+		if table.query != "" { ui.vlist_scroll_to(&table.vl, 0) }
+		if kept >= 0 { table.vl.reveal = REVEAL_BUILDS }
+	}
+	options^, request.options = request.options, options^
+	if app.tab == .Connections { connections_project(app) }
+}
+
+@(private = "file")
+connections_projection_lost :: proc(data: rawptr) {
+	request := (^Connections_Projection)(data)
+	busy    := &request.app.connections.busy
+	connections_projection_free(data)
+	busy.store(false, .Release)
+}
+
+@(private = "file")
+connections_projection_free :: proc(data: rawptr) {
+	request := (^Connections_Projection)(data)
+	connections_snapshot_destroy(&request.result)
+	section_table_destroy(&request.table)
+	ui.fixed_rows_destroy(&request.fixed)
+	heap := os.heap_allocator()
+	mem.free(request.options.query, heap)
+	mem.free(request, heap)
+}
+
+connection_holder_identity :: proc(socket: Socket) -> Target {
+	if socket.start == 0 do return {}
+	return {socket.pid, socket.start}
+}
+
+connection_action_rows :: proc(app: ^App) -> []int {
+	table := &app.connections.rows.table
+	if table.vl.selected.count > 1 do return nil
+	row := ui.table_selected(table)
+	if row < 0 do return nil
+	rows   := mem.make_slice(int, 1, context.temp_allocator) or { return nil }
+	rows[0] = row
+	return rows
+}
+
+mission_socket_owner :: proc(sampler: ^Sampler, holder: Socket_Holder) -> ^Proc {
+	return socket_live_process(sampler, holder.pid, holder.start)
+}
+
+mission_connections_filter :: proc(app: ^App, target: Target) {
+	if socket_live_process(&app.sampler, target.pid, target.start) == nil do return
+	app.connections.presentation.owner = target
+	pid := fmt.temp("{}", target.pid)
+	ui.line_edit_set(&app.search, pid)
+	query_set(app, pid)
+	tab_show(app, .Connections)
+}
+
+mission_network_rate_available :: proc(app: ^App) -> bool { return app.machine.nets.count > 0 }
+
+mission_socket_navigation_available :: proc(process: ^Proc) -> bool { return process != nil }
+
+mission_service_panel :: proc(app: ^App, em: f32) {
+	s      := &app.services
+	domain := MANAGER_KEYS[s.manager]
+	switch {
+	case s.demo: mission_note(i18n.tr("The demo has no launchd jobs."), em)
+	case s.list != nil && s.list.manager == s.manager:
+		count := s.list.units.count
+		mission_note(fmt.temp(i18n.tr(count, "Launchd ({}): {} job, {} running", "Launchd ({}): {} jobs, {} running"), domain, count, s.list.running), em)
+		if s.problem != .Ready {
+			mission_note(fmt.temp(i18n.tr("{} Showing the last reading."), launchd_read_problem(s.problem)), em)
+		}
+	case s.problem != .Ready: mission_note(launchd_read_problem(s.problem), em)
+	case: mission_note(i18n.tr("Reading launchd jobs…"), em)
+	}
+	if mission_more(app, "mc_open_services", i18n.tr("Show in Services"), em) { tab_show(app, .Services) }
+}
+
+// Launchd summaries have no job row. A saved menu target cannot select a label in another domain.
+mission_service_menu :: proc(_: ^App, _: string) { ui.menu_close() }
+
+mission_startup_panel :: proc(app: ^App, em: f32) {
+	s := &app.startup
+	if s.failed {
+		mission_note(i18n.tr("Could not refresh LaunchAgents."), em)
+	} else if s.list == nil {
+		mission_note(i18n.tr("Reading…"), em)
+	} else if s.list.problem != "" && s.list.items.count == 0 {
+		mission_note(s.list.problem, em)
+	} else {
+		readable := s.list.items.count - s.list.unreadable
+		mission_note(fmt.temp(i18n.tr(readable, "{} readable LaunchAgent definition", "{} readable LaunchAgent definitions"), readable), em)
+		if s.list.problem != "" || s.list.unreadable > 0 {
+			mission_note(i18n.tr("Some LaunchAgent definitions could not be read."), em)
+		}
+		items := collections.to_slice(&s.list.items)
+
+		for item in items[:min(len(items), MISSION_TOP)] {
+			if item.state != .Readable do continue
+			line := Mission_Line {kind = .Startup, name = item.path}
+			if mission_line(app, fmt.temp("mc_agent_{}", name_id(item.path)), item.label, item.executable, "", -1, "", em, line) {
+				_ = startup_mission_reveal(app, item.path)
+			}
+		}
+	}
+	if mission_more(app, "mc_open_startup", i18n.tr("Show in Startup"), em) { tab_show(app, .Startup) }
+}
+
+mission_startup_menu :: proc(app: ^App, path: string) {
+	if !startup_mission_can(app, path) { ui.menu_close(); return }
+	if ui.menu_item(i18n.tr("Show in Startup"), icon = lucide.POWER, icon_font = app.icons).clicked {
+		_ = startup_mission_reveal(app, path)
+	}
+}
+
+mission_process_available :: proc(p: ^Proc) -> bool { return process_properties_can(p) }

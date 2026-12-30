@@ -22,7 +22,8 @@ to systemd that waits for polkit, a file system on a network that does not answe
 `tasks.Job` on the toolkit's chores (or a `ui.task` for a single act): its work reads into a new reading of its own and
 posts it (`ui.post`), and the window takes it at the start of its next build. The sample (sample.fm) asks one reading
 at a time: the window asks the next once it took the last. The first is asked before the window opens and read while
-it opens; the first frame waits for it, two seconds at most. A section reads only while it is shown (Information: when
+it opens. On Linux and Windows, the first frame waits for it for up to two seconds. macOS opens without waiting.
+A section reads only while it is shown (Information: when
 it is first shown, and on F5): the other sections cost nothing.
 
 What a frame shows is made when its data changes, not at each frame: the journal's entries a level and a search keep,
@@ -32,10 +33,11 @@ input, nothing runs. In a window the user is not in, the filter's caret neither 
 
 ## The system and the views
 
-Every reading of the system is in a `*_linux.fm` or `*_windows.fm` file (with `*_other.fm` stubs for other systems).
+Readers use `*_linux.fm`, `*_windows.fm` and `*_darwin.fm` files.
 Sections whose meaning is the same across operating systems share their model and view; sections whose model differs by
 system (Services, Startup, Properties, Information, process columns, commands, and acts) have whole per-system files
-selected by Formula build suffixes, with no `target.OS` in `src/`. Pure Windows binary layouts and bounds-checked
+selected by Formula build suffixes. See the [macOS reader map](../src/md/features/darwin_processes.md) for the native providers.
+Pure Windows binary layouts and bounds-checked
 decoders live in `src/winapi` so they compile and run unit tests on any host OS. Why:
 [src/md/infrastructure/porting.md](../src/md/infrastructure/porting.md).
 
@@ -127,8 +129,8 @@ tasks of the chores, shown under the settings' General page.
   verified across `amd64` and `arm64`): `/proc`, `/proc/net`, unit files, desktop entries, `os-release`, `pci.ids`, EDID,
   `mountinfo`, `SystemProcessInformation`, `SystemProcessorPerformanceInformation`, `SystemExtendedHandleInformation`,
   PEB64/PEB32 (WOW64), TCP/UDP v4/v6 extended tables, `StartupApproved`, SMBIOS, `MIB_IF_TABLE2`, `.lnk`, Task XML; rates,
-  PID reuse rejection, devices, filter and sort, columns, priorities, no conflicting shortcuts, preference documentation,
-  and zero `target.OS` in `src/`.
+  PID reuse rejection, devices, filter and sort, columns, priorities, shortcut conflicts and preference documentation.
+  The [macOS checks](development.md#macos) also cover native reader limits and queue shutdown.
 - `inspecteurtool live`: the real program in a sway with no screen, driven over the DevTools protocol (see
   [development.md](development.md)). A key that changes something is pressed only once the selected row, as the
   accessibility tree says, is the test's own.

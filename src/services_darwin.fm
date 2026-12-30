@@ -1,0 +1,716 @@
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:text/ascii"
+#import "trame:i18n"
+#import "trame:lucide"
+#import "trame:platform"
+#import "trame:tasks"
+#import "trame:ui"
+
+Manager :: enum u8 { System, User, Gui }
+
+MANAGER_KEYS := [Manager]string {.System = "system", .User = "user", .Gui = "gui"}
+
+SERVICE_COLUMNS := [4]ui.Table_Column {
+	{title = i18n.later("Label"), width = 0},
+	{title = i18n.later("State"), width = 13},
+	{title = i18n.later("PID"), width = 6, number = true},
+	{title = i18n.later("Last exit status"), width = 12, number = true},
+}
+
+Services :: struct {
+	rows:     Section_Table,
+	manager:  Manager,
+	list:     ^Service_List, // Borrows the active generation's reading.
+	readings: u64,
+	pending:  Service_Action, // Shared command cache contract. No launchd mutation is submitted.
+	pane:     struct { serial: int }, // Shared command cache contract.
+	demo:     bool,
+	requests: tasks.Pool,
+	retired:  Atomic(^Launchd_Service_Request),
+	in_flight, cancelled: Atomic(bool),
+	next:   time.Monotonic_Instant,
+	reload: bool,
+	domain_generation: u64,
+	current:      Launchd_Service_Generation,
+	problem:      Launchd_Read,
+	details:      Launchd_Details,
+	detail_arena: mem.Growing_Arena,
+	detail_for:   u64,
+	detail_generation: u64,
+	detail_problem:    Launchd_Read,
+	finder_pending:    Atomic(bool),
+	select_name:       string,
+	projected:         bool,
+	failed: Launchd_Service_Projection,
+	projection_failed: bool,
+}
+
+@(private)
+Launchd_Snapshot :: struct {
+	references: Atomic(int),
+	list:       Service_List,
+	data:       ui.Table_Data,
+	icons:      collections.Array(Row_Icon),
+}
+
+@(private)
+Launchd_Service_Projection :: struct {
+	query:      string,
+	sort:       int,
+	descending: bool,
+}
+
+@(private)
+Launchd_Service_Generation :: struct {
+	snapshot: ^Launchd_Snapshot,
+	spec:     Launchd_Service_Projection,
+	rows:     collections.Array(int),
+	fixed:    ui.Fixed_Rows, // Moved into the virtual list while this generation is displayed.
+	folded:   string,
+}
+
+@(private = "file")
+Launchd_Service_Action :: enum { None, Reveal_File, Reveal_Process }
+
+@(private)
+Launchd_Service_Request :: struct {
+	app:        ^App,
+	reply:      ^ui.Task_Reply,
+	generation: u64,
+	manager:    Manager,
+	reload:     bool,
+	reproject:  bool,
+	prior:      ^Launchd_Snapshot,
+	refresh_interval: time.Duration,
+	next:         time.Monotonic_Instant,
+	list_problem: Launchd_Read,
+	detail_id:    u64,
+	detail_generation: u64,
+	label:         string,
+	expected_path: string,
+	expected_pid:  i32,
+	expected_start: u64,
+	details:        Launchd_Details,
+	detail_problem: Launchd_Read,
+	process_start:  u64,
+	action:         Launchd_Service_Action,
+	spec:       Launchd_Service_Projection,
+	projection: Launchd_Service_Generation,
+	projection_failed: bool,
+	detail_arena:      mem.Growing_Arena,
+}
+
+services_init :: proc(s: ^Services, app: ^App) {
+	section_table_init(&s.rows, app, SERVICE_COLUMNS)
+	// The native actions inspect one job. There is no bulk job control.
+	s.rows.table.vl.multi = false
+	section_layout_load(&s.rows, &app.prefs, "services")
+	s.manager = app.settings.extra.manager
+	s.demo    = app.demo != nil
+	if !s.demo { tasks.start(&s.requests, { threads = 1, submission_capacity = 1 }) }
+}
+
+services_stop :: proc(s: ^Services) {
+	if !s.cancelled.exchange(true, .Acq_Rel) && !s.demo { tasks.stop(&s.requests, launchd_services_request_lost) }
+}
+
+services_destroy :: proc(s: ^Services) {
+	// The table borrows the reading and the projection. Only its virtual list owns the installed Fixed_Rows.
+	s.rows.data, s.rows.icons = {}, {}
+	s.rows.table.rows, s.rows.table.ids, s.rows.table.query = {}, {}, ""
+	section_table_destroy(&s.rows)
+	launchd_services_generation_free(&s.current)
+	launchd_services_reclaim(s)
+	mem.destroy(&s.detail_arena)
+	mem.free(s.select_name, os.heap_allocator())
+	mem.free(s.failed.query, os.heap_allocator())
+}
+
+services_busy :: proc(app: ^App) -> bool { return app.services.in_flight.load(.Acquire) }
+
+services_ask :: proc(app: ^App) {
+	s       := &app.services
+	s.reload = true
+	launchd_services_update(app)
+}
+
+services_switch :: proc(app: ^App, manager: Manager) {
+	s := &app.services
+	if manager == s.manager do return
+	if !pref_set(&app.prefs, "services.manager", MANAGER_KEYS[manager]) do return
+	s.manager = manager
+	s.domain_generation += 1
+	s.readings += 1
+	s.list      = nil
+	s.projected = false
+	s.projection_failed = false
+	s.rows.table.ids, s.rows.table.rows = {}, {}
+	ui.vlist_scroll_to(&s.rows.table.vl, 0)
+	s.problem      = .Ready
+	s.detail_for   = 0
+	s.pane.serial += 1
+	mem.free(s.select_name, os.heap_allocator())
+	s.select_name = ""
+	ui.item_selection_clear(&s.rows.table.vl.selection)
+	app.settings.extra.manager = manager
+	services_ask(app)
+}
+
+service_select :: proc(app: ^App, label: string) {
+	s         := &app.services
+	selection := strings.clone(label, os.heap_allocator()) or { return }
+	mem.free(s.select_name, os.heap_allocator())
+	s.select_name = selection
+	launchd_services_apply_selection(app)
+}
+
+selected_service :: proc(app: ^App) -> (job: Service, ok: bool) {
+	s   := &app.services
+	row := ui.table_selected(&s.rows.table)
+	if !s.projected || s.list == nil || s.list.manager != s.manager || row < 0 || row >= s.list.units.count do return
+	return s.list.units.data[row], true
+}
+
+launchd_services_selection_id :: proc(app: ^App) -> u64 {
+	s := &app.services
+	if !s.projected || s.list == nil || s.list.manager != s.manager do return 0
+	at := s.rows.table.vl.sel
+	return s.rows.table.ids.data[at] if at >= 0 && at < s.rows.table.ids.count else 0
+}
+
+@(private = "file")
+launchd_services_projection_changed :: proc(app: ^App) -> bool {
+	s := &app.services
+	return s.current.spec != launchd_services_projection_spec(app)
+}
+
+@(private = "file")
+launchd_services_projection_spec :: proc(app: ^App) -> Launchd_Service_Projection {
+	table := &app.services.rows.table
+	return {query = app.query, sort = table.sort, descending = table.descending}
+}
+
+@(private = "file")
+launchd_services_apply_selection :: proc(app: ^App) {
+	s := &app.services
+	if !s.projected || s.list == nil || s.select_name == "" || launchd_services_projection_changed(app) do return
+	id := name_id(go_to_service_id(s.manager, s.select_name))
+	if at, ok := collections.get(&s.rows.table.vl.prepared.positions, id); ok &&
+	s.list.units.data[s.rows.table.rows.data[at]].name == s.select_name {
+		ui.list_select(&s.rows.table.vl, at)
+	} else {
+		say(app, i18n.tr("{} is not in this launchd view."), s.select_name)
+	}
+	mem.free(s.select_name, os.heap_allocator())
+	s.select_name = ""
+}
+
+launchd_services_schedule_action :: proc(app: ^App, command: Cmd) {
+	job, ok := selected_service(app)
+	if !ok do return
+	s := &app.services
+	if s.problem != .Ready || services_busy(app) do return
+	if command == .Service_Open_File {
+		if !s.finder_pending.load(.Acquire) && s.detail_for == launchd_services_selection_id(app) && s.detail_problem == .Ready && s.details.path != "" {
+			launchd_services_submit(app, job, .Reveal_File)
+		}
+	} else if job.pid > 0 {
+		launchd_services_submit(app, job, .Reveal_Process)
+	}
+}
+
+launchd_services_update :: proc(app: ^App) {
+	s := &app.services
+	if app.closing || services_busy(app) || s.demo do return
+	project := launchd_services_wants_projection(app, launchd_services_projection_spec(app))
+	job     := launchd_services_detail_job(app)
+	if s.reload || project || job.name != "" { launchd_services_submit(app, job, .None) }
+}
+
+@(private)
+launchd_services_detail_job :: proc(app: ^App) -> (job: Service) {
+	s := &app.services
+	if service_details_seen(app) && (s.reload || (s.problem == .Ready && s.detail_for != launchd_services_selection_id(app))) {
+		job, _ = selected_service(app)
+	}
+	return
+}
+
+@(private = "file")
+launchd_services_wants_projection :: proc(app: ^App, spec: Launchd_Service_Projection) -> bool {
+	s := &app.services
+	return s.list != nil && s.current.spec != spec && (!s.projection_failed || s.failed != spec)
+}
+
+@(private)
+launchd_services_submit :: proc(app: ^App, job: Service, action: Launchd_Service_Action) {
+	s := &app.services
+	if s.cancelled.load(.Acquire) do return
+	expected_start: u64
+	if action == .Reveal_Process {
+		process := find_pid(&app.sampler, job.pid)
+		if process == nil || process.ended || process.start == 0 {
+			say(app, i18n.tr("The launchd process is absent from the process sample."))
+			return
+		}
+		expected_start = process.start
+	}
+	request  := mem.new(Launchd_Service_Request, os.heap_allocator()) or { return }
+	prepared := false
+	defer if !prepared { launchd_services_request_free(request) }
+	request.app        = app
+	request.generation = s.domain_generation
+	request.manager    = s.manager
+	request.reload     = s.reload && action == .None
+	spec := launchd_services_projection_spec(app)
+	request.reproject = action == .None && !request.reload && launchd_services_wants_projection(app, spec)
+	if request.reproject { request.prior = launchd_services_snapshot_hold(s) }
+	request.refresh_interval = time.Duration(app.settings.services_ms) * time.Millisecond
+	spec.query     = strings.clone(spec.query, os.heap_allocator()) or { return }
+	request.spec   = spec
+	request.action = action
+	request.expected_start = expected_start
+	if job.name != "" {
+		request.detail_id         = launchd_services_selection_id(app)
+		request.detail_generation = s.detail_generation
+		request.label        = strings.clone(job.name, os.heap_allocator()) or { return }
+		request.expected_pid = job.pid
+		if action == .Reveal_File { request.expected_path = strings.clone(s.details.path, os.heap_allocator()) or { return } }
+	}
+	link         := ui.task_link(&app.main.state)
+	request.reply = ui.task_reply_reserve(link)
+	ui.task_link_release(link)
+	if request.reply == nil do return
+
+	read_list := request.reload
+	s.in_flight.store(true, .Release)
+	if !tasks.submit(&s.requests, launchd_services_work, request) {
+		s.in_flight.store(false, .Release)
+		return
+	}
+	prepared = true
+	if read_list { s.reload = false }
+}
+
+launchd_services_snapshot_new :: proc() -> (^Launchd_Snapshot, bool) {
+	snapshot := mem.new(Launchd_Snapshot, os.heap_allocator()) or { return nil, false }
+	snapshot.references.store(1, .Relaxed)
+	return snapshot, true
+}
+
+launchd_services_snapshot_hold :: proc(s: ^Services) -> ^Launchd_Snapshot {
+	snapshot := s.current.snapshot
+	if snapshot == nil || s.list != &snapshot.list || snapshot.list.manager != s.manager do return nil
+	_ = snapshot.references.add(1, .Relaxed)
+	return snapshot
+}
+
+launchd_services_snapshot_release :: proc(snapshot: ^Launchd_Snapshot) {
+	if snapshot == nil || snapshot.references.sub(1, .Acq_Rel) != 1 do return
+	ui.table_data_destroy(&snapshot.data)
+	collections.destroy(&snapshot.icons)
+	mem.destroy(&snapshot.list.arena)
+	mem.free(snapshot, os.heap_allocator())
+}
+
+@(private)
+launchd_services_request_free :: proc(data: rawptr) {
+	request := (^Launchd_Service_Request)(data)
+	if request.reply != nil { ui.task_reply_release(request.reply) }
+	launchd_services_snapshot_release(request.prior)
+	launchd_services_generation_free(&request.projection)
+	mem.free(request.spec.query, os.heap_allocator())
+	mem.free(request.label, os.heap_allocator())
+	mem.free(request.expected_path, os.heap_allocator())
+	mem.destroy(&request.detail_arena)
+	mem.free(request, os.heap_allocator())
+}
+
+@(private = "file")
+launchd_services_generation_free :: proc(generation: ^Launchd_Service_Generation) {
+	launchd_services_snapshot_release(generation.snapshot)
+	collections.destroy(&generation.rows)
+	ui.fixed_rows_destroy(&generation.fixed)
+	mem.free(generation.folded, os.heap_allocator())
+	mem.free(generation.spec.query, os.heap_allocator())
+}
+
+@(private)
+launchd_services_reclaim :: proc(s: ^Services) {
+	if retired := s.retired.exchange(nil, .Acq_Rel); retired != nil { launchd_services_request_free(retired) }
+}
+
+@(private)
+launchd_services_request_lost :: proc(data: rawptr) {
+	request := (^Launchd_Service_Request)(data)
+	s       := &request.app.services
+	launchd_services_request_free(request)
+	s.in_flight.store(false, .Release)
+}
+
+@(private = "file")
+launchd_services_work :: proc(data: rawptr) {
+	request := (^Launchd_Service_Request)(data)
+	s       := &request.app.services
+	launchd_services_reclaim(s)
+	domain := launchd_domain_target(request.manager)
+	snapshot: ^Launchd_Snapshot
+	if request.reload { request.next = time.monotonic_advance(time.monotonic_now(), request.refresh_interval) }
+	if domain == "" {
+		request.list_problem = .Failed
+	} else if request.reload {
+		snapshot, request.list_problem = launchd_services_read(domain, request.manager, &s.cancelled)
+	} else if request.reproject {
+		snapshot, request.prior = request.prior, nil
+	}
+	if snapshot != nil {
+		if s.cancelled.load(.Acquire) || !launchd_services_project(request, snapshot) {
+			launchd_services_snapshot_release(snapshot)
+			request.projection_failed = true
+			if request.reload { request.list_problem = .Failed }
+		}
+	}
+	if request.detail_id != 0 {
+		request.detail_problem = request.list_problem
+		if request.list_problem == .Ready { launchd_services_read_details(request, domain, &s.cancelled) }
+	}
+	if s.cancelled.load(.Acquire) {
+		launchd_services_request_lost(request)
+	} else {
+		launchd_services_reply(request)
+	}
+}
+
+@(private)
+launchd_services_reply :: proc(request: ^Launchd_Service_Request) {
+	// Posting can dispose of the request before it returns.
+	reply        := request.reply
+	request.reply = nil
+	_ = ui.task_reply_post(reply, launchd_services_post, request, launchd_services_request_lost)
+}
+
+@(private = "file")
+launchd_services_read :: proc(domain: string, manager: Manager, cancelled: ^Atomic(bool)) -> (^Launchd_Snapshot, Launchd_Read) {
+	// Domain output includes endpoint tables beyond the services we need. Cap the entire response.
+	domain_limit :: 4 * 1024 * 1024
+	heap   := os.heap_allocator()
+	buffer := mem.make_slice_non_zeroed(u8, domain_limit + 1, heap) or { return nil, .Failed }
+	defer mem.free(buffer, heap)
+	text, result := launchd_print(domain, buffer, cancelled)
+	if result != .Ready do return nil, result
+	jobs   := collections.array_make(Launchd_Job, allocator = context.temp_allocator)
+	parsed := launchd_print_jobs(text, domain, &jobs, context.temp_allocator)
+	if parsed != .Valid do return nil, launchd_parse_result(parsed)
+	return launchd_services_build_reading(manager, domain, collections.to_slice(&jobs), cancelled)
+}
+
+@(private)
+launchd_services_build_reading :: proc(
+	manager: Manager, domain: string, jobs: []Launchd_Job, cancelled: ^Atomic(bool), backing: Allocator = os.page_allocator(),
+) -> (reading: ^Launchd_Snapshot, result: Launchd_Read) {
+	snapshot := launchd_services_snapshot_new() or { return nil, .Failed }
+	defer if reading == nil { launchd_services_snapshot_release(snapshot) }
+	list        := &snapshot.list
+	data        := &snapshot.data
+	list.manager = manager
+	list.arena   = mem.growing_arena_make(backing)
+	allocator   := mem.allocator(&list.arena)
+	domain_name := strings.clone(domain, allocator) or { return nil, .Failed }
+	data.cols    = len(SERVICE_COLUMNS)
+	list.units.allocator, snapshot.icons.allocator = allocator, allocator
+	data.ids.allocator, data.search.allocator, data.tones.allocator = allocator, allocator, allocator
+	data.cells.allocator, data.nums.allocator = allocator, allocator
+	count      := len(jobs)
+	cell_count := count * data.cols
+	if collections.resize(&list.units, count) != .None ||
+	collections.resize(&snapshot.icons, count) != .None ||
+	collections.resize(&data.ids, count) != .None ||
+	collections.resize(&data.search, count) != .None ||
+	collections.resize(&data.tones, count) != .None ||
+	collections.resize(&data.cells, cell_count) != .None ||
+	collections.resize(&data.nums, cell_count) != .None {
+		return nil, .Failed
+	}
+
+	for job, index in jobs {
+		if cancelled.load(.Acquire) do return nil, .Cancelled
+		label := strings.clone(job.label, allocator) or { return nil, .Failed }
+		state := i18n.tr("Not running")
+		tone  := ui.Table_Tone.Dim
+		pid   := ""
+		if job.pid > 0 {
+			state, tone, pid = i18n.tr("Running"), .Normal, fmt.to_string("{}", job.pid, allocator = allocator)
+			if pid == "" do return nil, .Failed
+			list.running += 1
+		}
+		status      := ""
+		sort_status := f64(min(i32)) - 1 // Unknown sorts before any actual status.
+		if value, known := job.exit_status.?; known {
+			status, sort_status = fmt.to_string("{}", value, allocator = allocator), f64(value)
+			if status == "" do return nil, .Failed
+		}
+		state   = strings.clone(state, allocator) or { return nil, .Failed }
+		search := strings.concatenate({ label, " ", domain, " ", state, " ", pid, " ", status }, context.temp_allocator) or { return nil, .Failed }
+		key    := go_to_service_id(manager, label)
+		if key == "" do return nil, .Failed
+		data.search.data[index] = strings.to_lower(search, allocator) or { return nil, .Failed }
+		data.ids.data[index]    = name_id(key)
+		if data.ids.data[index] == 0 do return nil, .Failed // Zero denotes no selected job.
+		data.tones.data[index]     = tone
+		snapshot.icons.data[index] = {glyph = lucide.SETTINGS}
+		list.units.data[index]     = {name = label, description = domain_name, pid = job.pid}
+		cells := [len(SERVICE_COLUMNS)]string {label, state, pid, status}
+		nums  := [len(SERVICE_COLUMNS)]f64 {0, 0, f64(job.pid), sort_status}
+		start := index * data.cols
+		copy(collections.to_slice(&data.cells)[start:start + data.cols], cells[:])
+		copy(collections.to_slice(&data.nums)[start:start + data.cols], nums[:])
+	}
+
+	reading, result = snapshot, .Ready
+	return
+}
+
+@(private)
+launchd_services_read_details :: proc(
+	r: ^Launchd_Service_Request, domain: string, cancelled: ^Atomic(bool),
+	query: Darwin_Reader_Query = proc_pidinfo, print: type_of(launchd_print) = launchd_print,
+) {
+	if !launchd_print_label_ok(r.label) {
+		r.detail_problem = .Wrong_Target
+		return
+	}
+	target := fmt.temp("{}/{}", domain, r.label)
+	if r.action == .Reveal_Process {
+		_, start := darwin_reader_bsd(r.expected_pid, query)
+		if start == 0 || start != r.expected_start {
+			r.detail_problem = .Missing
+			return
+		}
+	}
+	// Detail output includes launchd dictionaries that are not useful to this view.
+	detail_limit :: 256 * 1024
+	heap   := os.heap_allocator()
+	buffer := mem.make_slice_non_zeroed(u8, detail_limit + 1, heap) or { r.detail_problem = .Failed; return }
+	defer mem.free(buffer, heap)
+	text, result    := print(target, buffer, cancelled)
+	r.detail_problem = result
+	if result != .Ready do return
+	details, parsed := launchd_print_details(text, target)
+	r.detail_problem = launchd_parse_result(parsed)
+	if parsed != .Valid do return
+	a := arena_allocator(&r.detail_arena)
+	r.detail_problem = .Failed
+	r.details = {
+		path        = strings.clone(details.path, a) or { return },
+		state       = strings.clone(details.state, a) or { return },
+		kind        = strings.clone(details.kind, a) or { return },
+		pid         = details.pid,
+		exit_status = details.exit_status,
+	}
+	r.detail_problem = .Ready
+	if r.action == .Reveal_Process && details.pid == r.expected_pid && details.pid > 0 {
+		_, start := darwin_reader_bsd(details.pid, query)
+		if start == r.expected_start { r.process_start = start }
+	}
+}
+
+@(private)
+launchd_services_project :: proc(r: ^Launchd_Service_Request, snapshot: ^Launchd_Snapshot, row_allocator: Allocator = os.heap_allocator()) -> bool {
+	data       := &snapshot.data
+	next       := &r.projection
+	spec       := r.spec
+	next.folded = strings.to_lower(spec.query, os.heap_allocator()) or { return false }
+	next.rows.allocator = os.heap_allocator()
+	if collections.array_reserve(&next.rows, data.ids.count) != .None do return false
+
+	for text, index in collections.to_slice(&data.search) {
+		if next.folded == "" || strings.contains(text, next.folded) {
+			if collections.append(&next.rows, index) != .None do return false
+		}
+	}
+
+	rows := collections.to_slice(&next.rows)
+	if spec.sort >= 0 {
+		Sort :: struct { data: ^ui.Table_Data, column: int, number: bool }
+		sort         := Sort {data, spec.sort, SERVICE_COLUMNS[spec.sort].number}
+		sort_context := context
+		sort_context.user_ptr = &sort
+		context = sort_context
+		slice.sort_by(rows, proc(left, right: int) -> bool {
+				order := (^Sort)(context.user_ptr)
+				data  := order.data
+				col   := order.column
+				if order.number {
+					a, b := data.nums.data[left * data.cols + col], data.nums.data[right * data.cols + col]
+					if a != b do return a < b
+				} else {
+					relation := ascii.compare_natural(ui.table_data_text(data, left, col), ui.table_data_text(data, right, col))
+					if relation != 0 do return relation < 0
+				}
+				labels := ascii.compare_natural(ui.table_data_text(data, left, 0), ui.table_data_text(data, right, 0))
+				return labels < 0 || (labels == 0 && left < right)
+			})
+		if spec.descending { slice.reverse(rows) }
+	}
+	ids := mem.make_slice_non_zeroed(u64, len(rows), context.temp_allocator) or { return false }
+
+	for row, index in rows { ids[index] = data.ids.data[row] }
+
+	next.fixed = ui.fixed_rows_prepare(ids, allocator = row_allocator) or_return
+	next.spec, r.spec.query = spec, ""
+	next.snapshot = snapshot
+	return true
+}
+
+@(private)
+launchd_services_post :: proc(data: rawptr, _: u64) {
+	r   := (^Launchd_Service_Request)(data)
+	app := r.app
+	s   := &app.services
+	defer {
+		// The next worker reclaims this request before it can deliver another one.
+		assert(s.retired.load(.Acquire) == nil)
+		s.retired.store(r, .Release)
+		s.in_flight.store(false, .Release)
+		launchd_services_update(app)
+	}
+	if app.closing || r.generation != s.domain_generation do return
+	if r.reload {
+		s.next      = r.next
+		s.problem   = r.list_problem
+		s.readings += 1
+		if s.problem != .Ready { s.detail_for = 0 }
+	}
+	if r.projection.snapshot != nil {
+		launchd_services_take_projection(app, r)
+		s.projection_failed = false
+	} else if r.projection_failed {
+		s.failed, r.spec    = r.spec, s.failed
+		s.projection_failed = true
+		if !r.reload { say(app, i18n.tr("Could not prepare the Services rows.")) }
+	}
+	if s.problem == .Ready && r.detail_id != 0 && r.detail_id == launchd_services_selection_id(app) {
+		if r.action == .None {
+			if r.detail_generation == s.detail_generation && service_details_shown(app) {
+				s.detail_arena, r.detail_arena = r.detail_arena, s.detail_arena
+				s.details, s.detail_for, s.detail_problem = r.details, r.detail_id, r.detail_problem
+				s.pane.serial += 1
+			}
+		} else {
+			launchd_services_finish_action(app, r)
+		}
+	}
+}
+
+@(private = "file")
+launchd_services_take_projection :: proc(app: ^App, request: ^Launchd_Service_Request) {
+	s     := &app.services
+	table := &s.rows.table
+	id    := launchd_services_selection_id(app)
+	query_changed := table.query != request.projection.folded
+	s.current, request.projection = request.projection, s.current
+	request.projection.fixed      = ui.vlist_replace_fixed(&table.vl, &s.current.fixed)
+	snapshot := s.current.snapshot
+	s.list    = &snapshot.list
+	s.rows.data, s.rows.icons = snapshot.data, snapshot.icons
+	table.rows  = s.current.rows
+	ids        := table.vl.prepared.ids
+	table.ids   = {data = ([^]u64)(raw_data(ids)), count = len(ids)}
+	table.query = s.current.folded
+	table.highlight    = table.query
+	table.ids_version += 1
+	s.projected        = true
+	table.vl.sel       = -1
+	if at, found := collections.get(&table.vl.prepared.positions, id); found && (!query_changed || table.query == "") {
+		if query_changed { ui.list_select(&table.vl, at) } else { table.vl.sel = at }
+	} else if table.query != "" && table.ids.count > 0 {
+		if query_changed { ui.vlist_scroll_to(&table.vl, 0) }
+		ui.list_select(&table.vl, 0)
+	}
+	launchd_services_apply_selection(app)
+}
+
+@(private = "file")
+launchd_services_finish_action :: proc(app: ^App, r: ^Launchd_Service_Request) {
+	if r.detail_problem != .Ready {
+		say(app, "{}", launchd_read_problem(r.detail_problem))
+		return
+	}
+	switch r.action {
+	case .None:
+	case .Reveal_File:
+		if r.details.path == r.expected_path && r.details.path != "" {
+			launchd_services_finder_reveal(app, r.details.path)
+		} else {
+			app.services.detail_for = 0
+			say(app, i18n.tr("The launchd definition path changed. Read the job details again."))
+		}
+	case .Reveal_Process:
+		process := find_proc(&app.sampler, r.details.pid, r.process_start)
+		if r.process_start == 0 || process == nil || process.ended || !processes_reveal(app, r.details.pid, r.process_start) {
+			say(app, i18n.tr("The launchd process changed or is absent from the process sample."))
+		}
+	}
+}
+
+@(private = "file")
+launchd_services_finder_reveal :: proc(app: ^App, path: string) {
+	request := mem.new(Launchd_Finder_Request, os.heap_allocator()) or {
+		say(app, i18n.tr("Could not request the launchd path in Finder."))
+		return
+	}
+	request.app  = app
+	request.path = strings.clone(path, os.heap_allocator()) or_else ""
+	if request.path == "" {
+		launchd_services_finder_free(request)
+		say(app, i18n.tr("Could not request the launchd path in Finder."))
+		return
+	}
+	app.services.finder_pending.store(true, .Release)
+	if !ui.task(&app.main.state, launchd_services_finder_work, launchd_services_finder_done, request, launchd_services_finder_lost) {
+		say(app, i18n.tr("Could not request the launchd path in Finder."))
+	}
+}
+
+@(private = "file")
+Launchd_Finder_Request :: struct { app: ^App, path: string, revealed: bool }
+
+@(private = "file")
+launchd_services_finder_free :: proc(data: rawptr) {
+	request := (^Launchd_Finder_Request)(data)
+	mem.free(request.path, os.heap_allocator())
+	mem.free(request, os.heap_allocator())
+}
+
+@(private = "file")
+launchd_services_finder_lost :: proc(data: rawptr) {
+	request := (^Launchd_Finder_Request)(data)
+	pending := &request.app.services.finder_pending
+	launchd_services_finder_free(request)
+	pending.store(false, .Release)
+}
+
+@(private = "file")
+launchd_services_finder_work :: proc(data: rawptr) {
+	request := (^Launchd_Finder_Request)(data)
+	if request.app.services.cancelled.load(.Acquire) do return
+	request.revealed = platform.reveal_in_folder(request.path)
+}
+
+@(private = "file")
+launchd_services_finder_done :: proc(data: rawptr, _: u64) {
+	request := (^Launchd_Finder_Request)(data)
+	defer launchd_services_finder_free(request)
+	app := request.app
+	app.services.finder_pending.store(false, .Release)
+	if app.closing do return
+	if !request.revealed { say(app, i18n.tr("Finder could not reveal the launchd path.")) }
+}

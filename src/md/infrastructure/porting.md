@@ -12,8 +12,12 @@ Share only what means the same thing on every system:
 - Performance counters and graphs (`machine.fm`, `gpu.fm`, `perf_view.fm`).
 - Network sockets (`connections.fm`, `connections_view.fm`).
 
-Keep every system call and every platform-divergent section in whole files chosen by Formula's build suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`, or `#+build !windows`).
-Do not sprinkle `when ODIN_OS` checks inside shared views or models.
+Keep system calls and platform policy in files selected for that system. Use a negative build constraint when two systems share the same implementation.
+The window loop calls platform lifecycle procedures at the same points on all systems.
+On macOS, the worker owns process projections and the initial demo sample. The UI requests a projection and uses its published rows.
+Linux and Windows use their existing process rows and wait for the first sample.
+Keep these publication and ownership rules in sampling and process view adapters. Keep shared drawing and selection operations independent of the platform.
+Use the same boundary for fixtures: shared tests check common behavior, and platform fixtures supply native availability or lifetime rules.
 Do not add descriptor tables, plugin interfaces, or lowest-common structs with fields that stay empty on one system.
 Duplicate a few lines in a platform view rather than share a wrong abstraction.
 
@@ -51,10 +55,23 @@ A dump of a process that has not finished starting, or that changes while it is 
 - `CallNtPowerInformation` gives the nominal frequency on most recent processors.
 - Task Scheduler's folder and the files of other users' processes are an administrator's.
 
-## The macOS process view
+## macOS
 
-The macOS entry point runs [a separate read-only process view](../features/darwin_processes.md).
-The existing fallback readers do not feed that view.
+The [Darwin adapters](../features/darwin_processes.md) feed the application models and sampling loop.
+Give launchd, login items and process permissions their own views when their controls differ from Linux and Windows.
+Keep the common shell, settings, section navigation and command dispatch.
+The shared command table copies the platform labels when the module starts. Make these labels constants.
+With runtime variables the table can copy an empty string before the platform file initializes it.
+Keep the English key with each platform so the catalogue includes both systemd and launchd commands.
+
+### macOS preferences
+
+Use the shared registry for command-line overrides, the settings page and saved choices.
+Give launchd its own domain preference. A System, User or GUI domain is part of the service selection.
+Keep table layout, including column visibility, sampling intervals, and the last section in the shared preference file.
+Use the columns in each platform's tables as the source for layout keys.
+The bundle is installed and replaced outside Inspecteur. Show installation guidance and a link to releases in Settings.
+Do not register executable update controls or start the updater on macOS.
 
 ## Why platform-specific views exist
 

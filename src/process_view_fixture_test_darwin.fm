@@ -1,0 +1,22 @@
+#module inspecteur
+
+#import "std:testing"
+
+process_view_fixture_prepare :: proc(t: ^testing.T, app: ^App, own_pid: i32) -> bool {
+	process_view_activate(app)
+	job := Process_View_Job {.app, sampler = &app.sampler, catalog = &app.catalog, tree = true, sort = int(Column.PID), .own_pid}
+	process_view_work(&job)
+	if !testing.expect(t, job.ready, "prepare the virtual process rows") {
+		process_projection_release(job.after)
+		return false
+	}
+	process_view_publish(&job)
+	return true
+}
+
+process_view_fixture_destroy :: proc(app: ^App) {
+	process_view_stop(app)
+	process_view_destroy(app)
+}
+
+process_view_fixture_unknown_name :: proc() -> string { return "—" }

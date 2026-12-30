@@ -1,0 +1,4 @@
+#+build !darwin
+#module inspecteur
+
+PERF_NATIVE_ABSENCE :: false

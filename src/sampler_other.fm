@@ -1,0 +1,8 @@
+#+build !darwin
+#module inspecteur
+
+proc_refresh_facts :: proc(_: ^Proc, _: Proc_Facts, _: ^Catalog) -> bool { return false }
+
+proc_catalog_entry :: proc(catalog: ^Catalog, p: ^Proc, facts: Proc_Facts) -> int { return catalog != nil ?catalog_match(catalog, p.name, p.exe, facts.scope, p.cmdline): -1 }
+
+proc_update_interval :: proc(_: ^Proc, _: Proc_Counters, _: bool, _: f64, _: u64) {}

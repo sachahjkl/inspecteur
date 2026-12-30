@@ -1,0 +1,318 @@
+#+build darwin
+#module inspecteur
+
+#import "std:bytes"
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/sysctl.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/socket.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/route.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if_var.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if_dl.h
+@(private = "file") CTL_NET :: i32(4)
+@(private = "file") AF_ROUTE :: i32(17)
+@(private = "file") AF_LINK :: u8(18)
+@(private = "file") AF_INET :: u8(2)
+@(private = "file") AF_INET6 :: u8(30)
+@(private = "file") NET_RT_IFLIST2 :: i32(6)
+@(private = "file") RTM_VERSION :: u8(5)
+@(private = "file") RTM_IFINFO2 :: u8(0x12)
+@(private = "file") RTA_IFP :: i32(0x10)
+@(private = "file") IFF_UP :: i32(0x01)
+@(private = "file") IFF_RUNNING :: i32(0x40)
+@(private = "file") IF_NAMESIZE :: 16
+@(private = "file") BITS_PER_MEGABIT :: 1_000_000
+// Keep a bounds check on the kernel route snapshot before reserving temporary memory.
+@(private = "file") ROUTE_MAX_BYTES :: 4 * 1024 * 1024
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/if_types.h
+@(private = "file") IFT_ETHER :: u8(0x06)
+@(private = "file") IFT_LOOP :: u8(0x18)
+@(private = "file") IFT_PPP :: u8(0x17)
+@(private = "file") IFT_BRIDGE :: u8(0xd1)
+@(private = "file") IFT_CELLULAR :: u8(0xff)
+
+@(private = "file")
+Darwin_Machine_Route_Header :: struct { length: u16, version, kind: u8 }
+
+@(private = "file")
+Darwin_Machine_Route_Interface :: struct {
+	header: Darwin_Machine_Route_Header,
+	addresses, flags: i32,
+	index: u16,
+	send_length, send_maximum, send_drops, timer: i32,
+	kind, type_length, physical, address_length, header_length, receive_quota, transmit_quota, unused: u8,
+	mtu, metric: u32,
+	baud, input_packets, input_errors, output_packets, output_errors, collisions, received, sent: u64,
+	multicast, drops, no_protocol:       u64,
+	receive_timing, transmit_timing:     u32,
+	change_seconds, change_microseconds: i32,
+}
+
+@(private = "file")
+Darwin_Machine_Link_Header :: struct {
+	length, family: u8,
+	index: u16,
+	kind, name_length, address_length, selector_length: u8,
+}
+
+#assert(size_of(Darwin_Machine_Route_Header) == 4)
+#assert(size_of(Darwin_Machine_Route_Interface) == 152)
+#assert(offset_of(Darwin_Machine_Route_Interface, index) == 12)
+#assert(offset_of(Darwin_Machine_Route_Interface, kind) == 32)
+#assert(offset_of(Darwin_Machine_Route_Interface, baud) == 48)
+#assert(offset_of(Darwin_Machine_Route_Interface, received) == 96)
+#assert(offset_of(Darwin_Machine_Route_Interface, sent) == 104)
+#assert(size_of(Darwin_Machine_Link_Header) == 8)
+#assert(offset_of(Darwin_Machine_Link_Header, name_length) == 5)
+
+// https://github.com/apple-oss-distributions/Libinfo/blob/main/gen.subproj/ifaddrs.h
+// https://github.com/apple-oss-distributions/Libinfo/blob/main/lookup.subproj/netdb.h
+@(private = "file") NI_NUMERICHOST :: i32(0x02)
+@(private = "file") NI_MAXHOST :: 1025
+@(private = "file")
+Darwin_Machine_Socket_Address :: struct { length, family: u8 }
+@(private = "file")
+Darwin_Machine_Interface_Address :: struct {
+	next:  ^Darwin_Machine_Interface_Address,
+	name:  cstring,
+	flags: u32,
+	address, netmask, destination: ^Darwin_Machine_Socket_Address,
+	data: rawptr,
+}
+
+#assert(size_of(Darwin_Machine_Interface_Address) == 56)
+#assert(offset_of(Darwin_Machine_Interface_Address, flags) == 16)
+#assert(offset_of(Darwin_Machine_Interface_Address, address) == 24)
+#assert(offset_of(Darwin_Machine_Interface_Address, data) == 48)
+
+@(private = "file")
+darwin_machine_network_system :: #foreign "/usr/lib/libSystem.B.dylib"
+@(private = "file")
+#foreign darwin_machine_network_system {
+	sysctl :: proc "c" (name: [^]i32, count: u32, value: rawptr, size: ^uint, new_value: rawptr, new_size: uint) -> i32 ---
+	getifaddrs :: proc "c" (entries: ^^Darwin_Machine_Interface_Address) -> i32 ---
+	freeifaddrs :: proc "c" (entries: ^Darwin_Machine_Interface_Address) ---
+	getnameinfo :: proc "c" (address: ^Darwin_Machine_Socket_Address, length: u32, host: [^]u8, host_size: u32, service: rawptr, service_size: u32, flags: i32) -> i32 ---
+}
+
+@(private = "file")
+darwin_machine_route_read :: proc() -> []u8 {
+	// Family and index zero select all address families and interfaces for PF_ROUTE.
+	all :: i32(0)
+	query := [6]i32 {CTL_NET, AF_ROUTE, all, all, NET_RT_IFLIST2, all}
+	size: uint
+	if sysctl(&query[0], u32(len(query)), nil, &size, nil, 0) != 0 || size == 0 || size > ROUTE_MAX_BYTES do return nil
+	data := mem.make_slice(u8, int(size), context.temp_allocator) or_else nil
+	if len(data) == 0 do return nil
+	if sysctl(&query[0], u32(len(query)), &data[0], &size, nil, 0) != 0 || size > uint(len(data)) do return nil
+	return data[:int(size)]
+}
+
+@(private = "file")
+darwin_machine_route_copy :: proc(data: []u8, value: ^$T) -> bool {
+	if len(data) < size_of(T) do return false
+	// Route messages have four-byte alignment, even when some fields require eight.
+	output := ([^]u8)(value)
+	copy(output[:size_of(T)], data[:size_of(T)])
+	return true
+}
+
+darwin_machine_network :: proc(out: ^collections.Array(Net_Info), counters: ^collections.Array(Net_Counters), reader: ^Machine_Reader) {
+	raw      := darwin_machine_route_read()
+	complete := false
+	defer if reader != nil {
+		if complete {
+			reader.links, reader.next_links = reader.next_links, reader.links
+		} else {
+			collections.clear(&reader.links)
+			collections.clear(counters)
+		}
+	}
+	if len(raw) == 0 do return
+	if reader != nil { collections.clear(&reader.next_links) }
+
+	for data := raw; len(data) > 0; {
+		message: Darwin_Machine_Route_Header
+		if !darwin_machine_route_copy(data, &message) || int(message.length) > len(data) || message.length < size_of(Darwin_Machine_Route_Header) {
+			if out != nil { collections.clear(out) }
+			return
+		}
+		payload := data[:int(message.length)]
+		data     = data[int(message.length):]
+		if message.version != RTM_VERSION || message.kind != RTM_IFINFO2 do continue
+		reading := darwin_machine_network_record(payload, out != nil) or_continue
+		if out != nil { _ = collections.append(out, reading.info) }
+		if counters != nil {
+			darwin_machine_network_widen(reader, &reading)
+			_ = collections.append(counters, reading.counters)
+		}
+	}
+
+	complete = true
+	if out != nil { darwin_machine_network_addresses(out) }
+}
+
+@(private = "file")
+Darwin_Machine_Network_Reading :: struct {
+	info:     Net_Info,
+	counters: Net_Counters,
+	index:    u16,
+	change_seconds, change_microseconds: i32,
+}
+
+Darwin_Machine_Link_Counts :: struct {
+	name:   [IF_NAMESIZE]u8,
+	length: int,
+	change_seconds, change_microseconds: i32,
+	raw_rx, raw_tx, rx, tx: u64,
+}
+
+@(private = "file")
+darwin_machine_network_advance :: proc(before, after, extended: u64) -> u64 {
+	if after >= before do return extended + (after - before)
+	// Ventura's rtsock.c rounds the counters down and narrows them to 32 bits for non-platform binaries.
+	// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/net/rtsock.c
+	if before <= u64(max(u32)) && after <= u64(max(u32)) do return extended + (u64(max(u32)) + 1 - before) + after
+	return after
+}
+
+@(private = "file")
+darwin_machine_network_widen :: proc(reader: ^Machine_Reader, reading: ^Darwin_Machine_Network_Reading) {
+	next := Darwin_Machine_Link_Counts {
+		raw_rx = reading.counters.rx, raw_tx = reading.counters.tx, rx = reading.counters.rx, tx = reading.counters.tx,
+		change_seconds = reading.change_seconds, change_microseconds = reading.change_microseconds,
+	}
+	next.length = copy(next.name[:], transmute([]u8) reading.counters.name)
+	if previous, found := collections.get(&reader.links, reading.index); found && string(previous.name[:previous.length]) == reading.counters.name {
+		changed := previous.change_seconds != next.change_seconds || previous.change_microseconds != next.change_microseconds
+		if !changed || next.raw_rx >= previous.raw_rx { next.rx = darwin_machine_network_advance(previous.raw_rx, next.raw_rx, previous.rx) }
+		if !changed || next.raw_tx >= previous.raw_tx { next.tx = darwin_machine_network_advance(previous.raw_tx, next.raw_tx, previous.tx) }
+		reading.counters.rx, reading.counters.tx = next.rx, next.tx
+	}
+	_ = collections.set(&reader.next_links, reading.index, next)
+}
+
+@(private = "file")
+darwin_machine_network_record :: proc(data: []u8, details: bool) -> (reading: Darwin_Machine_Network_Reading, ok: bool) {
+	entry: Darwin_Machine_Route_Interface
+	if !darwin_machine_route_copy(data, &entry) || entry.addresses != RTA_IFP do return
+	payload := data[size_of(Darwin_Machine_Route_Interface):]
+	link: Darwin_Machine_Link_Header
+	if !darwin_machine_route_copy(payload, &link) || link.family != AF_LINK || link.index != entry.index ||
+	link.name_length == 0 || link.name_length >= IF_NAMESIZE do return
+	name\  _end := size_of(Darwin_Machine_Link_Header) + int(link.name_length)
+	address_end := name_end + int(link.address_length)
+	if int(link.length) > len(payload) || address_end > int(link.length) do return
+	name         := string(payload[size_of(Darwin_Machine_Link_Header):name_end])
+	reading.index = entry.index
+	reading.change_seconds, reading.change_microseconds = entry.change_seconds, entry.change_microseconds
+	reading.counters = {name, entry.received, entry.sent}
+	if details {
+		info     := &reading.info
+		info.name = name
+		info.up   = (entry.flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING)
+		info.speed_mbps = int(entry.baud / BITS_PER_MEGABIT)
+		switch entry.kind {
+		case IFT_ETHER: info.kind = "Network interface" // Ethernet framing also covers Wi-Fi.
+		case IFT_LOOP: info.kind = "Loopback"
+		case IFT_PPP: info.kind = "Point-to-point"
+		case IFT_BRIDGE: info.kind = "Bridge"
+		case IFT_CELLULAR: info.kind = "Cellular"
+		case: info.kind = "Network interface"
+		}
+		// Omit the all-zero address used when the kernel withholds the link address.
+		address := payload[name_end:address_end]
+		any_set := false
+
+		for byte in address { any_set = any_set || byte != 0 }
+
+		if any_set { info.mac = darwin_machine_network_link_text(address) }
+	}
+	return reading, true
+}
+
+@(private = "file")
+darwin_machine_network_link_text :: proc(address: []u8) -> string {
+	text := collections.array_make(string, len(address), context.temp_allocator)
+
+	for byte in address { _ = collections.append(&text, fmt.temp("{:02x}", byte)) }
+
+	return strings.join(collections.to_slice(&text), ":", context.temp_allocator) or_else ""
+}
+
+@(private = "file")
+darwin_machine_network_addresses :: proc(out: ^collections.Array(Net_Info)) {
+	first: ^Darwin_Machine_Interface_Address
+	if getifaddrs(&first) != 0 || first == nil do return
+	defer freeifaddrs(first)
+
+	for &info in collections.to_slice(out) {
+		addresses := collections.array_make(string, 0, context.temp_allocator)
+
+		for entry := first; entry != nil; entry = entry.next {
+			socket := entry.address
+			if socket == nil || entry.name == nil || string(entry.name) != info.name do continue
+			if socket.family != AF_INET && socket.family != AF_INET6 do continue
+			buffer: [NI_MAXHOST]u8
+			if getnameinfo(socket, u32(socket.length), &buffer[0], u32(len(buffer)), nil, 0, NI_NUMERICHOST) != 0 do continue
+			if value, ok := bytes.cstring_at(buffer, 0); ok {
+				text := strings.clone(value, context.temp_allocator) or_else ""
+				if text != "" { _ = collections.append(&addresses, text) }
+			}
+		}
+
+		info.addrs = collections.to_slice(&addresses)
+	}
+}
+
+@(test)
+darwin_machine_network_refuses_truncated_link_and_preserves_counters :: proc(t: ^testing.T) {
+	INTERFACE_INDEX :: 3
+	NAME :: "en0"
+	ADDRESS\  _BYTES :: 6 // Ethernet MAC address length.
+	RAW_LINK\ _BYTES :: size_of(Darwin_Machine_Link_Header) + len(NAME) + ADDRESS_BYTES
+	// Exercise counters above four GiB on a kernel that supplies the full-width record.
+	RECEIVED :: u64(max(u32)) + 4096
+	SENT :: u64(max(u32)) + 8192
+	SPEED := u64(1000 * BITS_PER_MEGABIT)
+	wire: [size_of(Darwin_Machine_Route_Interface) + RAW_LINK_BYTES]u8
+	entry := Darwin_Machine_Route_Interface {
+		header = {length = u16(len(wire)), version = RTM_VERSION, kind = RTM_IFINFO2},
+		addresses = RTA_IFP, flags = IFF_UP | IFF_RUNNING, index = INTERFACE_INDEX, kind = IFT_ETHER,
+		baud = SPEED, received = RECEIVED, sent = SENT,
+	}
+	link := Darwin_Machine_Link_Header {
+		length = RAW_LINK_BYTES, family = AF_LINK, index = INTERFACE_INDEX, kind = IFT_ETHER, name_length = len(NAME),
+		address_length = ADDRESS_BYTES,
+	}
+	entry\ _bytes := ([^]u8)(&entry)
+	link\  _bytes := ([^]u8)(&link)
+	copy(wire[:], entry_bytes[:size_of(Darwin_Machine_Route_Interface)])
+	copy(wire[size_of(Darwin_Machine_Route_Interface):], link_bytes[:size_of(Darwin_Machine_Link_Header)])
+	offset := size_of(Darwin_Machine_Route_Interface) + size_of(Darwin_Machine_Link_Header)
+
+	for character, index in NAME { wire[offset + index] = u8(character) }
+
+	reading, ok := darwin_machine_network_record(wire, true)
+	testing.expect(t, ok)
+	testing.expect_value(t, reading.counters.name, NAME)
+	testing.expect_value(t, reading.counters.rx, RECEIVED)
+	testing.expect_value(t, reading.counters.tx, SENT)
+	testing.expect_value(t, reading.info.speed_mbps, int(SPEED / BITS_PER_MEGABIT))
+	_, complete := darwin_machine_network_record(wire[:len(wire) - 1], true)
+	testing.expect(t, !complete, "the route message must contain the entire link address")
+}
+
+@(test)
+darwin_machine_network_extends_ventura_narrowed_counters :: proc(t: ^testing.T) {
+	VENTURA_GRANULARITY :: u64(1024)
+	COUNTER_SPAN :: u64(max(u32)) + 1
+	before := COUNTER_SPAN - VENTURA_GRANULARITY
+	after  := VENTURA_GRANULARITY
+	testing.expect_value(t, darwin_machine_network_advance(before, after, before), COUNTER_SPAN + after)
+}

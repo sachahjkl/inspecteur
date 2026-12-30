@@ -24,15 +24,19 @@ Dump_Task :: struct {
 
 // Writes a dump of the process `t` (named `name` in the footer) on the chores.
 dump_start :: proc(app: ^App, t: Target, name: string) {
+	if app.closing do return
 	d := &app.dump
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: no dump was written")); return }
 	if d.running { say(app, i18n.tr("A dump is being written already")); return }
 	p := find_proc(&app.sampler, t.pid, t.start)
 	if p == nil { say(app, i18n.tr("{} has ended already"), name); return }
-	job      := (mem.new(Dump_Task, context.allocator) or_else nil)
+	job      := mem.new(Dump_Task, context.allocator) or { return }
 	job^      = {target = t, name = (strings.clone(p.name, context.allocator) or_else ""), shown = (strings.clone(name, context.allocator) or_else "")}
 	d.running = true
-	ui.task(&app.main.state, dump_work, dump_done, job, dump_lost)
+	if !ui.task(&app.main.state, dump_work, dump_done, job, dump_lost) {
+		d.running = false
+		return
+	}
 	say(app, i18n.tr("Writing a dump of {}…"), name)
 }
 

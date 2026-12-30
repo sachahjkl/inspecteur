@@ -11,7 +11,7 @@ mem :: #import "std:memory"
 // A Shift range over two background processes, then Ctrl+Shift adds a third: End task chooses the three, named by
 // their count; a new sample that adds a process keeps the selection on its processes.
 @(test)
-the_acts_take_every_process_selected :: proc(t: ^testing.T) {
+process_selection_takes_every_process_selected :: proc(t: ^testing.T) {
 	app := (mem.new(App, context.allocator) or_else nil)
 	defer mem.free(app, context.allocator)
 	defer catalog_destroy(&app.catalog)

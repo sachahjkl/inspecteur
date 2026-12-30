@@ -1,0 +1,13 @@
+#module inspecteur
+
+demo_counter_extra :: proc(counters: ^Proc_Counters) {
+	counters.extra = {
+		bsd_known = true, cpu_known = true, resident_known = true, footprint_known = true, threads_known = true,
+	}
+}
+
+demo_facts_extra :: proc(facts: ^Proc_Facts) {
+	for app in DEMO_APPS {
+		if facts.name == app[3] { facts.extra.demo_app = app[0]; break }
+	}
+}

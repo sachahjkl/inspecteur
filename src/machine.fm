@@ -35,12 +35,16 @@ Cpu_Info :: struct {
 Mem_Fields :: struct {
 	total, free, available, buffers, cached, reclaimable, shared, dirty: u64,
 	swap_total, swap_free, committed, commit_limit: u64,
+	wired, compressed: u64,
+	has_swap, has_wired_compressed: bool,
 }
 
 // What the system says of the machine at one moment: counters since it started, amounts now. The platform's reader
 // fills it; its lists are in the temporary allocator.
 Machine_Counters :: struct {
-	cpu_total_ns, cpu_idle_ns:   u64, // all processors' time, and the part they were idle (or waiting on I/O)
+	cpu_total_ns, cpu_idle_ns: u64, // all processors' time, and the part they were idle (or waiting on I/O)
+	has_cpu:         bool,
+	has_disk_active: bool,
 	core_total_ns, core_idle_ns: collections.Array(u64), // each logical processor's
 	boot_time:  i64, // unix seconds
 	load:       [3]f32, // the load average over 1, 5 and 15 minutes
@@ -73,7 +77,12 @@ temp_label :: proc(t: ^Temp) -> string { return string(t.label[:t.label_len]) }
 
 // The coolest and the hottest of the cores' temperatures told (ok: at least one).
 core_celsius_range :: proc(m: ^Machine) -> (low, high: f32, ok: bool) {
-	for v in collections.to_slice(&m.core_celsius) {
+	return m.core_celsius_low, m.core_celsius_high, m.has_core_celsius
+}
+
+@(private = "file")
+core_celsius_measure :: proc(values: []f32) -> (low, high: f32, ok: bool) {
+	for v in values {
 		if v <= 0 do continue
 		if !ok { low, high, ok = v, v, true; continue }
 		low, high = min(low, v), max(high, v)
@@ -110,6 +119,8 @@ Disk :: struct {
 	mounts:   collections.Array(string), // owned
 	read_bytes, written_bytes, busy_ms: u64,
 	seen: bool, // its counters were read once (a rate needs two readings)
+	rate_available, active_available: bool,
+	active_seen: bool,
 	read_rate, write_rate: f64, // bytes per second
 	active: f32, // percent of the time it was busy
 	listed: bool, // in the last list of the disks
@@ -123,14 +134,23 @@ Net :: struct {
 	addrs:  collections.Array(string), // owned
 	rx, tx: u64,
 	seen:   bool,
+	rate_available:   bool,
+	shown_addresses:  [2][ADDRESSES_SHOWN]string, // borrow from addrs
+	address_counts:   [2]int,
 	rx_rate, tx_rate: f64, // bytes per second
 	listed: bool,
 	rx_hist, tx_hist: History,
 }
 
-// The window's machine. The system's counters are read off its thread; a reading becomes these
-// (machine_apply).
 Machine :: struct {
+	using #as data: Machine_Data,
+	cpu_cursor:     int,
+	gpu: Gpu_Watch,
+	demo_gpu_next_ns: i64,
+}
+
+// The readings and histories can be exchanged without moving the window's controls.
+Machine_Data :: struct {
 	// the CPU
 	total_ns, idle_ns: u64, // all processors' time at the last sample
 	d_total_ns:        u64, // since the sample before (the processes' CPU % is their share of it)
@@ -140,20 +160,22 @@ Machine :: struct {
 	cpu_hist:    History,
 	cpu_samples: [2 * HISTORY_POINTS]ui.Chart_Sample,
 	cpu_columns: [HISTORY_POINTS]ui.Chart_Column,
-	cpu_cursor:  int,
-	cpu_at:      time.Monotonic_Instant, // when cpu_hist got its last point (the Health panel's pulse writes it after)
-	core_hist:   collections.Array(History),
-	boot_time:   i64,
-	load:        [3]f32,
-	has_load:    bool,
-	uptime:      f64,
-	handles:     u64,
-	mhz:         f32, // the processors' mean frequency now (read while the CPU is shown)
-	core_mhz:    collections.Array(f32), // each logical processor's (read while the CPU is shown; 0: not told)
-	temps:       [TEMPS_MAX]Temp, // the processor's temperatures, the package's first
-	temp_count:  int,
-	temp_hist:   History, // the package's
-	core_celsius:     collections.Array(f32), // each logical processor's core's temperature (0: not told; empty: none told)
+	cpu_seen, cpu_available: bool,
+	cpu_at:     time.Monotonic_Instant, // when cpu_hist got its last point (the Health panel's pulse writes it after)
+	core_hist:  collections.Array(History),
+	boot_time:  i64,
+	load:       [3]f32,
+	has_load:   bool,
+	uptime:     f64,
+	handles:    u64,
+	mhz:        f32, // the processors' mean frequency now (read while the CPU is shown)
+	core_mhz:   collections.Array(f32), // each logical processor's (read while the CPU is shown; 0: not told)
+	temps:      [TEMPS_MAX]Temp, // the processor's temperatures, the package's first
+	temp_count: int,
+	temp_hist:  History, // the package's
+	core_celsius: collections.Array(f32), // each logical processor's core's temperature (0: not told; empty: none told)
+	core_celsius_low, core_celsius_high: f32,
+	has_core_celsius: bool,
 	pressure:         [Pressure_Kind]Pressure,
 	pressure_hist:    [Pressure_Kind]History, // `some` over 10 s
 	has_pressure:     bool,
@@ -161,25 +183,34 @@ Machine :: struct {
 	throttled_before: u64, // at the first sample: what was before Inspecteur
 	disk_hist, net_hist: History, // all the disks' bytes per second, all the interfaces' (the summary)
 	disk_rate, net_rate: f64,
-	info:      Cpu_Info,
-	info_read: bool,
+	disk_rates_available, net_rates_available: bool,
+	busiest_disk: int,
+	info:         Cpu_Info,
+	info_read:    bool,
 	// the memory
 	mem:      Mem_Fields,
 	mem_hist: History, // percent in use
 	// the devices
 	disks: collections.Array(Disk),
 	nets:  collections.Array(Net),
-	gpu:   Gpu_Watch,
 	gpus:  collections.Array(Gpu),
-	gpu_readings: int, // the GPUs' reading the graphs have a point of
-	last_ns:      i64,
-	samples:      int,
+	owns_gpu_vendors: bool,
+	gpu_processes:    collections.Array(Gpu_Proc),
+	gpu_readings:     int, // the GPUs' reading the graphs have a point of
+	last_ns: i64,
+	samples: int,
 }
 
-machine_init :: proc(m: ^Machine, demo: ^Demo) { gpu_start(&m.gpu, demo) }
+machine_init :: proc(m: ^Machine, demo: ^Demo) {
+	#if !PERF_NATIVE_ABSENCE { gpu_start(&m.gpu, demo) }
+}
 
 machine_destroy :: proc(m: ^Machine) {
-	gpu_stop(&m.gpu)
+	#if !PERF_NATIVE_ABSENCE { gpu_stop(&m.gpu) }
+	machine_data_destroy(m)
+}
+
+machine_data_destroy :: proc(m: ^Machine) {
 	collections.destroy(&m.core_total)
 	collections.destroy(&m.core_idle)
 	collections.destroy(&m.core_cpu)
@@ -195,7 +226,12 @@ machine_destroy :: proc(m: ^Machine) {
 	for &n in collections.to_slice(&m.nets) { net_free(&n) }
 
 	collections.destroy(&m.nets)
+	if m.owns_gpu_vendors {
+		for gpu in collections.to_slice(&m.gpus) { mem.free(gpu.read.vendor, context.allocator) }
+	}
 	collections.destroy(&m.gpus)
+	collections.destroy(&m.gpu_processes)
+	m.data = {}
 }
 
 @(private = "file")
@@ -226,12 +262,12 @@ mem_used :: proc(m: ^Machine) -> u64 { return m.mem.total - min(m.mem.available,
 // frequencies when they were read. The reading's `ask.history`: the sample is one of the period's, which the graphs get a
 // point of (not one made sooner, after a signal).
 machine_apply :: proc(m: ^Machine, r: ^Reading) {
-	dt        := m.last_ns > 0 ?f64(r.now_ns - m.last_ns) / 1e9: 0
+	dt        := m.samples > 0 ?f64(r.now_ns - m.last_ns) / 1e9: 0
 	m.last_ns  = r.now_ns
 	m.samples += 1
 	if r.listed { devices_merge(m, collections.to_slice(&r.disks), collections.to_slice(&r.nets)) }
 	machine_take(m, r.machine, dt, r.ask.history)
-	gpus_sample(m, r.ask.history)
+	#if !PERF_NATIVE_ABSENCE { gpus_sample(m, r.ask.history) }
 	if r.info_read {
 		mem.free(m.info.model, context.allocator)
 		m.info, m.info_read = r.info, true
@@ -251,96 +287,199 @@ cpu_chart :: proc(m: ^Machine) -> ui.Chart {
 	return {samples = m.cpu_samples[end - n:end], columns = m.cpu_columns[:n], low = 0, high = 100}
 }
 
+machine_cpu_cursor_latest :: proc(m: ^Machine) {
+	m.cpu_cursor = max(m.cpu_hist.count - 1, 0)
+}
+
 // The rates and the points of the graphs from a reading `dt` seconds after the last.
 machine_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history: bool) {
-	first       := m.total_ns == 0
-	m.d_total_ns = first ?0: c.cpu_total_ns - min(m.total_ns, c.cpu_total_ns)
-	if m.d_total_ns > 0 { m.cpu = busy_percent(m.total_ns, m.idle_ns, c.cpu_total_ns, c.cpu_idle_ns) }
-	m.total_ns, m.idle_ns = c.cpu_total_ns, c.cpu_idle_ns
-	n := c.core_total_ns.count
-	if m.core_total.count != n {
-		_ = collections.resize(&m.core_total, n)
-		_ = collections.resize(&m.core_idle, n)
-		_ = collections.resize(&m.core_cpu, n)
-		_ = collections.resize(&m.core_hist, n)
-	}
-
-	for i in 0..<n {
-		if m.core_total.data[i] > 0 { m.core_cpu.data[i] = busy_percent(m.core_total.data[i], m.core_idle.data[i], c.core_total_ns.data[i], c.core_idle_ns.data[i]) }
-		m.core_total.data[i], m.core_idle.data[i] = c.core_total_ns.data[i], c.core_idle_ns.data[i]
-		if !first && history { ui.value_history_push(&m.core_hist.data[i], m.core_cpu.data[i]) }
-	}
-
-	if !first && history {
-		// Mirror the ring so a paused chart can borrow it across the wrap.
-		at := m.cpu_hist.head
-		m.cpu_samples[at] = {value = f64(m.cpu)}
-		m.cpu_samples[at + HISTORY_POINTS] = m.cpu_samples[at]
-		// One point per column. Its index in the slice never changes.
-		if m.cpu_hist.count < HISTORY_POINTS {
-			m.cpu_columns[at].indices[0] = at
-			m.cpu_columns[at].count      = 1
-		}
-		ui.value_history_push(&m.cpu_hist, m.cpu)
-		m.cpu_cursor = m.cpu_hist.count - 1
-		m.cpu_at     = time.monotonic_now()
-	}
+	first := !m.cpu_seen
+	machine_cpu_take(m, c, history)
 	m.boot_time, m.load, m.has_load, m.uptime, m.handles, m.mem = c.boot_time, c.load, c.has_load, c.uptime, c.handles, c.mem
-	if history { ui.value_history_push(&m.mem_hist, m.mem.total > 0 ?100 * f32(f64(mem_used(m)) / f64(m.mem.total)): 0) }
+	if m.mem.total == 0 {
+		#if PERF_NATIVE_ABSENCE { m.mem_hist = {} }
+		#if !PERF_NATIVE_ABSENCE { if history { ui.value_history_push(&m.mem_hist, 0) } }
+	} else if history {
+		ui.value_history_push(&m.mem_hist, 100 * f32(f64(mem_used(m)) / f64(m.mem.total)))
+	}
 	m.temps, m.temp_count = c.temps, c.temp_count
 	_ = collections.resize(&m.core_celsius, c.core_celsius.count)
 	copy(collections.to_slice(&m.core_celsius), collections.to_slice(&c.core_celsius))
+	m.core_celsius_low, m.core_celsius_high, m.has_core_celsius = core_celsius_measure(collections.to_slice(&m.core_celsius))
 	if history && m.temp_count > 0 { ui.value_history_push(&m.temp_hist, m.temps[0].celsius) }
 	m.pressure, m.has_pressure = c.pressure, c.has_pressure
 	if history && m.has_pressure { for k in Pressure_Kind { ui.value_history_push(&m.pressure_hist[k], m.pressure[k].some10) } }
 	if first { m.throttled_before = c.throttled }
 	m.throttled = c.throttled
+	machine_devices_take(m, c, dt, history, first)
+}
 
-	for s in collections.to_slice(&c.disks) {
-		for &d in collections.to_slice(&m.disks) {
-			if d.name != s.name do continue
-			if d.seen && dt > 0 {
-				d.read_rate  = rate_of(d.read_bytes, s.read_bytes, dt)
-				d.write_rate = rate_of(d.written_bytes, s.written_bytes, dt)
-				d.active     = min(100, f32(rate_of(d.busy_ms, s.busy_ms, dt) / 10)) // (ms busy per second, as a percent)
-				if history {
-					ui.value_history_push(&d.read_hist, f32(d.read_rate))
-					ui.value_history_push(&d.write_hist, f32(d.write_rate))
-					ui.value_history_push(&d.active_hist, d.active)
-				}
-			}
-			d.read_bytes, d.written_bytes, d.busy_ms, d.seen = s.read_bytes, s.written_bytes, s.busy_ms, true
+@(private = "file")
+machine_cpu_take :: proc(m: ^Machine, c: Machine_Counters, history: bool) {
+	present := c.has_cpu || c.cpu_total_ns > 0
+	n       := c.core_total_ns.count
+	if !present { n = 0 }
+	same_topology  := m.core_total.count == n
+	m.cpu_available = present && m.cpu_seen && same_topology && cpu_interval_valid(m.total_ns, m.idle_ns, c.cpu_total_ns, c.cpu_idle_ns)
+	m.d_total_ns    = 0
+	if m.cpu_available {
+		m.d_total_ns = c.cpu_total_ns - m.total_ns
+		m.cpu        = busy_percent(m.total_ns, m.idle_ns, c.cpu_total_ns, c.cpu_idle_ns)
+	} else {
+		m.cpu      = 0
+		m.cpu_hist = {}
+		m.cpu_at   = {}
+	}
+	if !same_topology {
+		// If any allocation fails, no partial set of per-core readings can be published.
+		if collections.resize(&m.core_total, n) != .None ||
+		collections.resize(&m.core_idle, n) != .None ||
+		collections.resize(&m.core_cpu, n) != .None ||
+		collections.resize(&m.core_hist, n) != .None {
+			collections.clear(&m.core_total)
+			collections.clear(&m.core_idle)
+			collections.clear(&m.core_cpu)
+			collections.clear(&m.core_hist)
+			n = 0
 		}
 	}
+	m.total_ns, m.idle_ns, m.cpu_seen = c.cpu_total_ns, c.cpu_idle_ns, present
 
-	// (the summary's: every disk's and interface's bytes per second)
-	defer if !first {
-		m.disk_rate, m.net_rate = 0, 0
+	for i in 0..<n {
+		total, idle := c.core_total_ns.data[i], c.core_idle_ns.data[i]
+		if m.cpu_available && cpu_interval_valid(m.core_total.data[i], m.core_idle.data[i], total, idle) {
+			m.core_cpu.data[i] = busy_percent(m.core_total.data[i], m.core_idle.data[i], total, idle)
+			if history { ui.value_history_push(&m.core_hist.data[i], m.core_cpu.data[i]) }
+		} else {
+			m.core_cpu.data[i]  = 0
+			m.core_hist.data[i] = {}
+		}
+		m.core_total.data[i], m.core_idle.data[i] = total, idle
+	}
 
-		for d in collections.to_slice(&m.disks) { m.disk_rate += d.read_rate + d.write_rate }
+	if m.cpu_available && history {
+		// Mirror the ring so a paused chart can borrow it across the wrap.
+		at := m.cpu_hist.head
+		m.cpu_samples[at] = {value = f64(m.cpu)}
+		m.cpu_samples[at + HISTORY_POINTS] = m.cpu_samples[at]
+		m.cpu_columns[at].indices[0], m.cpu_columns[at].count = at, 1
+		ui.value_history_push(&m.cpu_hist, m.cpu)
+		m.cpu_at = time.monotonic_now()
+	}
+}
 
-		for net in collections.to_slice(&m.nets) { m.net_rate += net.rx_rate + net.tx_rate }
+@(private = "file")
+cpu_interval_valid :: proc(total_before, idle_before, total, idle: u64) -> bool {
+	#if PERF_NATIVE_ABSENCE {
+		return total > total_before && idle >= idle_before && idle - idle_before <= total - total_before
+	} else {
+		// Linux can revise I/O wait downward. Keep the same clamped idle delta used by busy_percent.
+		return total > total_before
+	}
+}
 
-		if history {
+@(private = "file")
+machine_devices_take :: proc(m: ^Machine, c: Machine_Counters, dt: f64, history, first: bool) {
+	m.disk_rate, m.net_rate, m.busiest_disk = 0, 0, 0
+	m.disk_rates_available = m.disks.count > 0
+	m.net_rates_available  = m.nets.count > 0
+	active_available: bool
+	#if PERF_NATIVE_ABSENCE { active_available = c.has_disk_active } else { active_available = true }
+
+	for &disk, index in collections.to_slice(&m.disks) {
+		found := false
+
+		for reading in collections.to_slice(&c.disks) {
+			if disk.name != reading.name do continue
+			disk_take(&disk, reading, dt, history, active_available)
+			found = true
+			break
+		}
+
+		if !found {
+			disk.seen, disk.active_seen, disk.rate_available, disk.active_available = false, false, false, false
+			disk.read_rate, disk.write_rate, disk.active      = 0, 0, 0
+			disk.read_hist, disk.write_hist, disk.active_hist = {}, {}, {}
+		}
+		m.disk_rates_available = m.disk_rates_available && disk.rate_available
+		m.disk_rate += disk.read_rate + disk.write_rate
+		if disk.active > m.disks.data[m.busiest_disk].active { m.busiest_disk = index }
+	}
+
+	for &net in collections.to_slice(&m.nets) {
+		found := false
+
+		for reading in collections.to_slice(&c.nets) {
+			if net.name != reading.name do continue
+			net_take(&net, reading, dt, history)
+			found = true
+			break
+		}
+
+		if !found {
+			net.seen, net.rate_available = false, false
+			net.rx_rate, net.tx_rate     = 0, 0
+			net.rx_hist, net.tx_hist     = {}, {}
+		}
+		m.net_rates_available = m.net_rates_available && net.rate_available
+		m.net_rate += net.rx_rate + net.tx_rate
+	}
+
+	#if PERF_NATIVE_ABSENCE {
+		m.disk_rates_available = m.disk_rates_available && c.disks.count == m.disks.count
+		m.net_rates_available  = m.net_rates_available && c.nets.count == m.nets.count
+		if !m.disk_rates_available { m.disk_rate, m.disk_hist = 0, {} }
+		else if history { ui.value_history_push(&m.disk_hist, f32(m.disk_rate)) }
+		if !m.net_rates_available { m.net_rate, m.net_hist = 0, {} }
+		else if history { ui.value_history_push(&m.net_hist, f32(m.net_rate)) }
+	} else {
+		if !first && history {
 			ui.value_history_push(&m.disk_hist, f32(m.disk_rate))
 			ui.value_history_push(&m.net_hist, f32(m.net_rate))
 		}
 	}
+}
 
-	for s in collections.to_slice(&c.nets) {
-		for &net in collections.to_slice(&m.nets) {
-			if net.name != s.name do continue
-			if net.seen && dt > 0 {
-				net.rx_rate = rate_of(net.rx, s.rx, dt)
-				net.tx_rate = rate_of(net.tx, s.tx, dt)
-				if history {
-					ui.value_history_push(&net.rx_hist, f32(net.rx_rate))
-					ui.value_history_push(&net.tx_hist, f32(net.tx_rate))
-				}
-			}
-			net.rx, net.tx, net.seen = s.rx, s.tx, true
+@(private = "file")
+disk_take :: proc(d: ^Disk, reading: Disk_Counters, dt: f64, history, active_available: bool) {
+	d.rate_available = d.seen && dt > 0 && reading.read_bytes >= d.read_bytes && reading.written_bytes >= d.written_bytes
+	if d.rate_available {
+		d.read_rate  = rate_of(d.read_bytes, reading.read_bytes, dt)
+		d.write_rate = rate_of(d.written_bytes, reading.written_bytes, dt)
+		if history {
+			ui.value_history_push(&d.read_hist, f32(d.read_rate))
+			ui.value_history_push(&d.write_hist, f32(d.write_rate))
 		}
+	} else {
+		d.read_rate, d.write_rate = 0, 0
+		d.read_hist, d.write_hist = {}, {}
 	}
+	d.active_available = active_available && d.active_seen && d.rate_available && reading.busy_ms >= d.busy_ms
+	if d.active_available {
+		d.active = min(100, f32(rate_of(d.busy_ms, reading.busy_ms, dt) / 10)) // ms busy per second, as a percent
+		if history { ui.value_history_push(&d.active_hist, d.active) }
+	} else {
+		d.active, d.active_hist = 0, {}
+	}
+	d.read_bytes, d.written_bytes, d.busy_ms = reading.read_bytes, reading.written_bytes, reading.busy_ms
+	d.seen, d.active_seen = true, active_available
+}
+
+@(private = "file")
+net_take :: proc(n: ^Net, reading: Net_Counters, dt: f64, history: bool) {
+	n.rate_available = n.seen && dt > 0 && reading.rx >= n.rx && reading.tx >= n.tx
+	if n.rate_available {
+		n.rx_rate = rate_of(n.rx, reading.rx, dt)
+		n.tx_rate = rate_of(n.tx, reading.tx, dt)
+		if history {
+			ui.value_history_push(&n.rx_hist, f32(n.rx_rate))
+			ui.value_history_push(&n.tx_hist, f32(n.tx_rate))
+		}
+	} else {
+		n.rx_rate, n.tx_rate = 0, 0
+		n.rx_hist, n.tx_hist = {}, {}
+	}
+	n.rx, n.tx, n.seen = reading.rx, reading.tx, true
 }
 
 // The share of the time a processor was busy between two readings of its total and idle times, in percent.
@@ -361,8 +500,10 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 		for d, i in collections.to_slice(&m.disks) { if d.name == info.name { at = i } }
 
 		if at < 0 {
-			_  = collections.append(&m.disks, Disk {name = (strings.clone(info.name, context.allocator) or_else "")})
+			if collections.append(&m.disks, Disk {}) != .None do continue
 			at = m.disks.count - 1
+			m.disks.data[at].name = strings.clone(info.name, context.allocator) or_else ""
+			#if PERF_NATIVE_ABSENCE { m.disk_hist = {} }
 		}
 		d       := &m.disks.data[at]
 		d.listed = true
@@ -378,7 +519,11 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 	}
 
 	for i := m.disks.count - 1; i >= 0; i -= 1 {
-		if !m.disks.data[i].listed { disk_free(&m.disks.data[i]); collections.ordered_remove(&m.disks, i) }
+		if !m.disks.data[i].listed {
+			disk_free(&m.disks.data[i])
+			collections.ordered_remove(&m.disks, i)
+			#if PERF_NATIVE_ABSENCE { m.disk_hist = {} }
+		}
 	}
 
 	slice.sort_by(collections.to_slice(&m.disks), proc(a, b: Disk) -> bool { return a.name < b.name })
@@ -391,8 +536,10 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 		for n, i in collections.to_slice(&m.nets) { if n.name == info.name { at = i } }
 
 		if at < 0 {
-			_  = collections.append(&m.nets, Net {name = (strings.clone(info.name, context.allocator) or_else "")})
+			if collections.append(&m.nets, Net {}) != .None do continue
 			at = m.nets.count - 1
+			m.nets.data[at].name = strings.clone(info.name, context.allocator) or_else ""
+			#if PERF_NATIVE_ABSENCE { m.net_hist = {} }
 		}
 		n       := &m.nets.data[at]
 		n.listed = true
@@ -404,12 +551,32 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 
 		collections.clear(&n.addrs)
 
-		for s in info.addrs { _ = collections.append(&n.addrs, (strings.clone(s, context.allocator) or_else "")) }
+		for s in info.addrs {
+			text := strings.clone(s, context.allocator) or_continue
+			if collections.append(&n.addrs, text) != .None { mem.free(text, context.allocator) }
+		}
+
+		net_prepare_addresses(n)
 	}
 
 	for i := m.nets.count - 1; i >= 0; i -= 1 {
-		if !m.nets.data[i].listed { net_free(&m.nets.data[i]); collections.ordered_remove(&m.nets, i) }
+		if !m.nets.data[i].listed {
+			net_free(&m.nets.data[i])
+			collections.ordered_remove(&m.nets, i)
+			#if PERF_NATIVE_ABSENCE { m.net_hist = {} }
+		}
 	}
 
 	slice.sort_by(collections.to_slice(&m.nets), proc(a, b: Net) -> bool { return a.name < b.name })
+}
+
+net_prepare_addresses :: proc(n: ^Net) {
+	n.shown_addresses, n.address_counts = {}, {}
+
+	for address in collections.to_slice(&n.addrs) {
+		family := strings.contains(address, ":") ?1: 0
+		count  := n.address_counts[family]
+		if count < ADDRESSES_SHOWN { n.shown_addresses[family][count] = address }
+		n.address_counts[family] += 1
+	}
 }

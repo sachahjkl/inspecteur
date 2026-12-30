@@ -1,0 +1,19 @@
+#module inspecteur
+
+// The shared app lifecycle has a journal on the other platforms only.
+journal_register :: proc(_: ^App) {}
+
+journals_restore :: proc(_: ^App) {}
+
+journals_tick :: proc(_: ^App) {}
+
+journals_due_ms :: proc(_: ^App) -> int { return max(int) }
+
+journals_destroy :: proc(_: ^App) {}
+
+// Remove these bindings when the Darwin command table no longer declares journal commands.
+journal_can :: proc(_: ^App, _: Cmd) -> bool { return false }
+
+journal_run :: proc(app: ^App, _: Cmd) {
+	say(app, "{}", NOT_AVAILABLE)
+}

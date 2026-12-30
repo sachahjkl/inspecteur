@@ -1,0 +1,150 @@
+#+build darwin
+#module inspecteur
+
+binary :: #import "std:bytes"
+#import "std:collections"
+net :: #import "std:net/address"
+tcp :: #import "std:net/socket"
+#import "std:slice"
+#import "std:sys/darwin"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:testing"
+
+@(test)
+darwin_connections_read_self_loopback :: proc(t: ^testing.T) {
+	EPHEMERAL_PORT :: u16(0)
+	listener, err := tcp.tcp_listen(net.Socket_Address {address = net.IP4_LOOPBACK, port = EPHEMERAL_PORT})
+	if !testing.expect_value(t, err, tcp.Socket_Error.None) do return
+	defer tcp.listener_close(&listener)
+	address, address_error := tcp.tcp_local_address(listener)
+	if !testing.expect_value(t, address_error, tcp.Socket_Error.None) do return
+
+	reader: Socket_Reader
+	defer socket_reader_destroy(&reader)
+	rows: collections.Array(Socket)
+	defer collections.destroy(&rows)
+	cancelled: Atomic(bool)
+	list_self :: proc "c" (_: u32, _: u32, buffer: rawptr, bytes: i32) -> i32 {
+		if buffer == nil do return PROCESS_PID_BYTES * PROCESS_LIST_GROWTH
+		if bytes < PROCESS_PID_BYTES do return 0
+		(^i32)(buffer)^ = posix.getpid()
+		return PROCESS_PID_BYTES
+	}
+	status := darwin_connections_read(&reader, &rows, &cancelled, list = list_self)
+	testing.expect(t, status.observed, "libproc returned the test process's descriptor table")
+	pid := posix.getpid()
+	bsd, expected_start := darwin_reader_bsd(pid, proc_pidinfo)
+
+	for row in collections.to_slice(&rows) {
+		if row.proto != .TCP || row.v6 || row.lport != address.port do continue
+		testing.expect(t, slice.equal(row.local[:len(net.IP4_LOOPBACK)], net.IP4_LOOPBACK[:]), "the listener is on loopback")
+		testing.expect_value(t, row.state, Socket_State.Listening)
+		testing.expect_value(t, row.pid, pid)
+		testing.expect(t, row.start != 0, "the owner has a verified start time")
+		testing.expect_value(t, row.start, expected_start)
+		testing.expect_value(t, binary.cstring_at(row.owner_name, 0) or_else "", darwin_reader_name(&bsd))
+		return
+	}
+
+	testing.expect(t, false, "the test process's listener appears at its assigned port")
+}
+
+@(private = "file") CONNECTION_FIXTURE_READABLE :: i32(412)
+@(private = "file") CONNECTION_FIXTURE_DENIED :: i32(413)
+@(private = "file") CONNECTION_FIXTURE_REUSED :: i32(414)
+@(private = "file") CONNECTION_FIXTURE_EPOCH :: u64(1_700_000_000) // A plausible Unix timestamp.
+@(private = "file") CONNECTION_FIXTURE_FRACTION :: u64(125_000) // The timeval's fractional second.
+@(private = "file") CONNECTION_FIXTURE_LISTENER :: i32(3) // The first descriptor after the standard streams.
+@(private = "file") connection_fixture_replaced: bool
+@(private = "file") connection_fixture_cancel: ^Atomic(bool)
+
+@(private = "file")
+connection_fixture_processes :: proc "c" (_: u32, _: u32, buffer: rawptr, bytes: i32) -> i32 {
+	pids := [CONNECTION_FIXTURE_READABLE, CONNECTION_FIXTURE_DENIED, CONNECTION_FIXTURE_REUSED]
+	if buffer == nil do return i32(size_of(pids)) + PROCESS_PID_BYTES
+	if bytes < size_of(pids) do return 0
+	(^[len(pids)]i32)(buffer)^ = pids
+	return i32(size_of(pids))
+}
+
+@(private = "file")
+connection_fixture_info :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, bytes: i32) -> i32 {
+	if pid == CONNECTION_FIXTURE_DENIED {
+		darwin.__error()^ = i32(posix.Errno.EACCES)
+		return 0
+	}
+	if flavor == PROC_PIDTBSDINFO {
+		if bytes != size_of(Darwin_Process_Bsd) do return 0
+		fraction := CONNECTION_FIXTURE_FRACTION
+		if pid == CONNECTION_FIXTURE_REUSED && connection_fixture_replaced { fraction += 1 }
+		owner := (^Darwin_Process_Bsd)(buffer)
+		owner^ = {pid = u32(pid), start_seconds = CONNECTION_FIXTURE_EPOCH, start_microseconds = fraction}
+		copy(owner.name[:], transmute([]u8) string("Café"))
+		return bytes
+	}
+
+	DESCRIPTOR_BYTES :: i32(size_of(Darwin_Connection_Fd))
+	if buffer == nil do return DESCRIPTOR_BYTES * CONNECTION_FIXTURE_SPARE_CAPACITY
+	if bytes < DESCRIPTOR_BYTES do return 0
+	(^Darwin_Connection_Fd)(buffer)^ = {descriptor = CONNECTION_FIXTURE_LISTENER, kind = DARWIN_CONNECTION_FD_SOCKET}
+	return DESCRIPTOR_BYTES
+}
+
+@(private = "file") CONNECTION_FIXTURE_SPARE_CAPACITY :: 2 // The sizing response leaves one spare entry.
+
+@(private = "file")
+connection_fixture_socket :: proc "c" (pid, descriptor, _: i32, buffer: rawptr, bytes: i32) -> i32 {
+	if bytes != size_of(Darwin_Connection_Socket_Fd) || descriptor != CONNECTION_FIXTURE_LISTENER do return 0
+	if pid == CONNECTION_FIXTURE_REUSED {
+		connection_fixture_replaced = true
+		if connection_fixture_cancel != nil { connection_fixture_cancel.store(true, .Release) }
+	}
+	TEST_PORT :: u16be(631) // A local IPP listener.
+	(^Darwin_Connection_Socket_Fd)(buffer)^ = {
+		socket_type = DARWIN_CONNECTION_STREAM, protocol = DARWIN_CONNECTION_TCP, family = DARWIN_CONNECTION_AF_INET,
+		kind = DARWIN_CONNECTION_KIND_TCP, tcp_state = .Listening, ip = {version = DARWIN_CONNECTION_IPV4, local_port = TEST_PORT},
+	}
+	return bytes
+}
+
+@(test)
+darwin_connections_read_retains_verified_rows_only :: proc(t: ^testing.T) {
+	connection_fixture_replaced = false
+	reader: Socket_Reader
+	defer socket_reader_destroy(&reader)
+	rows: collections.Array(Socket)
+	defer collections.destroy(&rows)
+	cancelled: Atomic(bool)
+	status := darwin_connections_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
+	testing.expect(t, status.observed && .Denied in status.issues && .Stale in status.issues, "access refusal and PID reuse both reduce coverage")
+	if !testing.expect_value(t, rows.count, 1) do return
+	testing.expect_value(t, rows.data[0].pid, CONNECTION_FIXTURE_READABLE)
+	testing.expect_value(t, binary.cstring_at(rows.data[0].owner_name, 0) or_else "", "Café")
+	testing.expect_value(t, rows.data[0].start, CONNECTION_FIXTURE_EPOCH * u64(time.Second / time.Microsecond) + CONNECTION_FIXTURE_FRACTION)
+
+	collections.clear(&rows)
+	connection_fixture_replaced = false
+	connection_fixture_cancel   = &cancelled
+	defer connection_fixture_cancel = nil
+	stopped := darwin_connections_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
+	testing.expect(t, cancelled.load(.Acquire) && !stopped.observed, "cancellation prevents publishing the snapshot")
+	testing.expect_value(t, rows.count, 0)
+}
+
+@(test)
+darwin_connections_refuse_invalid_owner_names :: proc(t: ^testing.T) {
+	invalid :: proc "c" (pid: i32, _: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
+		if capacity != size_of(Darwin_Process_Bsd) do return 0
+		owner := (^Darwin_Process_Bsd)(buffer)
+		owner^ = {pid = u32(pid), start_seconds = CONNECTION_FIXTURE_EPOCH}
+		// A continuation byte without a preceding UTF-8 lead byte and a control character.
+		owner.name[0]    = 0x80
+		owner.command[0] = '\n'
+		return capacity
+	}
+	name: Process_Name
+	name[0]        = 'x'
+	start, issues := connection_owner_start(CONNECTION_FIXTURE_READABLE, invalid, &name)
+	testing.expect(t, start != 0 && issues == {} && name[0] == 0, "an unreadable name cannot invalidate a verified PID")
+}

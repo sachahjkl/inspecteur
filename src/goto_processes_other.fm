@@ -1,0 +1,12 @@
+#+build !darwin
+#module inspecteur
+
+go_to_processes_version :: proc(app: ^App) -> u64 { return app.sampler.changes }
+
+go_to_processes_capture :: proc(app: ^App, job: ^Go_To_Proc_Job, allocator: Allocator) {
+	go_to_processes_copy(app, job, allocator)
+}
+
+go_to_processes_collect :: proc(_: ^Go_To_Proc_Job, _: Allocator) {}
+
+go_to_processes_release :: proc(_: ^Go_To_Proc_Job) {}

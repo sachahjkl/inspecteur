@@ -39,23 +39,42 @@ Socket :: struct {
 	remote: [16]u8,
 	lport, rport: u16,
 	state:        Socket_State,
-	key:   u64, // the system's identity of the socket (an inode on Linux); 0: none
-	pid:   i32, // the process that holds it; 0: not known (another user's, or a socket in TIME_WAIT)
-	start: u64, // and its start time (its identity, for End task)
+	key:        u64, // the system's identity of the socket (an inode on Linux); 0: none
+	pid:        i32, // the process that holds it; 0: not known (another user's, or a socket in TIME_WAIT)
+	start:      u64, // and its start time (its identity, for End task)
+	owner_name: [32]u8, // The Darwin BSD name, NUL-terminated and verified with the start time.
+}
+
+Connections_Issue :: enum { Denied, Stale, Unavailable }
+Connections_Issues :: bit_set[Connections_Issue]
+Connections_Read_Status :: struct {
+	observed: bool, // A reader verified at least one process's descriptor table, even if it had no sockets.
+	issues:   Connections_Issues,
+}
+
+Connections_Snapshot :: struct {
+	sockets: collections.Array(Socket),
+	status:  Connections_Read_Status,
+	listening, listening_or_open, connected: int,
+	holders: collections.Array(Socket_Holder),
 }
 
 Connections :: struct {
-	busy:    Atomic(bool),
-	reader:  Socket_Reader, // the job's own
-	demo:    ^Demo, // not nil: the sockets are the demo's
-	state:   ^ui.State, // the window a reading is posted to
-	sockets: collections.Array(Socket), // the window's
+	busy:     Atomic(bool),
+	stopping: Atomic(bool),
+	reader:   Socket_Reader, // the job's own
+	demo:     ^Demo, // not nil: the sockets are the demo's
+	state:    ^ui.State, // the window a reading is posted to
+	sockets:  collections.Array(Socket), // the window's
 	// what Mission Control and Connections bar say of them, counted when a reading comes (connections_posted)
 	listening, listening_or_open, connected: int,
-	holders: collections.Array(Socket_Holder), // the processes that hold sockets, the most first
-	rows:    Section_Table,
-	read:    bool, // a reading came at least once
-	next:    time.Monotonic_Instant, // the next reading while they are shown (connections.refresh_ms)
+	holders:      collections.Array(Socket_Holder), // the processes that hold sockets, the most first
+	rows:         Section_Table,
+	read:         bool, // a reading came at least once
+	status:       Connections_Read_Status,
+	presentation: Connections_Presentation,
+	menu_socket:  Maybe(Socket),
+	next:         time.Monotonic_Instant, // the next reading while they are shown (connections.refresh_ms)
 }
 
 CONN_COLUMNS := [6]ui.Table_Column {
@@ -69,64 +88,108 @@ CONN_COLUMNS := [6]ui.Table_Column {
 
 connections_init :: proc(c: ^Connections, app: ^App) {
 	section_table_init(&c.rows, app, CONN_COLUMNS)
+	connections_table_init(&c.rows.table)
 	section_layout_load(&c.rows, &app.prefs, "connections")
 	c.demo  = app.demo
 	c.state = &app.main.state
 }
 
+// Before the chores stop, so a descriptor scan can release its worker.
+connections_stop :: proc(c: ^Connections) {
+	c.stopping.store(true, .Release)
+}
+
 // After the chores stopped (no reading runs).
 connections_destroy :: proc(c: ^Connections) {
+	connections_presentation_destroy(&c.presentation)
 	socket_reader_destroy(&c.reader)
 	collections.destroy(&c.sockets)
 	collections.destroy(&c.holders)
 	section_table_destroy(&c.rows)
 }
 
-@(private = "file")
+connections_read :: proc(c: ^Connections, result: ^Connections_Snapshot) {
+	if c.demo != nil {
+		demo_sockets_read(c.demo, &result.sockets)
+		result.status.observed = true
+	} else {
+		#if compiles(sockets_read(&c.reader, &result.sockets, &c.stopping)) {
+			result.status = sockets_read(&c.reader, &result.sockets, &c.stopping)
+		} else {
+			sockets_read(&c.reader, &result.sockets)
+			result.status.observed = true
+		}
+	}
+	if !result.status.observed { collections.clear(&result.sockets) }
+	connections_count(result)
+}
+
+connections_snapshot_destroy :: proc(result: ^Connections_Snapshot) {
+	collections.destroy(&result.sockets)
+	collections.destroy(&result.holders)
+}
+
+// The legacy tables use the window's process names and app icons when a reading arrives.
 connections_work :: proc(data: rawptr) {
 	c := (^Connections)(data)
 	defer c.busy.store(false, .Release)
-	list := (mem.new(collections.Array(Socket), context.allocator) or_else nil)
-	if c.demo != nil { demo_sockets_read(c.demo, list) } else { sockets_read(&c.reader, list) }
-	if !ui.post(c.state, connections_posted, list) {
-		collections.destroy(list)
-		mem.free(list, context.allocator)
+	if c.stopping.load(.Acquire) do return
+	result := (mem.new(Connections_Snapshot, context.allocator) or_else nil)
+	if result == nil do return
+	connections_read(c, result)
+	if c.stopping.load(.Acquire) || !ui.post(c.state, connections_posted, result) {
+		connections_snapshot_destroy(result)
+		mem.free(result, context.allocator)
 	}
 }
 
 // On the window's thread: a new reading becomes the rows.
 @(private = "file")
 connections_posted :: proc(data: rawptr, _: u64) {
-	list := (^collections.Array(Socket))(data)
-	defer mem.free(list, context.allocator)
-	if the_app == nil { collections.destroy(list); return }
-	c := &the_app.connections
-	collections.destroy(&c.sockets)
-	c.sockets = list^
-	c.read    = true
-	connections_count(c)
+	result := (^Connections_Snapshot)(data)
+	defer {
+		connections_snapshot_destroy(result)
+		mem.free(result, context.allocator)
+	}
+	if the_app == nil || the_app.connections.stopping.load(.Acquire) do return
+	connections_take(&the_app.connections, result)
 	connections_rows(the_app)
+}
+
+// The worker can reclaim the old snapshot on its next request.
+connections_take :: proc(c: ^Connections, result: ^Connections_Snapshot) {
+	c.sockets, result.sockets = result.sockets, c.sockets
+	c.holders, result.holders = result.holders, c.holders
+	c.status    = result.status
+	c.read      = true
+	c.listening = result.listening
+	c.listening_or_open = result.listening_or_open
+	c.connected         = result.connected
 }
 
 // A process and how many sockets it holds.
 Socket_Holder :: struct { pid: i32, start: u64, n: int }
 
+connection_owner_keeps :: proc(socket: Socket, owner: Target) -> bool {
+	return owner == {} || (owner.pid > 0 && owner.start != 0 && socket.pid == owner.pid && socket.start == owner.start)
+}
+
 // The sockets that listen, those connected, and their holders, the most first.
-@(private = "file")
-connections_count :: proc(c: ^Connections) {
+connections_count :: proc(c: ^Connections_Snapshot) {
 	c.listening, c.listening_or_open, c.connected = 0, 0, 0
 	collections.clear(&c.holders)
-	at := collections.map_make(i32, int, 16, context.temp_allocator)
+	at := collections.map_make(Target, int, allocator = context.temp_allocator)
 
 	for so in collections.to_slice(&c.sockets) {
 		if so.state == .Listening { c.listening += 1 } else if so.state == .Established { c.connected += 1 }
 		if socket_listens(so) { c.listening_or_open += 1 }
-		if so.pid <= 0 do continue
-		i, seen := collections.get(&at, so.pid)
+		identity := connection_holder_identity(so)
+		if identity.pid <= 0 do continue
+		i, seen := collections.get(&at, identity)
 		if !seen {
 			i = c.holders.count
-			_ = collections.set(&at, so.pid, i)
-			_ = collections.append(&c.holders, Socket_Holder {pid = so.pid, start = so.start})
+			if collections.append(&c.holders, Socket_Holder { pid = so.pid, start = so.start }) != .None do continue
+			_ = collections.set(&at, identity, i)
 		}
 		c.holders.data[i].n += 1
 	}
@@ -153,21 +216,25 @@ connections_rows :: proc(app: ^App) {
 				if p.entry >= 0 { icon.app = app.catalog.entries.data[p.entry].icon }
 			}
 		}
-		proto     := s.v6 ? (s.proto == .TCP ?"TCPv6": "UDPv6"): (s.proto == .TCP ?"TCP": "UDP")
-		local     := endpoint_text(s.local, s.lport, s.v6)
-		remote    := remote_text(s)
-		state     := i18n.tr(SOCKET_STATE_TEXT[s.state])
-		search, _ := strings.join([]string {name, pid, proto, local, remote, state}, " ", context.temp_allocator)
-		section_row(st, socket_id(s), search, icon, s.pid > 0 ? .Normal: .Dim)
-		ui.table_data_cell(&st.data, name)
-		ui.table_data_cell(&st.data, pid, f64(s.pid))
-		ui.table_data_cell(&st.data, proto)
-		ui.table_data_cell(&st.data, local)
-		ui.table_data_cell(&st.data, remote)
-		ui.table_data_cell(&st.data, state)
+		connections_row(st, s, name, pid, icon)
 	}
 
 	ui.table_apply(&st.table, &st.data, app.query)
+}
+
+connections_row :: proc(st: ^Section_Table, s: Socket, name, pid: string, icon: Row_Icon) {
+	proto     := s.v6 ? (s.proto == .TCP ?"TCPv6": "UDPv6"): (s.proto == .TCP ?"TCP": "UDP")
+	local     := endpoint_text(s.local, s.lport, s.v6)
+	remote    := remote_text(s)
+	state     := i18n.tr(SOCKET_STATE_TEXT[s.state])
+	search, _ := strings.join([]string {name, pid, proto, local, remote, state}, " ", context.temp_allocator)
+	section_row(st, socket_id(s), search, icon, s.pid > 0 ? .Normal: .Dim)
+	ui.table_data_cell(&st.data, name)
+	ui.table_data_cell(&st.data, pid, f64(s.pid))
+	ui.table_data_cell(&st.data, proto)
+	ui.table_data_cell(&st.data, local)
+	ui.table_data_cell(&st.data, remote)
+	ui.table_data_cell(&st.data, state)
 }
 
 // Whether the socket waits for others: a TCP socket that listens, a UDP socket open to anyone.
@@ -268,9 +335,8 @@ connections_shown :: proc(app: ^App) -> bool {
 // A reading now (the section shown, F5), the next one a period later.
 connections_ask :: proc(app: ^App) {
 	c := &app.connections
-	if !c.busy.exchange(true, .Acq_Rel) && !ui.chore_submit(connections_work, c) {
-		c.busy.store(false, .Release)
-	}
+	if c.stopping.load(.Acquire) do return
+	connections_request(app)
 	c.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.connections_ms) * time.Millisecond)
 }
 

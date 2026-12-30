@@ -14,23 +14,70 @@ lucide :: #import "trame:lucide"
 
 build_connections :: proc(app: ^App, em: f32) {
 	c := &app.connections
-	if c.rows.table.query != app.query { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
-	note := c.read ?fmt.temp(i18n.tr(c.sockets.count, "{} socket, {} listening or open", "{} sockets, {} listening or open"), c.sockets.count, c.listening_or_open): i18n.tr("Reading…")
+	connections_project(app)
+	note := connections_access_note(c)
+	if c.status.observed {
+		count := fmt.temp(i18n.tr(c.sockets.count, "{} socket, {} listening or open", "{} sockets, {} listening or open"), c.sockets.count, c.listening_or_open)
+		note   = count if note == "" else fmt.temp("{} — {}", count, note)
+	}
 	section_bar(app, i18n.tr("Connections"), note, em, connections_actions)
-	ev := section_table_build(&c.rows, c.read ?i18n.tr("No socket."): "")
-	if ev.sorted { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
+	empty := ""
+	if c.read && c.status.observed {
+		empty = i18n.tr("No socket.") if c.status.issues == {} else i18n.tr("No socket in the available data.")
+	}
+	ev := connections_table_build(app, empty)
+	if ev.sorted { connections_sort(app) }
 	if ev.sorted || ev.resized || ev.moved { section_layout_save(&c.rows, &app.prefs, "connections") }
-	section_header_menu(&c.rows, ev, "connections", em)
+	connections_header_menu(app, ev, em)
 	if ev.activated && cmd_can(app, .Socket_Open) { connection_reveal(app) }
-	if ev.menu { connections_menu_open(app, ev.menu_at) }
+	if ev.menu { connections_menu_open(app, ev.menu_at, from_keyboard = ev.keyboard) }
 	connections_menu(app, em)
+}
+
+@(private = "file")
+connections_header_menu :: proc(app: ^App, event: ui.Table_Events, em: f32) {
+	menu :: "inspecteur_connections_columns"
+	table := &app.connections.rows.table
+	if event.columns { ui.menu_open(menu, ui.mouse_pos()) }
+	if ui.menu(menu, em * 16) {
+		changed, sorted := ui.table_menu_items(&table.layout)
+		if sorted { connections_sort(app) }
+		if changed { section_layout_save(&app.connections.rows, &app.prefs, "connections") }
+	}
+}
+
+// Shared by the Connections page and the Mission Control network panel.
+connections_access_note :: proc(c: ^Connections) -> string {
+	if !c.read do return i18n.tr("Reading…")
+	if !c.status.observed {
+		if .Denied in c.status.issues do return i18n.tr("Socket access denied.")
+		if .Stale in c.status.issues do return i18n.tr("Sockets changed before the read finished.")
+		return i18n.tr("Socket data unavailable.")
+	}
+	if c.status.issues == {} do return ""
+	if .Denied in c.status.issues do return i18n.tr("Partial socket data: access denied for some processes or sockets.")
+	if .Stale in c.status.issues do return i18n.tr("Partial socket data: some processes or sockets changed during the read.")
+	return i18n.tr("Partial socket data: some socket details were unavailable.")
 }
 
 // The selected socket, when there is one.
 selected_socket :: proc(app: ^App) -> (s: Socket, ok: bool) {
+	if !connections_projection_current(app) do return
 	i := ui.table_selected(&app.connections.rows.table)
 	if i < 0 || i >= app.connections.sockets.count do return
 	return app.connections.sockets.data[i], true
+}
+
+socket_live_process :: proc(sampler: ^Sampler, pid: i32, start: u64) -> ^Proc {
+	if pid <= 0 || start == 0 do return nil
+	process := find_proc(sampler, pid, start)
+	return process if process != nil && !process.ended else nil
+}
+
+connection_selected_process :: proc(app: ^App) -> ^Proc {
+	socket, ok := selected_socket(app)
+	if !ok do return nil
+	return socket_live_process(&app.sampler, socket.pid, socket.start)
 }
 
 @(private = "file")
@@ -45,16 +92,18 @@ connections_actions :: proc(app: ^App, em: f32) {
 CONNECTIONS_MENU :: "inspecteur_connection_menu"
 
 connections_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
-	if _, ok := selected_socket(app); !ok { return }
+	socket, ok := selected_socket(app)
+	if !ok do return
+	app.connections.menu_socket = socket
 	ui.menu_open(CONNECTIONS_MENU, pos, from_keyboard = from_keyboard)
 }
 
 @(private = "file")
 connections_menu :: proc(app: ^App, _: f32) {
 	if ui.menu(CONNECTIONS_MENU) {
-		s, ok := selected_socket(app)
-		if !ok { ui.menu_close(); return }
-		_ = s
+		socket, selected := selected_socket(app)
+		target, opened   := app.connections.menu_socket.?
+		if !selected || !opened || target != socket { ui.menu_close(); return }
 		cmd_item(app, .Socket_End_Task)
 		cmd_item(app, .Socket_Kill)
 		ui.menu_separator()
@@ -66,15 +115,16 @@ connections_menu :: proc(app: ^App, _: f32) {
 // The processes of the sockets selected, each once (a process holds many sockets), those still running; `gone`: the pid
 // of a socket's process that has ended (0: none).
 sockets_chosen :: proc(app: ^App) -> (c: Chosen, gone: i32) {
+	if !connections_projection_current(app) do return
 	seen := collections.map_make(i32, bool, 16, context.temp_allocator)
 
-	for r in selected_rows(&app.connections.rows.table) {
+	for r in connection_action_rows(app) {
 		if r >= app.connections.sockets.count do continue
 		s := app.connections.sockets.data[r]
 		if s.pid <= 0 || collections.has(&seen, s.pid) do continue
-		_  = collections.set(&seen, s.pid, true)
-		p := find_proc(&app.sampler, s.pid, s.start)
+		p := socket_live_process(&app.sampler, s.pid, s.start)
 		if p == nil { gone = s.pid; continue }
+		_ = collections.set(&seen, s.pid, true)
 		_ = collections.append(&c.targets, Target {p.pid, p.start})
 		if c.targets.count == 1 { c.name = fmt.to_string(i18n.tr("{} (PID {})"), p.name, p.pid, allocator = context.allocator) }
 	}
@@ -105,14 +155,17 @@ connection_signal :: proc(app: ^App, kill: bool) {
 connection_reveal :: proc(app: ^App) {
 	s, ok := selected_socket(app)
 	if !ok || s.pid <= 0 do return
-	if !processes_reveal(app, s.pid, s.start) { say(app, i18n.tr("PID {} has ended"), s.pid) }
+	if socket_live_process(&app.sampler, s.pid, s.start) == nil || !processes_reveal(app, s.pid, s.start) {
+		say(app, i18n.tr("PID {} has ended"), s.pid)
+	}
 }
 
 // The addresses of the sockets selected (the remote one, else the local one), a line each.
 connection_copy :: proc(app: ^App) {
+	if !connections_projection_current(app) do return
 	lines := collections.array_make(string, 0, context.temp_allocator)
 
-	for r in selected_rows(&app.connections.rows.table) {
+	for r in connection_action_rows(app) {
 		if r >= app.connections.sockets.count do continue
 		s    := app.connections.sockets.data[r]
 		text := remote_text(s)

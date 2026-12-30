@@ -393,7 +393,7 @@ bench_readers_and_neutral :: proc(t: ^testing.T) {
 		mem.free_all(context.temp_allocator)
 		t0 := time.monotonic_now()
 		c0 := thread_cpu_ns()
-		ranking_make(fake_app)
+		ranking_make(&fake_app.ranking, &fake_app.sampler)
 		c1     := thread_cpu_ns()
 		t1     := time.monotonic_now()
 		wall[i] = time.duration_milliseconds(time.monotonic_diff(t0, t1))

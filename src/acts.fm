@@ -2,7 +2,7 @@
 #module inspecteur
 
 // What Inspecteur does to processes, off the window's thread: a signal, a suspend or a resume, a priority, an affinity
-// read or set. trame:process pins each process by a pidfd and reads its start time again before it acts: system calls,
+// read or set. trame:process checks the process start time again before it acts: system calls,
 // which can wait. The window asks (act_start), a task of the chores acts, and the window says what came of it at its
 // next build (act_done).
 
@@ -22,39 +22,46 @@ Act_Kind :: enum u8 {
 }
 
 Act :: struct {
-	kind:    Act_Kind,
-	name:    string, // owned: what the footer calls it ("sleep (PID 12)")
-	targets: collections.Array(Target),
-	owners:  collections.Array(string), // Signal: each target's owner (the reader's names, which outlive the act)
-	sig:     process.Signal,
-	guard:   Guard, // Suspend: what the process is to Inspecteur (it is not stopped unless None)
-	nice:    i8,
-	set:     process.Cpu_Set,
+	kind:      Act_Kind,
+	allocator: Allocator,
+	name:      string, // owned: what the footer calls it ("sleep (PID 12)")
+	targets:   collections.Array(Target),
+	owners:    collections.Array(string), // Signal: each target's owner (the reader's names, which outlive the act)
+	sig:       process.Signal,
+	guard:     Guard, // Suspend: what the process is to Inspecteur (it is not stopped unless None)
+	nice:      i8,
+	set:       process.Cpu_Set,
 	// what came of it
-	result:  process.Act_Result,
-	errno:   int,
-	sent:    int,
+	result: process.Act_Result,
+	errno:  int,
+	sent:   int,
+	gone, denied, failed: int,
 	owner:   string, // Signal: the owner of a process that refused
 	guarded: bool, // Suspend: not stopped, for its guard
 }
 
 // Hands `a` (heap; act_new) to the chores.
-act_start :: proc(app: ^App, a: ^Act) {
-	ui.task(&app.main.state, act_work, act_done, a, act_lost)
+act_start :: proc(app: ^App, a: ^Act) -> bool {
+	if a == nil do return false
+	if a.targets.count == 0 { act_free(a); return false }
+	return ui.task(&app.main.state, act_work, act_done, a, act_lost)
 }
 
-act_new :: proc(kind: Act_Kind, name: string) -> ^Act {
-	a := (mem.new(Act, context.allocator) or_else nil)
-	a.kind, a.name = kind, (strings.clone(name, context.allocator) or_else "")
+act_new :: proc(kind: Act_Kind, name: string, target: Maybe(Target) = nil) -> ^Act {
+	a := mem.new(Act, context.allocator) or { return nil }
+	a.kind, a.allocator = kind, context.allocator
+	a.name = strings.clone(name, a.allocator) or { act_free(a); return nil }
+	if identity, has := target.?; has {
+		if collections.append(&a.targets, identity) != nil { act_free(a); return nil }
+	}
 	return a
 }
 
-@(private = "file")
 act_free :: proc(a: ^Act) {
-	mem.free(a.name, context.allocator)
+	mem.free(a.name, a.allocator)
 	collections.destroy(&a.targets)
 	collections.destroy(&a.owners)
-	mem.free(a, context.allocator)
+	mem.free(a, a.allocator)
 }
 
 @(private = "file")
@@ -65,34 +72,51 @@ act_work :: proc(data: rawptr) {
 	a := (^Act)(data)
 	switch a.kind {
 	case .Signal:
-		for t, i in collections.to_slice(&a.targets) {
-			#partial switch r, e := process.signal_process(t.pid, t.start, a.sig); r {
-			case .Done: a.sent += 1
-			case .Gone: // (it ended in between)
-			case:
-				a.result, a.errno = r, e
-				a.owner = a.owners.data[i]
-			}
-		}
+		act_signals(a, act_signal_own_pid())
 	case .Suspend:
-		t := a.targets.data[0]
-		// (the state now, not the last sample's: the process may have been resumed since)
-		if proc_state_now(t.pid, t.start) == .Stopped {
-			a.sig = .Continue
-		} else if a.guard != .None {
-			a.sig, a.guarded = .Stop, true
-			return
-		} else {
-			a.sig = .Stop
-		}
-		r, e := process.signal_process(t.pid, t.start, a.sig)
-		if r == .Done { a.sent = 1 } else if r != .Gone { a.result, a.errno = r, e }
+		act_suspend(a)
 	case .Priority:
+		if !act_priority_allowed(a.targets.data[0].pid) { a.result = .Denied; return }
 		a.result, a.errno = process.set_priority(a.targets.data[0].pid, a.targets.data[0].start, int(a.nice))
 	case .Affinity_Read:
 		a.set, a.result, a.errno = process.affinity(a.targets.data[0].pid, a.targets.data[0].start)
 	case .Affinity_Set:
 		a.result, a.errno = process.set_affinity(a.targets.data[0].pid, a.targets.data[0].start, a.set)
+	}
+}
+
+Signal_Target :: proc(pid: i32, start: u64, signal: process.Signal) -> (process.Act_Result, int)
+
+// Choose Stop or Continue from the current state. Dispatch verifies the same identity again.
+act_suspend :: proc(a: ^Act, read_state: proc(target: Target) -> (Proc_State, process.Act_Result, int) = act_suspend_state,
+	dispatch: Signal_Target = process.signal_process) {
+	target := a.targets.data[0]
+	a.sig   = .Stop
+	state, result, reason := read_state(target)
+	a.result, a.errno      = result, reason
+	if a.result != .Done do return
+	if state == .Stopped {
+		a.sig = .Continue
+	} else if a.guard != .None {
+		a.guarded = true
+		return
+	}
+	a.result, a.errno = dispatch(target.pid, target.start, a.sig)
+	if a.result == .Done { a.sent = 1 }
+}
+
+// Each dispatch goes through the platform's identity check. A refusal does not stop the rest of the batch.
+act_signals :: proc(a: ^Act, own_pid: i32, dispatch: Signal_Target = process.signal_process) {
+	for target, i in collections.to_slice(&a.targets) {
+		if own_pid > 0 && (target.pid <= 1 || target.pid == own_pid) { a.denied += 1; continue }
+		#partial switch result, error := dispatch(target.pid, target.start, a.sig); result {
+		case .Done: a.sent += 1
+		case .Gone: a.gone += 1
+		case:
+			if result == .Denied { a.denied += 1 } else { a.failed += 1 }
+			a.result, a.errno = result, error
+			if i < a.owners.count { a.owner = a.owners.data[i] }
+		}
 	}
 }
 
@@ -111,7 +135,7 @@ act_done :: proc(data: rawptr, _: u64) {
 			say(app, i18n.tr("{} has ended already"), a.name)
 		case .Done:
 			say(app, i18n.tr("{} now runs at {}"), a.name, priority_text(a.nice))
-			if p := find_proc(&app.sampler, a.targets.data[0].pid, a.targets.data[0].start); p != nil { p.nice = a.nice }
+			act_priority_applied(app, a)
 			sample_soon(app)
 		case .Denied:
 			say(app, i18n.tr("Access denied: {}"), i18n.tr(PRIORITY_DENIED))
@@ -136,7 +160,7 @@ act_done :: proc(data: rawptr, _: u64) {
 }
 
 // What a signal came to. A suspended process is shown suspended at once, before the next sample.
-@(private = "file")
+@(private)
 signal_said :: proc(app: ^App, a: ^Act) {
 	if a.guarded {
 		switch a.guard {
@@ -147,6 +171,7 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		}
 		return
 	}
+	if act_report_signal(app, a) do return
 	// (a sentence per verb: a language words each its own way)
 	denied, failed := i18n.tr("{} is {}'s: Inspecteur may not end it (only its owner, or {}, may)"), i18n.tr("{} cannot be ended (error {})")
 	#partial switch a.sig {
@@ -156,6 +181,8 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		denied, failed = i18n.tr("{} is {}'s: Inspecteur may not resume it (only its owner, or {}, may)"), i18n.tr("{} cannot be resumed (error {})")
 	}
 	switch {
+	case a.result == .Gone:
+		say(app, i18n.tr("{} has ended already"), a.name)
 	case a.result == .Denied:
 		say(app, denied, a.name, a.owner, ADMIN)
 	case a.result != .Done:
@@ -171,11 +198,6 @@ signal_said :: proc(app: ^App, a: ^Act) {
 		say(app, i18n.tr("{} has ended already"), a.name)
 	}
 	if a.sent == 0 do return
-	#partial switch a.sig {
-	case .Stop, .Continue:
-		for t in collections.to_slice(&a.targets) {
-			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped: .Sleeping }
-		}
-	}
+	act_signal_applied(app, a)
 	sample_soon(app)
 }

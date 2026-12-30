@@ -26,19 +26,13 @@ one_copy_running :: proc() -> bool { return instance.running(one_copy_options())
 // request. The setup's --quit then waits for the process to end.
 one_copy_quit :: proc() -> bool { return instance.quit(one_copy_options()) }
 
-// At a start with the window: hands `tab` (asked: `asked`) to a running Inspecteur. `forwarded`: it took it, this start
-// ends; else `owner` is this one's to serve (First), or nothing (another copy, or one that does not answer).
-one_copy_acquire :: proc(tab: Tab, asked: bool) -> (forwarded: bool, owner: instance.Owner, owns: bool) {
-	token      := platform.activation_token_from_env(context.temp_allocator)
-	args       := [1]string {TAB_LABELS[tab]}
-	message    := instance.launch_encode({.token, args = asked ?args[:]: nil})
-	outcome, o := instance.acquire(one_copy_options(), message)
-	switch outcome {
-	case .Forwarded: return true, {}, false
-	case .First: return false, o, true
-	case .Other_Instance, .Unresponsive:
-	}
-	return false, {}, false
+// A start with an explicit section hands it to the owner; an ordinary start only asks it to raise the window.
+one_copy_acquire :: proc(tab: Tab, asked: bool) -> (instance.Outcome, instance.Owner) {
+	token   := platform.activation_token_from_env(context.temp_allocator)
+	args    := [1]string {TAB_LABELS[tab]}
+	message := instance.launch_encode({.token, args = asked ?args[:]: nil})
+	if message == nil do return .Unresponsive, {}
+	return instance.acquire(one_copy_options(), message)
 }
 
 // Serves the name once the window is open: a message of a second start is the window's at its next build.
@@ -54,6 +48,7 @@ one_copy_stop :: proc(app: ^App) {
 // with the launch's activation token and settles the frames.
 one_copy_launch :: proc(h: ^host.Host, l: instance.Launch) -> bool {
 	app := (^App)(h.user)
+	if app.closing do return false
 	if len(l.args) > 0 {
 		if t, ok := tab_of(l.args[0]); ok {
 			app.settings_open = false

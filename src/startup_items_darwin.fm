@@ -1,0 +1,1008 @@
+#+build darwin
+#module inspecteur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+#import "trame:base"
+#import "trame:i18n"
+#import "trame:lucide"
+#import "trame:platform"
+#import "trame:ui"
+darwin :: #import "std:sys/darwin"
+filepath :: #import "std:path"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+
+// LaunchAgent definitions
+
+Startup_Agent_Scope :: enum u8 { User, Local, Apple }
+
+Startup_Agent_State :: enum u8 { Readable, Permission, Unavailable, Symbolic_Link, Special, Too_Large, Invalid }
+
+Startup_Agent :: struct {
+	scope: Startup_Agent_Scope,
+	path, label, executable: string,
+	state: Startup_Agent_State,
+	disabled_by_definition, run_at_load: Maybe(bool),
+}
+
+@(private = "file") STARTUP_LOCAL_AGENTS :: "/Library/LaunchAgents"
+@(private = "file") STARTUP_APPLE_AGENTS :: "/System/Library/LaunchAgents"
+// A plist describes one job. Limit the input before handing it to CoreFoundation.
+@(private = "file") STARTUP_PLIST_LIMIT :: 256 * 1024
+// Bound each scan even if a folder is used for unrelated files.
+@(private) STARTUP_FOLDER_ENTRY_LIMIT :: 4096
+
+// Apple CoreFoundation headers: https://github.com/apple-oss-distributions/CF/tree/main
+// CFBase.h defines CFIndex as signed long and CFRange as two CFIndex fields on LP64.
+// CFString.h defines kCFStringEncodingUTF8; CFPropertyList.h defines kCFPropertyListImmutable.
+@(private = "file") STARTUP_CF_INDEX_BYTES :: 8 // An LP64 long is 64 bits.
+@(private = "file") Startup_CF_Range :: struct { location, length: int }
+#assert(size_of(int) == STARTUP_CF_INDEX_BYTES)
+#assert(size_of(Startup_CF_Range) == 2 * STARTUP_CF_INDEX_BYTES)
+#assert(offset_of(Startup_CF_Range, location) == 0)
+#assert(offset_of(Startup_CF_Range, length) == STARTUP_CF_INDEX_BYTES)
+
+@(private = "file") STARTUP_CF_UTF8 :: u32(0x08000100)
+@(private = "file") STARTUP_CF_IMMUTABLE :: uint(0)
+
+@(private = "file") startup_core_foundation :: #foreign "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+#foreign startup_core_foundation {
+	@(private = "file", link_name = "CFDataCreate") startup_cf_data :: proc "c" (allocator: rawptr, bytes: [^]u8, length: int) -> rawptr ---
+	@(private = "file", link_name = "CFPropertyListCreateWithData") startup_cf_plist :: proc "c" (allocator, data: rawptr, options: uint, format: ^int, error: ^rawptr) -> rawptr ---
+	@(private = "file", link_name = "CFRelease") startup_cf_release :: proc "c" (object: rawptr) ---
+	@(private = "file", link_name = "CFGetTypeID") startup_cf_type :: proc "c" (object: rawptr) -> uint ---
+	@(private = "file", link_name = "CFDictionaryGetTypeID") startup_cf_dictionary_type :: proc "c" () -> uint ---
+	@(private = "file", link_name = "CFDictionaryGetValue") startup_cf_dictionary_value :: proc "c" (dictionary, key: rawptr) -> rawptr ---
+	@(private = "file", link_name = "CFStringGetTypeID") startup_cf_string_type :: proc "c" () -> uint ---
+	@(private = "file", link_name = "CFStringCreateWithCString") startup_cf_key :: proc "c" (allocator: rawptr, text: cstring, encoding: u32) -> rawptr ---
+	@(private = "file", link_name = "CFStringGetLength") startup_cf_string_length :: proc "c" (text: rawptr) -> int ---
+	@(private = "file", link_name = "CFStringGetBytes") startup_cf_string_bytes :: proc "c" (text: rawptr, range: Startup_CF_Range, encoding: u32, loss_byte: u8, external: u8, bytes: [^]u8, capacity: int, used: ^int) -> int ---
+	@(private = "file", link_name = "CFArrayGetTypeID") startup_cf_array_type :: proc "c" () -> uint ---
+	@(private = "file", link_name = "CFArrayGetCount") startup_cf_array_count :: proc "c" (array: rawptr) -> int ---
+	@(private = "file", link_name = "CFArrayGetValueAtIndex") startup_cf_array_value :: proc "c" (array: rawptr, index: int) -> rawptr ---
+	@(private = "file", link_name = "CFBooleanGetTypeID") startup_cf_boolean_type :: proc "c" () -> uint ---
+	@(private = "file", link_name = "CFBooleanGetValue") startup_cf_boolean_value :: proc "c" (object: rawptr) -> u8 ---
+}
+
+@(private = "file")
+startup_cf_field :: proc(dictionary: rawptr, name: cstring) -> rawptr {
+	key := startup_cf_key(nil, name, STARTUP_CF_UTF8)
+	if key == nil do return nil
+	defer startup_cf_release(key)
+	return startup_cf_dictionary_value(dictionary, key)
+}
+
+@(private = "file")
+startup_cf_text :: proc(value: rawptr, allocator: Allocator) -> string {
+	if value == nil || startup_cf_type(value) != startup_cf_string_type() do return ""
+	// Labels and executable names are identifiers, not arbitrary fields from the plist.
+	buffer: [darwin.PATH_MAX]u8
+	length := startup_cf_string_length(value)
+	used: int
+	converted := startup_cf_string_bytes(value, {0, length}, STARTUP_CF_UTF8, 0, 0, cast([^]u8) & buffer[0], len(buffer), &used)
+	if converted != length || used <= 0 do return ""
+	text := string(buffer[:used])
+	if strings.index_byte(text, 0) >= 0 do return ""
+	return strings.clone(text, allocator) or_else ""
+}
+
+@(private = "file")
+startup_cf_flag :: proc(dictionary: rawptr, key: cstring) -> (flag: Maybe(bool), valid: bool) {
+	value := startup_cf_field(dictionary, key)
+	if value == nil do return nil, true
+	if startup_cf_type(value) != startup_cf_boolean_type() do return nil, false
+	return startup_cf_boolean_value(value) != 0, true
+}
+
+startup_agent_decode :: proc(item: ^Startup_Agent, bytes: []u8, allocator: Allocator) -> Startup_Agent_State {
+	if len(bytes) == 0 do return .Invalid
+	if len(bytes) > STARTUP_PLIST_LIMIT do return .Too_Large
+	data := startup_cf_data(nil, cast([^]u8) & bytes[0], len(bytes))
+	if data == nil do return .Unavailable
+	defer startup_cf_release(data)
+	plist := startup_cf_plist(nil, data, STARTUP_CF_IMMUTABLE, nil, nil)
+	if plist == nil do return .Invalid
+	defer startup_cf_release(plist)
+	if startup_cf_type(plist) != startup_cf_dictionary_type() do return .Invalid
+	label := startup_cf_text(startup_cf_field(plist, "Label"), allocator)
+	if label == "" do return .Invalid
+
+	// launchd.plist(5): Program takes precedence over argv[0]. Do not display the other arguments.
+	program := startup_cf_field(plist, "Program")
+	if program == nil {
+		arguments := startup_cf_field(plist, "ProgramArguments")
+		if arguments != nil && startup_cf_type(arguments) == startup_cf_array_type() && startup_cf_array_count(arguments) > 0 {
+			program = startup_cf_array_value(arguments, 0)
+		}
+	}
+	executable := startup_cf_text(program, allocator)
+	if executable == "" do return .Invalid
+	disabled, disabled_valid       := startup_cf_flag(plist, "Disabled")
+	run_at_load, run_at_load_valid := startup_cf_flag(plist, "RunAtLoad")
+	if !disabled_valid || !run_at_load_valid do return .Invalid
+	item.label, item.executable = label, executable
+	item.disabled_by_definition, item.run_at_load = disabled, run_at_load
+	return .Readable
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	// CFPropertyList.h: the test encodes the supplied data as a binary plist in memory.
+	#foreign startup_core_foundation {
+		@(private = "file", link_name = "CFPropertyListCreateData") startup_cf_encode :: proc "c" (allocator, plist: rawptr, format: int, options: uint, error: ^rawptr) -> rawptr ---
+		@(private = "file", link_name = "CFDataGetBytePtr") startup_cf_data_bytes :: proc "c" (data: rawptr) -> [^]u8 ---
+		@(private = "file", link_name = "CFDataGetLength") startup_cf_data_length :: proc "c" (data: rawptr) -> int ---
+	}
+
+	startup_agent_decode_binary_fixture :: proc(item: ^Startup_Agent, xml: string, allocator: Allocator) -> Startup_Agent_State {
+		CF_BINARY_FORMAT :: 200 // kCFPropertyListBinaryFormat_v1_0.
+		source := startup_cf_data(nil, cast([^]u8) & xml[0], len(xml))
+		if source == nil do return .Unavailable
+		defer startup_cf_release(source)
+		plist := startup_cf_plist(nil, source, STARTUP_CF_IMMUTABLE, nil, nil)
+		if plist == nil do return .Invalid
+		defer startup_cf_release(plist)
+		binary := startup_cf_encode(nil, plist, CF_BINARY_FORMAT, 0, nil)
+		if binary == nil do return .Unavailable
+		defer startup_cf_release(binary)
+		return startup_agent_decode(item, startup_cf_data_bytes(binary)[:startup_cf_data_length(binary)], allocator)
+	}
+}
+
+@(private = "file")
+startup_agent_file :: proc(item: ^Startup_Agent, directory: i32, name: cstring, buffer: []u8, allocator: Allocator) -> Startup_Agent_State {
+	flags := darwin.Open_Flags {.CLOEXEC, .NOFOLLOW, .NONBLOCK, .NOCTTY}
+	status: darwin.File_Status
+	if darwin.fstatat(directory, name, &status, darwin.AT_SYMLINK_NOFOLLOW) != 0 do return startup_agent_file_error(darwin.__error()^)
+	if darwin.S_ISLNK(status.st_mode) do return .Symbolic_Link
+	if !darwin.S_ISREG(status.st_mode) do return .Special
+
+	descriptor := darwin.openat(directory, name, transmute(i32) flags)
+	if descriptor < 0 do return startup_agent_file_error(darwin.__error()^)
+	defer _ = darwin.close(descriptor)
+	if darwin.fstat(descriptor, &status) != 0 do return startup_agent_file_error(darwin.__error()^)
+	if !darwin.S_ISREG(status.st_mode) do return .Special
+	if status.st_size == 0 do return .Invalid
+	if status.st_size < 0 || status.st_size > i64(len(buffer)) do return .Too_Large
+
+	size := int(status.st_size)
+	read := 0
+
+	for read < size {
+		count := darwin.read(descriptor, &buffer[read], size - read)
+		if count < 0 do return startup_agent_file_error(darwin.__error()^)
+		if count == 0 do return .Unavailable
+		read += count
+	}
+
+	extra: u8
+	if darwin.read(descriptor, &extra, size_of(u8)) != 0 do return .Unavailable
+	return startup_agent_decode(item, buffer[:size], allocator)
+}
+
+@(private = "file")
+startup_agent_file_error :: proc(error: i32) -> Startup_Agent_State {
+	switch error {
+	case darwin.EACCES, darwin.EPERM: return .Permission
+	case darwin.ELOOP: return .Symbolic_Link
+	case: return .Unavailable
+	}
+}
+
+@(private = "file")
+startup_open_folder :: proc(path: cstring) -> i32 {
+	// Refuse symbolic links anywhere in the folder path, including a linked Library.
+	// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/fcntl.h
+	return darwin.open(path, darwin.O_DIRECTORY | darwin.O_CLOEXEC | darwin.O_NOFOLLOW_ANY)
+}
+
+startup_agent_folder :: proc(snapshot: ^Startup_Snapshot, scope: Startup_Agent_Scope, folder: string, buffer: []u8, stopping: ^Atomic(bool), allocator: Allocator) -> string {
+	path       := strings.clone_to_cstring(folder, context.temp_allocator) or { return i18n.tr("Could not read the LaunchAgents folder.") }
+	descriptor := startup_open_folder(path)
+	if descriptor < 0 {
+		switch darwin.__error()^ {
+		case darwin.ENOENT: return ""
+		case darwin.EACCES, darwin.EPERM: return i18n.tr("Access to the LaunchAgents folder was denied.")
+		case darwin.ELOOP: return i18n.tr("A symbolic link blocks inspection of the LaunchAgents folder.")
+		case: return i18n.tr("Could not read the LaunchAgents folder.")
+		}
+	}
+	directory := darwin.fdopendir(descriptor)
+	if directory == nil {
+		_ = darwin.close(descriptor)
+		return i18n.tr("Could not read the LaunchAgents folder.")
+	}
+	defer _ = darwin.closedir(directory)
+
+	entries := 0
+	// readdir also returns "." and "..". Neither consumes the scan limit.
+	DOT_ENTRIES :: 2
+
+	for _ in 0..<(STARTUP_FOLDER_ENTRY_LIMIT + DOT_ENTRIES + 1) {
+		if stopping.load(.Acquire) do return ""
+		error := darwin.__error()
+		error^ = 0 // readdir(3) leaves errno unchanged at the end of the stream.
+		entry := darwin.readdir(directory)
+		if entry == nil {
+			if error^ != 0 do return i18n.tr("Could not finish reading the LaunchAgents folder.")
+			return ""
+		}
+		length := int(entry.name\ _length)
+		name   := ""
+		if length > 0 && length < len(entry.name) && entry.name[length] == 0 { name = string(entry.name[:length]) }
+		if name == "." || name == ".." do continue
+		if entries == STARTUP_FOLDER_ENTRY_LIMIT do return i18n.tr("The LaunchAgents folder exceeds the scan limit.")
+		entries += 1
+		if !strings.has_suffix(name, ".plist") do continue
+		item      := Startup_Agent {.scope}
+		item.path  = strings.concatenate([]string { folder, "/", name }, allocator) or { return i18n.tr("Could not keep all definitions in memory.") }
+		item.state = startup_agent_file(&item, descriptor, cast(cstring) & entry.name[0], buffer, allocator)
+		if collections.append(&snapshot.items, item) != nil do return i18n.tr("Could not keep all definitions in memory.")
+		if item.state != .Readable { snapshot.unreadable += 1 }
+	}
+
+	return i18n.tr("The LaunchAgents folder exceeds the scan limit.")
+}
+
+startup_agent_scan :: proc(snapshot: ^Startup_Snapshot, stopping: ^Atomic(bool), allocator: Allocator) {
+	buffer := mem.make_slice(u8, STARTUP_PLIST_LIMIT, context.temp_allocator) or {
+		snapshot.problem = i18n.tr("Could not allocate a buffer to read LaunchAgents.")
+		return
+	}
+	home := platform.known_folder_path(.Home, context.temp_allocator)
+	user := ""
+	if filepath.is_absolute(home) {
+		user = strings.concatenate([]string {strings.trim_right(home, "/"), STARTUP_LOCAL_AGENTS}, context.temp_allocator) or_else ""
+	}
+	folders  := [Startup_Agent_Scope]string {.User = user, .Local = STARTUP_LOCAL_AGENTS, .Apple = STARTUP_APPLE_AGENTS}
+	problems := collections.array_make(string, len(folders), context.temp_allocator)
+
+	for scope in Startup_Agent_Scope {
+		if stopping.load(.Acquire) do return
+		folder := folders[scope]
+		if folder == "" {
+			_ = collections.append(&problems, i18n.tr("Could not find the current user’s LaunchAgents folder."))
+		} else if reason := startup_agent_folder(snapshot, scope, folder, buffer, stopping, allocator); reason != "" {
+			_ = collections.append(&problems, fmt.temp("{}: {}", startup_agent_scope_text(scope), reason))
+		}
+	}
+
+	snapshot.problem = strings.join(collections.to_slice(&problems), "\n", allocator) or_else ""
+}
+
+// Startup snapshot and projection
+
+// The existing command table and demo use this type on all non-Windows targets.
+Startup_Kind :: enum u8 { Autostart, User_Service }
+Startup_Item :: struct {
+	kind: Startup_Kind,
+	id, name, command, icon, path: string,
+	enabled:    bool,
+	status:     string,
+	can_toggle: bool,
+}
+
+Startup_Snapshot :: struct {
+	refs:  int,
+	arena: mem.Growing_Arena,
+	items: collections.Array(Startup_Agent),
+	item_positions: collections.Map(u64, int),
+	data:       ui.Table_Data,
+	problem:    string,
+	unreadable: int,
+}
+
+Startup_Lifetime :: struct {
+	refs: int,
+	// Disposal can run after close. Keep its flags with the reference the task holds.
+	stopping, reading, pending: Atomic(bool),
+}
+
+Startup :: struct {
+	rows:         Section_Table,
+	list:         ^Startup_Snapshot,
+	unprojected:  ^Startup_Snapshot,
+	retired:      ^Startup_Snapshot,
+	retired_rows: ui.Fixed_Rows,
+	lifetime:     ^Startup_Lifetime,
+	requested:    bool,
+	reveal_path:  string, // Owned until a matching projection can select it.
+	applied_query:      string,
+	applied_sort:       int,
+	applied_descending: bool,
+	failed: bool,
+}
+
+@(private)
+Startup_Projection :: struct {
+	app:      ^App, // Used by the delivery callback only.
+	lifetime: ^Startup_Lifetime,
+	list:     ^Startup_Snapshot,
+	retired:  ^Startup_Snapshot,
+	retired_rows: ui.Fixed_Rows,
+	read, demo, offscreen, ready: bool,
+	query, folded: string,
+	sort:       int,
+	descending: bool,
+	rows:       collections.Array(int),
+	ids:        collections.Array(u64),
+	fixed:      ui.Fixed_Rows,
+}
+
+@(private = "file")
+STARTUP_AGENT_COLUMNS := [5]ui.Table_Column {
+	{title = i18n.later("Label"), width = 0},
+	{title = i18n.later("Scope"), width = 13},
+	{title = i18n.later("Definition"), width = 16},
+	{title = i18n.later("Executable"), width = 22, weak = true},
+	{title = i18n.later("File"), width = 26, weak = true},
+}
+
+startup_init :: proc(s: ^Startup, app: ^App) {
+	section_table_init(&s.rows, app, STARTUP_AGENT_COLUMNS)
+	s.rows.table.lead     = nil
+	s.rows.table.vl.multi = false
+	section_layout_load(&s.rows, &app.prefs, "startup")
+	s.applied_sort       = s.rows.table.sort
+	s.applied_descending = s.rows.table.descending
+	s.lifetime      = mem.new(Startup_Lifetime, os.heap_allocator()) or { s.failed = true; return }
+	s.lifetime.refs = 1
+}
+
+startup_stop :: proc(s: ^Startup) {
+	if s.lifetime != nil { s.lifetime.stopping.store(true, .Release) }
+}
+
+startup_destroy :: proc(s: ^Startup) {
+	s.rows.data = {} // The snapshot owns this table data.
+	section_table_destroy(&s.rows)
+	startup_snapshot_release(s.list)
+	startup_snapshot_release(s.unprojected)
+	startup_snapshot_release(s.retired)
+	ui.fixed_rows_destroy(&s.retired_rows)
+	startup_lifetime_release(s.lifetime)
+	mem.free(s.applied_query, os.heap_allocator())
+	mem.free(s.reveal_path, os.heap_allocator())
+}
+
+@(private = "file")
+startup_lifetime_release :: proc(lifetime: ^Startup_Lifetime) {
+	if lifetime == nil do return
+	if intrinsics.atomic_sub(&lifetime.refs, 1) == 1 { mem.free(lifetime, os.heap_allocator()) }
+}
+
+@(private = "file")
+startup_snapshot_release :: proc(snapshot: ^Startup_Snapshot) {
+	if snapshot == nil do return
+	if intrinsics.atomic_sub(&snapshot.refs, 1) != 1 do return
+	ui.table_data_destroy(&snapshot.data)
+	mem.destroy(&snapshot.arena)
+	mem.free(snapshot, os.heap_allocator())
+}
+
+startup_ask :: proc(app: ^App) {
+	app.startup.requested = true
+	startup_sync(app)
+}
+
+@(private = "file")
+startup_projection_current :: proc(app: ^App) -> bool {
+	s     := &app.startup
+	table := &s.rows.table
+	return s.applied_query == app.query && s.applied_sort == table.sort && s.applied_descending == table.descending
+}
+
+// A refresh that arrives during work stays requested. Filter and sort changes coalesce to the current controls.
+@(private = "file")
+startup_sync :: proc(app: ^App) {
+	s := &app.startup
+	if app.closing || s.lifetime == nil || s.lifetime.reading.load(.Acquire) do return
+	table := &s.rows.table
+	read  := s.requested && s.unprojected == nil
+	if !read && s.unprojected == nil && (s.failed || s.list == nil || app.tab != .Startup || startup_projection_current(app)) do return
+
+	heap    := os.heap_allocator()
+	request := mem.new(Startup_Projection, heap) or { s.failed = true; return }
+	query := strings.clone(app.query, heap) or {
+		mem.free(request, heap)
+		s.failed = true
+		return
+	}
+	request^ = {.app, lifetime = s.lifetime, retired = s.retired, retired_rows = s.retired_rows, .read,
+		demo = app.demo != nil, offscreen = app.main.win == nil || app.main.win.offscreen,
+		.query, sort = table.sort, descending = table.descending}
+	s.retired      = nil
+	s.retired_rows = {}
+	if s.unprojected != nil {
+		request.list, s.unprojected = s.unprojected, nil
+	} else if !read {
+		request.list = s.list
+		_ = intrinsics.atomic_add(&s.list.refs, 1)
+	}
+	_ = intrinsics.atomic_add(&s.lifetime.refs, 1)
+	s.lifetime.reading.store(true, .Release)
+	accepted := ui.task(&app.main.state, startup_project_work, startup_project_posted, request, startup_project_lost)
+	if read { s.requested = false }
+	s.failed = !accepted
+}
+
+@(private)
+startup_project_work :: proc(data: rawptr) {
+	request := (^Startup_Projection)(data)
+	startup_snapshot_release(request.retired)
+	request.retired = nil
+	ui.fixed_rows_destroy(&request.retired_rows)
+	defer {
+		if !request.ready {
+			startup_snapshot_release(request.list)
+			request.list = nil
+		}
+	}
+	if request.lifetime.stopping.load(.Acquire) do return
+	_ctx := context
+	_ctx.allocator = os.heap_allocator()
+	context        = _ctx
+
+	if request.read {
+		request.list   = mem.new(Startup_Snapshot, context.allocator) or { return }
+		snapshot      := request.list
+		snapshot.refs  = 1
+		allocator     := arena_allocator(&snapshot.arena)
+		snapshot.items = collections.array_make(Startup_Agent, 0, allocator)
+		if request.demo {
+			// Use a reserved domain and made-up paths. The demo never reads a LaunchAgents folder.
+			demo := [3]Startup_Agent {
+				{scope = .User, path = "/Users/demo/Library/LaunchAgents/org.example.sketch.sync.plist",
+					label = "org.example.sketch.sync", executable = "/Users/demo/Applications/Sketch Sync.app/Contents/MacOS/Sketch Sync",
+					run_at_load = true},
+				{scope = .Local, path = "/Library/LaunchAgents/org.example.thumbnail.index.plist",
+					label = "org.example.thumbnail.index", executable = "/Library/Application Support/Thumbnail/Indexer",
+					disabled_by_definition = true, run_at_load = false},
+				{scope = .Apple, path = "/System/Library/LaunchAgents/org.example.session.preview.plist",
+					label = "org.example.session.preview", executable = "/System/Library/PrivateFrameworks/PreviewSession.framework/Helpers/preview-session"},
+			}
+			if collections.append_slice(&snapshot.items, demo) != nil do return
+		} else if request.offscreen {
+			snapshot.problem = i18n.tr("This offscreen window does not read LaunchAgent definitions.")
+		} else {
+			startup_agent_scan(snapshot, &request.lifetime.stopping, allocator)
+		}
+		if request.lifetime.stopping.load(.Acquire) do return
+		if !startup_snapshot_table(snapshot) do return
+	}
+
+	snapshot := request.list
+	projection: ui.Table
+	ui.table_init(&projection, STARTUP_AGENT_COLUMNS, request.sort, request.descending)
+	defer ui.table_destroy(&projection)
+	// Give the scratch table its query before applying it. The toolkit then skips view and scroll changes.
+	projection.query = strings.to_lower(request.query, context.allocator) or { return }
+	ui.table_apply(&projection, &snapshot.data, projection.query)
+	request.fixed, request.ready = ui.fixed_rows_prepare(collections.to_slice(&projection.ids))
+
+	request.rows, projection.rows    = projection.rows, {}
+	request.ids, projection.ids      = projection.ids, {}
+	request.folded, projection.query = projection.query, ""
+}
+
+@(private = "file")
+startup_snapshot_table :: proc(snapshot: ^Startup_Snapshot) -> bool {
+	data := &snapshot.data
+	ui.table_data_reset(data, len(STARTUP_AGENT_COLUMNS))
+	snapshot.item_positions = collections.map_make(u64, int, snapshot.items.count, arena_allocator(&snapshot.arena))
+
+	for item, index in collections.to_slice(&snapshot.items) {
+		id := name_id(item.path)
+		if collections.set(&snapshot.item_positions, id, index) != nil do return false
+		label  := item.label != "" ?item.label: filepath.base_name(item.path)
+		scope  := startup_agent_scope_text(item.scope)
+		status := startup_agent_status_text(item.state)
+		search := strings.join([]string {label, scope, status, item.executable, item.path}, " ", context.temp_allocator) or_else ""
+		ui.table_data_row(data, id, search, item.state == .Readable ? .Normal: .Bad)
+		ui.table_data_cell(data, label)
+		ui.table_data_cell(data, scope)
+		ui.table_data_cell(data, status)
+		ui.table_data_cell(data, item.executable)
+		ui.table_data_cell(data, item.path)
+	}
+
+	return true
+}
+
+@(private = "file")
+startup_project_free :: proc(data: rawptr) {
+	request := (^Startup_Projection)(data)
+	startup_snapshot_release(request.list)
+	startup_snapshot_release(request.retired)
+	startup_lifetime_release(request.lifetime)
+	collections.destroy(&request.rows)
+	collections.destroy(&request.ids)
+	ui.fixed_rows_destroy(&request.retired_rows)
+	ui.fixed_rows_destroy(&request.fixed)
+	heap := os.heap_allocator()
+	mem.free(request.query, heap)
+	mem.free(request.folded, heap)
+	mem.free(request, heap)
+}
+
+@(private = "file")
+startup_project_lost :: proc(data: rawptr) {
+	request := (^Startup_Projection)(data)
+	request.lifetime.reading.store(false, .Release)
+	startup_project_free(data)
+}
+
+@(private)
+startup_project_posted :: proc(data: rawptr, _: u64) {
+	request := (^Startup_Projection)(data)
+	defer startup_project_free(data)
+	request.lifetime.reading.store(false, .Release)
+	if request.lifetime.stopping.load(.Acquire) do return
+	app := request.app
+	s   := &app.startup
+	if !request.ready {
+		s.failed = true
+		mem.free(s.reveal_path, os.heap_allocator())
+		s.reveal_path = ""
+		if s.requested { startup_sync(app) }
+		return
+	}
+
+	table := &s.rows.table
+	if request.query != app.query || request.sort != table.sort || request.descending != table.descending {
+		if request.list != s.list { s.unprojected, request.list = request.list, nil }
+		startup_sync(app)
+		return
+	}
+
+	same_filter := request.query == s.applied_query
+	kept        := -1
+	old_row     := ui.table_selected(table)
+	previous: Startup_Agent
+	if s.list != nil && old_row >= 0 {
+		previous = s.list.items.data[old_row]
+		id      := table.ids.data[table.vl.sel]
+		if index, exists := collections.get(&request.fixed.positions, id); exists {
+			next := request.list.items.data[request.rows.data[index]].path
+			if previous.path == next { kept = index }
+		}
+	}
+	if kept < 0 && request.query != "" && request.ids.count > 0 { kept = 0 }
+
+	next: Startup_Agent
+	if kept >= 0 { next = request.list.items.data[request.rows.data[kept]] }
+	cursor_changed := table.vl.sel != kept || previous.path != next.path || previous.state != next.state
+	// The window takes the complete projection with a fixed number of exchanges.
+	s.list, request.list    = request.list, s.list
+	s.retired, request.list = request.list, nil
+	s.rows.data = s.list.data
+	table.rows, request.rows    = request.rows, table.rows
+	table.ids, request.ids      = request.ids, table.ids
+	table.query, request.folded = request.folded, table.query
+	table.highlight    = table.query
+	table.ids_version += 1
+	s.retired_rows     = ui.vlist_replace_fixed(&table.vl, &request.fixed)
+	if cursor_changed { table.vl.version += 1 }
+	table.vl.sel = kept
+	if !same_filter {
+		if previous.path != next.path && request.query != "" { ui.vlist_scroll_to(&table.vl, 0) }
+		if kept >= 0 { table.vl.reveal = REVEAL_BUILDS }
+	}
+	s.applied_query, request.query       = request.query, s.applied_query
+	s.applied_sort, s.applied_descending = request.sort, request.descending
+	startup_reveal_apply(app)
+	startup_sync(app)
+}
+
+startup_mission_can :: proc(app: ^App, path: string) -> bool {
+	s := &app.startup
+	if app.closing || s.failed || s.list == nil || path == "" do return false
+	index := collections.get(&s.list.item_positions, name_id(path)) or { return false }
+	item  := s.list.items.data[index]
+	return item.path == path && item.state == .Readable
+}
+
+@(private = "file")
+startup_visible_position :: proc(s: ^Startup, path: string) -> (int, bool) {
+	table := &s.rows.table
+	index := collections.get(&table.vl.prepared.positions, name_id(path)) or { return -1, false }
+	if s.list.items.data[table.rows.data[index]].path != path do return -1, false
+	return index, true
+}
+
+startup_mission_reveal :: proc(app: ^App, path: string) -> bool {
+	if !startup_mission_can(app, path) do return false
+	s     := &app.startup
+	heap  := os.heap_allocator()
+	owned := strings.clone(path, heap) or { return false }
+	mem.free(s.reveal_path, heap)
+	s.reveal_path = owned
+	_, visible   := startup_visible_position(s, path)
+	if app.query != s.applied_query || !visible {
+		ui.line_edit_clear(&app.search)
+		query_set(app, "")
+	}
+	tab_show(app, .Startup)
+	if startup_projection_current(app) {
+		startup_reveal_apply(app)
+	} else {
+		startup_sync(app)
+	}
+	return true
+}
+
+@(private = "file")
+startup_reveal_apply :: proc(app: ^App) {
+	s    := &app.startup
+	path := s.reveal_path
+	if path == "" do return
+	s.reveal_path = ""
+	defer mem.free(path, os.heap_allocator())
+	if app.tab != .Startup || !startup_mission_can(app, path) do return
+	if index, visible := startup_visible_position(s, path); visible {
+		ui.list_select(&s.rows.table.vl, index)
+	}
+}
+
+@(private)
+startup_agent_selected :: proc(app: ^App) -> (Startup_Agent, bool) {
+	s     := &app.startup
+	index := ui.table_selected(&s.rows.table)
+	if app.tab != .Startup || s.list == nil || s.applied_query != app.query || index < 0 || index >= s.list.items.count do return {}, false
+	return s.list.items.data[index], true
+}
+
+selected_startup :: proc(app: ^App) -> (Startup_Item, bool) {
+	item, ok := startup_agent_selected(app)
+	return {id = item.path, name = item.label, path = item.path}, ok
+}
+
+@(private = "file")
+startup_agent_scope_text :: proc(scope: Startup_Agent_Scope) -> string {
+	switch scope {
+	case .User: return i18n.tr("Current user")
+	case .Local: return i18n.tr("All users")
+	case .Apple: return i18n.tr("macOS")
+	}
+	return ""
+}
+
+@(private = "file")
+startup_agent_status_text :: proc(state: Startup_Agent_State) -> string {
+	switch state {
+	case .Readable: return i18n.tr("Readable")
+	case .Permission: return i18n.tr("Access denied")
+	case .Unavailable: return i18n.tr("Cannot read file")
+	case .Symbolic_Link: return i18n.tr("Symbolic link (not read)")
+	case .Special: return i18n.tr("Special file")
+	case .Too_Large: return i18n.tr("File exceeds read limit")
+	case .Invalid: return i18n.tr("Invalid definition")
+	}
+	return ""
+}
+
+// Startup view and desktop actions
+
+@(private = "file") STARTUP_AGENT_MENU :: "inspecteur_startup_menu"
+@(private = "file") STARTUP_AGENT_COLUMN_MENU :: "inspecteur_startup_columns"
+@(private = "file") STARTUP_REVEAL_LABEL := i18n.later("Reveal definition in Finder")
+@(private = "file") STARTUP_COPY_LABEL := i18n.later("Copy definition path")
+
+build_startup :: proc(app: ^App, em: f32) {
+	s     := &app.startup
+	note  := i18n.tr("Reading…")
+	empty := ""
+	if s.failed {
+		note  = i18n.tr("Could not refresh LaunchAgents.")
+		empty = note
+	} else if s.list != nil {
+		count   := s.list.items.count
+		reading := s.lifetime != nil && s.lifetime.reading.load(.Acquire)
+		note     = reading ?i18n.tr("Updating…"): fmt.temp(i18n.tr(count, "{} LaunchAgent definition", "{} LaunchAgent definitions"), count)
+		empty    = s.list.problem == "" ?i18n.tr("No LaunchAgent definitions found."): i18n.tr("No LaunchAgent definitions could be listed.")
+	}
+	section_bar(app, i18n.tr("Startup"), note, em, startup_agent_actions)
+	startup_agent_note("startup_scope",
+		i18n.tr("Definitions do not show whether an agent is running or enabled. Use Login Items to view app login items and background permissions."))
+	if s.list != nil && s.list.problem != "" { startup_agent_note("startup_problem", s.list.problem) }
+	if s.list != nil && s.list.unreadable > 0 {
+		count := s.list.unreadable
+		startup_agent_note("startup_unreadable", fmt.temp(i18n.tr(count, "{} definition could not be read.", "{} definitions could not be read."), count))
+	}
+
+	event := startup_table_build(&s.rows, empty, em)
+	if event.sorted || event.resized || event.moved { section_layout_save(&s.rows, &app.prefs, "startup") }
+	if event.columns { ui.menu_open(STARTUP_AGENT_COLUMN_MENU, ui.mouse_pos()) }
+	if ui.menu(STARTUP_AGENT_COLUMN_MENU, em * 16) {
+		changed, _ := ui.table_menu_items(&s.rows.table.layout)
+		if changed { section_layout_save(&s.rows, &app.prefs, "startup") }
+	}
+	if event.activated { startup_open(app) }
+	if event.menu { startup_menu_open(app, event.menu_at, event.keyboard) }
+	if ui.menu(STARTUP_AGENT_MENU) {
+		if _, ok := startup_agent_selected(app); ok {
+			if ui.menu_item(i18n.tr(STARTUP_REVEAL_LABEL), ui.command_shortcut(COMMANDS[.Startup_Open]), disabled = !startup_can(app, .Startup_Open)).clicked { startup_open(app) }
+			if ui.menu_item(i18n.tr(STARTUP_COPY_LABEL), ui.command_shortcut(COMMANDS[.Startup_Copy]), disabled = !startup_can(app, .Startup_Copy)).clicked { startup_copy(app) }
+		} else {
+			ui.menu_close()
+		}
+	}
+	if item, ok := startup_agent_selected(app); ok && item.state == .Readable {
+		startup_agent_note("startup_metadata", fmt.temp(i18n.tr("RunAtLoad in file: {}  ·  Disabled in file: {}"),
+				startup_agent_flag_text(item.run_at_load), startup_agent_flag_text(item.disabled_by_definition)))
+	}
+	startup_sync(app)
+}
+
+@(private = "file")
+startup_table_build :: proc(st: ^Section_Table, empty: string, em: f32) -> (events: ui.Table_Events) {
+	table := &st.table
+	rows_look(st.app, &table.vl)
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.column(id = "###table") {
+		lead_em :: 0.6 // Match the toolkit's default lead width.
+		ui.next({bg = surface("bar")})
+		header := ui.table_header("###header", &table.layout, lead_em)
+		events.sorted, events.resized, events.moved, events.columns = header.sorted, header.resized, header.moved, header.menu
+		row_height := ui.dense(em * ui.TABLE_ROW_EM)
+		least      := ui.table_min_width(&table.layout)
+		ui.next({width = ui.fill(), height = ui.fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
+		if rows, ok := ui.vlist_fixed("###rows", &table.vl, row_height); ok {
+			keys := table.vl.focused
+			table.vl.focused = !ui.inactive()
+
+			for index in rows.first..<rows.last {
+				record := table.rows.data[index]
+				ui.next({width = ui.fill_least(least), height = ui.px(row_height)})
+				row := ui.list_row(&table.vl, index, ui.table_label(&st.data, record))
+				if ui.parent(row.box) {
+					tip := startup_table_cells(st, record)
+					ui.table_cell_tip(row, tip)
+				}
+				if index == table.vl.sel { table.sel_rect = row.box.rect }
+				if row.double_clicked { events.activated = true }
+				if row.right_clicked { events.menu, events.menu_at = true, ui.mouse_pos() }
+			}
+
+			if keys && table.vl.sel >= 0 && (ui.key_press(.Menu) || ui.key_press(.F10, { .Shift })) {
+				events.menu, events.keyboard = true, true
+				events.menu_at = {table.sel_rect.min.x, table.sel_rect.max.y}
+			}
+			events.activated = events.activated || table.vl.activated
+			if table.rows.count == 0 {
+				message := table.query != "" ?fmt.temp(i18n.tr("Nothing matches “{}”."), table.query): empty
+				if message != "" {
+					if ui.tags("weak") {
+						ui.next({width = ui.fill(), height = ui.px(row_height), text_align = .Center})
+						ui.label(fmt.temp("{}###empty", ui.text_shown(message)))
+					}
+				}
+			}
+		}
+		ui.table_scroll_sync(&table.layout, header.view, &table.vl)
+	}
+	return
+}
+
+@(private = "file")
+startup_table_cells :: proc(st: ^Section_Table, record: int) -> (tip: string) {
+	table := &st.table
+	tone  := st.data.tones.data[record]
+	if tone == .Bad { ui.push_tags("bad") }
+
+	for column in table.order {
+		if !table.shown[column] do continue
+		weak := tone == .Normal && table.columns[column].weak
+		if weak { ui.push_tags("weak") }
+		text := ui.table_data_text(&st.data, record, column)
+		if ui.table_cell(&table.layout, column, text) { tip = text }
+		if weak { ui.pop_tags() }
+	}
+
+	if tone == .Bad { ui.pop_tags() }
+	ui.table_row_end()
+	return
+}
+
+@(private = "file")
+startup_agent_flag_text :: proc(value: Maybe(bool)) -> string {
+	flag, present := value.?
+	if !present do return i18n.tr("Unspecified")
+	return flag ?i18n.tr("Yes"): i18n.tr("No")
+}
+
+@(private = "file")
+startup_agent_note :: proc(id, text: string) {
+	ui.next({width = ui.fill(), height = ui.children_sum()})
+	if ui.row(.Start, { .Draw_Side_Bottom }, fmt.temp("###{}", id)) {
+		ui.space(ui.SPACE_3)
+		if ui.tags("weak") {
+			ui.next({width = ui.fill()})
+			ui.paragraph(fmt.temp("{}###{}_text", text, id))
+		}
+		ui.space(ui.SPACE_3)
+	}
+}
+
+@(private = "file")
+startup_agent_actions :: proc(app: ^App, em: f32) {
+	cmd_button(app, "st_refresh", lucide.REFRESH_CW, .Read_Again, em)
+	reveal_tip := fmt.temp("{} ({})", i18n.tr(STARTUP_REVEAL_LABEL), ui.command_shortcut(COMMANDS[.Startup_Open]))
+	if tool_button("st_open", lucide.FOLDER_OPEN, reveal_tip, startup_can(app, .Startup_Open), em, .Startup_Open) { startup_open(app) }
+	copy_tip := fmt.temp("{} ({})", i18n.tr(STARTUP_COPY_LABEL), ui.command_shortcut(COMMANDS[.Startup_Copy]))
+	if tool_button("st_copy", lucide.COPY, copy_tip, startup_can(app, .Startup_Copy), em, .Startup_Copy) { startup_copy(app) }
+	if ui.button("st_login_settings", cmd_label(.Startup_Login_Items), o = { disabled = !cmd_can(app, .Startup_Login_Items) }).clicked {
+		cmd_run(app, .Startup_Login_Items)
+	}
+}
+
+startup_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
+	if _, ok := startup_agent_selected(app); ok { ui.menu_open(STARTUP_AGENT_MENU, pos, from_keyboard = from_keyboard) }
+}
+
+startup_can :: proc(app: ^App, command: Cmd) -> bool {
+	item, selected := startup_agent_selected(app)
+	#partial switch command {
+	case .Startup_Open: return selected && item.state != .Special && startup_login_settings_can(app)
+	case .Startup_Copy: return selected && startup_live_window(app)
+	}
+	return false
+}
+
+// The common command table keeps these targets until the Darwin command definitions replace its toggle entries.
+startup_toggle :: proc(app: ^App, _: bool) {
+	say(app, i18n.tr("Manage launch permissions in Login Items in System Settings."))
+}
+
+startup_open :: proc(app: ^App) {
+	item, ok := startup_agent_selected(app)
+	if !ok || item.state == .Special || !startup_login_settings_can(app) do return
+	startup_desktop_request(app, item.path)
+}
+
+startup_copy :: proc(app: ^App) {
+	item, ok := startup_agent_selected(app)
+	if !ok || !startup_live_window(app) do return
+	ui.window_clipboard_set(item.path)
+	announce(app, i18n.tr("Copied the definition path"))
+}
+
+@(private = "file")
+startup_live_window :: proc(app: ^App) -> bool {
+	window := app.main.win
+	return app.tab == .Startup && !app.closing && app.demo == nil && window != nil && !window.offscreen
+}
+
+startup_login_settings_can :: proc(app: ^App) -> bool {
+	lifetime := app.startup.lifetime
+	return startup_live_window(app) && lifetime != nil && !lifetime.pending.load(.Acquire) && !base.restricted()
+}
+
+startup_login_settings :: proc(app: ^App) {
+	if !startup_login_settings_can(app) do return
+	startup_desktop_request(app, "")
+}
+
+@(private = "file")
+Startup_Desktop_Request :: struct {
+	app:      ^App,
+	lifetime: ^Startup_Lifetime,
+	path:     string, // Empty for the Settings action.
+	result:   Startup_Desktop_Result,
+}
+
+@(private = "file")
+Startup_Desktop_Result :: enum u8 { Not_Requested, Refused, Unavailable, Revealed, Folder_Opened, Settings_Requested }
+
+@(private)
+startup_reveal_target :: proc(path: string) -> (target: string, containing_folder: bool) {
+	if !filepath.is_absolute(path) do return "", false
+	folder     := filepath.parent(path)
+	parent     := strings.clone_to_cstring(folder, context.temp_allocator) or { return "", false }
+	name       := strings.clone_to_cstring(filepath.base_name(path), context.temp_allocator) or { return "", false }
+	descriptor := startup_open_folder(parent)
+	if descriptor < 0 do return "", false
+	defer _ = darwin.close(descriptor)
+
+	status: darwin.File_Status
+	if darwin.fstatat(descriptor, name, &status, darwin.AT_SYMLINK_NOFOLLOW) != 0 do return "", false
+	if darwin.S_ISLNK(status.st_mode) do return folder, true
+	if darwin.S_ISREG(status.st_mode) do return path, false
+	return "", false
+}
+
+@(private)
+startup_desktop_request :: proc(app: ^App, path: string) {
+	s := &app.startup
+	if s.lifetime == nil do return
+	heap    := os.heap_allocator()
+	request := mem.new(Startup_Desktop_Request, heap) or { say(app, i18n.tr("Could not queue the desktop action.")); return }
+	owned := strings.clone(path, heap) or {
+		mem.free(request, heap)
+		say(app, i18n.tr("Could not queue the desktop action."))
+		return
+	}
+	request^ = {.app, lifetime = s.lifetime, path = owned}
+	_        = intrinsics.atomic_add(&s.lifetime.refs, 1)
+	s.lifetime.pending.store(true, .Release)
+	if !ui.task(&app.main.state, startup_desktop_work, startup_desktop_done, request, startup_desktop_lost) {
+		say(app, i18n.tr("Could not queue the desktop action."))
+	}
+}
+
+@(private = "file")
+startup_desktop_work :: proc(data: rawptr) {
+	request := (^Startup_Desktop_Request)(data)
+	if request.lifetime.stopping.load(.Acquire) do return
+	if base.restricted() { request.result = .Refused; return }
+
+	if request.path != "" {
+		target, containing_folder := startup_reveal_target(request.path)
+		request.result = .Unavailable
+		if target == "" do return
+		if containing_folder {
+			// Give Finder only the folder so it never receives the link as a target.
+			if platform.open_path(target) { request.result = .Folder_Opened }
+		} else if platform.reveal_in_folder(target) {
+			request.result = .Revealed
+		}
+		return
+	}
+	pool := platform.darwin_pool_push()
+	defer platform.darwin_pool_pop(pool)
+	// NSBundle.h: classNamed: loads the class from this system framework on the worker.
+	// https://developer.apple.com/documentation/foundation/bundle/classnamed(_:)
+	bundle_path :: "/System/Library/Frameworks/ServiceManagement.framework"
+	bundle  := platform.darwin_with_object(platform.darwin_class("NSBundle"), platform.darwin_sel("bundleWithPath:"), platform.darwin_string(bundle_path))
+	service := platform.darwin_with_object(bundle, platform.darwin_sel("classNamed:"), platform.darwin_string("SMAppService"))
+	// SMAppService.h, macOS 13:
+	// https://github.com/alexey-lysiuk/macos-sdk/blob/main/MacOSX13.3.sdk/System/Library/Frameworks/ServiceManagement.framework/Versions/A/Headers/SMAppService.h
+	// https://developer.apple.com/documentation/servicemanagement/smappservice/opensystemsettingsloginitems()
+	selector := platform.darwin_sel("openSystemSettingsLoginItems")
+	if service == nil || !platform.darwin_bool_object(service, platform.darwin_sel("respondsToSelector:"), selector) {
+		request.result = .Unavailable
+		return
+	}
+	platform.darwin_send(service, selector)
+	// The method returns void. Its return cannot certify that System Settings displayed the pane.
+	request.result = .Settings_Requested
+}
+
+@(private = "file")
+startup_desktop_done :: proc(data: rawptr, _: u64) {
+	request := (^Startup_Desktop_Request)(data)
+	defer startup_desktop_free(data)
+	request.lifetime.pending.store(false, .Release)
+	if request.lifetime.stopping.load(.Acquire) do return
+	app := request.app
+	switch request.result {
+	case .Refused: say(app, "{}", base.restricted_words(.Opens))
+	case .Unavailable:
+		if request.path == "" {
+			say(app, i18n.tr("Open System Settings › General › Login Items. Inspecteur could not request the pane."))
+		} else {
+			say(app, i18n.tr("Finder could not reveal the selected definition. Refresh Startup to check the file."))
+		}
+	case .Revealed: announce(app, i18n.tr("Revealed the definition in Finder"))
+	case .Folder_Opened: announce(app, i18n.tr("Opened the link’s containing folder in Finder"))
+	case .Settings_Requested: announce(app, i18n.tr("Requested Login Items in System Settings"))
+	case .Not_Requested:
+	}
+}
+
+@(private = "file")
+startup_desktop_lost :: proc(data: rawptr) {
+	request := (^Startup_Desktop_Request)(data)
+	request.lifetime.pending.store(false, .Release)
+	startup_desktop_free(data)
+}
+
+@(private = "file")
+startup_desktop_free :: proc(data: rawptr) {
+	request := (^Startup_Desktop_Request)(data)
+	startup_lifetime_release(request.lifetime)
+	mem.free(request.path, os.heap_allocator())
+	mem.free(request, os.heap_allocator())
+}

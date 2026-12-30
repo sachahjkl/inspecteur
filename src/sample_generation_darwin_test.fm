@@ -1,0 +1,233 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:ui"
+
+// Keep the kernel and the GPU out of this fixture. All observations refer to one verified lifetime.
+@(private = "file")
+generation_read :: proc(s: ^Sampling, interval: int, name: string, storage: u64, listed := true) -> ^Reading {
+	PID :: i32(37)
+	START :: u64(1_700_000_000_000_000) // Unix microseconds, as returned by the fixture's BSD reader.
+	PERIOD :: u64(time.Second)
+	CPU_USED :: PERIOD / 4 // A quarter of one processor.
+	r := mem.new(Reading, context.allocator) or { return nil }
+	r.ask.history = true
+	r.now_ns      = i64(interval) * i64(PERIOD)
+	r.machine     = {has_cpu = true, cpu_total_ns = u64(interval) * PERIOD, uptime = f64(interval)}
+	allocator    := arena_allocator(&r.arena)
+	r.procs       = collections.array_make(Proc_Counters, 0, allocator)
+	r.facts       = collections.array_make(Proc_Facts, 0, allocator)
+	if listed {
+		counters := Proc_Counters {
+			pid = PID, start = START, cpu_ns = u64(interval) * CPU_USED, private = storage,
+			io_read = storage, io_known = true, extra = {bsd_known = true, cpu_known = true, footprint_known = true},
+		}
+		if collections.append(&r.procs, counters) != .None ||
+		collections.append(&r.facts, Proc_Facts {.name, read = true}) != .None {
+			reading_free(r)
+			return nil
+		}
+	} else {
+		r.problem = "incomplete process list"
+	}
+	s.display.machine.gpu_readings = 1 // The static inventory is already complete.
+	darwin_sample_prepare(s, r)
+	return r
+}
+
+@(test)
+darwin_generation_keeps_the_display_until_matching_rows_arrive :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			app := mem.new(App, os.heap_allocator()) or { testing.expect(test, false, "allocate window state"); return }
+			defer mem.free(app, os.heap_allocator())
+			s := &app.sampling
+			defer sampling_destroy(s)
+			defer machine_destroy(&app.machine)
+			defer ui.vlist_destroy(&app.vl)
+			defer { process_view_stop(app); process_view_destroy(app) }
+			process_view_activate(app)
+			BLOCK :: u64(4096) // One storage block per reading.
+			PAUSED_POINT :: 3 // The window keeps this chart cursor across a sample exchange.
+			app.machine.cpu_cursor = PAUSED_POINT
+			original := generation_read(s, 1, "", BLOCK)
+			if !testing.expect(test, original != nil && original.problem == "") do return
+			s.ready.store(original, .Release)
+			s.asked, app.process_view.busy = true, true
+			sample_take(app)
+			testing.expect(test, s.ready.load(.Acquire) == original && s.asked, "a projection keeps the ready slot intact")
+			app.process_view.busy = false
+			s.asked = false
+			_       = s.ready.exchange(nil, .Acq_Rel)
+			base   := Process_View_Job {.app, reading = original, sampler = &original.display.sampler, catalog = &original.display.catalog}
+			defer if base.reading != nil { reading_free(base.reading) }
+			defer process_projection_release(base.after)
+			process_view_work(&base)
+			if !testing.expect(test, base.ready && process_view_publish(&base)) do return
+			testing.expect(test, base.reading == nil && s.display.current == original)
+			testing.expect_value(test, app.machine.cpu_cursor, PAUSED_POINT)
+			testing.expect_value(test, app.ranking.busiest[.Cpu].count, 0)
+			next := generation_read(s, 2, "recovered", 2 * BLOCK)
+			if !testing.expect(test, next != nil && next.problem == "") do return
+			frozen := &next.display.sampler.procs.data[0]
+			if !testing.expect(test, frozen.hist != nil && frozen.hist.cpu.count == 1) do return
+			testing.expect(test, frozen.name == "recovered" && frozen.extra.cpu_rate_known)
+			testing.expect_value(test, app.sampler.procs.data[0].name, "")
+			testing.expect_value(test, app.machine.samples, 1)
+			// The worker can merge another reading while the row job owns the pending display.
+			discard := generation_read(s, 3, "recovered", 3 * BLOCK)
+			if !testing.expect(test, discard != nil) do return
+			darwin_reading_retire(&s.display, discard)
+			testing.expect_value(test, frozen.hist.cpu.count, 1)
+			testing.expect_value(test, s.display.sampler.procs.data[0].hist.cpu.count, 2)
+			before := process_projection_hold(app.process_view.current)
+			defer process_projection_release(before)
+			job := Process_View_Job {.app, reading = next, sampler = &next.display.sampler, catalog = &next.display.catalog, .before}
+			defer process_projection_release(job.after)
+			defer if job.reading != nil { darwin_reading_retire(&s.display, job.reading) }
+			process_view_work(&job)
+			if !testing.expect(test, job.ready && process_view_publish(&job)) do return
+			testing.expect(test, job.reading == original && s.display.current == next)
+			testing.expect_value(test, app.sampler.procs.data[0].name, "recovered")
+			testing.expect_value(test, app.sampler.samples, 2)
+			testing.expect_value(test, app.machine.samples, 2)
+			testing.expect_value(test, app.machine.cpu_cursor, PAUSED_POINT)
+			testing.expect_value(test, app.ranking.busiest[.Cpu].count, 1)
+			testing.expect_value(test, app.ranking.busiest[.Disk].count, 1)
+			testing.expect_value(test, app.process_view.current.changes, app.sampler.changes)
+		})
+}
+
+@(test)
+darwin_generation_publishes_machine_data_during_process_refusal :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			app := mem.new(App, os.heap_allocator()) or { testing.expect(test, false, "allocate window state"); return }
+			defer mem.free(app, os.heap_allocator())
+			s := &app.sampling
+			defer sampling_destroy(s)
+			defer machine_destroy(&app.machine)
+			defer ui.status_destroy(&app.status)
+			defer ui.vlist_destroy(&app.vl)
+			defer { process_view_stop(app); process_view_destroy(app) }
+			app.vl.sel = -1
+			process_view_activate(app)
+			BLOCK :: u64(4096) // One storage block per successful interval.
+
+			cold := generation_read(s, 1, "", 0, listed = false)
+			if !testing.expect(test, cold != nil) do return
+			darwin_sample_take(app, cold)
+			testing.expect(test, s.display.processes_stale && s.display.current == nil, "cold refusal has no process generation")
+			testing.expect_value(test, app.machine.samples, 1)
+			testing.expect_value(test, app.machine.uptime, f64(1))
+			testing.expect(test, app.main.settle > 0, "the machine-only reading requests a frame")
+			darwin_readings_reclaim(&s.display)
+
+			disks := []Disk_Info {{name = "disk0"}, {name = "disk1"}, {name = "disk2"}}
+			devices_merge(&s.display.machine, disks, nil)
+			first := generation_read(s, 2, "worker", BLOCK)
+			if !testing.expect(test, first != nil) do return
+			base := Process_View_Job {.app, reading = first, sampler = &first.display.sampler, catalog = &first.display.catalog, tree = true}
+			defer if base.reading != nil { darwin_reading_retire(&s.display, base.reading) }
+			defer process_projection_release(base.after)
+			defer table_destroy(&base.legacy)
+			process_view_work(&base)
+			if !testing.expect(test, base.ready && process_view_publish(&base)) do return
+			testing.expect(test, !s.display.processes_stale && s.display.current == first)
+			projection := app.process_view.current
+			select_row(app, projection.first_process)
+			selection := app.vl.sel
+			if !testing.expect(test, selection >= 0, "select the verified fixture process") do return
+			app.device = {.Disk, 1} // The selected disk is in the middle of the original inventory.
+
+			devices_merge(&s.display.machine, disks[1:], nil)
+			refused := generation_read(s, 3, "", 0, listed = false)
+			if !testing.expect(test, refused != nil) do return
+			darwin_sample_take(app, refused)
+			darwin_readings_reclaim(&s.display)
+			testing.expect(test, s.display.processes_stale && s.display.current == first, "refusal keeps the last process generation")
+			testing.expect(test, app.process_view.current == projection && app.vl.sel == selection, "refusal leaves the rows and selection in place")
+			testing.expect_value(test, app.sampler.samples, 1)
+			testing.expect_value(test, app.machine.samples, 3)
+			testing.expect_value(test, app.machine.uptime, f64(3))
+			testing.expect_value(test, app.machine.cpu_hist.count, 2)
+			testing.expect_value(test, app.device, Device {.Disk, 0})
+
+			recovered := generation_read(s, 4, "worker", 2 * BLOCK)
+			if !testing.expect(test, recovered != nil) do return
+			before := process_projection_hold(projection)
+			defer process_projection_release(before)
+			next := Process_View_Job {.app, reading = recovered, sampler = &recovered.display.sampler, catalog = &recovered.display.catalog, tree = true, .before}
+			defer if next.reading != nil { darwin_reading_retire(&s.display, next.reading) }
+			defer process_projection_release(next.after)
+			defer ui.item_selection_projection_destroy(&next.projected)
+			process_view_work(&next)
+			if !testing.expect(test, next.ready && process_view_publish(&next)) do return
+			testing.expect(test, !s.display.processes_stale && s.display.current == recovered)
+			testing.expect_value(test, app.machine.samples, 4)
+			process := &app.sampler.procs.data[0]
+			testing.expect(test, !process.extra.cpu_rate_known && !process.extra.io_rate_known, "recovery starts a new rate interval")
+		})
+}
+
+@(test)
+darwin_generation_breaks_process_rates_on_refusal_and_rollback :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			s := mem.new(Sampling, context.allocator) or { testing.expect(test, false, "allocate sampler"); return }
+			defer mem.free(s, context.allocator)
+			defer sampling_destroy(s)
+			BLOCK :: u64(4096)
+			// Miss the third list. The storage counter restarts after the first two valid readings that follow.
+			blocks := [1, 2, 0, 4, 5, 1, 2]
+			REFUSED :: 2
+			RESET :: 5
+
+			for count, index in blocks {
+				r := generation_read(s, index + 1, "worker", u64(count) * BLOCK, index != REFUSED)
+				if !testing.expect(test, r != nil) do return
+				defer reading_free(r)
+				if index == REFUSED {
+					testing.expect(test, r.problem != "" && s.display.sampler.samples == REFUSED)
+					testing.expect(test, !s.display.sampler.procs.data[0].ended)
+					continue
+				}
+				if !testing.expect(test, r.problem == "" && r.display.sampler.procs.count == 1) do return
+				p    := &r.display.sampler.procs.data[0]
+				cpu  := index > 0 && index != REFUSED + 1
+				disk := cpu && index != RESET
+				testing.expect_value(test, p.extra.cpu_rate_known, cpu)
+				testing.expect_value(test, p.extra.io_rate_known, disk)
+				testing.expect_value(test, r.display.ranking.busiest[.Disk].count, disk ?1: 0)
+				testing.expect_value(test, p.read_rate, disk ?f64(BLOCK): 0)
+				if p.hist != nil && !disk { testing.expect_value(test, p.hist.disk.count, 0) }
+			}
+		})
+}
+
+@(test)
+darwin_generation_sorts_absent_measurements_after_measured_zero :: proc(t: ^testing.T) {
+	// PID 1 has no reading. PID 2 reports zero. PID 3 has one byte.
+	procs := []Proc {
+		{pid = 1, start = 1, entry = -1},
+		{pid = 2, start = 1, entry = -1, extra = {footprint_known = true}},
+		{pid = 3, start = 1, entry = -1, private = 1, extra = {footprint_known = true}},
+	}
+	sampler: Sampler
+	defer collections.destroy(&sampler.procs)
+	if !testing.expect(t, collections.append_slice(&sampler.procs, procs) == .None) do return
+	table := Table {tree = true}
+	defer table_destroy(&table)
+	table.layout.sort = int(Column.Memory)
+	if !testing.expect(t, table_group(&table, procs)) do return
+	directions := [false, true]
+
+	for descending in directions {
+		table.layout.descending = descending
+		if !testing.expect(t, table_rows(&table, &sampler, nil)) do return
+		testing.expect_value(t, table.rows.data[0].index, descending ?i32(2): i32(1))
+		testing.expect_value(t, table.rows.data[len(procs) - 1].index, i32(0))
+	}
+}

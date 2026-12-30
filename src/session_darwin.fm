@@ -1,0 +1,48 @@
+#+build darwin
+#module inspecteur
+
+// Ventura Security/AuthSession.h: https://github.com/alexey-lysiuk/macos-sdk/blob/main/MacOSX13.3.sdk/System/Library/Frameworks/Security.framework/Versions/A/Headers/AuthSession.h
+// Ventura Security/Authorization.h: https://github.com/alexey-lysiuk/macos-sdk/blob/main/MacOSX13.3.sdk/System/Library/Frameworks/Security.framework/Versions/A/Headers/Authorization.h
+@(private = "file") darwin_info_security :: #foreign "/System/Library/Frameworks/Security.framework/Versions/A/Security"
+
+#foreign darwin_info_security {
+	@(link_name = "SessionGetInfo")
+	darwin_info_session_get :: proc "c" (session: u32, identifier, attributes: ^u32) -> i32 ---
+}
+
+@(private = "file") DARWIN_INFO_CALLER_SESSION :: max(u32) // callerSecuritySession
+@(private = "file") DARWIN_INFO_SESSION_SUCCESS :: i32(0) // errSessionSuccess
+@(private = "file") DARWIN_INFO_SESSION_DENIED :: i32(-60502) // errSessionAuthorizationDenied
+@(private = "file") DARWIN_INFO_AUTH_DENIED :: i32(-60005) // errAuthorizationDenied, Authorization.h
+@(private = "file") DARWIN_INFO_SESSION_GRAPHICS :: u32(0x0010) // sessionHasGraphicAccess
+@(private = "file") DARWIN_INFO_SESSION_TERMINAL :: u32(0x0020) // sessionHasTTY
+@(private = "file") DARWIN_INFO_SESSION_REMOTE :: u32(0x1000) // sessionIsRemote
+
+Darwin_Info_Session :: struct {
+	access: Darwin_Info_Access,
+	graphics, terminal, remote: bool,
+}
+
+@(private = "file")
+Darwin_Info_Session_Query :: proc "c" (session: u32, identifier, attributes: ^u32) -> i32
+
+darwin_info_session_read :: proc(query: Darwin_Info_Session_Query = darwin_info_session_get) -> Darwin_Info_Session {
+	attributes: u32
+	result := query(DARWIN_INFO_CALLER_SESSION, nil, &attributes)
+	switch result {
+	case DARWIN_INFO_SESSION_SUCCESS:
+		return {
+			access   = .Read,
+			graphics = attributes & DARWIN_INFO_SESSION_GRAPHICS != 0,
+			terminal = attributes & DARWIN_INFO_SESSION_TERMINAL != 0,
+			remote   = attributes & DARWIN_INFO_SESSION_REMOTE != 0,
+		}
+	case DARWIN_INFO_SESSION_DENIED, DARWIN_INFO_AUTH_DENIED: return {access = .Denied}
+	case: return {}
+	}
+}
+
+// These are guard inputs for other operating systems. Darwin has no systemd unit or public WindowServer PID query.
+own_units :: proc() -> []string { return nil }
+
+display_server_pid :: proc() -> i32 { return 0 }

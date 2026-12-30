@@ -1,0 +1,101 @@
+#module inspecteur
+
+#import "std:collections"
+time :: #import "std:temporal"
+#import "trame:config"
+#import "trame:i18n"
+#import "trame:lucide"
+#import "trame:prefs_page"
+#import "trame:ui"
+
+OS_PREF_DEFS := config.Def.[
+	{name = "services.manager", title = i18n.later("Domain"), description = i18n.later("The launchd domain shown in Services: system jobs, your background jobs, or jobs in your graphical login session."), kind = .String, default = {s = "system"},
+		choices = MANAGER_KEYS[:], choice_labels = {i18n.later("System"), i18n.later("User"), i18n.later("GUI login")}, tags = {"launchd", "system", "user", "gui"}},
+	{name = "services.columns", description = "The visible columns of the Services table, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "services.widths", description = "The resized widths of the Services table's columns in ems (state=16).", kind = .String, default = {s = ""}, hidden = true},
+	{name = "services.order", description = "The order of the Services table's columns (label,state,pid,last_exit_status).", kind = .String, default = {s = ""}, hidden = true},
+	{name = "services.sort", description = "The Services sort column (label, state, pid, last_exit_status). A leading minus sign sorts in descending order.", kind = .String, default = {s = "label"}, hidden = true},
+	{name = "startup.columns", description = "The visible columns of the Startup table, by column key.", kind = .String, default = {s = ""}, hidden = true},
+	{name = "connections.columns", description = "The visible columns of the Connections table, by column key.", kind = .String, default = {s = ""}, hidden = true},
+]
+
+Settings_Extra :: struct { manager: Manager }
+
+settings_read_os :: proc(prefs: ^config.Prefs, settings: ^Settings) {
+	value := config.string_of(prefs, "services.manager")
+
+	for manager in Manager {
+		if value == MANAGER_KEYS[manager] {
+			settings.extra.manager = manager
+			return
+		}
+	}
+
+	settings.extra.manager = .System
+}
+
+settings_changed_os :: proc(app: ^App, name: string) {
+	switch name {
+	case "services.manager":
+		services_switch(app, app.settings.extra.manager)
+	case "services.refresh_ms":
+		app.services.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.services_ms) * time.Millisecond)
+	case "connections.refresh_ms":
+		app.connections.next = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.connections_ms) * time.Millisecond)
+	case:
+	}
+}
+
+@(private = "file")
+GENERAL_PREFERENCES := [prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF, prefs_page.FILE_DIALOG_PREF]
+
+settings_open :: proc(prefs: ^config.Prefs, files: prefs_page.Program_Files, args: []string) -> (collections.Array(string), collections.Array(string)) {
+	// Keep Trame's controls and validation for the supported Session preferences.
+	// In the full set, the other two preferences control the self-installer.
+	defaults := standard_defaults()
+	session  := config.prefs_make(context.temp_allocator)
+	defer config.prefs_destroy(&session)
+	prefs_page.standard_register(&session, {.Session}, defaults)
+	general := [len(GENERAL_PREFERENCES)]config.Def {}
+
+	for name, index in GENERAL_PREFERENCES { general[index] = config.entry(&session, config.ref_of(&session, name)).def }
+
+	defs := [][]config.Def {general[:], PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
+	sets := prefs_page.STANDARD_ALL + {.Rows} - {.Update, .Session}
+	return prefs_page.prefs_open(prefs, files, sets, defaults, defs, args)
+}
+
+@(private = "file")
+INSTALLATION_PAGE := prefs_page.Page_Info {
+	category = prefs_page.INSTALL_PAGE, title = i18n.later("Installation"), icon = lucide.PACKAGE,
+	build = settings_installation, tags = {"install", "dmg", "releases"},
+}
+
+settings_platform_options :: proc(_: ^App, options: ^prefs_page.Page_Options) {
+	pages := collections.array_make(prefs_page.Page_Info, len(options.pages), context.temp_allocator)
+
+	for page in options.pages {
+		shown := page
+		if page.category == "general" { shown.names = GENERAL_PREFERENCES[:] }
+		if page.category == "update" { shown = INSTALLATION_PAGE }
+		_ = collections.append(&pages, shown)
+	}
+
+	options.pages = collections.to_slice(&pages)
+}
+
+@(private = "file")
+settings_installation :: proc(_: rawptr, _: f32) {
+	ui.paragraph(i18n.tr("Drag Inspecteur from the disk image to Applications. To install a newer version, quit Inspecteur and replace it in Finder."))
+	ui.space(ui.ITEM_GAP)
+	if ui.button("inspecteur_releases", i18n.tr("View releases"), lucide.EXTERNAL_LINK, { icon_font = ui.lucide_icons() }).clicked {
+		ui.open("https://github.com/sachahjkl/inspecteur/releases", .Url)
+	}
+}
+
+// A Finder-managed bundle has no executable updater.
+updates_start :: proc(_: ^App) {}
+
+updates_follow :: proc(_: ^App) {}
+
+updates_restart :: proc(_: ^App) {}

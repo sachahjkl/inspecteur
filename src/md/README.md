@@ -8,12 +8,13 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## Overview
 
-- The [macOS entry point](features/darwin_processes.md) uses a read-only process view with its own sampling loop.
+- The [macOS port](features/darwin_processes.md) uses the application window and sampling loop with native readers and actions.
+- [macOS verification](infrastructure/darwin_verification.md) checks native readers, each section, and the installed bundle.
 - The window thread builds frames without system calls. It sleeps in the toolkit's wait until input, the next sample,
   or a reading posted to it.
 - Every reader is a `tasks.Job` on the toolkit's chores; its reading is new memory of its own, posted with `ui.post` and
   taken at the next build. The GPUs have a thread of their own (every 2 s).
-- Each section has a model, an OS reader (`*_linux.fm` or `*_windows.fm`), and a view. Platform-divergent sections (Services, Startup, Properties, Information, process commands and columns) use dedicated per-OS model and view files rather than forcing one system into the shape of another ([infrastructure/porting.md](infrastructure/porting.md)). The demo (`--demo`) is a third source behind the same procedures.
+- Each section has a model, a platform reader and a view. Services, Startup, Properties, Information, and process commands and columns use platform files where their models differ ([porting.md](infrastructure/porting.md)). The demo (`--demo`) supplies synthetic readings through the same procedures.
 - The Information view and its copy command use the last monitor size and refresh rate read before a frame.
 - Process and service views share the local day saved when Inspecteur takes a sample.
   Trame's time watcher supplies the wall clock, so the views can format timestamps without reading it.
@@ -25,8 +26,10 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## State machines
 
-- The sample: asked, then taken; the next one is asked only once the window took the last. The first frame waits for
-  the first sample, two seconds at most.
+- The window takes one reading before it requests the next. On macOS, the window opens without waiting.
+  A successful [process sample and its rows](features/darwin_processes.md#data-ownership) become visible together.
+  If enumeration fails, keep the last process list and show [current machine readings](features/machine-publication.md).
+  On Linux and Windows the first frame waits up to two seconds for the first reading.
 - The window submits the sample without waiting. It keeps the request stable until the worker returns the reading.
 - The window takes sample and GPU results through atomic slots. Mutexes protect the first sample wait and the GPU
   worker's sleep, outside the build. The GPU charts and process figures use the same snapshot.
@@ -34,8 +37,7 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - A followed service: its details and journal read again every 2 s while it is selected.
 - NVML: closed while no GPU number is wanted or an NVIDIA GPU sleeps, open otherwise
   ([features/gpus.md](features/gpus.md)).
-- An act on a process: asked (for a kill, a tree, the desktop's processes), then sent through a pidfd only if the
-  process is still the same.
+- An action checks the process identity again before dispatch. The [process selection intent](features/process-selection.md) explains the guarantees on each platform.
 - The updates: started with the window (never in the demo), checking nothing by themselves until the install's reading
   says this copy is the installed one and update.auto is on; the toolkit's `prefs_page.updates_follow` applies it at
   each turn of the loop. Starting them only once the install was read, as before, kept a state of the program's own
@@ -93,7 +95,21 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 
 ## File Index
 
-- [features/darwin_processes.md](features/darwin_processes.md): the read-only macOS process view and sample handoff
+- [features/darwin_processes.md](features/darwin_processes.md): macOS process identity, permissions and native sections
+- [features/darwin_process_sampling.md](features/darwin_process_sampling.md): process counters, user identity and application bundles
+- [features/process-selection.md](features/process-selection.md): row identities, selection and actions on process trees
+- [features/darwin_machine.md](features/darwin_machine.md): CPU, memory, storage and network measurements
+- [features/darwin_connections.md](features/darwin_connections.md): local socket ownership and partial readings
+- [features/darwin_properties.md](features/darwin_properties.md): process properties and access limits
+- [features/darwin_services.md](features/darwin_services.md): loaded jobs in launchd domains
+- [features/darwin_startup.md](features/darwin_startup.md): LaunchAgent definitions and Login Items
+- [features/darwin_info.md](features/darwin_info.md): system, session, displays and Metal capabilities
+- [features/darwin_shell.md](features/darwin_shell.md): AppKit menus, instance requests and application lifetime
+- [infrastructure/darwin_verification.md](infrastructure/darwin_verification.md): native tests, section captures and bundle checks
+- [features/action-targets.md](features/action-targets.md): process identity across delayed commands
+- [features/machine-publication.md](features/machine-publication.md): partial readings, device selection and pause
+- [features/process-publication.md](features/process-publication.md): selection and worker admission during a process refresh
+- [features/service-publication.md](features/service-publication.md): complete launchd snapshots and prepared table rows
 - [infrastructure/porting.md](infrastructure/porting.md): the readers behind neutral structs, counters not rates, the
   demo as a third source, what a Windows port writes
   double-buffered async `/proc` snapshots, O(N) tree builder, and headless benchmarking

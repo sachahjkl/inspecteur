@@ -1,35 +1,88 @@
-# The first macOS process view
+# Inspecteur on macOS
 
-The Apple Silicon build opens a read-only process view on Trame's AppKit host and Metal renderer. A separate entry point keeps Linux and Windows pages, commands, preferences and setup out of the macOS window. The macOS window does not infer a process's application, user or permissions.
+The Apple Silicon build runs Inspecteur. The platform changes how the program reads the system and acts on it.
+It does not replace the application, the sampling loop, the preferences, the palette or the window.
+The [porting rules](../infrastructure/porting.md) apply to all three systems.
 
-A startup worker reads Trame's system language, loads the existing catalogues and starts the single-instance endpoint before the window opens. Publish the selected language before building the menu or the first frame. If Trame supplies no supported language, use English.
+## The window and the instance
 
-The command line accepts one leading LaunchServices process serial number. Route a second launch of the same executable through the shared instance protocol. Trame owns the endpoint and wake event. A small mailbox keeps activation or quit requests safe before the window exists. The window consumes them after polling events.
+Use the main window, its section selection, table, inspector views, history, settings and command registry.
+Keep the user's choice of an integrated or separate title bar. Trame reserves space for the AppKit buttons.
+Publish the applicable commands to the native menu bar. Recheck availability when a command arrives after polling events.
+A stale selection cannot authorize a different action.
 
-Closing seals the mailbox and transfers the server to its worker. Keep the host and its borrowed wake handle alive until the stop marker reports completion. Pump native events with bounded waits during this time, even if the window draws no more frames.
+The command line accepts one leading LaunchServices process serial number.
+Preserve `--section`, preferences and the demo. Route the second launch to the original instance with its requested section.
+Read settings, choose the language and acquire the instance on a startup worker.
+Validate each launch before confirming that the pending section or activation is visible to the window.
+Quit supersedes a pending section. Reject new requests during shutdown and retain the profile name until writes finish.
+Keep the wake handle valid until the instance stops. The window thread cannot wait on an instance socket.
+If the wake handle cannot be retained, refuse the start. Never accept a command with no delivery path.
+Close post admission before stopping producers. A worker blocked on a full post queue must be able to leave it.
+Keep the window and its state until the queues drain. Retire row projections before releasing the readings they borrow.
+Detach view and palette storage on the window thread. Join workers and finish writes while AppKit processes native events.
+The DMG installs the bundle. An instance check can report that an instance answered. It cannot certify an installation.
 
-On macOS, status succeeds if the instance answers. The DMG installs the bundle, and Trame has no macOS setup backend to report its installation state. Quit succeeds if no copy answers or if the copy accepts the request and stops answering within the shared wait. It does not signal processes.
+## Data ownership
 
-Libproc enumerates PIDs and reads the name, creation timestamp, resident bytes and total CPU counters in one task query. If the combined query fails, try the BSD query for name and creation time. If both fail, keep the PID without persistent identity or measurements. Reuse an identity only if the PID and creation timestamp agree. Show CPU use as a percentage of one logical CPU from two counters and a monotonic interval. Show elapsed wall time since creation separately from accumulated CPU time.
+Readers run on workers. A snapshot owns its data until the next handoff.
+A failed sample must not convert every live process into an exit.
+Keep the last process list and show its stale status. Publish fresh machine readings even when the process list fails.
+Pause starts at the latest CPU sample. A manual refresh during pause preserves the chosen point.
+Compute the display order, summaries and lookup tables when the data changes.
+Use the same selection, search and history rules as the other readers where the counters mean the same thing.
 
-A worker owns enumeration, collection, identity tracking and ordering. Treat a full PID buffer as possibly truncated. Retry with more space up to a fixed limit. A failed enumeration retains the last complete rows and reports the failure. Sorting while paused uses the last counters.
+The sampling worker keeps the process histories, bundle catalog and machine counters between readings.
+It computes the rankings and freezes a display copy before it asks the table worker for rows.
+One window callback installs the matching counters, rankings, rows and selection. Until then, actions refer to
+the previous display copy. A cancelled row request cannot invalidate that copy. Start the first reading after
+the AppKit window has a destination for the completion. The first frame never waits for process enumeration.
 
-Start with natural name order. In either name direction, keep unnamed PIDs after named processes and use ascending PID to break ties. Selecting PID gives numeric order across all rows. Missing names and metrics keep the same unavailable mark; the summary explains it.
+The process view holds its pending reading across worker refusals. A row job borrows that reading until completion.
+The next retry has its own deadline, independent of automatic sampling. Publication exchanges the reading for the old one.
+The next sampling worker reclaims discarded and replaced readings. The shutdown worker reclaims the last ones
+after the row jobs stop. Copy mutable text and histories into the reading's arena. Catalog strings are immutable
+until the sampler stops. Copy the entry array because growing the catalog can move it.
 
-The public [proc_name implementation](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.c) calls the same BSD query. The [short BSD record](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h) provides only a truncated command, and an executable path does not identify a process name. Keep the PID when the name query fails.
+If a complete list is missing, keep the last display and break the rate baselines. If a verified process lacks
+metadata, stagger retries by PID. A retry can fill missing fields only for the same creation stamp.
 
-The unified title bar leaves the caption inset to Trame. Give sampling controls their own measured widths. The summary and pagination use separate rows that grow when text wraps. The table owns the remaining height and keeps the header and rows together when scrolling sideways. Offscreen tests use the same controls and table with simulated readings and no native chrome.
+Groups, the tree and actions use one parent index. Reject links through missing creation stamps, ended processes,
+self links and newer parents. Equal stamps can occur at the clock's resolution. If they form a cycle, drop every
+edge in the cycle. Keep the affected rows as roots. Walk the resulting forest with explicit storage so process
+depth cannot exhaust the stack. A missing measurement sorts after measured values in either direction.
 
-The toolbar and the native View and Go menus use the same commands and limits. Publish the initial menu before showing the window. Publish again only when a command changes its title or availability. Read queued commands after the event poll. Pause and Resume have separate identities so a late command cannot reverse a newer choice. Check page limits again when executing a command and clamp the page when a new sample removes it.
+A counter that goes backwards breaks its rate interval. So does a refused read. Resume the rate after two
+consecutive valid measurements. Do not plot unavailable values as zeros.
 
-Pause stops automatic requests, including a deadline already due. A sample already on the worker can finish. Refresh still takes one sample while paused. Resume asks for a fresh sample and starts the next automatic deadline from that request.
+Libproc enumerates process identifiers. Treat a full buffer as possibly truncated.
+A BSD reading supplies the name, parent, credentials and creation time even when task statistics are unavailable.
+A process identifier alone does not establish identity. Recheck the creation time before a targeted operation.
+Keep access denied, unsupported data and a process that exited distinct. A missing measurement is not a measured zero.
+Explain which actions require ownership or permission. Do not retry with elevated privileges.
 
-Apple Silicon CI requires exact collector, model, view command, lifecycle and build-plan test totals. It checks the version command and a visible window after installation. Lifecycle regressions use fixed language tags, offscreen windows and a private endpoint without accessing a user's desktop or instance.
+The Ventura [libproc declarations](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h)
+and [record layouts](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h)
+fix the field widths and signedness.
+The [task reader](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/kern/bsd_kern.c)
+returns CPU totals in Mach absolute time units. Convert the sum once with the
+[Mach timebase](https://developer.apple.com/library/archive/qa/qa1398/_index.html) before computing rates.
+Keep resident memory, private memory and physical footprint distinct.
+Use [host counters](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/host_info.h)
+for machine activity. Release each acquired Mach right even on a failed read.
 
-The window takes a completed frame through one atomic slot and draws only visible rows. While a request runs, cap the event wait so an idle window also takes the result. The sample deadline wakes a covered window. Frames also check the deadline against their cached clock because a busy window can skip the event wait. The worker does not hold a native window handle or publish to the window's post queue. Closing therefore does not depend on a kernel query returning. The worker checks for cancellation between process reads and frees the buffers if it owns the slot when the window closes.
+## System-specific sections
 
-The public Trame list rebuilds its index when row IDs change. Pages bound that work. To remove pages, Trame needs a public fixed-height list scope that accepts worker-owned row IDs and an ID-to-position map. Its current `vlist_open` and `vlist_end` are private.
+Processes and properties use macOS identities, states and permissions.
+Performance and Information show the counters and hardware that the operating system reports.
+Services distinguish the launchd domain and job label. Startup distinguishes a persisted definition from a running job.
+A system daemon is not a login item. Reading its definition confers no right to modify it.
+Connections use the shared socket model when the operating system reports matching endpoints.
+Report partial access on the affected section. Never substitute demo readings for missing live data.
 
-The Formula pin has no libproc or Mach statistics declarations for these queries. The collector uses the public macOS ABI through `libSystem`. The Ventura [libproc declarations](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h#L92-L96) and [record layouts](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h#L63-L86) fix the field widths and signedness. The [kernel task reader](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/kern/bsd_kern.c#L1022-L1073) returns resident bytes from the physical memory ledger and CPU totals in Mach absolute time units. Convert the sum once with the numerator and denominator from [Mach timebase info](https://developer.apple.com/library/archive/qa/qa1398/_index.html). The standard monotonic clock already gives nanoseconds.
+## Proof
 
-Use [the kernel's aggregate CPU ticks](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/osfmk/mach/host_info.h#L255-L262) for the machine's busy fraction and the system load averages for the 1-, 5- and 15-minute load. Count the host output in `integer_t` slots. Release the host send right after each query, including on failure. A missing reading is unavailable, including the first CPU rate. Do not equate resident bytes with private memory or physical footprint. Device metrics, process actions, services, startup, connections, installation and the Linux and Windows diagnostic pages are outside this view's scope.
+Use the same application and views for offscreen scenarios, demo screenshots and the installed bundle.
+Test navigation, sorting, settings, section changes on a second launch and shutdown with work in flight.
+Test refused actions and stale identities. Live tests can act only on their own identified child or their own disposable item.
+Require the native runner to execute each intended test. A successful empty selection provides no evidence.

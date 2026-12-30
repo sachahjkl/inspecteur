@@ -63,16 +63,17 @@ settings_summary :: proc(user: rawptr, category: string, em: f32) {
 // What the page is given: its pages, the themes (the toolkit's and the user's), the updater, the file; the palette lists
 // the settings by the same (palette_settings_add).
 settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
-	return {
+	options := prefs_page.Page_Options {
 		page_lead = settings_summary, title_scale = 1.22, page_margin = 1.1, row_pad = 0.48, nav_height = 2.05, value_width = 19,
 		user = app, changed = settings_changed, preview = settings_preview, problem = settings_problem,
-		updater = app.updates.updater, restart = proc(user: rawptr) { updates_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		version = APP_TITLE + " " + APP_VERSION,
 		file    = app.files.prefs,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
-		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
+		changelog = &app.changelog, licence = &app.licence, diagnostics = prefs_page.diagnostics_of(&app.main),
 	}
+	settings_platform_options(app, &options)
+	return options
 }
 
 // What Inspecteur has to say under a preference's line: a title bar the desktop cannot draw.
@@ -108,8 +109,7 @@ settings_changed :: proc(user: rawptr, name: string) {
 	app.settings = prefs_read(&app.prefs)
 	switch name {
 	case "processes.view":
-		app.table.tree = app.settings.tree
-		rows_again(app)
+		process_tree_setting_apply(app)
 	case "processes.refresh_ms":
 		app.next_sample = time.monotonic_advance(time.monotonic_now(), time.Duration(app.settings.refresh_ms) * time.Millisecond)
 	case prefs_page.SYSTEM_TITLE_PREF:

@@ -6,6 +6,8 @@
 // next. A graph's span is its points times the period of its readings: processes.refresh_ms, or GPU_PERIOD for a GPU.
 
 #import "std:collections"
+#import "std:sort"
+#import "std:strings"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:strings"
@@ -75,33 +77,20 @@ build_performance :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.px(em * DEVICE_LIST_EM), height = ui.pct(1), axis = .Y})
 		list := ui.build_box({.Clip, .Draw_Side_Right}, "###devices")
 		if ui.parent(list) {
+			#if PERF_NATIVE_ABSENCE {
+				if m.disks.count == 0 { ui.label(i18n.tr("Disk devices unavailable")) }
+				if m.nets.count == 0 { ui.label(i18n.tr("Network interfaces unavailable")) }
+			}
 			ui.next({width = ui.fill(), height = ui.fill()})
 			if ui.scroll_y("###devices_scroll") {
-				temp_str := m.temp_count > 0 ?fmt.temp("  {:.0f} °C", m.temps[0].celsius): ""
-				device_row(app, {.Cpu, 0}, i18n.tr("CPU"), fmt.temp("{}  {}{}", percent_text(f64(m.cpu)), mhz_text(m.mhz), temp_str), []Series {{&m.cpu_hist, hue(app, HUE_CPU), ""}}, 100, 0, em)
-				device_row(app, {.Memory, 0}, i18n.tr("Memory"), fmt.temp("{} / {} ({})", timefmt.size(i64(mem_used(m))), timefmt.size(i64(m.mem.total)), percent_text(f64(ui.value_history_last(&m.mem_hist)))), []Series {{&m.mem_hist, hue(app, HUE_MEMORY), ""}}, 100, 0, em)
+				count      := perf_device_count(m)
+				height     := ui.dense(em * DEVICE_ROW_EM)
+				first, end := perf_visible_rows(ui.parent_box(), count, height)
+				ui.spacer(ui.px(f32(first) * height), exact = true)
 
-				for &d, i in collections.to_slice(&m.disks) {
-					device_row(app, {.Disk, i}, fmt.temp(i18n.tr("Disk {} ({})"), i, d.name), fmt.temp("{}  {}", i18n.tr(d.kind), percent_text(f64(d.active))), []Series {{&d.active_hist, hue(app, HUE_DISK), ""}}, 100, 0, em)
-				}
+				for index in first..<end { perf_device_row(app, perf_device_at(m, index), em) }
 
-				for &n, i in collections.to_slice(&m.nets) {
-					device_row(app, {.Network, i}, i18n.tr(n.kind), fmt.temp(i18n.tr("{}  S: {} R: {}"), n.name, timefmt.rate(n.tx_rate, {bits = true}), timefmt.rate(n.rx_rate, {bits = true})), []Series {{&n.rx_hist, hue(app, HUE_NETWORK), ""}, {&n.tx_hist, hue(app, HUE_SECOND), ""}}, 0, NET_FLOOR, em)
-				}
-
-				for &g, i in collections.to_slice(&m.gpus) {
-					sub := gpu_name(&g.read)
-					switch {
-					case g.read.asleep: sub = fmt.temp(i18n.tr("{}  asleep"), sub)
-					case g.read.has_util: sub = fmt.temp("{}  {}", sub, percent_text(f64(g.read.util)))
-					}
-					device_row(app, {.Gpu, i}, fmt.temp(i18n.tr("GPU {}"), i), sub, []Series {{&g.util_hist, hue(app, HUE_GPU), ""}}, 100, 0, em)
-				}
-
-				if m.has_pressure {
-					worst := pressure_worst(m)
-					device_row(app, {.Pressure, 0}, i18n.tr("Pressure"), fmt.temp(i18n.tr("{} waits {}"), i18n.tr(PRESSURE_NAMES[worst]), percent_text(f64(m.pressure[worst].some10), 1)), pressure_series(app), 0, PRESSURE_FLOOR, em)
-				}
+				ui.spacer(ui.px(f32(count - end) * height), exact = true)
 			}
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
@@ -130,23 +119,108 @@ build_performance :: proc(app: ^App, em: f32) {
 
 // The device after (`dir` 1) or before (-1) the one shown, in the list's order.
 device_step :: proc(app: ^App, dir: int) {
-	m    := &app.machine
-	list := collections.array_make(Device, 0, context.temp_allocator)
-	_     = collections.append(&list, Device {.Cpu, 0})
-	_     = collections.append(&list, Device {.Memory, 0})
+	device_check(app)
+	m  := &app.machine
+	d  := app.device
+	at := d.index
+	switch d.kind {
+	case .Cpu: at = 0
+	case .Memory: at = 1
+	case .Disk: at += 2
+	case .Network: at += 2 + m.disks.count
+	case .Gpu: at += 2 + m.disks.count + m.nets.count
+	case .Pressure: at = perf_device_count(m) - 1
+	}
+	app.device = perf_device_at(m, clamp(at + dir, 0, perf_device_count(m) - 1))
+}
 
-	for i in 0..<m.disks.count { _ = collections.append(&list, Device { .Disk, i }) }
+@(private = "file")
+perf_device_count :: proc(m: ^Machine) -> int {
+	return 2 + m.disks.count + m.nets.count + m.gpus.count + int(m.has_pressure)
+}
 
-	for i in 0..<m.nets.count { _ = collections.append(&list, Device { .Network, i }) }
+@(private = "file")
+perf_device_at :: proc(m: ^Machine, at: int) -> Device {
+	index := at
+	if index == 0 do return { .Cpu, 0 }
+	if index == 1 do return { .Memory, 0 }
+	index -= 2
+	if index < m.disks.count do return { .Disk, index }
+	index -= m.disks.count
+	if index < m.nets.count do return { .Network, index }
+	index -= m.nets.count
+	if index < m.gpus.count do return { .Gpu, index }
+	return {.Pressure, 0}
+}
 
-	for i in 0..<m.gpus.count { _ = collections.append(&list, Device { .Gpu, i }) }
+@(private = "file")
+perf_visible_rows :: proc(box: ^ui.Box, count: int, height: f32) -> (first, end: int) {
+	// Before layout, build enough rows to fill a normal window; later use its measured height.
+	INITIAL\  _ROWS :: 16
+	OVERSCAN\ _ROWS :: 2 // Cover fractional rows and small changes between layout and build.
+	if box.size.y <= 0 do return 0, min(count, INITIAL_ROWS)
+	first = clamp(int(box.view_off.y / height) - OVERSCAN_ROWS, 0, count)
+	end   = clamp(int((box.view_off.y + box.size.y) / height) + OVERSCAN_ROWS, first, count)
+	return
+}
 
-	if m.has_pressure { _ = collections.append(&list, Device { .Pressure, 0 }) }
-	at := 0
-
-	for d, i in collections.to_slice(&list) { if d == app.device { at = i } }
-
-	app.device = list.data[clamp(at + dir, 0, list.count - 1)]
+@(private = "file")
+perf_device_row :: proc(app: ^App, device: Device, em: f32) {
+	m := &app.machine
+	switch device.kind {
+	case .Cpu:
+		temp := m.temp_count > 0 ?fmt.temp("  {:.0f} °C", m.temps[0].celsius): ""
+		frequency: string
+		#if PERF_NATIVE_ABSENCE {
+			if m.mhz > 0 { frequency = fmt.temp("  {}", mhz_text(m.mhz)) }
+		} else { frequency = fmt.temp("  {}", mhz_text(m.mhz)) }
+		text   := fmt.temp("{}{}{}", percent_text(f64(m.cpu)), frequency, temp)
+		series := []Series {{&m.cpu_hist, hue(app, HUE_CPU), ""}}
+		#if PERF_NATIVE_ABSENCE {
+			if !m.cpu_available { text, series = i18n.tr("Unavailable"), nil }
+		}
+		device_row(app, device, i18n.tr("CPU"), text, series, 100, 0, em)
+	case .Memory:
+		text   := fmt.temp("{} / {} ({})", timefmt.size(i64(mem_used(m))), timefmt.size(i64(m.mem.total)), percent_text(f64(ui.value_history_last(&m.mem_hist))))
+		series := []Series {{&m.mem_hist, hue(app, HUE_MEMORY), ""}}
+		#if PERF_NATIVE_ABSENCE { if m.mem.total == 0 { text, series = i18n.tr("Unavailable"), nil } }
+		device_row(app, device, i18n.tr("Memory"), text, series, 100, 0, em)
+	case .Disk:
+		d     := &m.disks.data[device.index]
+		title := fmt.temp(i18n.tr("Disk {} ({})"), device.index, d.name)
+		#if PERF_NATIVE_ABSENCE {
+			if !d.active_available {
+				text := i18n.tr("Transfer rate unavailable")
+				series: []Series
+				if d.rate_available {
+					text   = timefmt.rate(d.read_rate + d.write_rate)
+					series = []Series {{&d.read_hist, hue(app, HUE_DISK), ""}, {&d.write_hist, hue(app, HUE_SECOND), ""}}
+				}
+				device_row(app, device, title, text, series, 0, DISK_FLOOR, em)
+				return
+			}
+		}
+		device_row(app, device, title, fmt.temp("{}  {}", i18n.tr(d.kind), percent_text(f64(d.active))), []Series {{&d.active_hist, hue(app, HUE_DISK), ""}}, 100, 0, em)
+	case .Network:
+		n      := &m.nets.data[device.index]
+		text   := fmt.temp(i18n.tr("{}  S: {} R: {}"), n.name, timefmt.rate(n.tx_rate, {bits = true}), timefmt.rate(n.rx_rate, {bits = true}))
+		series := []Series {{&n.rx_hist, hue(app, HUE_NETWORK), ""}, {&n.tx_hist, hue(app, HUE_SECOND), ""}}
+		#if PERF_NATIVE_ABSENCE { if !n.rate_available { text, series = fmt.temp("{}  {}", n.name, i18n.tr("Throughput unavailable")), nil } }
+		device_row(app, device, i18n.tr(n.kind), text, series, 0, NET_FLOOR, em)
+	case .Gpu:
+		g    := &m.gpus.data[device.index]
+		text := gpu_name(&g.read)
+		switch {
+		case g.read.asleep: text = fmt.temp(i18n.tr("{}  asleep"), text)
+		case g.read.has_util: text = fmt.temp("{}  {}", text, percent_text(f64(g.read.util)))
+		}
+		series := []Series {{&g.util_hist, hue(app, HUE_GPU), ""}}
+		if g.read.inventory_only { series = nil }
+		device_row(app, device, fmt.temp(i18n.tr("GPU {}"), device.index), text, series, 100, 0, em)
+	case .Pressure:
+		worst := pressure_worst(m)
+		device_row(app, device, i18n.tr("Pressure"), fmt.temp(i18n.tr("{} waits {}"), i18n.tr(PRESSURE_NAMES[worst]), percent_text(f64(m.pressure[worst].some10), 1)), pressure_series(app), 0, PRESSURE_FLOOR, em)
+	}
 }
 
 // The CPU's page: one graph, or one per logical processor (kept: performance.cpu_view).
@@ -163,15 +237,41 @@ cpu_grid_set :: proc(app: ^App, on: bool) {
 // A device that went (an interface, a GPU no longer read): back to the CPU.
 @(private = "file")
 device_check :: proc(app: ^App) {
-	d := app.device
-	m := &app.machine
+	if !device_available(app.device, &app.machine) { app.device = {} }
+}
+
+@(private = "file")
+device_available :: proc(d: Device, m: ^Machine) -> bool {
 	switch d.kind {
-	case .Cpu, .Memory:
-	case .Disk: if d.index >= m.disks.count { app.device = {} }
-	case .Network: if d.index >= m.nets.count { app.device = {} }
-	case .Gpu: if d.index >= m.gpus.count { app.device = {} }
-	case .Pressure: if !m.has_pressure { app.device = {} }
+	case .Cpu, .Memory: return true
+	case .Disk: return d.index >= 0 && d.index < m.disks.count
+	case .Network: return d.index >= 0 && d.index < m.nets.count
+	case .Gpu: return d.index >= 0 && d.index < m.gpus.count
+	case .Pressure: return m.has_pressure
 	}
+	return false
+}
+
+// The worker sorts each inventory by the same name it uses to keep device history.
+device_rebase :: proc(device: Device, previous, incoming: ^Machine) -> Device {
+	if !device_available(device, previous) do return {}
+	switch device.kind {
+	case .Disk:
+		name := previous.disks.data[device.index].name
+		if name == "" do return {}
+		index, found := sort.binary_search(collections.to_slice(&incoming.disks), Disk {.name},
+			proc(a, b: Disk) -> int { return strings.compare(a.name, b.name) })
+		if found do return { .Disk, index }
+	case .Network:
+		name := previous.nets.data[device.index].name
+		if name == "" do return {}
+		index, found := sort.binary_search(collections.to_slice(&incoming.nets), Net {.name},
+			proc(a, b: Net) -> int { return strings.compare(a.name, b.name) })
+		if found do return { .Network, index }
+	case .Cpu, .Memory, .Gpu, .Pressure:
+		if device_available(device, incoming) do return device
+	}
+	return {}
 }
 
 // A series of a graph: its history, its colour, its name in the graph's legend ("": none).
@@ -213,7 +313,7 @@ device_row :: proc(app: ^App, d: Device, title, sub: string, series: []Series, t
 		sig = ui.signal(ui.parent_box())
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.px(em * SPARK_W_EM), height = ui.px(em * SPARK_H_EM)})
-		ui.sparkline("###spark", line_series(series), top, HISTORY_POINTS, floor)
+		if len(series) > 0 { ui.sparkline("###spark", line_series(series), top, HISTORY_POINTS, floor) } else { ui.spacer(ui.px(em * SPARK_W_EM)) }
 		ui.space(ui.ICON_GAP)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
 		if ui.column() {
@@ -385,43 +485,16 @@ cpu_page :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	page_title(i18n.tr("CPU"), m.info.model, em)
 	c := hue(app, HUE_CPU)
-	if app.cpu_grid && m.core_hist.count > 0 {
-		n    := m.core_hist.count
-		cols := 1
-
-		for cols * cols < n { cols += 1 }
-
-		rows := (n + cols - 1) / cols
+	utilization_unavailable := false
+	#if PERF_NATIVE_ABSENCE {
+		utilization_unavailable = !m.cpu_available
+	}
+	if utilization_unavailable {
+		ui.label(i18n.tr("CPU utilization unavailable"))
+	} else if app.cpu_grid && m.core_hist.count > 0 {
+		n := m.core_hist.count
 		caption(fmt.temp(i18n.tr("% Utilization of each logical processor over {}"), span_text(HISTORY_POINTS, app.settings.refresh_ms)), percent_text(100), em)
-		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-		if ui.column(id = "###grid") {
-			for r in 0..<rows {
-				if r > 0 { ui.space(ui.SPACE_2) }
-				ui.next({width = ui.fill(), height = ui.fill()})
-				if ui.row(id = fmt.temp("###grid_row{}", r)) {
-					for k in 0..<cols {
-						i := r * cols + k
-						if k > 0 { ui.space(ui.SPACE_2) }
-						ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-						if i >= n { ui.spacer(ui.fill()); continue }
-						if ui.column(id = fmt.temp("###core_box{}", i)) {
-							// (each processor's number and frequency over its graph)
-							if ui.tags("weak") {
-								mhz := i < m.core_mhz.count ?m.core_mhz.data[i]: 0
-								ui.next({width = ui.fill(), height = ui.px(em * 1.3), font_size = em * 0.8, text_pad = 0})
-								celsius := i < m.core_celsius.count ?m.core_celsius.data[i]: 0
-								cpu_lbl := fmt.temp(i18n.tr("CPU {}"), i)
-								mhz_str := mhz > 0 ?fmt.temp("  {}", mhz_text(mhz)): ""
-								cel_str := celsius > 0 ?fmt.temp("  {:.0f} °C", celsius): ""
-								ui.label(fmt.temp("{}{}{}###core_label", cpu_lbl, mhz_str, cel_str))
-							}
-							ui.next({width = ui.fill(), height = ui.fill()})
-							ui.line_graph(fmt.temp("###core_{}", i), line_series([]Series {{&m.core_hist.data[i], c, ""}}), {top = 100, points = HISTORY_POINTS, grid = true})
-						}
-					}
-				}
-			}
-		}
+		cpu_grid(app, n, c, em)
 	} else {
 		if app.paused && m.cpu_hist.count > 0 {
 			describe :: proc(r: ui.Chart_Reading) -> string { return percent_text(r.sample.value) }
@@ -448,9 +521,25 @@ cpu_page :: proc(app: ^App, em: f32) {
 	details := collections.array_make(Stat, 0, context.temp_allocator)
 	if m.info.base_mhz > 0 { _ = collections.append(&details, Stat { i18n.tr("Base speed"), mhz_text(m.info.base_mhz) }) }
 	if m.info.max_mhz > 0 { _ = collections.append(&details, Stat { i18n.tr("Maximum speed"), mhz_text(m.info.max_mhz) }) }
-	_ = collections.append(&details, Stat {i18n.tr("Sockets"), fmt.temp("{}", m.info.sockets)})
-	_ = collections.append(&details, Stat {i18n.tr("Cores"), fmt.temp("{}", m.info.cores)})
-	_ = collections.append(&details, Stat {i18n.tr("Logical processors"), fmt.temp("{}", m.core_total.count)})
+	#if PERF_NATIVE_ABSENCE {
+		if m.info.sockets > 0 { _ = collections.append(&details, Stat { i18n.tr("Sockets"), fmt.temp("{}", m.info.sockets) }) }
+	} else {
+		_ = collections.append(&details, Stat {i18n.tr("Sockets"), fmt.temp("{}", m.info.sockets)})
+	}
+	#if PERF_NATIVE_ABSENCE {
+		if m.info.cores > 0 { _ = collections.append(&details, Stat { i18n.tr("Cores"), fmt.temp("{}", m.info.cores) }) }
+	} else {
+		_ = collections.append(&details, Stat {i18n.tr("Cores"), fmt.temp("{}", m.info.cores)})
+	}
+	logical := m.core_total.count
+	#if PERF_NATIVE_ABSENCE {
+		if logical == 0 { logical = m.info.logical }
+	}
+	#if PERF_NATIVE_ABSENCE {
+		if logical > 0 { _ = collections.append(&details, Stat { i18n.tr("Logical processors"), fmt.temp("{}", logical) }) }
+	} else {
+		_ = collections.append(&details, Stat {i18n.tr("Logical processors"), fmt.temp("{}", logical)})
+	}
 	_ = collections.append_slice(&details, collections.to_slice(&caches))
 	if m.has_load {
 		_ = collections.append(&details, Stat {i18n.tr("Load average"), fmt.temp("{}  {}  {}", i18n.decimal(f64(m.load[0]), 2), i18n.decimal(f64(m.load[1]), 2), i18n.decimal(f64(m.load[2]), 2))})
@@ -461,20 +550,102 @@ cpu_page :: proc(app: ^App, em: f32) {
 	if low, high, ok := core_celsius_range(m); ok { _ = collections.append(&details, Stat { i18n.tr("Core temperatures"), fmt.temp(i18n.tr("{:.0f} to {:.0f} °C"), low, high) }) }
 	if m.throttled > m.throttled_before { _ = collections.append(&details, Stat { i18n.tr("Slowed for its heat"), fmt.temp(i18n.tr(int(m.throttled - m.throttled_before), "{} time since Inspecteur started", "{} times since Inspecteur started"), m.throttled - m.throttled_before) }) }
 	big := collections.array_make(Stat, 0, context.temp_allocator)
-	_    = collections.append(&big, Stat {i18n.tr("Utilization"), percent_text(f64(m.cpu))})
-	_    = collections.append(&big, Stat {i18n.tr("Speed"), mhz_text(m.mhz)})
+	#if PERF_NATIVE_ABSENCE {
+		if m.cpu_available { _ = collections.append(&big, Stat { i18n.tr("Utilization"), percent_text(f64(m.cpu)) }) }
+	} else {
+		_ = collections.append(&big, Stat {i18n.tr("Utilization"), percent_text(f64(m.cpu))})
+	}
+	#if PERF_NATIVE_ABSENCE {
+		if m.mhz > 0 { _ = collections.append(&big, Stat { i18n.tr("Speed"), mhz_text(m.mhz) }) }
+	} else {
+		_ = collections.append(&big, Stat {i18n.tr("Speed"), mhz_text(m.mhz)})
+	}
 	if m.temp_count > 0 { _ = collections.append(&big, Stat { i18n.tr("Temperature"), fmt.temp("{:.0f} °C", m.temps[0].celsius) }) }
-	_ = collections.append(&big, Stat {i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
+	#if PERF_NATIVE_ABSENCE {
+		if m.uptime > 0 { _ = collections.append(&big, Stat { i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, { days = true }) }) }
+	} else {
+		_ = collections.append(&big, Stat {i18n.tr("Up time"), timefmt.stopwatch(m.uptime * 1000, {days = true})})
+	}
 	_ = collections.append(&big, Stat {i18n.tr("Processes"), fmt.temp("{}", app.sampler.procs.count)})
 	_ = collections.append(&big, Stat {i18n.tr("Threads"), fmt.temp("{}", threads)})
-	_ = collections.append(&big, Stat {i18n.tr(HANDLES_LABEL), fmt.temp("{}", m.handles)})
+	#if !PERF_NATIVE_ABSENCE {
+		_ = collections.append(&big, Stat {i18n.tr(HANDLES_LABEL), fmt.temp("{}", m.handles)})
+	}
 	stats_block(collections.to_slice(&big), collections.to_slice(&details), em)
+}
+
+@(private = "file")
+cpu_grid :: proc(app: ^App, n: int, c: ui.Color, em: f32) {
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+	#if PERF_NATIVE_ABSENCE {
+		VISIBLE_COLUMNS :: 4 // Leave room for each graph and its label.
+		ROW_HEIGHT_EM :: 7 // Leave room for the label and the graph below it.
+		if n > VISIBLE_COLUMNS * VISIBLE_COLUMNS {
+			if ui.scroll_y("###grid") {
+				rows       := (n + VISIBLE_COLUMNS - 1) / VISIBLE_COLUMNS
+				height     := em * ROW_HEIGHT_EM
+				first, end := perf_visible_rows(ui.parent_box(), rows, height)
+				ui.spacer(ui.px(f32(first) * height), exact = true)
+				cpu_grid_rows(app, n, VISIBLE_COLUMNS, first, end, c, em, ui.px(height), false)
+				ui.spacer(ui.px(f32(rows - end) * height), exact = true)
+			}
+			return
+		}
+	}
+	cols := 1
+
+	for cols * cols < n { cols += 1 }
+
+	rows := (n + cols - 1) / cols
+	if ui.column(id = "###grid") { cpu_grid_rows(app, n, cols, 0, rows, c, em, ui.fill(), true) }
+}
+
+@(private = "file")
+cpu_grid_rows :: proc(app: ^App, n, cols, first, end: int, c: ui.Color, em: f32, height: ui.Size, gap: bool) {
+	m := &app.machine
+
+	for r in first..<end {
+		if gap && r > 0 { ui.space(ui.SPACE_2) }
+		ui.next({width = ui.fill(), .height})
+		if ui.row(id = fmt.temp("###grid_row{}", r)) {
+			for k in 0..<cols {
+				i := r * cols + k
+				if k > 0 { ui.space(ui.SPACE_2) }
+				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+				if i >= n { ui.spacer(ui.fill()); continue }
+				if ui.column(id = fmt.temp("###core_box{}", i)) {
+					// (each processor's number and frequency over its graph)
+					if ui.tags("weak") {
+						mhz := i < m.core_mhz.count ?m.core_mhz.data[i]: 0
+						ui.next({width = ui.fill(), height = ui.px(em * 1.3), font_size = em * 0.8, text_pad = 0})
+						celsius := i < m.core_celsius.count ?m.core_celsius.data[i]: 0
+						cpu_lbl := fmt.temp(i18n.tr("CPU {}"), i)
+						mhz_str := mhz > 0 ?fmt.temp("  {}", mhz_text(mhz)): ""
+						cel_str := celsius > 0 ?fmt.temp("  {:.0f} °C", celsius): ""
+						ui.label(fmt.temp("{}{}{}###core_label", cpu_lbl, mhz_str, cel_str))
+					}
+					ui.next({width = ui.fill(), height = ui.fill()})
+					#if PERF_NATIVE_ABSENCE { if m.core_hist.data[i].count == 0 { ui.label(i18n.tr("Unavailable")); continue } }
+					ui.line_graph(fmt.temp("###core_{}", i), line_series([]Series {{&m.core_hist.data[i], c, ""}}), {top = 100, points = HISTORY_POINTS, grid = true})
+				}
+			}
+		}
+	}
 }
 
 @(private = "file")
 memory_page :: proc(app: ^App, em: f32) {
 	m  := &app.machine
 	mf := m.mem
+	#if PERF_NATIVE_ABSENCE {
+		if mf.total == 0 {
+			page_title(i18n.tr("Memory"), "", em)
+			ui.label(i18n.tr("Physical memory statistics unavailable"))
+			big, details := memory_page_stats(m, 0)
+			stats_block(big, details, em)
+			return
+		}
+	}
 	page_title(i18n.tr("Memory"), fmt.temp("{}", timefmt.size(i64(mf.total))), em)
 	c := hue(app, HUE_MEMORY)
 	captioned_graph(app, "memory_graph", i18n.tr("Memory usage"), []Series { { &m.mem_hist, c, "" } }, 100, proc(v: f32) -> string { return percent_text(100) }, em, ui.fill())
@@ -485,6 +656,7 @@ memory_page :: proc(app: ^App, em: f32) {
 	ui.space(ui.SPACE_2)
 	caption(i18n.tr("Memory composition"), "", em)
 	parts := []Bar_Part {{in_use, c, i18n.tr("In use")}, {reclaimable, faded(c, 0.45), i18n.tr("Cache, given back when needed")}, {min(mf.free, mf.available), ui.color("border"), i18n.tr("Free")}}
+	#if PERF_NATIVE_ABSENCE { parts[1].label = i18n.tr("Reclaimable file-backed memory") }
 	composition_bar(parts, mf.total, em)
 	big, details := memory_page_stats(m, in_use)
 	stats_block(big, details, em)
@@ -494,38 +666,64 @@ memory_page :: proc(app: ^App, em: f32) {
 disk_page :: proc(app: ^App, d: ^Disk, em: f32) {
 	page_title(fmt.temp(i18n.tr("Disk {} ({})"), app.device.index, d.name), d.model, em)
 	c := hue(app, HUE_DISK)
-	captioned_graph(app, "disk_active", i18n.tr("Active time"), []Series {{&d.active_hist, c, ""}}, 100, percent_top, em, ui.fill())
-	ui.space(ui.SPACE_2)
-	captioned_graph(app, "disk_rate", i18n.tr("Transfer rate"), []Series {{&d.read_hist, c, i18n.tr("Read")}, {&d.write_hist, hue(app, HUE_SECOND), i18n.tr("Write")}}, 0, rate_top, em, ui.fill(), DISK_FLOOR)
-	mounts, _ := strings.join(collections.to_slice(&d.mounts), ", ", context.temp_allocator)
-	stats_block([]Stat {
-			{i18n.tr("Active time"), percent_text(f64(d.active))}, {i18n.tr("Read speed"), timefmt.rate(f64(d.read_rate))}, {i18n.tr("Write speed"), timefmt.rate(f64(d.write_rate))},
-		}, []Stat {
-			{i18n.tr("Capacity"), timefmt.size(i64(d.capacity))}, {i18n.tr("Type"), i18n.tr(d.kind)}, {i18n.tr("Model"), d.model}, {i18n.tr("Mounted on"), mounts != "" ?mounts: i18n.tr("nothing")},
-		}, em)
+	active: bool
+	#if PERF_NATIVE_ABSENCE { active = d.active_available } else { active = true }
+	if active {
+		captioned_graph(app, "disk_active", i18n.tr("Active time"), []Series {{&d.active_hist, c, ""}}, 100, percent_top, em, ui.fill())
+		ui.space(ui.SPACE_2)
+	}
+	#if PERF_NATIVE_ABSENCE {
+		if !d.rate_available {
+			ui.label(i18n.tr("Transfer rate unavailable"))
+		} else {
+			captioned_graph(app, "disk_rate", i18n.tr("Transfer rate"), []Series {{&d.read_hist, c, i18n.tr("Read")}, {&d.write_hist, hue(app, HUE_SECOND), i18n.tr("Write")}}, 0, rate_top, em, ui.fill(), DISK_FLOOR)
+		}
+	} else {
+		captioned_graph(app, "disk_rate", i18n.tr("Transfer rate"), []Series {{&d.read_hist, c, i18n.tr("Read")}, {&d.write_hist, hue(app, HUE_SECOND), i18n.tr("Write")}}, 0, rate_top, em, ui.fill(), DISK_FLOOR)
+	}
+	#if PERF_NATIVE_ABSENCE {
+		big: []Stat
+		if d.rate_available { big = []Stat { { i18n.tr("Read speed"), timefmt.rate(d.read_rate) }, { i18n.tr("Write speed"), timefmt.rate(d.write_rate) } } }
+		capacity := d.capacity > 0 ?timefmt.size(i64(d.capacity)): i18n.tr("Unavailable")
+		stats_block(big, []Stat {{i18n.tr("Capacity"), capacity}, {i18n.tr("Type"), i18n.tr(d.kind)}}, em)
+	} else {
+		mounts, _ := strings.join(collections.to_slice(&d.mounts), ", ", context.temp_allocator)
+		stats_block([]Stat {
+				{i18n.tr("Active time"), percent_text(f64(d.active))}, {i18n.tr("Read speed"), timefmt.rate(f64(d.read_rate))}, {i18n.tr("Write speed"), timefmt.rate(f64(d.write_rate))},
+			}, []Stat {
+				{i18n.tr("Capacity"), timefmt.size(i64(d.capacity))}, {i18n.tr("Type"), i18n.tr(d.kind)}, {i18n.tr("Model"), d.model}, {i18n.tr("Mounted on"), mounts != "" ?mounts: i18n.tr("nothing")},
+			}, em)
+	}
 }
 
 @(private = "file")
 net_page :: proc(app: ^App, n: ^Net, em: f32) {
 	page_title(i18n.tr(n.kind), n.name, em)
-	captioned_graph(app, "net_rate", i18n.tr("Throughput"), []Series { { &n.rx_hist, hue(app, HUE_NETWORK), i18n.tr("Receive") }, { &n.tx_hist, hue(app, HUE_SECOND), i18n.tr("Send") } }, 0, proc(v: f32) -> string { return timefmt.rate(f64(v), { bits = true }) }, em, ui.fill(), NET_FLOOR)
-	v4 := collections.array_make(string, 0, context.temp_allocator)
-	v6 := collections.array_make(string, 0, context.temp_allocator)
-
-	for a in collections.to_slice(&n.addrs) { if strings.contains(a, ":") { _ = collections.append(&v6, a) } else { _ = collections.append(&v4, a) } }
-
-	// (the first ones: an interface may have many temporary IPv6 addresses)
-	join :: proc(list: []string) -> string {
-		if len(list) == 0 do return i18n.tr("none")
-		shown, _ := strings.join(list[:min(len(list), ADDRESSES_SHOWN)], "\n", context.temp_allocator)
-		return len(list) > ADDRESSES_SHOWN ?fmt.temp(i18n.tr("{}\nand {} more"), shown, len(list) - ADDRESSES_SHOWN): shown
+	#if PERF_NATIVE_ABSENCE {
+		if !n.rate_available {
+			ui.label(i18n.tr("Throughput unavailable"))
+		} else {
+			captioned_graph(app, "net_rate", i18n.tr("Throughput"), []Series { { &n.rx_hist, hue(app, HUE_NETWORK), i18n.tr("Receive") }, { &n.tx_hist, hue(app, HUE_SECOND), i18n.tr("Send") } }, 0, proc(v: f32) -> string { return timefmt.rate(f64(v), { bits = true }) }, em, ui.fill(), NET_FLOOR)
+		}
+	} else {
+		captioned_graph(app, "net_rate", i18n.tr("Throughput"), []Series { { &n.rx_hist, hue(app, HUE_NETWORK), i18n.tr("Receive") }, { &n.tx_hist, hue(app, HUE_SECOND), i18n.tr("Send") } }, 0, proc(v: f32) -> string { return timefmt.rate(f64(v), { bits = true }) }, em, ui.fill(), NET_FLOOR)
 	}
-	stats_block([]Stat {
-			{i18n.tr("Send"), timefmt.rate(n.tx_rate, {bits = true})}, {i18n.tr("Receive"), timefmt.rate(n.rx_rate, {bits = true})},
-		}, []Stat {
+	// (the first ones: an interface may have many temporary IPv6 addresses)
+	join :: proc(list: []string, count: int) -> string {
+		if count == 0 do return i18n.tr("none")
+		shown, _ := strings.join(list[:min(count, len(list))], "\n", context.temp_allocator)
+		return count > len(list) ?fmt.temp(i18n.tr("{}\nand {} more"), shown, count - len(list)): shown
+	}
+	big := []Stat {
+		{i18n.tr("Send"), timefmt.rate(n.tx_rate, {bits = true})}, {i18n.tr("Receive"), timefmt.rate(n.rx_rate, {bits = true})},
+	}
+	#if PERF_NATIVE_ABSENCE {
+		if !n.rate_available { big = nil }
+	}
+	stats_block(big, []Stat {
 			{i18n.tr("Adapter"), n.name}, {i18n.tr("Type"), i18n.tr(n.kind)}, {i18n.tr("State"), n.up ?i18n.tr("connected"): i18n.tr("not connected")},
 			{i18n.tr("Link speed"), n.speed_mbps > 0 ?fmt.temp("{} Mbit/s", n.speed_mbps): i18n.tr("unknown")},
-			{i18n.tr("MAC address"), n.mac}, {"IPv4", join(collections.to_slice(&v4))}, {"IPv6", join(collections.to_slice(&v6))},
+			{i18n.tr("MAC address"), n.mac}, {"IPv4", join(n.shown_addresses[0][:], n.address_counts[0])}, {"IPv6", join(n.shown_addresses[1][:], n.address_counts[1])},
 		}, em)
 }
 
@@ -533,6 +731,14 @@ net_page :: proc(app: ^App, n: ^Net, em: f32) {
 gpu_page :: proc(app: ^App, g: ^Gpu, em: f32) {
 	r := &g.read
 	page_title(fmt.temp(i18n.tr("GPU {}"), app.device.index), gpu_name(r), em)
+	if r.inventory_only {
+		if ui.tags("weak") {
+			ui.paragraph(fmt.temp("{}###none", i18n.tr("Public Metal APIs do not report system-wide GPU utilization or device memory use.")))
+		}
+		ui.spacer(ui.fill())
+		stats_block(nil, []Stat {{i18n.tr("Vendor"), r.vendor}}, em)
+		return
+	}
 	gpu_ms := int(time.duration_milliseconds(GPU_PERIOD))
 	if r.has_util {
 		captioned_graph(app, "gpu_util", i18n.tr("Utilization"), []Series {{&g.util_hist, hue(app, HUE_GPU), ""}}, 100, percent_top, em, ui.fill(), period_ms = gpu_ms)

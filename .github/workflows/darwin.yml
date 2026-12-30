@@ -42,34 +42,36 @@ jobs:
           persist-credentials: false
       - uses: ./ext/trame/.github/actions/setup-formula-darwin
       - uses: ./ext/trame/.github/actions/build-app-darwin
+        with:
+          program: inspecteur
+          debug: "true"
+      - name: Run the native application and build-plan tests
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          ./build/inspecteurtool verify-darwin
+          codesign --verify --strict build/test_some
+          otool -L build/test_some | grep -F '/IOKit.framework/'
+          otool -L build/test_some | grep -F '/Security.framework/'
+      - name: Capture the seven sections with native readings
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          ./build/inspecteurtool capture-darwin
+          for section in mission-control processes performance services startup connections information; do
+            image="build/darwin-sections/$section.png"
+            test -s "$image"
+            sips -g format "$image" | grep -Fx '  format: png'
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: inspecteur-native-sections
+          path: build/darwin-sections/*.png
+          if-no-files-found: error
+      - uses: ./ext/trame/.github/actions/build-app-darwin
         id: app
         with:
           program: inspecteur
-      - name: Check the macOS process collector, model, view commands, layout and lifecycle
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          # The positional argument selects the application package. Formula reads the filter from the environment.
-          FORMULA_TEST_FILTER=darwin_ ./build/inspecteurtool test darwin_ | tee "$RUNNER_TEMP/collector.log"
-          grep -Fx 'PASS 7 FAIL 0 TOTAL 7' "$RUNNER_TEMP/collector.log"
-          FORMULA_TEST_FILTER=monitor_ ./build/test_some | tee "$RUNNER_TEMP/model.log"
-          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/model.log"
-          FORMULA_TEST_FILTER=process_view_ ./build/test_some | tee "$RUNNER_TEMP/view-commands.log"
-          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/view-commands.log"
-          FORMULA_TEST_FILTER=installed_app_ ./build/test_some | tee "$RUNNER_TEMP/installed-app.log"
-          grep -Fx 'PASS 6 FAIL 0 TOTAL 6' "$RUNNER_TEMP/installed-app.log"
-      - name: Check the Inspecteur tool's macOS build plan
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          formula --threads 2 build tools/inspecteurtool --test --target darwin --emit obj \
-            --collection trame=ext/trame/src --collection vendor=ext/trame/vendor -o build/test_inspecteurtool.o
-          clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/test_inspecteurtool.o \
-            -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework QuartzCore \
-            -lobjc -o build/test_inspecteurtool
-          FORMULA_TEST_FILTER=inspecteur_darwin_build_uses_the_macos_sdk \
-            ./build/test_inspecteurtool | tee "$RUNNER_TEMP/build-plan.log"
-          grep -Fx 'PASS 1 FAIL 0 TOTAL 1' "$RUNNER_TEMP/build-plan.log"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         with:
@@ -80,9 +82,17 @@ jobs:
           icon: assets/logo.png
           launch-test: --version
           window-test: "true"
+          window-test-argument: "-psn_0_1"
           window-screenshot: "true"
+      - name: Check the bundle frameworks and require the installed window and disk image
+        run: |
+          set -euo pipefail
+          otool -L build/macos/Inspecteur.app/Contents/MacOS/inspecteur | grep -F '/IOKit.framework/'
+          otool -L build/macos/Inspecteur.app/Contents/MacOS/inspecteur | grep -F '/Security.framework/'
+          test -s build/macos/window.png
+          sips -g format build/macos/window.png | grep -Fx '  format: png'
+          test -s build/macos/Inspecteur.dmg
       - name: Keep the installed window with its AppKit frame
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: inspecteur-window

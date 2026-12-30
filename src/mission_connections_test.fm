@@ -1,0 +1,55 @@
+#module inspecteur
+
+#import "std:collections"
+#import "std:testing"
+#import "trame:i18n"
+
+@(test)
+mission_socket_filter_rejects_reused_pid :: proc(t: ^testing.T) {
+	// Two lifetimes of one PID that began one second apart, in Unix microseconds.
+	first  := Target {pid = 42, start = 1_700_000_000_000_000}
+	second := Socket {pid = first.pid, start = 1_700_000_001_000_000}
+	testing.expect_value(t, connection_owner_keeps({pid = first.pid, start = first.start}, first), true)
+	testing.expect_value(t, connection_owner_keeps(second, first), false)
+	testing.expect_value(t, connection_owner_keeps({pid = first.pid}, first), false)
+	testing.expect_value(t, connection_owner_keeps(second, {}), true)
+}
+
+@(test)
+mission_socket_action_requires_live_exact_identity :: proc(t: ^testing.T) {
+	// The sample contains a new process with the old socket owner's PID.
+	owner := Target {pid = 42, start = 1_700_000_000_000_000}
+	sampler: Sampler
+	sampler.procs = collections.array_make(Proc, allocator = context.temp_allocator)
+	_        = collections.append(&sampler.procs, Proc {pid = owner.pid, start = 1_700_000_001_000_000})
+	process := &sampler.procs.data[0]
+	testing.expect_value(t, socket_live_process(&sampler, owner.pid, owner.start) == nil, true)
+	testing.expect_value(t, socket_live_process(&sampler, owner.pid, 0) == nil, true)
+	testing.expect_value(t, socket_live_process(&sampler, process.pid, process.start) == process, true)
+	process.ended = true
+	testing.expect_value(t, socket_live_process(&sampler, process.pid, process.start) == nil, true)
+}
+
+@(test)
+mission_socket_counts_replace_old_rows_on_unavailable_read :: proc(t: ^testing.T) {
+	connections: Connections
+	previous: Connections_Snapshot
+	previous.sockets = collections.array_make(Socket, allocator = context.temp_allocator)
+	_ = collections.append(&previous.sockets, Socket {state = .Listening})
+	_ = collections.append(&previous.sockets, Socket {state = .Established})
+	previous.status = {observed = true, issues = {.Denied}}
+	connections_count(&previous)
+	connections_take(&connections, &previous)
+	testing.expect_value(t, connections.listening, 1)
+	testing.expect_value(t, connections.connected, 1)
+	testing.expect_value(t, connections.status.observed, true)
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Partial socket data: access denied for some processes or sockets."))
+
+	unavailable := Connections_Snapshot {status = {issues = {.Unavailable}}}
+	connections_take(&connections, &unavailable)
+	testing.expect_value(t, connections.sockets.count, 0)
+	testing.expect_value(t, connections.listening, 0)
+	testing.expect_value(t, connections.connected, 0)
+	testing.expect_value(t, connections.status.observed, false)
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Socket data unavailable."))
+}

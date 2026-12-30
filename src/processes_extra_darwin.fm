@@ -1,0 +1,146 @@
+#+build darwin
+#module inspecteur
+
+i18n :: #import "trame:i18n"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:ui"
+
+Proc_Counters_Extra :: struct {
+	uid: u32,
+	bsd_known, cpu_known, resident_known, footprint_known, threads_known: bool,
+}
+
+Proc_Facts_Extra :: struct {
+	bundle:   Darwin_Catalog_Bundle,
+	demo_app: string,
+}
+
+Proc_Extra :: struct {
+	// A refused counter interrupts the baseline; the next valid measurement still has no rate.
+	cpu_baseline, cpu_rate_known, bsd_known, resident_known, footprint_known, threads_known: bool,
+	io_baseline, io_rate_known: bool,
+}
+
+proc_learn_extra :: proc(_: ^Proc, _: Proc_Counters, _: Proc_Facts) {}
+
+darwin_process_interval :: proc(process: ^Proc, counters: Proc_Counters, known: bool, dt: f64, total: u64) {
+	extra := &process.extra
+	extra.cpu_baseline = extra.cpu_baseline && known && total > 0 && counters.cpu_ns >= process.cpu_ns
+	extra.io_baseline  = extra.io_baseline && known && dt > 0 && counters.io_read >= process.io_read && counters.io_write >= process.io_write
+}
+
+proc_update_extra :: proc(process: ^Proc, counters: Proc_Counters) {
+	extra := &process.extra
+	extra.cpu_rate_known = extra.cpu_baseline && counters.extra.cpu_known
+	if !extra.cpu_rate_known { process.cpu = 0 }
+	extra.cpu_baseline  = counters.extra.cpu_known
+	extra.io_rate_known = extra.io_baseline && counters.io_known
+	if !extra.io_rate_known { process.read_rate, process.write_rate = 0, 0 }
+	extra.io_baseline     = counters.io_known
+	extra.bsd_known       = counters.extra.bsd_known
+	extra.resident_known  = counters.extra.resident_known
+	extra.footprint_known = counters.extra.footprint_known
+	extra.threads_known   = counters.extra.threads_known
+	// Restart a graph at the next valid measurement. A continuous line across a gap invents data.
+	if history := process.hist; history != nil {
+		if !extra.cpu_rate_known { history.cpu = {} }
+		if !extra.io_rate_known { history.disk = {} }
+		if !extra.footprint_known { history.memory = {} }
+	}
+}
+
+process_ranking_missing :: proc(process: ^Proc, by: Busy_By) -> bool {
+	switch by {
+	case .Cpu: return !process.extra.cpu_rate_known
+	case .Memory: return !process.extra.footprint_known
+	case .Disk: return !process.extra.io_rate_known
+	}
+	return true
+}
+
+process_history_push :: proc(process: ^Proc) {
+	if process.extra.cpu_rate_known { ui.value_history_push(&process.hist.cpu, process.cpu) }
+	if process.extra.footprint_known { ui.value_history_push(&process.hist.memory, f32(process.private)) }
+	if process.extra.io_rate_known { ui.value_history_push(&process.hist.disk, f32(process.read_rate + process.write_rate)) }
+}
+
+proc_free_extra :: proc(_: ^Proc) {}
+
+proc_has_service :: proc(process: ^Proc) -> bool { return process.unit != "" }
+
+process_sort_missing :: proc(process: ^Proc, column: Column, group: ^Group = nil) -> bool {
+	if column == .Name do return process.name == ""
+	return !darwin_process_column_known(process^, column, group)
+}
+
+process_memory_column :: proc() -> string { return i18n.later("Physical footprint") }
+
+darwin_process_memory_detail :: proc() -> string {
+	return i18n.tr("Memory charged to the process by macOS, including compressed memory.")
+}
+
+darwin_process_column_known :: proc(process: Proc, column: Column, group: ^Group = nil) -> bool {
+	if group != nil && column in DARWIN_PROCESS_AGGREGATE_COLUMNS { return column not_in group.extra.unavailable }
+	#partial switch column {
+	case .Name: return process.name != ""
+	case .PPID, .Nice: return process.extra.bsd_known
+	case .CPU, .CPU_Graph: return process.extra.cpu_rate_known
+	case .Memory: return process.extra.footprint_known
+	case .Resident: return process.extra.resident_known
+	case .Threads: return process.extra.threads_known
+	case .Started: return process.started != 0
+	case .Read, .Write: return process.extra.io_rate_known
+	case .User: return process.user != ""
+	case .State: return process.state != .Unknown
+	case .Command: return process.cmdline != ""
+	case .Executable: return process.exe != ""
+	}
+	return true
+}
+
+@(private = "file")
+DARWIN_PROCESS_AGGREGATE_COLUMNS :: bit_set[Column] {.CPU, .CPU_Graph, .Memory, .Resident, .Read, .Write, .Threads}
+
+Group_Extra :: struct { unavailable: bit_set[Column] }
+
+group_extra_sum :: proc(extra: ^Group_Extra, process: Proc) {
+	for column in DARWIN_PROCESS_AGGREGATE_COLUMNS {
+		if !darwin_process_column_known(process, column) { extra.unavailable += { column } }
+	}
+}
+
+@(test)
+darwin_process_adapter_restarts_rate_after_missing_counter :: proc(t: ^testing.T) {
+	ONE_CORE_SECOND :: u64(time.Second)
+	CPU_PER\ _SAMPLE :: ONE_CORE_SECOND / 4 // A quarter of one logical CPU during the sample.
+	IO_PER\  _SAMPLE :: u64(4096) // One storage block in the fixture.
+
+	process: Proc
+	counters := Proc_Counters {cpu_ns = CPU_PER_SAMPLE, io_read = IO_PER_SAMPLE, io_known = true, extra = {cpu_known = true}}
+	proc_update(&process, counters, false, 1, ONE_CORE_SECOND)
+	testing.expect(t, !darwin_process_column_known(process, .CPU) && !darwin_process_column_known(process, .Read),
+		"the initial observation sets only the baselines")
+
+	counters.cpu_ns  += CPU_PER_SAMPLE
+	counters.io_read += IO_PER_SAMPLE
+	proc_update(&process, counters, true, 1, ONE_CORE_SECOND)
+	testing.expect(t, darwin_process_column_known(process, .CPU) && process.cpu > 0 &&
+		darwin_process_column_known(process, .Read) && process.read_rate > 0, "consecutive valid counters yield rates")
+
+	proc_update(&process, {}, true, 1, ONE_CORE_SECOND)
+	counters.cpu_ns  += CPU_PER_SAMPLE
+	counters.io_read += IO_PER_SAMPLE
+	proc_update(&process, counters, true, 1, ONE_CORE_SECOND)
+	testing.expect(t, !darwin_process_column_known(process, .CPU) && !darwin_process_column_known(process, .Read),
+		"a gap cannot turn past work into a rate for one sample")
+	group: Group
+	group_extra_sum(&group.extra, process)
+	testing.expect(t, !darwin_process_column_known(process, .CPU, &group), "a partial group total is unavailable")
+}
+
+proc_refresh_facts :: proc(p: ^Proc, facts: Proc_Facts, catalog: ^Catalog) -> bool { return darwin_process_complete(p, facts, catalog) }
+
+proc_catalog_entry :: proc(catalog: ^Catalog, _: ^Proc, facts: Proc_Facts) -> int { return darwin_catalog_match_process(catalog, facts) }
+
+proc_update_interval :: proc(p: ^Proc, c: Proc_Counters, known: bool, dt: f64, total_ns: u64) { darwin_process_interval(p, c, known, dt, total_ns) }

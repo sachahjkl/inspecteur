@@ -1,0 +1,81 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+time :: #import "std:temporal"
+#import "std:testing"
+
+@(test)
+darwin_process_adapter_relearns_identity_after_bsd_denial :: proc(t: ^testing.T) {
+	sampler: Sampler
+	defer sampler_destroy(&sampler)
+	INTERVAL :: u64(time.Second)
+	START :: u64(1_700_000_000_000_000)
+	PID :: i32(42)
+	observed := Proc_Counters {pid = PID, start = START, cpu_ns = INTERVAL,
+		extra = {bsd_known = true, cpu_known = true}, comm = "worker"}
+	batch := [observed]
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, true, i64(INTERVAL))
+
+	batch[0] = {pid = PID}
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, true, i64(2 * INTERVAL))
+	testing.expect_value(t, sampler.procs.data[0].start, u64(0))
+	testing.expect(t, sampler.procs.data[0].hist == nil && sampler.procs.data[0].name == "")
+
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, true, i64(3 * INTERVAL))
+	testing.expect(t, sampler.procs.data[0].hist == nil, "repeated refusals cannot establish a history")
+
+	observed.cpu_ns += INTERVAL
+	batch[0]         = observed
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, true, i64(4 * INTERVAL))
+	testing.expect_value(t, sampler.procs.data[0].start, START)
+	testing.expect_value(t, sampler.procs.data[0].name, "worker")
+	testing.expect(t, sampler.procs.data[0].hist == nil && !sampler.procs.data[0].extra.cpu_rate_known,
+		"recovery establishes an identity without borrowing history or a rate")
+}
+
+@(test)
+darwin_process_adapter_sorts_unavailable_rows_last :: proc(t: ^testing.T) {
+	// Give the unavailable row the lowest PID. Two processes are equally idle.
+	MISSING :: i32(40)
+	IDLE :: MISSING + 1
+	ALSO_IDLE :: IDLE + 1
+	BUSY :: ALSO_IDLE + 1
+	HALF_CORE_PERCENT :: f32(50)
+	procs := [4]Proc {
+		{pid = MISSING, entry = -1},
+		{pid = IDLE, name = "worker2", entry = -1, extra = {cpu_rate_known = true}},
+		{pid = ALSO_IDLE, name = "worker2", entry = -1, extra = {cpu_rate_known = true}},
+		{pid = BUSY, name = "workerX", entry = -1, cpu = HALF_CORE_PERCENT, extra = {cpu_rate_known = true}},
+	}
+	sampler: Sampler
+	defer collections.destroy(&sampler.procs)
+
+	for process in procs { _ = collections.append(&sampler.procs, process) }
+
+	catalog: Catalog
+	table: Table
+	table_columns_init(&table)
+	defer table_destroy(&table)
+	table_group(&table, collections.to_slice(&sampler.procs))
+
+	for column in [Column.CPU, Column.Name] {
+		table.layout.sort = int(column)
+
+		for descending in [false, true] {
+			table.layout.descending = descending
+			table_rows(&table, &sampler, &catalog)
+			expected := descending ? [BUSY, IDLE, ALSO_IDLE, MISSING]: [IDLE, ALSO_IDLE, BUSY, MISSING]
+			at       := 0
+
+			for row in collections.to_slice(&table.rows) {
+				if row.kind != .Process do continue
+				if !testing.expect(t, at < len(expected)) do return
+				testing.expect_value(t, sampler.procs.data[row.index].pid, expected[at])
+				at += 1
+			}
+
+			testing.expect_value(t, at, len(expected))
+		}
+	}
+}

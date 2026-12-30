@@ -384,3 +384,15 @@ cmd_run :: proc(app: ^App, c: Cmd) {
 	case .Props_Close: ui.view_close(&app.views, PROPS_VIEW)
 	}
 }
+
+palette_form_bind_native :: proc(app: ^App, binding: ^Palette_Form_Target) -> bool {
+	if binding.command == .Service_Startup_Type {
+		s := &app.services
+		if s.list == nil || s.list.filter != s.filter do return false
+		binding.cursor, binding.selection = s.rows.table.vl.sel, s.rows.table.vl.version
+		binding.reading = s.readings
+	}
+	return true
+}
+
+cmd_listed :: proc(_: Cmd) -> bool { return true }

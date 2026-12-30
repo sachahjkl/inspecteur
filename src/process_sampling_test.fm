@@ -1,0 +1,56 @@
+#module inspecteur
+
+#import "std:collections"
+time :: #import "std:temporal"
+#import "std:testing"
+
+@(test)
+process_sampling_rates_follow_creation_stamp :: proc(t: ^testing.T) {
+	sampler: Sampler
+	defer sampler_destroy(&sampler)
+	INTERVAL :: u64(time.Second)
+	START :: u64(1_700_000_000_000_000) // The first process's fixed identity.
+	TWO_BUSY_CORES :: 2 * INTERVAL
+	batch := [1]Proc_Counters {{pid = 42, start = START, comm = "worker"}}
+	process_test_cpu_counter(&batch[0])
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, false, i64(INTERVAL))
+	testing.expect_value(t, sampler.procs.data[0].cpu, f32(0))
+
+	batch[0].cpu_ns += TWO_BUSY_CORES
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, false, i64(2 * INTERVAL))
+	testing.expect_value(t, sampler.procs.data[0].cpu, f32(200)) // Two CPU seconds per second.
+
+	old := proc_key(sampler.procs.data[0])
+	batch[0].start += 1
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, false, i64(3 * INTERVAL))
+	testing.expect(t, proc_key(sampler.procs.data[0]) != old, "a reused PID has a different row key")
+	testing.expect_value(t, sampler.procs.data[0].cpu, f32(0))
+
+	batch[0].cpu_ns = 0
+	procs_merge(&sampler, batch, nil, 1, INTERVAL, nil, false, i64(4 * INTERVAL))
+	testing.expect_value(t, sampler.procs.data[0].cpu, f32(0))
+}
+
+@(test)
+process_sampling_demo_reads_only_fixtures :: proc(t: ^testing.T) {
+	// Choose fixed demo clocks so the test does not consult the host clock.
+	DEMO_START :: i64(1_700_000_000)
+	INTERVAL :: i64(time.Second)
+	demo := Demo {start = time.instant_from_unix_seconds(DEMO_START, 0)}
+	counters: collections.Array(Proc_Counters)
+	defer collections.destroy(&counters)
+	demo_procs_read(&demo, INTERVAL, &counters)
+	testing.expect_value(t, counters.count, DEMO_PROCS_COUNT)
+	collections.clear(&counters)
+	demo_procs_read(&demo, 2 * INTERVAL, &counters)
+	if !testing.expect_value(t, counters.count, DEMO_PROCS_COUNT) do return
+
+	for reading in collections.to_slice(&counters) {
+		facts := demo_proc_facts(&demo, reading)
+		testing.expect(t, reading.start > 0 && reading.resident >= reading.private && reading.threads > 0)
+		testing.expect(t, facts.name == reading.comm && facts.started < DEMO_START && facts.user != "")
+		testing.expect_value(t, reading.io_known, facts.user == DEMO_USER)
+	}
+
+	process_sampling_check_demo(t, &demo, collections.to_slice(&counters))
+}

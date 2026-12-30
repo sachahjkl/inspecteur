@@ -1,0 +1,100 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "trame:i18n"
+#import "trame:timefmt"
+#import "trame:ui"
+
+@(test)
+darwin_machine_snapshot_lifetimes_and_controls :: proc(t: ^testing.T) {
+	MODEL :: "Fixture CPU"
+	DISK :: "disk0"
+	MOUNT :: "/fixture"
+	NETWORK :: "en0"
+	ADDRESS :: "192.0.2.1" // TEST-NET-1, used only as text.
+	VENDOR :: "Fixture GPU vendor"
+	INSPECTED_POINT :: 7
+	CPU_PERCENT :: f32(42)
+	worker, incoming, window: Machine
+	worker_gpu, window_gpu: Gpu_Snapshot
+	defer machine_destroy(&worker)
+	defer machine_snapshot_destroy(&incoming)
+	defer machine_snapshot_destroy(&window)
+
+	devices_merge(&worker, []Disk_Info {{name = DISK, mounts = []string {MOUNT}}}, []Net_Info {{name = NETWORK, addrs = []string {ADDRESS}}})
+	worker.info.model = strings.clone(MODEL, context.allocator) or_else ""
+	if !testing.expect(t, collections.append(&worker.core_cpu, CPU_PERCENT) == .None &&
+		collections.append(&worker.gpus, Gpu {read = {vendor = VENDOR}}) == .None) do return
+	ui.value_history_push(&worker.cpu_hist, CPU_PERCENT)
+	worker.cpu_cursor  = INSPECTED_POINT + 1
+	worker.gpu.current = &worker_gpu
+	worker.gpu.requested.store(GPU_READ_NUMBERS, .Release)
+	if !testing.expect(t, machine_snapshot(&worker, &incoming)) do return
+	testing.expect_value(t, incoming.gpu.requested.load(.Acquire), u8(0))
+	testing.expect(t, incoming.gpu.current == nil)
+	testing.expect_value(t, incoming.cpu_cursor, 0)
+
+	worker.core_cpu.data[0] = 0
+	machine_destroy(&worker)
+	window.cpu_cursor  = INSPECTED_POINT
+	window.info.model  = strings.clone("Retired", context.allocator) or_else ""
+	window.gpu.current = &window_gpu
+	window.gpu.requested.store(GPU_READ_PROCESSES, .Release)
+	machine_snapshot_swap(&window, &incoming)
+	testing.expect_value(t, incoming.info.model, "Retired")
+	machine_snapshot_destroy(&incoming)
+	testing.expect_value(t, window.cpu_cursor, INSPECTED_POINT)
+	testing.expect_value(t, window.gpu.requested.load(.Acquire), GPU_READ_PROCESSES)
+	testing.expect(t, window.gpu.current == &window_gpu)
+	testing.expect_value(t, window.info.model, MODEL)
+	testing.expect_value(t, window.core_cpu.data[0], CPU_PERCENT)
+	testing.expect_value(t, ui.value_history_last(&window.cpu_hist), CPU_PERCENT)
+	testing.expect_value(t, window.disks.data[0].name, DISK)
+	testing.expect_value(t, window.disks.data[0].mounts.data[0], MOUNT)
+	testing.expect_value(t, window.nets.data[0].name, NETWORK)
+	testing.expect_value(t, window.nets.data[0].shown_addresses[0][0], ADDRESS)
+	testing.expect_value(t, window.gpus.data[0].read.vendor, VENDOR)
+}
+
+@(test)
+darwin_machine_snapshot_rejects_allocation_failure :: proc(t: ^testing.T) {
+	source, copy: Machine
+	defer machine_destroy(&source)
+	defer machine_snapshot_destroy(&copy)
+	model := "Fixture CPU"
+	source.info.model = strings.clone(model, context.allocator) or_else ""
+	// The output can copy the CPU name, but cannot allocate even one disk record.
+	backing: [len("Fixture CPU")]u8
+	arena := mem.arena_make(backing)
+	devices_merge(&source, []Disk_Info {{name = "disk0"}}, nil)
+	saved := context
+	local := context
+	local.allocator = mem.fixed_arena_allocator(&arena)
+	context         = local
+	ok     := machine_snapshot(&source, &copy)
+	context = saved
+	testing.expect(t, !ok && copy.info.model == "" && copy.disks.count == 0)
+	testing.expect_value(t, source.info.model, model)
+	testing.expect_value(t, source.disks.count, 1)
+}
+
+@(test)
+darwin_machine_memory_zero_swap_is_a_reading :: proc(t: ^testing.T) {
+	language := i18n.current()
+	defer i18n.use(language)
+	i18n.use(nil)
+	m: Machine
+	big, details := memory_page_stats(&m, 0)
+	if !testing.expect(t, len(big) == 1 && len(details) == 0) do return
+	testing.expect_value(t, big[0].value, "Unavailable")
+
+	m.mem.has_swap = true
+	big, _         = memory_page_stats(&m, 0)
+	zero := timefmt.size(0)
+	testing.expect_value(t, big[0].value, fmt.temp("{} / {}", zero, zero))
+}

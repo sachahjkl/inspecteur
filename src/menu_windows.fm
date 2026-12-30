@@ -63,8 +63,8 @@ efficiency_toggle :: proc(app: ^App, p: ^Proc) {
 		say(app, i18n.tr("The demo's processes are not the system's: Efficiency mode was not changed for {}"), name)
 		return
 	}
-	a := act_new(.Efficiency, name)
-	_  = collections.append(&a.targets, Target {p.pid, p.start})
+	a := act_new(.Efficiency, name, Target {p.pid, p.start})
+	if a == nil do return
 	a.efficiency_on = want
 	act_start(app, a)
 }

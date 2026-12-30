@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.example.illustration.sync</string>
+	<key>Program</key>
+	<string>/Library/Application Support/Illustration/Sync</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>illustration-sync</string>
+		<string>--background</string>
+	</array>
+	<key>Disabled</key>
+	<true/>
+	<key>RunAtLoad</key>
+	<false/>
+</dict>
+</plist>

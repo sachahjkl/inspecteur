@@ -1,0 +1,182 @@
+#+build darwin
+#module inspecteur
+
+#import "std:bytes"
+#import "std:math"
+#import "std:strings"
+darwin :: #import "std:sys/darwin"
+utf8 :: #import "std:text/utf8"
+#import "trame:base"
+
+// Ventura sys/sysctl.h: https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/sysctl.h
+// kern.osproductversion/kern.osversion: bsd/kern/kern_sysctl.c; hw.product: bsd/kern/kern_mib.c.
+// machdep.cpu.brand_string: bsd/dev/arm64/sysctl.c in the same XNU release.
+@(private = "file") darwin_info_libsystem :: #foreign "/usr/lib/libSystem.B.dylib"
+
+#foreign darwin_info_libsystem {
+	@(link_name = "sysctlbyname")
+	darwin_info_sysctl :: proc "c" (name: cstring, previous: rawptr, previous_size: ^uint, replacement: rawptr, replacement_size: uint) -> i32 ---
+}
+
+// Ventura CoreGraphics/CGDirectDisplay.h, CGDisplayConfiguration.h and CGError.h:
+// https://github.com/alexey-lysiuk/macos-sdk/tree/main/MacOSX13.3.sdk/System/Library/Frameworks/CoreGraphics.framework/Versions/A/Headers
+// XNU mach/arm/boolean.h defines boolean_t as int.
+@(private = "file") darwin_info_coregraphics :: #foreign "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
+
+#foreign darwin_info_coregraphics {
+	@(link_name = "CGGetOnlineDisplayList")
+	darwin_info_online_displays :: proc "c" (maximum: u32, displays: [^]u32, count: ^u32) -> i32 ---
+	@(link_name = "CGDisplayIsBuiltin")
+	darwin_info_display_builtin :: proc "c" (display: u32) -> i32 ---
+	@(link_name = "CGDisplayCopyDisplayMode")
+	darwin_info_copy_display_mode :: proc "c" (display: u32) -> rawptr ---
+	@(link_name = "CGDisplayModeRelease")
+	darwin_info_release_display_mode :: proc "c" (mode: rawptr) ---
+	@(link_name = "CGDisplayModeGetWidth")
+	darwin_info_mode_width :: proc "c" (mode: rawptr) -> uint ---
+	@(link_name = "CGDisplayModeGetHeight")
+	darwin_info_mode_height :: proc "c" (mode: rawptr) -> uint ---
+	@(link_name = "CGDisplayModeGetPixelWidth")
+	darwin_info_mode_pixel_width :: proc "c" (mode: rawptr) -> uint ---
+	@(link_name = "CGDisplayModeGetPixelHeight")
+	darwin_info_mode_pixel_height :: proc "c" (mode: rawptr) -> uint ---
+	@(link_name = "CGDisplayModeGetRefreshRate")
+	darwin_info_mode_refresh_rate :: proc "c" (mode: rawptr) -> f64 ---
+}
+
+#assert(size_of(uint) == size_of(u64)) // size_t, LP64
+
+@(private = "file") DARWIN_INFO_CG_SUCCESS :: i32(0) // kCGErrorSuccess in CGError.h
+@(private = "file") DARWIN_INFO_SYSCTL_SUCCESS :: i32(0) // sysctlbyname(3)
+
+@(private = "file") DARWIN_INFO_DISPLAY_LIMIT :: 16 // Bound the report size even on virtual display hosts.
+
+Darwin_Info_String :: struct { value: string, access: Darwin_Info_Access }
+Darwin_Info_Number :: struct { value: u64, access: Darwin_Info_Access }
+
+Darwin_Info_Display :: struct {
+	builtin: bool,
+	width, height, pixel_width, pixel_height: uint,
+	rate: f64,
+}
+
+Darwin_Info_Displays :: struct {
+	displays: [DARWIN_INFO_DISPLAY_LIMIT]Darwin_Info_Display,
+	count:    int,
+	listed, truncated: bool,
+}
+
+Darwin_Info_Facts :: struct {
+	version, build, model, chip:       Darwin_Info_String,
+	cores, logical_processors, memory: Darwin_Info_Number,
+	session:  Darwin_Info_Session,
+	displays: Darwin_Info_Displays,
+	metal:    Darwin_Info_Metal,
+}
+
+@(private = "file")
+darwin_info_read_sysctl :: proc(name: cstring, address: rawptr, length: ^uint) -> Darwin_Info_Access {
+	if darwin_info_sysctl(name, address, length, nil, 0) == DARWIN_INFO_SYSCTL_SUCCESS do return .Read
+	switch darwin.__error()^ {
+	case darwin.EACCES, darwin.EPERM: return .Denied
+	case: return .Unavailable
+	}
+}
+
+@(private = "file")
+darwin_info_string :: proc(name: cstring) -> Darwin_Info_String {
+	capacity :: 256 // XNU's OSVERSIZE also bounds the other short descriptive fields.
+	buffer: [capacity]u8
+	length := uint(len(buffer))
+	access := darwin_info_read_sysctl(name, &buffer, &length)
+	if access != .Read do return { .access }
+	if length == 0 || length > len(buffer) do return {}
+	text, ok := bytes.cstring_at(buffer[:length], 0)
+	if !ok || text == "" || !utf8.is_valid_string(text, reject_controls = true) do return {}
+	value, error := strings.clone(text)
+	if error != .None do return {}
+	return {.value, .access}
+}
+
+@(private = "file")
+darwin_info_number :: proc($T: typeid, name: cstring) -> Darwin_Info_Number {
+	value: T
+	length := uint(size_of(T))
+	access := darwin_info_read_sysctl(name, &value, &length)
+	if access != .Read do return { .access }
+	if length != size_of(T) || value <= 0 do return {}
+	return {value = u64(value), .access}
+}
+
+@(private = "file")
+darwin_info_displays_read :: proc() -> (reading: Darwin_Info_Displays) {
+	// An extra slot detects an omitted display without a second query that can race a mode change.
+	identifiers: [DARWIN_INFO_DISPLAY_LIMIT + 1]u32
+	written: u32
+	if darwin_info_online_displays(len(identifiers), raw_data(identifiers[:]), &written) != DARWIN_INFO_CG_SUCCESS || written > len(identifiers) do return
+
+	reading.listed    = true
+	reading.truncated = written > DARWIN_INFO_DISPLAY_LIMIT
+	reading.count     = min(int(written), DARWIN_INFO_DISPLAY_LIMIT)
+
+	for identifier, index in identifiers[:reading.count] {
+		display        := &reading.displays[index]
+		display.builtin = darwin_info_display_builtin(identifier) != 0
+		mode := darwin_info_copy_display_mode(identifier)
+		if mode == nil do continue
+		display.width, display.height = darwin_info_mode_width(mode), darwin_info_mode_height(mode)
+		display.pixel_width, display.pixel_height = darwin_info_mode_pixel_width(mode), darwin_info_mode_pixel_height(mode)
+		rate := darwin_info_mode_refresh_rate(mode)
+		if rate > 0 && !math.is_inf(rate) { display.rate = rate }
+		darwin_info_release_display_mode(mode)
+	}
+
+	return
+}
+
+darwin_info_read :: proc(demo: bool) -> Darwin_Info_Facts {
+	if demo do return darwin_info_demo()
+	base.blocking("Inspecteur reads macOS Information")
+	return {
+		version = darwin_info_string("kern.osproductversion"),
+		build   = darwin_info_string("kern.osversion"),
+		model   = darwin_info_string("hw.product"),
+		chip    = darwin_info_string("machdep.cpu.brand_string"),
+		cores   = darwin_info_number(i32, "hw.physicalcpu_max"),
+		logical_processors = darwin_info_number(i32, "hw.logicalcpu_max"),
+		memory   = darwin_info_number(u64, "hw.memsize"),
+		session  = darwin_info_session_read(),
+		displays = darwin_info_displays_read(),
+		metal    = darwin_info_metal_read(),
+	}
+}
+
+@(private = "file")
+darwin_info_demo :: proc() -> (facts: Darwin_Info_Facts) {
+	// A 2023 MacBook Air configuration for the explicit demo, independent of the host.
+	gibibyte :: 1 << 30
+	mebibyte :: 1 << 20
+	version :: "13.4"
+	build :: "22F66"
+	model :: "Mac14,15"
+	chip :: "Apple M2"
+	cores :: 8
+	memory :: 16 * gibibyte
+	logical_width :: 1440
+	logical_height :: 932
+	backing_scale :: 2
+	refresh_rate :: 60
+	buffer_limit :: 256 * mebibyte
+	facts.version, facts.build = {version, .Read}, {build, .Read}
+	facts.model, facts.chip    = {model, .Read}, {chip, .Read}
+	facts.cores, facts.logical_processors, facts.memory = {cores, .Read}, {cores, .Read}, {memory, .Read}
+	facts.session  = {access = .Read, graphics = true}
+	facts.displays = {count = 1, listed = true}
+	facts.displays.displays[0] = {true, logical_width, logical_height, logical_width * backing_scale, logical_height * backing_scale, refresh_rate}
+	facts.metal = {count = 1, complete = true}
+	device     := &facts.metal.devices[0]
+	device.name_length    = copy(device.name[:], transmute([]u8) string(chip))
+	device.unified_memory = true
+	device.maximum_buffer = buffer_limit
+	return
+}

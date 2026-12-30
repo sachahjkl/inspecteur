@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // A journal shown: the details and journal entries of one service, read on the toolkit's chores

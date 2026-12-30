@@ -1,0 +1,7 @@
+#module inspecteur
+
+#import "trame:desktop"
+
+icon_load_native :: proc(name: string, px: int) -> (desktop.File_Icon, bool) {
+	return desktop.theme_icon(name, px)
+}

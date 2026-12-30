@@ -12,16 +12,10 @@
 mem :: #import "std:memory"
 #import "std:strings"
 time :: #import "std:temporal"
-i18n :: #import "trame:i18n"
-process :: #import "trame:process"
 #import "trame:ui"
 
-Props_Tab :: enum u8 { General, History, Threads, Files, Modules, Environment }
-
-PROPS_TAB_LABELS := [Props_Tab]string {.General = i18n.later("General"), .History = i18n.later("History"), .Threads = i18n.later("Threads"), .Files = i18n.later("Open files"), .Modules = i18n.later("Modules"), .Environment = i18n.later("Environment")}
-
 // The tabs with a list (and its filter): the others read no list.
-props_tab_listed :: proc(tab: Props_Tab) -> bool { return tab != .General && tab != .History }
+props_tab_listed :: proc(tab: Props_Tab) -> bool { return props_platform_listed(tab) }
 
 // How often the tab shown is read again while the dialog is open.
 PROPS_REFRESH_MS :: 3000
@@ -43,10 +37,11 @@ Module_Row :: struct {
 
 // What came of reading a list: read, refused (another user's process), or the process is gone.
 @(error)
-Read_State :: enum u8 { Read, Denied, Gone }
+Read_State :: enum u8 { Read, Denied, Gone, Unavailable, Partial, Changed }
 
 // A reading of one tab: its texts and its lists in its arena.
 Props_Data :: struct {
+	native:    Props_Native_Data,
 	arena:     mem.Growing_Arena,
 	read_tab:  Props_Tab, // the tab it is of
 	cwd:       string,
@@ -60,17 +55,21 @@ Props_Data :: struct {
 }
 
 Props :: struct {
-	pid:        i32,
-	start:      u64,
-	tab:        Props_Tab,
-	data:       ^Props_Data, // the last reading (nil: none yet)
-	serial:     int, // counts the readings taken (the filter's rows follow it)
-	read_at:    time.Monotonic_Instant,
-	reading:    bool, // a reading is under way (its result comes at a next build: props_done)
-	gone:       bool, // the process ended: nothing more is read
-	nice_sel:   int, // the priority menu's choice (PRIORITIES)
-	filter:     ui.Line_Edit, // the filter of the lists (Ctrl+F)
-	filter_key: ui.Key,
+	native:    Props_Native_State,
+	revision:  u64, // invalidates a request on reopen or when the sampler loses the row
+	pid:       i32,
+	start:     u64,
+	tab:       Props_Tab,
+	data:      ^Props_Data, // the last reading (nil: none yet)
+	serial:    int, // counts the readings taken (the filter's rows follow it)
+	read_at:   time.Monotonic_Instant,
+	read_task: ui.Task_Slot,
+	gone:      bool, // the process ended: nothing more is read
+	sample_missing: bool,
+	checking_exit:  bool, // wait for a read started after the sampler lost the row
+	nice_sel:       int, // the priority menu's choice (PRIORITIES)
+	filter:         ui.Line_Edit, // the filter of the lists (Ctrl+F)
+	filter_key:     ui.Key,
 	// the rows the filter keeps, made again when the reading, the tab or the filter changes
 	shown:       collections.Array(int),
 	shown_ids:   collections.Array(u64), // their ids in the list
@@ -84,6 +83,7 @@ Props :: struct {
 Priority :: struct { name: string, nice: i8 }
 
 props_destroy :: proc(p: ^Props) {
+	ui.task_cancel(&p.read_task)
 	props_data_free(p.data)
 	ui.line_edit_destroy(&p.filter)
 	collections.destroy(&p.shown)
@@ -101,7 +101,10 @@ props_data_free :: proc(d: ^Props_Data) {
 // The Properties of the process (pid, start), in their view: an open one shows this process now.
 props_open :: proc(app: ^App, pid: i32, start: u64) {
 	p := &app.props
-	p.pid, p.start, p.tab, p.gone = pid, start, .General, false
+	p.revision += 1
+	p.native    = {}
+	p.pid, p.start, p.tab, p.gone     = pid, start, .General, false
+	p.sample_missing, p.checking_exit = false, false
 	props_data_free(p.data)
 	p.data    = nil
 	p.serial += 1
@@ -113,35 +116,51 @@ props_open :: proc(app: ^App, pid: i32, start: u64) {
 // Whether the Properties are open, wherever they are.
 props_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, PROPS_VIEW) }
 
-// At each sample while the view is open: `alive` says whether the process is still there. The tab shown is read again
-// when another tab is shown or every PROPS_REFRESH_MS.
-props_tick :: proc(app: ^App, alive: bool) {
+// A sample can remove the process row before a periodic refresh is due.
+props_tick :: proc(app: ^App, present: bool) {
 	p := &app.props
 	if !props_shown(app) || p.gone do return
-	if !alive { p.gone = true; return }
-	if p.data == nil || p.tab != p.data.read_tab || time.duration_milliseconds(time.monotonic_since(p.read_at)) >= PROPS_REFRESH_MS { props_read(app) }
+	props_observe_sample(p, present)
+	if !p.gone && (props_read_needed(p) || time.duration_milliseconds(time.monotonic_since(p.read_at)) >= PROPS_REFRESH_MS) { props_read(app) }
+}
+
+props_observe_sample :: proc(p: ^Props, present: bool) {
+	if p.gone do return
+	if !present && props_platform_sample_exit() { p.gone = true; return }
+	if !present && !p.sample_missing {
+		p.revision     += 1
+		p.checking_exit = true
+	}
+	p.sample_missing = !present
+}
+
+props_read_needed :: proc(p: ^Props) -> bool {
+	return p.checking_exit || p.data == nil || p.tab != p.data.read_tab || props_platform_dirty(p)
 }
 
 // What a reading is asked for, and what it read.
 @(private = "file")
 Props_Reading :: struct {
-	pid:   i32,
-	start: u64,
-	tab:   Props_Tab,
-	demo:  ^Demo,
-	data:  ^Props_Data,
+	revision: u64,
+	query:    string,
+	pid:      i32,
+	start:    u64,
+	tab:      Props_Tab,
+	demo:     ^Demo,
+	data:     ^Props_Data,
 }
 
 // Reads the tab shown (the General tab's working folder, or a list) on the chores; none while one is under way (the
 // next tick asks again).
 props_read :: proc(app: ^App) {
 	p := &app.props
-	if p.reading do return
-	p.reading = true
+	if app.closing || ui.task_pending(&p.read_task) do return
 	p.read_at = time.monotonic_now()
-	r        := (mem.new(Props_Reading, context.allocator) or_else nil)
-	r^        = {pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = (mem.new(Props_Data, context.allocator) or_else nil)}
-	ui.task(&app.main.state, props_work, props_done, r, props_lost)
+	r        := mem.new(Props_Reading, context.allocator) or { return }
+	d        := mem.new(Props_Data, context.allocator) or { mem.free(r, context.allocator); return }
+	query    := strings.clone(props_platform_query(p), context.allocator) or { props_data_free(d); mem.free(r, context.allocator); return }
+	r^        = {revision = p.revision, .query, pid = p.pid, start = p.start, tab = p.tab, demo = app.demo, data = d}
+	ui.task_latest(&app.main.state, &p.read_task, props_work, props_done, r, props_lost)
 }
 
 @(private = "file")
@@ -149,28 +168,7 @@ props_work :: proc(data: rawptr) {
 	r         := (^Props_Reading)(data)
 	d         := r.data
 	d.read_tab = r.tab
-	a         := arena_allocator(&d.arena)
-	d.threads  = collections.array_make(Thread_Row, 0, a)
-	d.files    = collections.array_make(File_Row, 0, a)
-	d.modules  = collections.array_make(Module_Row, 0, a)
-	d.env      = collections.array_make(string, 0, a)
-	if r.demo != nil { demo_props_read(r.demo, r.pid, d, a); return }
-	switch r.tab {
-	case .General:
-		d.cwd, d.cwd_read = proc_cwd(r.pid, r.start, a)
-		if set, res, _ := process.affinity(r.pid, r.start); res == .Done {
-			cpus := collections.array_make(bool, process.CPU_SET_MAX, context.temp_allocator)
-
-			for i in 0..<process.CPU_SET_MAX { _ = collections.append(&cpus, process.cpu_set_has(set, i)) }
-
-			d.cpus = (strings.clone(cpu_list_text(collections.to_slice(&cpus)), a) or_else "")
-		}
-	case .History: // (the sampler's: Proc.hist)
-	case .Threads: d.list_read = proc_threads(r.pid, r.start, &d.threads, a)
-	case .Files: d.list_read = proc_files(r.pid, r.start, &d.files, a)
-	case .Modules: d.list_read = proc_modules(r.pid, r.start, &d.modules, a)
-	case .Environment: d.list_read = proc_environment(r.pid, r.start, &d.env, a)
-	}
+	props_platform_read(d, r.pid, r.start, r.tab, r.demo, r.query)
 }
 
 // The reading becomes the dialog's, when it is still of the process shown.
@@ -178,22 +176,37 @@ props_work :: proc(data: rawptr) {
 props_done :: proc(data: rawptr, _: u64) {
 	r := (^Props_Reading)(data)
 	defer mem.free(r, context.allocator)
+	defer mem.free(r.query, context.allocator)
 	app := the_app
 	if app == nil { props_data_free(r.data); return }
-	p        := &app.props
-	p.reading = false
-	if !props_shown(app) || p.pid != r.pid || p.start != r.start { props_data_free(r.data); return }
-	props_data_free(p.data)
-	p.data    = r.data
-	p.serial += 1
+	p := &app.props
+	ui.task_cancel(&p.read_task)
+	if app.closing { props_data_free(r.data); return }
+	if !props_shown(app) || p.gone { props_data_free(r.data); return }
+	if !props_request_current(p, r.revision, r.pid, r.start) { props_data_free(r.data); props_read(app); return }
+	props_take_read(p, r.data)
 	// (the tab changed while it was read: the one shown now)
-	if p.tab != p.data.read_tab && !p.gone { props_read(app) }
+	if !p.gone && props_read_needed(p) { props_read(app) }
+}
+
+props_take_read :: proc(p: ^Props, data: ^Props_Data) {
+	props_platform_take(p, data)
+	props_data_free(p.data)
+	p.data = data
+	p.checking_exit = false
+	p.gone    = props_platform_gone(data)
+	p.serial += 1
+}
+
+props_request_current :: proc(p: ^Props, revision: u64, pid: i32, start: u64) -> bool {
+	return p.revision == revision && p.pid == pid && p.start == start
 }
 
 @(private = "file")
 props_lost :: proc(data: rawptr) {
 	r := (^Props_Reading)(data)
 	props_data_free(r.data)
+	mem.free(r.query, context.allocator)
 	mem.free(r, context.allocator)
 }
 

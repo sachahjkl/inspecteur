@@ -1,0 +1,109 @@
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sys/darwin"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "trame:i18n"
+
+// Reuse Formula's libSystem binding. XNU defines pollfd as int, short, short on Ventura:
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/poll.h
+#assert(size_of(darwin.Poll_Descriptor) == 8)
+#assert(offset_of(darwin.Poll_Descriptor, descriptor) == 0)
+#assert(offset_of(darwin.Poll_Descriptor, events) == 4)
+#assert(offset_of(darwin.Poll_Descriptor, returned_events) == 6)
+
+launchd_domain_target :: proc(manager: Manager, allocator: Allocator = context.temp_allocator) -> string {
+	// unistd.h exposes getuid() through std:sys/posix. Use only our real UID.
+	// https://github.com/apple-oss-distributions/Libc/blob/main/include/unistd.h
+	if manager == .System do return MANAGER_KEYS[manager]
+	return fmt.to_string("{}/{}", MANAGER_KEYS[manager], posix.getuid(), allocator = allocator)
+}
+
+launchd_read_problem :: proc(result: Launchd_Read) -> string {
+	switch result {
+	case .Ready: return ""
+	case .Denied: return i18n.tr("macOS denied access to this launchd target.")
+	case .Missing: return i18n.tr("This launchd domain or job is not present.")
+	case .Unavailable: return i18n.tr("Could not run /bin/launchctl.")
+	case .Timeout: return i18n.tr("launchctl did not respond in time.")
+	case .Too_Large: return i18n.tr("The launchctl response exceeded the reading limit.")
+	case .Wrong_Target: return i18n.tr("launchctl returned a different domain or job.")
+	case .Format: return i18n.tr("Inspecteur does not recognize this launchctl response.")
+	case .Cancelled: return i18n.tr("The launchd reading was cancelled.")
+	case .Failed: return i18n.tr("launchctl could not read this target.")
+	}
+	return ""
+}
+
+launchd_parse_result :: proc(result: Launchd_Parse) -> Launchd_Read {
+	switch result {
+	case .Valid: return .Ready
+	case .Unexpected: return .Format
+	case .Wrong_Target: return .Wrong_Target
+	}
+	return .Format
+}
+
+// Limit both the subprocess and the memory it can fill. Only parsed fields leave worker scratch.
+launchd_print :: proc(target: string, buffer: []u8, cancelled: ^Atomic(bool)) -> (text: string, result: Launchd_Read) {
+	// Bound a local IPC request to less than the default Services refresh interval.
+	request_limit :: 2 * time.Second
+	// Check cancellation within one tenth of the request limit, even with no output.
+	cancel_interval :: request_limit / 10
+	if cancelled.load(.Acquire) do return "", .Cancelled
+	input, output, pipe_error := os.pipe()
+	if pipe_error != .None do return "", .Unavailable
+	defer _ = os.close(input)
+	// Use a single bounded pipe. Never interpret stdout on failure or show raw diagnostics.
+	child, start_error := os.process_start({
+			command = {"/bin/launchctl", "print", target},
+			env     = {"LC_ALL=C"},
+			stdin   = os.null_file,
+			stdout  = output,
+			stderr  = output,
+		})
+	_ = os.close(output)
+	if start_error == .Permission_Denied do return "", .Denied
+	if start_error != .None do return "", .Unavailable
+	defer {
+		if !child.exited { _ = os.process_kill(&child) }
+		_ = os.process_close(&child)
+	}
+	deadline   := time.monotonic_advance(time.monotonic_now(), request_limit)
+	descriptor := darwin.Poll_Descriptor {descriptor = input.descriptor, events = darwin.POLLIN}
+	used       := 0
+
+	// The spare byte lets us distinguish a full response followed by EOF from excess output.
+	for used < len(buffer) {
+		if cancelled.load(.Acquire) do return "", .Cancelled
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do return "", .Timeout
+		timeout := i32(max(1, time.duration_milliseconds(min(left, cancel_interval))))
+		ready   := darwin.poll(&descriptor, 1, timeout)
+		if ready < 0 {
+			if darwin.__error()^ == darwin.EINTR do continue
+			return "", .Failed
+		}
+		if ready == 0 do continue
+		count, read_error := os.read(input, buffer[used:])
+		if read_error == .EOF do break
+		if read_error != .None do return "", .Failed
+		if count == 0 do break
+		used += count
+	}
+
+	if used == len(buffer) do return "", .Too_Large
+
+	for {
+		if cancelled.load(.Acquire) do return "", .Cancelled
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do return "", .Timeout
+		state, wait_error := os.process_wait(&child, min(left, cancel_interval))
+		if wait_error == .Timeout do continue
+		if wait_error != .None do return "", .Failed
+		if state.success do return string(buffer[:used]), .Ready
+		return "", launchd_print_refusal(string(buffer[:used]))
+	}
+}

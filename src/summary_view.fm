@@ -27,31 +27,39 @@ Tile :: struct {
 }
 
 summary_build :: proc(app: ^App, em: f32) {
-	m     := &app.machine
-	tiles := collections.array_make(Tile, 0, context.temp_allocator)
-	mem   := m.mem.total > 0 ?f32(f64(mem_used(m)) / f64(m.mem.total)): 0
-	cpu_series := [1]Series {{&m.cpu_hist, hue(app, HUE_CPU), ""}}
-	_ = collections.append(&tiles, Tile {"cpu", i18n.tr("CPU"), percent_text(f64(m.cpu)), cpu_series[:], 100, 0, m.cpu / 100, {.Cpu, 0}})
-	mem_series := [1]Series {{&m.mem_hist, hue(app, HUE_MEMORY), ""}}
-	_ = collections.append(&tiles, Tile {"memory", i18n.tr("Memory"), timefmt.size(i64(mem_used(m))), mem_series[:], 100, 0, mem, {.Memory, 0}})
-	busiest, active := 0, f32(0)
-
-	for d, i in collections.to_slice(&m.disks) { if d.active > active { busiest, active = i, d.active } }
+	m      := &app.machine
+	tiles  := collections.array_make(Tile, 0, context.temp_allocator)
+	mem    := m.mem.total > 0 ?f32(f64(mem_used(m)) / f64(m.mem.total)): 0
+	cpu    := Tile {"cpu", i18n.tr("CPU"), percent_text(f64(m.cpu)), []Series {{&m.cpu_hist, hue(app, HUE_CPU), ""}}, 100, 0, m.cpu / 100, {.Cpu, 0}}
+	memory := Tile {"memory", i18n.tr("Memory"), timefmt.size(i64(mem_used(m))), []Series {{&m.mem_hist, hue(app, HUE_MEMORY), ""}}, 100, 0, mem, {.Memory, 0}}
+	#if PERF_NATIVE_ABSENCE {
+		if !m.cpu_available { cpu.value, cpu.series, cpu.load = i18n.tr("Unavailable"), nil, -1 }
+		if m.mem.total == 0 { memory.value, memory.series, memory.load = i18n.tr("Unavailable"), nil, -1 }
+	}
+	_ = collections.append(&tiles, cpu)
+	_ = collections.append(&tiles, memory)
 
 	disk_series := [1]Series {{&m.disk_hist, hue(app, HUE_DISK), ""}}
 	if m.disks.count > 0 {
-		_ = collections.append(&tiles, Tile {"disk", i18n.tr("Disk"), timefmt.rate(f64(m.disk_rate)), disk_series[:], 0, DISK_FLOOR, active / 100, {.Disk, busiest}})
+		busiest := clamp(m.busiest_disk, 0, m.disks.count - 1)
+		disk    := Tile {"disk", i18n.tr("Disk"), timefmt.rate(m.disk_rate), disk_series[:], 0, DISK_FLOOR, m.disks.data[busiest].active / 100, {.Disk, busiest}}
+		#if PERF_NATIVE_ABSENCE { if !m.disk_rates_available { disk.value, disk.series, disk.load = i18n.tr("Unavailable"), nil, -1 } }
+		_ = collections.append(&tiles, disk)
 	}
 	net_series := [1]Series {{&m.net_hist, hue(app, HUE_NETWORK), ""}}
 	if m.nets.count > 0 {
-		_ = collections.append(&tiles, Tile {"network", i18n.tr("Network"), timefmt.rate(m.net_rate, {bits = true}), net_series[:], 0, NET_FLOOR, -1, {.Network, 0}})
+		net := Tile {"network", i18n.tr("Network"), timefmt.rate(m.net_rate, {bits = true}), net_series[:], 0, NET_FLOOR, -1, {.Network, 0}}
+		#if PERF_NATIVE_ABSENCE { if !m.net_rates_available { net.value, net.series = i18n.tr("Unavailable"), nil } }
+		_ = collections.append(&tiles, net)
 	}
 	gpu_series: [1]Series
 	if m.gpus.count > 0 {
 		g     := &m.gpus.data[0]
 		value := g.read.asleep ?i18n.tr("asleep"): g.read.has_util ?percent_text(f64(g.read.util)): "–"
-		gpu_series[0] = Series {&g.util_hist, hue(app, HUE_GPU), ""}
-		_ = collections.append(&tiles, Tile {"gpu", i18n.tr("GPU"), value, gpu_series[:], 100, 0, g.read.has_util ?g.read.util / 100: -1, {.Gpu, 0}})
+		gpu_series[0] = {&g.util_hist, hue(app, HUE_GPU), ""}
+		gpu := Tile {"gpu", i18n.tr("GPU"), value, gpu_series[:], 100, 0, g.read.has_util ?g.read.util / 100: -1, {.Gpu, 0}}
+		if g.read.inventory_only { gpu.value, gpu.series = gpu_name(&g.read), nil }
+		_ = collections.append(&tiles, gpu)
 	}
 	temp_series := [1]Series {{&m.temp_hist, hue(app, HUE_HEAT), ""}}
 	if m.temp_count > 0 {
@@ -95,7 +103,7 @@ summary_tile :: proc(app: ^App, t: Tile, em: f32) {
 			ui.next({width = ui.fill(), height = ui.px(em * 1.55), text_pad = 0, flags = {.Selectable}})
 			ui.look_label(.Display, fmt.temp("{}###value", t.value))
 			ui.next({width = ui.fill(), height = ui.px(em * 1.7)})
-			ui.sparkline("###spark", line_series(t.series), t.top, HISTORY_POINTS, t.floor)
+			if len(t.series) > 0 { ui.sparkline("###spark", line_series(t.series), t.top, HISTORY_POINTS, t.floor) } else { ui.spacer(ui.px(em * 1.7)) }
 			ui.spacer(ui.fill())
 		}
 		ui.space(0.55)

@@ -1,0 +1,66 @@
+#+build darwin
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "trame:ui"
+
+Darwin_Info_Access :: enum u8 { Unavailable, Read, Denied }
+
+Darwin_Info_Snapshot :: struct {
+	arena: mem.Growing_Arena,
+	facts: Darwin_Info_Facts,
+}
+
+Information :: struct {
+	busy:        Atomic(bool),
+	demo:        bool,
+	state:       ^ui.State,
+	asked:       bool,
+	data:        ^Darwin_Info_Snapshot,
+	slots:       [2]Darwin_Info_Snapshot, // One slot belongs to the window and one to the worker.
+	next_second: bool,
+}
+
+information_init :: proc(info: ^Information, app: ^App) {
+	info.demo  = app.demo != nil
+	info.state = &app.main.state
+}
+
+information_destroy :: proc(info: ^Information) {
+	for &slot in info.slots { mem.destroy(&slot.arena) }
+
+	info^ = {}
+}
+
+information_busy :: proc(info: ^Information) -> bool { return info.busy.load(.Acquire) }
+
+information_ask :: proc(info: ^Information) {
+	if info.busy.exchange(true, .Acq_Rel) do return
+	if ui.task(info.state, darwin_info_work, darwin_info_posted, info, darwin_info_lost) {
+		info.asked = true
+	}
+}
+
+@(private = "file")
+darwin_info_work :: proc(data: rawptr) {
+	info   := (^Information)(data)
+	second := info.next_second
+	slot   := &info.slots[int(second)]
+	mem.destroy(&slot.arena)
+	slot^ = {}
+	push_context (allocator = arena_allocator(&slot.arena)) {
+		slot.facts = darwin_info_read(info.demo)
+	}
+}
+
+@(private = "file")
+darwin_info_posted :: proc(data: rawptr, _: u64) {
+	info     := (^Information)(data)
+	info.data = &info.slots[int(info.next_second)]
+	info.next_second = !info.next_second
+	darwin_info_lost(info)
+}
+
+// Only delivery swaps the slots. On loss, the next request can reuse the same slot.
+@(private = "file")
+darwin_info_lost :: proc(data: rawptr) { (^Information)(data).busy.store(false, .Release) }

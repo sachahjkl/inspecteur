@@ -53,7 +53,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
 	}
 	// (--setup: the install's view, opened in the first build: its owner is this window)
-	if app.setup_due {
+	if shell_self_install() && app.setup_due {
 		app.setup_due = false
 		prefs_page.install_open(&app.install)
 	}
@@ -108,7 +108,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		mission_line_menu(app, em)
 		mission_closed_say(app)
 		row_menu_build(app, em)
-		if prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) } // (the installed copy runs)
+		if shell_self_install() && prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) }
 		about_modal_build(app)
 	}
 }
@@ -205,6 +205,7 @@ processes_keys :: proc(app: ^App, field_keeps: bool) {
 		case ends && (ui.key_press(.End, mods + {.Ctrl}) || (!field_keeps && ui.key_press(.End, mods))): to = step_target(app, n, -1, 1)
 		}
 		if to < 0 || to >= n do continue
+		process_view_selection_gesture(app)
 		ui.item_selection_move(&app.vl.selection, process_rows(app), to, mods)
 		app.vl.reveal = REVEAL_BUILDS
 	}
@@ -212,9 +213,8 @@ processes_keys :: proc(app: ^App, field_keeps: bool) {
 	if ui.key_press(.Menu) || ui.key_press(.F10, { .Shift }) { row_menu_open(app, { app.sel_rect.min.x + 40, app.sel_rect.max.y }, from_keyboard = true) }
 }
 
-// The Processes table's rows as the selection sees them now (a sample may have made them again since the last build).
-process_rows :: proc(app: ^App) -> ui.Item_Rows {
-	return {count = app.table.ids.count, ids = collections.to_slice(&app.table.ids), selectable = collections.to_slice(&app.table.selectable)}
+process_selection_count :: proc(app: ^App) -> int {
+	return ui.item_selection_count(&app.vl.selection, process_rows(app))
 }
 
 // A table's rows as the selection sees them now (table_apply may have made them again since the last build).
@@ -246,6 +246,8 @@ group_set :: proc(app: ^App, open: bool) {
 		return
 	}
 	if !open && r.kind == .Process && r.depth > 0 {
+		if process_view_select_parent(app) do return
+
 		// (the row above it one level up: its group, or its parent in the tree)
 		for i := app.vl.sel; i >= 0; i -= 1 {
 			q := app.table.rows.data[i]
@@ -257,6 +259,15 @@ group_set :: proc(app: ^App, open: bool) {
 // The row `count` selectable rows from `from` in `dir`, over the section rows; `from` when there is none.
 @(private = "file")
 step_target :: proc(app: ^App, from, dir, count: int) -> int {
+	if rows := process_rows(app); rows.index != nil {
+		index := rows.index
+		if index.selectable_count == 0 do return from
+		boundary := clamp(from + (dir > 0 ?1: 0), 0, rows.count)
+		rank     := index.prefix != nil ?index.prefix[boundary]: boundary
+		if (dir > 0 && rank >= index.selectable_count) || (dir < 0 && rank == 0) do return from
+		want := clamp(rank + (dir > 0 ?count - 1: -count), 0, index.selectable_count - 1)
+		return index.by_rank != nil ?index.by_rank[want]: want
+	}
 	n        := app.table.rows.count
 	at, left := from, count
 
@@ -280,10 +291,10 @@ select_row :: proc(app: ^App, row: int) {
 // when it is not in the last sample.
 processes_reveal :: proc(app: ^App, pid: i32, start: u64) -> bool {
 	p := find_proc(&app.sampler, pid, start)
-	if p == nil do return false
-	at := -1
-
-	for &q, i in collections.to_slice(&app.sampler.procs) { if &q == p { at = i; break } }
+	if p == nil || p.ended do return false
+	if !process_action_has_identity(p^) do return false
+	if process_view_reveal_active(app, { pid, start }) do return true
+	at := (collections.get(&app.table.at, pid) or_else -1)
 
 	ui.line_edit_clear(&app.search)
 	query_set(app, "")
@@ -317,6 +328,7 @@ query_set :: proc(app: ^App, q: string) {
 
 // Opens or closes an app's group, or in the tree a process's children; the selection stays on it.
 group_toggle :: proc(app: ^App, r: Row) {
+	if process_view_disclose_active(app, r) do return
 	if r.kind == .App {
 		key := app.table.groups.data[r.index].key
 		if (collections.get(&app.table.expanded, key) or_else {}) { collections.remove(&app.table.expanded, key) } else { _ = collections.set(&app.table.expanded, key, true) }
@@ -330,13 +342,18 @@ group_toggle :: proc(app: ^App, r: Row) {
 
 // The processes as a tree, or as apps and background processes (written to processes.view).
 tree_view_switch :: proc(app: ^App) {
-	app.table.tree    = !app.table.tree
-	app.settings.tree = app.table.tree
-	pref_set(&app.prefs, "processes.view", app.table.tree ?"tree": "apps")
+	app.settings.tree = !app.settings.tree
+	pref_set(&app.prefs, "processes.view", app.settings.tree ?"tree": "apps")
 	tab_show(app, .Processes)
-	rows_again(app)
+	process_tree_setting_apply(app)
 	app.vl.reveal = REVEAL_BUILDS
-	say(app, app.table.tree ?i18n.tr("Every process under its parent"): i18n.tr("Apps and background processes"))
+	say(app, app.settings.tree ?i18n.tr("Every process under its parent"): i18n.tr("Apps and background processes"))
+}
+
+process_tree_setting_apply :: proc(app: ^App) {
+	if process_view_request_active(app) do return
+	app.table.tree = app.settings.tree
+	rows_again(app)
 }
 
 ////////////////////////////////
@@ -366,10 +383,12 @@ surface :: proc(name: string) -> ui.Color {
 build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TITLE_EM)), bg = surface("bar")})
 	if ui.title_bar("###titlebar", { .Draw_Background, .Draw_Side_Bottom }) {
-		ui.space(ui.SPACE_2)
-		ui.logo("###logo", em * 1.7)
-		ui.next({width = ui.text_size(em * 0.4), height = ui.pct(1)})
-		ui.label(APP_TITLE + "###apptitle")
+		if shell_title_has_name(app) {
+			ui.space(ui.SPACE_2)
+			ui.logo("###logo", em * 1.7)
+			ui.next({width = ui.text_size(em * 0.4), height = ui.pct(1)})
+			ui.label(APP_TITLE + "###apptitle")
+		}
 		ui.spacer(ui.fill())
 		refresh_button(app, em)
 		ui.next({width = ui.px(em * 2.4), height = ui.px(em * 2.1)})
@@ -498,13 +517,14 @@ build_footer :: proc(app: ^App, em: f32) {
 		}
 		if ui.style({ font_size = em * 0.92 }) {
 			msg := ui.status_text(&app.status)
+			if msg == "" && app.tab == .Processes { msg = process_view_status(app) }
 			if msg == "" {
 				if r, ok := selected_row(app); ok && app.tab == .Processes {
 					#partial switch r.kind {
 					case .Process:
 						p  := app.sampler.procs.data[r.index]
 						msg = fmt.temp(i18n.tr("Selected: {}, PID {}"), p.name, p.pid)
-						if n := app.vl.selected.count; n > 1 { msg = fmt.temp(i18n.tr("Selected: {} rows"), n) }
+						if n := process_selection_count(app); n > 1 { msg = fmt.temp(i18n.tr("Selected: {} rows"), n) }
 					case .App:
 						g  := app.table.groups.data[r.index]
 						msg = fmt.temp(i18n.tr(g.count, "Selected: {}, {} process", "Selected: {}, {} processes"), app.catalog.entries.data[g.entry].name, g.count)
@@ -595,6 +615,7 @@ refresh_text :: proc(app: ^App) -> string {
 
 // Pauses the refresh, or resumes it (then a sample at once).
 refresh_pause :: proc(app: ^App, pause: bool) {
+	if pause && !app.paused { machine_cpu_cursor_latest(&app.machine) }
 	app.paused = pause
 	if pause {
 		say(app, i18n.tr("Refresh paused: F5 reads again, Ctrl+Space resumes"))
@@ -654,4 +675,9 @@ zoom_follow :: proc(app: ^App) {
 	app.settings.zoom = z
 	pref_set(&app.prefs, ZOOM_PREF, fmt.temp("{:.3f}", z))
 	if abs(z - 1) < 0.001 { say(app, i18n.tr("Zoom {}"), i18n.percent(f64(z))) } else { say(app, i18n.tr("Zoom {} (Ctrl+0: {})"), i18n.percent(f64(z)), i18n.percent(1)) }
+}
+
+// The table's row IDs can change between builds as a new sample arrives.
+process_table_rows :: proc(app: ^App) -> ui.Item_Rows {
+	return {count = app.table.ids.count, ids = collections.to_slice(&app.table.ids), selectable = collections.to_slice(&app.table.selectable)}
 }

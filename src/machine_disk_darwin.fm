@@ -1,0 +1,167 @@
+#+build darwin
+#module inspecteur
+
+#import "std:bytes"
+#import "std:collections"
+#import "std:strings"
+#import "std:testing"
+
+// https://developer.apple.com/documentation/iokit/iokitlib_h
+// https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOBlockStorageDriver.h
+// https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMedia.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/iokit/IOKit/IOBSD.h
+@(private = "file") darwin_machine_iokit :: #foreign "/System/Library/Frameworks/IOKit.framework/IOKit"
+@(private = "file")
+#foreign darwin_machine_iokit {
+	IOServiceMatching :: proc "c" (name: cstring) -> rawptr ---
+	IOServiceGetMatchingServices :: proc "c" (port: u32, matching: rawptr, iterator: ^u32) -> i32 ---
+	IORegistryEntryGetChildIterator :: proc "c" (entry: u32, plane: cstring, iterator: ^u32) -> i32 ---
+	IORegistryEntryCreateCFProperty :: proc "c" (entry: u32, key, allocator: rawptr, options: u32) -> rawptr ---
+	IOObjectConformsTo :: proc "c" (entry: u32, class: cstring) -> u32 ---
+	IOIteratorNext :: proc "c" (iterator: u32) -> u32 ---
+	IOObjectRelease :: proc "c" (entry: u32) -> i32 ---
+}
+
+// https://developer.apple.com/documentation/corefoundation
+// https://github.com/apple-oss-distributions/CF/blob/main/CFNumber.h
+// https://github.com/apple-oss-distributions/CF/blob/main/CFString.h
+@(private = "file") darwin_machine_cf :: #foreign "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+@(private = "file")
+#foreign darwin_machine_cf {
+	CFStringCreateWithCString :: proc "c" (allocator: rawptr, text: cstring, encoding: u32) -> rawptr ---
+	CFStringGetCString :: proc "c" (value: rawptr, destination: [^]u8, capacity: i64, encoding: u32) -> u8 ---
+	CFDictionaryGetValue :: proc "c" (dictionary, key: rawptr) -> rawptr ---
+	CFGetTypeID :: proc "c" (value: rawptr) -> u64 ---
+	CFDictionaryGetTypeID :: proc "c" () -> u64 ---
+	CFNumberGetTypeID :: proc "c" () -> u64 ---
+	CFStringGetTypeID :: proc "c" () -> u64 ---
+	CFBooleanGetTypeID :: proc "c" () -> u64 ---
+	CFBooleanGetValue :: proc "c" (value: rawptr) -> u8 ---
+	CFNumberCreate :: proc "c" (allocator: rawptr, kind: i64, input: ^i64) -> rawptr ---
+	CFNumberGetValue :: proc "c" (value: rawptr, kind: i64, output: ^i64) -> u8 ---
+	CFRelease :: proc "c" (value: rawptr) ---
+}
+
+@(private = "file") CF_STRING_UTF8 :: u32(0x0800_0100)
+@(private = "file") CF_NUMBER_SIGNED_64 :: i64(4)
+@(private = "file") IOKIT_DEFAULT_PORT :: MACH_PORT_NULL
+@(private = "file") IOKIT_NO_OPTIONS :: u32(0)
+// BSD disk identifiers fit in the SDK MAXCOMLEN-length name, with room for a NUL and suffixes.
+@(private = "file") DISK_NAME_BYTES :: 64
+
+@(private = "file")
+darwin_machine_disk_property :: proc(entry: u32, name: cstring) -> rawptr {
+	key := CFStringCreateWithCString(nil, name, CF_STRING_UTF8)
+	if key == nil do return nil
+	defer CFRelease(key)
+	return IORegistryEntryCreateCFProperty(entry, key, nil, IOKIT_NO_OPTIONS)
+}
+
+@(private = "file")
+darwin_machine_disk_number :: proc(value: rawptr) -> Maybe(u64) {
+	if value == nil || CFGetTypeID(value) != CFNumberGetTypeID() do return nil
+	number: i64
+	if CFNumberGetValue(value, CF_NUMBER_SIGNED_64, &number) == 0 || number < 0 do return nil
+	return u64(number)
+}
+
+@(private = "file")
+darwin_machine_disk_counter :: proc(statistics: rawptr, name: cstring) -> Maybe(u64) {
+	key := CFStringCreateWithCString(nil, name, CF_STRING_UTF8)
+	if key == nil do return nil
+	defer CFRelease(key)
+	return darwin_machine_disk_number(CFDictionaryGetValue(statistics, key))
+}
+
+@(private = "file")
+darwin_machine_disk_whole :: proc(entry: u32) -> bool {
+	if IOObjectConformsTo(entry, "IOMedia") == 0 do return false
+	value := darwin_machine_disk_property(entry, "Whole")
+	if value == nil do return false
+	defer CFRelease(value)
+	return CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value) != 0
+}
+
+@(private = "file")
+darwin_machine_disk_name :: proc(entry: u32) -> string {
+	value := darwin_machine_disk_property(entry, "BSD Name")
+	if value == nil do return ""
+	defer CFRelease(value)
+	name: [DISK_NAME_BYTES]u8
+	if CFGetTypeID(value) != CFStringGetTypeID() || CFStringGetCString(value, &name[0], i64(len(name)), CF_STRING_UTF8) == 0 do return ""
+	text := bytes.cstring_at(name, 0) or_else ""
+	return strings.clone(text, context.temp_allocator) or_else ""
+}
+
+@(private = "file")
+darwin_machine_disk_read :: proc(driver: u32, out: ^collections.Array(Disk_Info), counters: ^collections.Array(Disk_Counters)) {
+	media: u32
+	if IORegistryEntryGetChildIterator(driver, "IOService", &media) != KERN_SUCCESS || media == MACH_PORT_NULL do return
+	defer _ = IOObjectRelease(media)
+
+	for entry := IOIteratorNext(media); entry != MACH_PORT_NULL; entry = IOIteratorNext(media) {
+		defer _ = IOObjectRelease(entry)
+		if !darwin_machine_disk_whole(entry) do continue
+		name := darwin_machine_disk_name(entry)
+		if name == "" do continue
+		if out != nil {
+			size := darwin_machine_disk_property(entry, "Size")
+			defer { if size != nil { CFRelease(size) } }
+			capacity, _ := darwin_machine_disk_number(size).?
+			_ = collections.append(out, Disk_Info {.name, kind = "Block storage", .capacity})
+		}
+		if counters != nil {
+			statistics := darwin_machine_disk_property(driver, "Statistics")
+			if statistics == nil do return
+			defer CFRelease(statistics)
+			if CFGetTypeID(statistics) != CFDictionaryGetTypeID() do return
+			read, read_ok       := darwin_machine_disk_counter(statistics, "Bytes (Read)").?
+			written, written_ok := darwin_machine_disk_counter(statistics, "Bytes (Write)").?
+			if !read_ok || !written_ok do return
+			_ = collections.append(counters, Disk_Counters {.name, read_bytes = read, written_bytes = written})
+		}
+		// The driver statistics are for the whole device, not for each partition or APFS volume.
+		return
+	}
+}
+
+darwin_machine_disks :: proc(out: ^collections.Array(Disk_Info), counters: ^collections.Array(Disk_Counters)) {
+	matching := IOServiceMatching("IOBlockStorageDriver")
+	if matching == nil do return
+	drivers: u32
+	// IOServiceGetMatchingServices consumes the dictionary even on failure.
+	if IOServiceGetMatchingServices(IOKIT_DEFAULT_PORT, matching, &drivers) != KERN_SUCCESS || drivers == MACH_PORT_NULL do return
+	defer _ = IOObjectRelease(drivers)
+
+	for driver := IOIteratorNext(drivers); driver != MACH_PORT_NULL; driver = IOIteratorNext(drivers) {
+		darwin_machine_disk_read(driver, out, counters)
+		_ = IOObjectRelease(driver)
+	}
+}
+
+@(test)
+darwin_machine_disk_counters_reject_missing_and_negative_values :: proc(t: ^testing.T) {
+	// A disk can transfer more than 4 GiB since boot. Keep both halves of the counter.
+	BYTES_PER_GIB :: 1024 * 1024 * 1024
+	transferred := i64(8 * BYTES_PER_GIB)
+	counter     := CFNumberCreate(nil, CF_NUMBER_SIGNED_64, &transferred)
+	if counter == nil {
+		testing.expect(t, false, "CoreFoundation must allocate the fixture")
+		return
+	}
+	defer CFRelease(counter)
+	reported, present := darwin_machine_disk_number(counter).?
+	testing.expect(t, present)
+	testing.expect_value(t, reported, u64(transferred))
+
+	negative := -transferred
+	invalid  := CFNumberCreate(nil, CF_NUMBER_SIGNED_64, &negative)
+	if invalid == nil {
+		testing.expect(t, false, "CoreFoundation must allocate the invalid fixture")
+		return
+	}
+	defer CFRelease(invalid)
+	_, valid   := darwin_machine_disk_number(invalid).?
+	_, missing := darwin_machine_disk_number(nil).?
+	testing.expect(t, !valid && !missing, "an invalid property is not zero bytes transferred")
+}

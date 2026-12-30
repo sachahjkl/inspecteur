@@ -1,0 +1,82 @@
+#+build !darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:sync"
+time :: #import "std:temporal"
+i18n :: #import "trame:i18n"
+timefmt :: #import "trame:timefmt"
+#import "trame:ui"
+
+// A slow first sample must not hold the window indefinitely.
+FIRST_READING_WAIT :: 2 * time.Second
+
+sampling_init :: proc(s: ^Sampling, demo: ^Demo) {
+	s.demo = demo
+}
+
+sampling_display_destroy :: proc(_: ^Sampling_Display) {}
+
+sampling_submit :: proc(s: ^Sampling) -> bool {
+	return ui.chore_submit(sampling_work, s)
+}
+
+sampling_attach :: proc(app: ^App, state: ^ui.State) {
+	s     := &app.sampling
+	began := time.monotonic_now()
+	sync.mutex_lock(&s.mutex)
+	s.state = state
+
+	for s.ready.load(.Acquire) == nil && !s.missing.load(.Acquire) && s.asked {
+		left := FIRST_READING_WAIT - time.monotonic_since(began)
+		if left <= 0 do break
+		_ = sync.cond_wait_with_timeout(&s.cond, &s.mutex, left)
+	}
+
+	sync.mutex_unlock(&s.mutex)
+	sample_take(app)
+}
+
+sampling_can_take :: proc(_: ^App) -> bool { return true }
+
+sampling_apply :: proc(app: ^App, r: ^Reading) {
+	defer reading_free(r)
+	t0 := time.monotonic_now()
+	if r.failed && app.sampler.samples == 0 { say(app, i18n.tr(PROCS_READ_FAILED)) }
+	reading_keep(app, r)
+	if wall_time_ms := timefmt.utc_at_monotonic_ms(i64(t0) / i64(time.Millisecond)); wall_time_ms != 0 {
+		app.local_sample_day = timefmt.local_day(f64(wall_time_ms), app.tz_offset_min)
+	}
+	machine_apply(&app.machine, r)
+	// (a list that could not be read is not a list without processes: they would all end)
+	if r.problem != "" {
+		say(app, "{}: {}", i18n.tr(PROCS_READ_FAILED), r.problem)
+	} else {
+		sampler_apply(&app.sampler, r, app.machine.d_total_ns, &app.catalog)
+	}
+	process_gpu_usage(&app.machine, &app.sampler, &app.had_gpu_procs)
+	// (the GPUs' numbers are read while they are shown: a GPU that may sleep is let go otherwise. The summary's tile does
+	// not ask for them: it would keep a laptop's GPU awake whenever Processes is shown; a GPU that is always on is read
+	// anyway)
+	gpus_want(app)
+	table_group(&app.table, collections.to_slice(&app.sampler.procs))
+	app_windows_apply(app, &r.windows)
+	// On a static sort (Name, PID, User...) with unchanged process membership, row order and identities cannot change.
+	if app.rows_made == 0 || app.sampler.changes != app.rows_changes || !table_sort_static(&app.table) {
+		rows_again(app)
+	}
+	ranking_make(&app.ranking, &app.sampler)
+	sample_presented(app, r, t0)
+}
+
+sampling_reclaim :: proc(_: ^Sampling) {}
+
+sampling_open_demo :: proc(_: ^Sampling, _: i64) {}
+
+sampling_prepare :: proc(_: ^Sampling, _: ^Reading) {}
+
+sampling_notify :: proc(state: ^ui.State) { if state != nil { ui.post(state, sample_posted) } }
+
+sampling_facts_due :: proc(_: ^Sampling, _: Proc_Counters) -> bool { return false }
+
+reading_display_destroy :: proc(_: ^Reading_Display) {}

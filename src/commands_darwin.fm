@@ -1,0 +1,136 @@
+#+build darwin
+#module inspecteur
+
+config :: #import "trame:config"
+#import "std:collections"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+// Trame represents Command as Ctrl in its window keymap. Put the native menu equivalent first.
+COMMAND_REFRESH_KEYS := [2]ui.Chord {{.R, {.Ctrl}}, {.F5, {}}}
+SERVICE_DETAILS_COMMAND_LABEL :: #run i18n.later("Job details")
+SERVICE_DETAILS_COMMAND_TAGS := ["launchd", "status"]
+SERVICE_FILE_COMMAND\  _LABEL :: #run i18n.later("Reveal definition in Finder")
+SERVICE_MANAGER_COMMAND_LABEL :: #run i18n.later("Launchd domain…")
+SERVICE_MANAGER_COMMAND_ARGUMENTS := [1]config.Def {{name = "domain", title = i18n.later("Launchd domain"), kind = .String, default = {s = "system"}}}
+STARTUP_OPEN_COMMAND_LABEL :: SERVICE_FILE_COMMAND_LABEL
+STARTUP_COPY_COMMAND_LABEL :: #run i18n.later("Copy definition path")
+
+@(private = "file")
+SERVICE_MANAGER_COMMAND_CHOICES := [Manager]string {
+	.System = i18n.later("System"),
+	.User = i18n.later("User"),
+	.Gui = i18n.later("GUI login"),
+}
+
+cmd_listed :: proc(c: Cmd) -> bool {
+	if cmd_is_props(c) do return props_platform_key(c)
+	#partial switch c {
+	case .About, .Check_Updates, .Affinity, .Dump, .Show_Window, .Go_To_Service, .Copy_Command:
+		return false
+	case .Service_Start, .Service_Stop, .Service_Restart, .Service_Enable, .Service_Disable:
+		return false
+	case .Journal_Search, .Journal_Level, .Journal_Boot, .Journal_Follow, .Journal_Copy, .Journal_Copy_Entry, .Journal_Window:
+		return false
+	case .Startup_Enable, .Startup_Disable, .Startup_Toggle:
+		return false
+	}
+	return true
+}
+
+Platform_Command_State :: struct {
+	domain: Manager,
+	list_problem, detail_problem: Launchd_Read,
+	detail_for: u64,
+	has_definition, service_busy, finder_busy, login_items: bool,
+	startup_open, startup_copy: bool,
+	socket_owner, socket_action, socket_copy: bool,
+	process_busy, process_pending: bool,
+}
+
+platform_command_state :: proc(app: ^App) -> Platform_Command_State {
+	s := &app.services
+	_, socket_selected := selected_socket(app)
+	owner  := connection_selected_process(app)
+	single := app.connections.rows.table.vl.selected.count <= 1
+	return {
+		domain = s.manager, list_problem = s.problem, detail_problem = s.detail_problem, detail_for = s.detail_for,
+		has_definition = s.details.path != "", service_busy = services_busy(app), finder_busy = s.finder_pending.load(.Acquire),
+		login_items = startup_login_settings_can(app),
+		startup_open = startup_can(app, .Startup_Open), startup_copy = startup_can(app, .Startup_Copy),
+		socket_owner = owner != nil, socket_action = single && darwin_command_process_can_act(app, owner),
+		socket_copy = single && socket_selected,
+		process_busy = process_view_busy(app), process_pending = !process_view_current(app),
+	}
+}
+
+platform_command_choices :: proc(argument: string) -> ([]string, []string) {
+	if argument != "domain" do return nil, nil
+	return SERVICE_MANAGER_COMMAND_CHOICES[:], MANAGER_KEYS[:]
+}
+
+platform_command_run_with :: proc(app: ^App, c: Cmd, value: string) {
+	if c != .Service_Manager do return
+
+	for manager in Manager {
+		if MANAGER_KEYS[manager] == value { services_switch(app, manager); return }
+	}
+}
+
+process_properties_can :: proc(p: ^Proc) -> bool { return p != nil && p.pid > 0 && p.start != 0 && !p.ended }
+
+@(private = "file")
+darwin_command_process_can_act :: proc(app: ^App, p: ^Proc) -> bool {
+	// launchd owns PID 1. Never act on Inspecteur or the processes that keep it running.
+	if !process_properties_can(p) || p.pid == 1 do return false
+	if projection := app.process_view.current; projection != nil {
+		index, found := collections.get(&projection.table.at, p.pid)
+		return found && projection.nodes[index].identity == Target {p.pid, p.start} && projection.nodes[index].allowed
+	}
+	return guard_of(app, p.pid) == .None
+}
+
+process_selection_can_act :: proc(app: ^App) -> bool {
+	if !process_view_current(app) do return false
+	count := process_selection_count(app)
+	if count > 1 do return true
+	row, ok := selected_row(app)
+	if count == 1 && (!ok || !ui.item_selection_has(&app.vl.selection, process_rows(app), app.vl.sel)) do return true
+	return ok && (row.kind == .App || darwin_command_process_can_act(app, selected_proc(app)))
+}
+
+process_cursor_can_act :: proc(app: ^App) -> bool {
+	rows  := process_rows(app)
+	count := ui.item_selection_count(&app.vl.selection, rows)
+	return process_view_current(app) && selected_is_process(app) && count <= 1 &&
+	(count == 0 || ui.item_selection_has(&app.vl.selection, rows, app.vl.sel)) &&
+	darwin_command_process_can_act(app, selected_proc(app))
+}
+
+process_pin_can :: proc(app: ^App) -> bool { return !process_view_busy(app) && process_view_current(app) }
+
+priority_menu_open :: proc(app: ^App) { _ = ui.palette_open_form(&app.palette, COMMANDS[.Set_Priority].id) }
+
+platform_command_can :: proc(app: ^App, c: Cmd, _: ^Proc) -> bool {
+	#partial switch c {
+	case .Service_Open, .Service_Copy, .Service_Open_File: return service_can(app, c)
+	case .Service_Manager: return true
+	case .Startup_Open, .Startup_Copy: return startup_can(app, c)
+	case .Startup_Login_Items: return startup_login_settings_can(app)
+	case .Socket_Open: return connection_selected_process(app) != nil
+	case .Socket_End_Task, .Socket_Kill:
+		return app.connections.rows.table.vl.selected.count <= 1 &&
+		darwin_command_process_can_act(app, connection_selected_process(app))
+	case .Socket_Copy:
+		_, selected := selected_socket(app)
+		return selected && app.connections.rows.table.vl.selected.count <= 1
+	}
+	return false
+}
+
+platform_command_run :: proc(app: ^App, c: Cmd) {
+	#partial switch c {
+	case .Service_Manager: _ = ui.palette_open_form(&app.palette, COMMANDS[c].id)
+	case .Startup_Login_Items: startup_login_settings(app)
+	}
+}

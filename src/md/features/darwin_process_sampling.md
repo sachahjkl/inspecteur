@@ -1,0 +1,30 @@
+# Darwin process sampling
+
+The shared sampler owns rates and histories. The Darwin worker reuses the bounded Libproc PID list and Mach timebase.
+It sorts and deduplicates PIDs before the merge. A failed list leaves the last sample intact.
+If Libproc reports `ESRCH` during measurement, omit that PID. Do not retry a query for that PID after `ESRCH`.
+A different creation stamp on a subsequent query also ends the observation. Neither result identifies a replacement.
+A denied BSD read leaves only the PID. It cannot inherit identity, history or action permissions.
+If a later sample verifies the PID, learn the process and start its rates from that sample.
+
+Processes, Properties, Services and Connections share one BSD layout and one conversion to Unix microseconds.
+Each consumer must verify the PID returned by the kernel. A short read, an invalid timestamp or a mismatched PID
+cannot identify a process. A socket owner name is display text from that same verified record.
+
+The creation stamp is Unix microseconds, as in Trame's `process_start_time`. A task-all record ties the task counters to the BSD identity.
+Keep a BSD-only row if task data is refused. Recheck the stamp around separate Libproc reads before accepting their results.
+Use the registered name, the BSD command name or the verified executable's last path component, in that order.
+The table marks an absent name as unavailable. Do not query arguments or environment.
+Look up only the account name and keep bounded ownership because the sampler borrows it.
+
+Use physical footprint for Darwin's main memory column. It is the kernel's memory charge to a process and includes compressed memory. Resident bytes describe memory currently resident and can include shared pages. Neither counter is private bytes. Track availability separately from zero and require two consecutive CPU totals for a rate. Disk I/O comes from per-process storage byte counters; a refused reading breaks the rate baseline.
+
+Match an app by its verified bundle executable. Check path length and UTF-8 before passing a path to Core Foundation.
+Read the bundle's metadata dictionary on the sampling worker without adding a bundle to Core Foundation's global cache.
+Keep the exact bundle path as the catalog identity so installed copies stay separate.
+Read bundle icons through the existing icon worker. The shared grouping code attaches children to their app.
+The demo supplies its own catalog keys and counter availability. It does not read local bundles.
+
+The common process tab displays these readings. The previous monitor's fixed pages, time conversion and rate state are removed.
+
+Sources: Ventura [libproc.h](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h), [proc_info.h](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h), [proc.h](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc.h), [resource.h](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/resource.h), [CFBundle](https://developer.apple.com/documentation/corefoundation/cfbundle).

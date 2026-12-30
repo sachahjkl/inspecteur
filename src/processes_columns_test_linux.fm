@@ -1,0 +1,10 @@
+#module inspecteur
+
+#import "std:testing"
+
+@(test)
+process_memory_column_linux_keeps_label_and_key :: proc(t: ^testing.T) {
+	testing.expect_value(t, COLUMN_NAMES[Column.Memory], "Private memory")
+	testing.expect_value(t, COLUMN_KEYS[Column.Memory], "memory")
+	testing.expect_value(t, COLUMN_NAMES[Column.Resident], "Resident")
+}

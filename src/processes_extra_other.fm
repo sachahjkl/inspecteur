@@ -1,7 +1,16 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // Non-Windows processes keep no extra per-process fields beyond Proc_Counters, Proc_Facts, and Proc.
+
+i18n :: #import "trame:i18n"
+
+process_memory_column :: proc() -> string { return i18n.later("Private memory") }
+
+Group_Extra :: struct {}
+
+group_extra_sum :: proc(_: ^Group_Extra, _: Proc) {}
 
 Proc_Counters_Extra :: struct {}
 Proc_Facts\  _Extra :: struct {}

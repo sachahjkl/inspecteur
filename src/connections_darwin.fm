@@ -1,0 +1,197 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:sys/darwin"
+#import "std:sys/posix"
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h
+// These entry points are exported by libSystem on macOS 13.
+@(private = "file") connection_system :: #foreign "/usr/lib/libSystem.B.dylib"
+#foreign connection_system {
+	@(private = "file", link_name = "proc_pidfdinfo")
+	darwin_connection_pidfdinfo :: proc "c" (pid, descriptor, flavor: i32, buffer: rawptr, bytes: i32) -> i32 ---
+}
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc_info.h
+@(private = "file") CONNECTION_LIST_FDS :: i32(1) // PROC_PIDLISTFDS
+@(private = "file") CONNECTION_SOCKET_INFO :: i32(3) // PROC_PIDFDSOCKETINFO
+@(private = "file") CONNECTION_FD_BYTES :: i32(size_of(Darwin_Connection_Fd))
+@(private = "file") CONNECTION_SOCKET_BYTES :: i32(size_of(Darwin_Connection_Socket_Fd))
+
+#assert(DARWIN_CONNECTION_AF_INET == darwin.AF_INET)
+#assert(DARWIN_CONNECTION_AF_INET6 == darwin.AF_INET6)
+#assert(DARWIN_CONNECTION_STREAM == darwin.SOCK_STREAM)
+#assert(DARWIN_CONNECTION_DATAGRAM == darwin.SOCK_DGRAM)
+#assert(DARWIN_CONNECTION_TCP == darwin.IPPROTO_TCP)
+#assert(DARWIN_CONNECTION_UDP == darwin.IPPROTO_UDP)
+
+Socket_Reader :: struct {
+	processes:   Darwin_Process_Reader,
+	descriptors: collections.Array(Darwin_Connection_Fd),
+}
+
+// The descriptor buffer is at most 512 KiB. Bound the total work too, including non-socket descriptors.
+@(private = "file") CONNECTION_DESCRIPTOR_LIMIT :: 64 * 1024
+@(private = "file") CONNECTION_SCAN_LIMIT :: CONNECTION_DESCRIPTOR_LIMIT
+@(private = "file") CONNECTION_PID_LIMIT :: 32 * 1024
+@(private = "file") CONNECTION_FD_GROWTH :: 2 // Leave room for descriptors opened during a sizing call.
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/errno.h
+@(private = "file") CONNECTION_ENOTSOCK :: posix.Errno(38)
+
+@(private = "file")
+Darwin_Connection_Fd_Info :: #type proc "c" (pid, descriptor, flavor: i32, buffer: rawptr, bytes: i32) -> i32
+
+socket_reader_destroy :: proc(reader: ^Socket_Reader) {
+	collections.destroy(&reader.processes.pids)
+	collections.destroy(&reader.descriptors)
+	reader^ = {}
+}
+
+@(private = "file")
+connection_process_ids :: proc "c" (kind, filter: u32, buffer: rawptr, bytes: i32) -> i32 {
+	limit :: CONNECTION_PID_LIMIT * PROCESS_PID_BYTES
+	if bytes > limit do return 0
+	written := proc_listpids(kind, filter, buffer, bytes)
+	return written if written <= limit else 0
+}
+
+@(private = "file")
+connection_errno :: proc() -> Connections_Issues {
+	switch posix.errno() {
+	case .EPERM, .EACCES: return {.Denied}
+	case .ESRCH, .EBADF, CONNECTION_ENOTSOCK: return {.Stale}
+	case: return {.Unavailable}
+	}
+}
+
+@(private)
+connection_owner_start :: proc(pid: i32, info: Darwin_Reader_Query, name: ^Process_Name = nil) -> (u64, Connections_Issues) {
+	owner: Darwin_Process_Bsd
+	written := info(pid, PROC_PIDTBSDINFO, 0, &owner, i32(size_of(owner)))
+	if written == 0 do return 0, connection_errno()
+	if written != size_of(owner) do return 0, { .Unavailable }
+	if owner.pid != u32(pid) do return 0, { .Stale }
+	start := darwin_reader_stamp(owner, pid)
+	if start == 0 do return 0, { .Unavailable }
+	if name != nil {
+		name^ = {}
+		// Both BSD name fields must already contain a terminator. Keep the final byte clear.
+		text := darwin_reader_name(&owner)
+		if len(text) < len(name^) { copy(name[:], transmute([]u8) text) }
+	}
+	return start, {}
+}
+
+@(private = "file")
+connection_descriptors :: proc(reader: ^Socket_Reader, pid: i32, info: Darwin_Reader_Query) -> ([]Darwin_Connection_Fd, Connections_Issues) {
+	requested := info(pid, CONNECTION_LIST_FDS, 0, nil, 0)
+	if requested == 0 do return nil, connection_errno()
+	if requested < 0 || requested % CONNECTION_FD_BYTES != 0 do return nil, { .Unavailable }
+	slots := min(int(requested / CONNECTION_FD_BYTES), CONNECTION_DESCRIPTOR_LIMIT)
+
+	for attempt in 0..<PROCESS_LIST_ATTEMPTS {
+		if collections.resize(&reader.descriptors, slots) != .None do return nil, { .Unavailable }
+		capacity := i32(slots) * CONNECTION_FD_BYTES
+		// A zero byte count can mean a successful empty table. libproc leaves errno unchanged on success.
+		darwin.__error()^ = i32(posix.Errno.NONE)
+		written := info(pid, CONNECTION_LIST_FDS, 0, reader.descriptors.data, capacity)
+		if written == 0 && posix.errno() != .NONE do return nil, connection_errno()
+		if written < 0 || written > capacity || written % CONNECTION_FD_BYTES != 0 do return nil, { .Unavailable }
+
+		descriptors := collections.to_slice(&reader.descriptors)[:int(written / CONNECTION_FD_BYTES)]
+		if written < capacity do return descriptors, {}
+		if slots == CONNECTION_DESCRIPTOR_LIMIT || attempt + 1 == PROCESS_LIST_ATTEMPTS do return descriptors, { .Unavailable }
+		slots = min(slots * CONNECTION_FD_GROWTH, CONNECTION_DESCRIPTOR_LIMIT)
+	}
+
+	return nil, {.Unavailable}
+}
+
+@(private = "file")
+connection_read_process :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), pid: i32, remaining: ^int,
+	cancelled: ^Atomic(bool), info: Darwin_Reader_Query, details: Darwin_Connection_Fd_Info) -> Connections_Read_Status {
+	name: Process_Name
+	start, identity_issue := connection_owner_start(pid, info, &name)
+	if start == 0 do return { issues = identity_issue }
+
+	descriptors, issues := connection_descriptors(reader, pid, info)
+	if descriptors == nil && issues != {} do return { .issues }
+
+	first := out.count
+
+	for fd in descriptors {
+		if cancelled.load(.Acquire) {
+			out.count = first
+			return {}
+		}
+		if remaining^ == 0 {
+			issues |= {.Unavailable}
+			break
+		}
+		remaining^ -= 1
+		if fd.kind != DARWIN_CONNECTION_FD_SOCKET do continue
+
+		value: Darwin_Connection_Socket_Fd
+		written := details(pid, fd.descriptor, CONNECTION_SOCKET_INFO, &value, CONNECTION_SOCKET_BYTES)
+		if written != CONNECTION_SOCKET_BYTES {
+			issues |= connection_errno() if written == 0 else Connections_Issues { .Unavailable }
+			continue
+		}
+		socket, result := darwin_connection_decode(&value)
+		if result == .Unavailable || result == .Present_Without_Zone { issues |= { .Unavailable } }
+		if result == .Outside_Scope || result == .Unavailable do continue
+
+		socket.pid        = pid
+		socket.start      = start
+		socket.owner_name = name
+		socket.key        = darwin_connection_row_key(socket, fd.descriptor, value.ip.generation)
+		if collections.append(out, socket) != .None {
+			remaining^ = 0
+			issues    |= {.Unavailable}
+			break
+		}
+	}
+
+	confirmed, confirmation_issue := connection_owner_start(pid, info)
+	if confirmed != start {
+		out.count = first
+		return {issues = issues | confirmation_issue | {.Stale}}
+	}
+	return {observed = true, .issues}
+}
+
+darwin_connections_read :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), cancelled: ^Atomic(bool),
+	list: Darwin_List_Pids = connection_process_ids, info: Darwin_Reader_Query = proc_pidinfo,
+	details: Darwin_Connection_Fd_Info = darwin_connection_pidfdinfo) -> (status: Connections_Read_Status) {
+	if cancelled.load(.Acquire) do return
+	darwin.__error()^ = i32(posix.Errno.NONE)
+	pids, listed     := darwin_process_ids(&reader.processes, list)
+	if !listed do return { issues = connection_errno() }
+
+	first     := out.count
+	remaining := CONNECTION_SCAN_LIMIT
+
+	for pid in pids {
+		if pid <= 0 do continue // PID zero is the kernel, not a user process.
+		if cancelled.load(.Acquire) do break
+		if remaining == 0 {
+			status.issues |= {.Unavailable}
+			break
+		}
+		part := connection_read_process(reader, out, pid, &remaining, cancelled, info, details)
+		status.observed ||= part.observed
+		status.issues    |= part.issues
+	}
+
+	if cancelled.load(.Acquire) {
+		out.count = first
+		return {}
+	}
+	if !status.observed && status.issues == {} { status.issues = { .Unavailable } }
+	return
+}
+
+sockets_read :: proc(reader: ^Socket_Reader, out: ^collections.Array(Socket), cancelled: ^Atomic(bool)) -> Connections_Read_Status {
+	return darwin_connections_read(reader, out, cancelled)
+}

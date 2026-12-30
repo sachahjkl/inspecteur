@@ -1,0 +1,201 @@
+#+build darwin
+#module inspecteur
+
+fmt :: #import "std:format"
+i18n :: #import "trame:i18n"
+timefmt :: #import "trame:timefmt"
+#import "trame:ui"
+
+props_platform_labels :: proc(labels: ^[len(PROPS_TAB_LABELS)]string) -> []string { return labels[:] }
+
+props_platform_denied :: proc() -> string { return i18n.tr("macOS denied access to this process information.") }
+
+props_platform_history_memory :: proc(_: ^App) -> string { return "" }
+
+props_platform_history_disk :: proc(_: ^App) -> bool { return false }
+
+props_platform_exit_note :: proc(data: ^Props_Data) -> string {
+	if data == nil || data.native.identity == .Read do return i18n.tr("Reading process information…")
+	return darwin_props_status(data.native.identity)
+}
+
+props_platform_title :: proc(p: ^Props, process: ^Proc) -> (string, string) {
+	if data := p.data; !p.checking_exit && data != nil && data.native.identity == .Read {
+		bsd  := &data.native.bsd
+		name := darwin_reader_name(bsd)
+		if name == "" {
+			name = process != nil ?process.name: i18n.tr("Unknown process")
+		}
+		return name, fmt.temp("  ·  {}", darwin_props_process_state(bsd.status))
+	}
+	if process != nil do return process.name, fmt.temp("  ·  {}", state_text(process.state))
+	return i18n.tr("Unknown process"), ""
+}
+
+props_platform_key :: proc(command: Cmd) -> bool {
+	return command == .Props_Filter || command == .Props_Next_Tab || command == .Props_Previous_Tab
+}
+
+// Properties reads use libproc permissions. Mutation commands have their own permission model.
+props_actions :: proc(_: ^App, _: ^Proc, _: f32) {}
+
+props_platform_view :: proc(app: ^App, process: ^Proc, em: f32) {
+	p := &app.props
+	d := p.data
+	if d == nil || d.read_tab != p.tab {
+		props_note(props_platform_exit_note(nil), em)
+		return
+	}
+	if d.native.identity != .Read {
+		props_note(darwin_props_status(d.native.identity), em)
+		return
+	}
+	if props_platform_dirty(p) {
+		props_note(i18n.tr("Filtering…"), em)
+		return
+	}
+
+	#partial switch p.tab {
+	case .General: darwin_props_general(app, em)
+	case .History:
+		if process != nil { props_history(app, process, em) }
+		else { props_note(i18n.tr("No history is available for this process."), em) }
+	case DARWIN_PROPS_PERMISSIONS_TAB: darwin_props_permissions(app, em)
+	case .Threads:
+		darwin_props_list_page(app)
+		props_list(app, "threads", []string {i18n.tr("Thread ID"), i18n.tr("Name"), i18n.tr("State"), i18n.tr("CPU time"), i18n.tr("Priority")},
+			[]f32 {8, 0, 10, 8, 6}, darwin_props_row_count, darwin_props_cell, em)
+	case .Files:
+		darwin_props_list_page(app)
+		props_list(app, "files", []string {i18n.tr("Descriptor"), i18n.tr("Kind")},
+			[]f32 {9, 0}, darwin_props_row_count, darwin_props_cell, em)
+	}
+}
+
+@(private = "file")
+darwin_props_row_count :: proc(data: ^Props_Data) -> int { return len(data.native.rows) }
+
+@(private = "file")
+darwin_props_cell :: proc(app: ^App, row, column: int) -> string {
+	return app.props.data.native.rows[row].cells[column]
+}
+
+props_list_rows :: proc(app: ^App, _: int, _: int, _: proc(app: ^App, row, col: int) -> string) -> ([]int, []u64, string) {
+	p     := &app.props
+	data  := &p.data.native
+	first := p.native.list.page * PROCESS_VIEW_PAGE_SIZE
+	last  := min(first + PROCESS_VIEW_PAGE_SIZE, len(data.ids))
+	return data.shown[first:last], data.ids[first:last], data.query
+}
+
+@(private = "file")
+darwin_props_list_page :: proc(app: ^App) {
+	p        := &app.props
+	count    := len(p.data.native.ids)
+	controls := &p.native.list
+	previous_page := controls.page
+	process_view_take_count(controls, count)
+	if count > PROCESS_VIEW_PAGE_SIZE {
+		if ui.row(.Center, {}, "###property_pages") {
+			ui.space(ui.SPACE_2)
+			actions := process_view_actions(controls^, count)
+			if ui.button("###previous", i18n.tr("Previous page"), "", { disabled = .Previous not_in actions }).clicked {
+				_ = process_view_apply(controls, count, .Previous)
+			}
+			ui.space(ui.CONTROL_GAP)
+			if ui.button("###next", i18n.tr("Next page"), "", { disabled = .Next not_in actions }).clicked {
+				_ = process_view_apply(controls, count, .Next)
+			}
+			ui.space(ui.SPACE_2)
+			first := controls.page * PROCESS_VIEW_PAGE_SIZE
+			last  := min(first + PROCESS_VIEW_PAGE_SIZE, count)
+			ui.next({width = ui.fill(), height = ui.text_size()})
+			ui.label(fmt.temp("{}###property_count", fmt.temp(i18n.tr("{}–{} of {}"), first + 1, last, count)))
+		}
+	}
+	if p.native.scroll_to_top || previous_page != controls.page {
+		ui.vlist_scroll_to(&app.props_lists[p.tab], 0)
+		p.native.scroll_to_top = false
+	}
+}
+
+@(private = "file")
+darwin_props_status :: proc(state: Read_State) -> string {
+	switch state {
+	case .Denied: return i18n.tr("Access denied")
+	case .Gone: return i18n.tr("The process has ended.")
+	case .Changed: return i18n.tr("The PID now belongs to a different process.")
+	case .Unavailable, .Partial: return i18n.tr("Unavailable")
+	case .Read: return ""
+	}
+	return ""
+}
+
+// xnu-8792.81.2/bsd/sys/proc.h defines p_stat.
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc.h
+Darwin_Props_Process_State :: enum u32 { Creating = 1, Runnable = 2, Sleeping = 3, Stopped = 4, Zombie = 5 }
+
+darwin_props_process_state :: proc(state: u32) -> string {
+	#partial switch Darwin_Props_Process_State(state) {
+	case .Creating: return i18n.tr("Starting")
+	case .Runnable: return i18n.tr("Runnable")
+	case .Sleeping: return i18n.tr("Sleeping")
+	case .Stopped: return i18n.tr("Stopped")
+	case .Zombie: return i18n.tr("Exited (awaiting parent)")
+	}
+	return i18n.tr("Unknown")
+}
+
+@(private = "file")
+darwin_props_general :: proc(app: ^App, em: f32) {
+	d   := &app.props.data.native
+	bsd := &d.bsd
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.scroll_y("###general") {
+		ui.space(ui.SPACE_3)
+		parent := bsd.parent == 0 ?i18n.tr("None"): fmt.temp(i18n.tr("PID {}"), bsd.parent)
+		props_line(i18n.tr("Parent"), parent, em)
+		props_line(i18n.tr("State"), darwin_props_process_state(bsd.status), em)
+		props_line(i18n.tr("Priority"), fmt.temp(i18n.tr("nice {}"), bsd.nice), em)
+		props_line(i18n.tr("Started"), started_text(app, i64(bsd.start_seconds)), em)
+		path := d.path_state == .Read ?d.path: darwin_props_status(d.path_state)
+		props_line(i18n.tr("Executable"), path, em)
+		memory := d.resident_state == .Read ?timefmt.size(i64(d.resident)): darwin_props_status(d.resident_state)
+		props_line(i18n.tr("Resident memory"), memory, em)
+	}
+}
+
+@(private = "file")
+darwin_props_limit_value :: proc(value: u64) -> string {
+	if value == DARWIN_PROPS_LIMIT_UNLIMITED do return i18n.tr("Unlimited")
+	return fmt.temp("{}", value)
+}
+
+@(private = "file")
+darwin_props_permissions :: proc(app: ^App, em: f32) {
+	d := &app.props.data.native
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.scroll_y("###permissions") {
+		ui.space(ui.SPACE_3)
+		props_line(i18n.tr("User ID"), fmt.temp(i18n.tr("{} effective, {} real"), d.bsd.uid, d.bsd.real_uid), em)
+		props_line(i18n.tr("Group ID"), fmt.temp(i18n.tr("{} effective, {} real"), d.bsd.gid, d.bsd.real_gid), em)
+		if d.limits_state == .Unavailable {
+			props_line(i18n.tr("Resource limits"), i18n.tr("macOS reports resource limits only for Inspecteur itself."), em)
+		} else {
+			props_line(i18n.tr("Resource limits"), i18n.tr("Soft limit / hard limit"), em)
+			labels := [Darwin_Props_Resource]string {
+				.CPU = i18n.tr("CPU time (seconds)"),
+				.File_Size = i18n.tr("File size (bytes)"),
+				.Open_Files = i18n.tr("Open files"),
+			}
+
+			for resource in Darwin_Props_Resource {
+				value := i18n.tr("Unavailable")
+				if limit, ok := d.limits[resource].?; ok {
+					value = fmt.temp("{} / {}", darwin_props_limit_value(limit.soft), darwin_props_limit_value(limit.hard))
+				}
+				props_line(labels[resource], value, em)
+			}
+		}
+	}
+}

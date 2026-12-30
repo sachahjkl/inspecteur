@@ -31,6 +31,7 @@ Gpu_Read :: struct {
 	driver:     [32]u8,
 	driver_len: int,
 	asleep:     bool, // the system put it to sleep: it was not read (reading it would wake it)
+	inventory_only: bool, // Metal describes the device without reporting activity, power state or memory use.
 	has_util, has_mem, has_temp, has_power, has_clock: bool,
 	util: f32, // percent
 	mem_used, mem_total: u64,
@@ -98,6 +99,7 @@ gpu_stop :: proc(w: ^Gpu_Watch) {
 // Says whether the GPUs' numbers are wanted, and what each process uses of them; a change wakes the thread at once (a
 // page opened reads now).
 gpu_want :: proc(w: ^Gpu_Watch, wanted, procs: bool) {
+	#if PERF_NATIVE_ABSENCE { return }
 	request: u8
 	if wanted { request |= GPU_READ_NUMBERS }
 	if procs { request |= GPU_READ_PROCESSES }
@@ -124,28 +126,42 @@ gpus_sample :: proc(m: ^Machine, history: bool) {
 	}
 	snap := w.current
 	if snap == nil do return
-	if m.gpus.count != snap.count { _ = collections.resize(&m.gpus, snap.count) }
+	_ = gpu_sample_read(m, snap, history)
+}
+
+gpu_sample_read :: proc(m: ^Machine, snap: ^Gpu_Snapshot, history: bool) -> bool {
+	if m.gpus.count != snap.count && collections.resize(&m.gpus, snap.count) != .None do return false
 	fresh         := snap.readings != m.gpu_readings
 	m.gpu_readings = snap.readings
 
 	for &g, i in collections.to_slice(&m.gpus) {
 		g.read = snap.gpus[i]
-		if fresh && history {
-			ui.value_history_push(&g.util_hist, g.read.util)
-			ui.value_history_push(&g.mem_hist, g.read.mem_total > 0 ?100 * f32(f64(g.read.mem_used) / f64(g.read.mem_total)): 0)
-			if g.read.has_temp { ui.value_history_push(&g.temp_hist, g.read.temp_c) }
-		}
+		if !g.read.has_util { g.util_hist = {} }
+		else if fresh && history { ui.value_history_push(&g.util_hist, g.read.util) }
+		if !g.read.has_mem || g.read.mem_total == 0 { g.mem_hist = {} }
+		else if fresh && history { ui.value_history_push(&g.mem_hist, 100 * f32(f64(g.read.mem_used) / f64(g.read.mem_total))) }
+		if !g.read.has_temp { g.temp_hist = {} }
+		else if fresh && history { ui.value_history_push(&g.temp_hist, g.read.temp_c) }
 	}
+
+	return true
 }
 
 // The video memory each process holds and its use of the GPUs, by pid, over every GPU (temporary allocator; empty when
 // no GPU tells it).
 gpu_procs :: proc(m: ^Machine) -> (out: collections.Map(i32, Gpu_Proc), has_any: bool) {
-	snap := m.gpu.current
-	if snap == nil || snap.proc_count == 0 do return {}, false
-	out = collections.map_make(i32, Gpu_Proc, snap.proc_count, context.temp_allocator)
+	readings: []Gpu_Proc
+	#if PERF_NATIVE_ABSENCE {
+		readings = collections.to_slice(&m.gpu_processes)
+	} else {
+		snap := m.gpu.current
+		if snap == nil do return {}, false
+		readings = snap.procs[:snap.proc_count]
+	}
+	if len(readings) == 0 do return {}, false
+	out = collections.map_make(i32, Gpu_Proc, len(readings), context.temp_allocator)
 
-	for p in snap.procs[:snap.proc_count] {
+	for p in readings {
 		q       := (collections.get(&out, p.pid) or_else {})
 		q.bytes += p.bytes
 		q.util  += p.util

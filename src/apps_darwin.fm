@@ -1,0 +1,210 @@
+#+build darwin
+#module inspecteur
+
+#import "std:bytes"
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+ascii :: #import "std:text/ascii"
+utf8 :: #import "std:text/utf8"
+desktop :: #import "trame:desktop"
+
+// https://developer.apple.com/documentation/corefoundation/cfbundle
+// https://developer.apple.com/documentation/corefoundation/cfurl
+// CFIndex is a signed long and Boolean is an unsigned byte on Darwin LP64.
+@(private = "file") darwin_reader_cf :: #foreign "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+#foreign darwin_reader_cf {
+	CFURLCreateFromFileSystemRepresentation :: proc "c" (allocator: rawptr, path: [^]u8, length: int, is_directory: u8) -> rawptr ---
+	CFBundleCopyInfoDictionaryInDirectory :: proc "c" (url: rawptr) -> rawptr ---
+	CFDictionaryGetValue :: proc "c" (dictionary, key: rawptr) -> rawptr ---
+	CFGetTypeID :: proc "c" (object: rawptr) -> uint ---
+	CFStringGetTypeID :: proc "c" () -> uint ---
+	CFStringGetLength :: proc "c" (text: rawptr) -> int ---
+	CFStringGetCharacterAtIndex :: proc "c" (text: rawptr, index: int) -> u16 ---
+	CFStringGetFileSystemRepresentation :: proc "c" (text: rawptr, buffer: [^]u8, capacity: int) -> u8 ---
+	CFStringGetCString :: proc "c" (text: rawptr, buffer: [^]u8, capacity: int, encoding: u32) -> u8 ---
+	CFRelease :: proc "c" (object: rawptr) ---
+	kCFBundleExecutableKey, kCFBundleIdentifierKey: rawptr
+}
+
+Darwin_Catalog_Bundle :: struct {
+	path, identifier, name: string, // borrowed from the reading
+}
+
+icon_load_native :: proc(path: string, px: int) -> (desktop.File_Icon, bool) {
+	return desktop.handler_icon({icon = path}, px)
+}
+
+// The sampler discovers app bundles as their processes appear. Reserve the empty catalog that owns their entries.
+catalog_load :: proc(catalog: ^Catalog) {
+	catalog.entries = collections.array_make(App_Entry, 0, context.allocator)
+	catalog.keys    = collections.map_make(string, int, 0, context.allocator)
+}
+
+@(private = "file")
+darwin_catalog_root :: proc(executable: string) -> string {
+	// Apple's macOS bundle layout puts the main executable directly in Contents/MacOS.
+	// https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html
+	MACOS_BUNDLE_EXECUTABLE :: "/Contents/MacOS/"
+	APP_EXTENSION :: ".app"
+	if len(executable) >= DARWIN_PROCESS_PATH_BUFFER || !strings.has_prefix(executable, "/") ||
+	!utf8.is_valid_string(executable, reject_controls = true) do return ""
+	at := strings.last_index_string(executable, MACOS_BUNDLE_EXECUTABLE)
+	if at <= len(APP_EXTENSION) || at >= DARWIN_PROCESS_PATH_MAX do return ""
+	if !ascii.has_suffix_fold(executable[:at], APP_EXTENSION) do return ""
+	name := executable[at + len(MACOS_BUNDLE_EXECUTABLE):]
+	if name == "" || name == "." || name == ".." || strings.contains(name, "/") do return ""
+	return executable[:at]
+}
+
+darwin_catalog_bundle :: proc(executable: string) -> (bundle: Darwin_Catalog_Bundle) {
+	path := darwin_catalog_root(executable)
+	if path == "" do return
+	CF_DIRECTORY :: u8(1)
+	// CFString.h: kCFStringEncodingUTF8.
+	CF_STRING_UTF8 :: u32(0x0800_0100)
+	url := CFURLCreateFromFileSystemRepresentation(nil, raw_data(path), len(path), CF_DIRECTORY)
+	if url == nil do return
+	defer CFRelease(url)
+	// CFBundleCreate can retain every opened bundle in a process-wide table.
+	dictionary := CFBundleCopyInfoDictionaryInDirectory(url)
+	if dictionary == nil do return
+	defer CFRelease(dictionary)
+
+	// A helper stored beside the main executable belongs to the group only through its parent.
+	buffer: [DARWIN_PROCESS_PATH_BUFFER]u8
+	native_executable := CFDictionaryGetValue(dictionary, kCFBundleExecutableKey)
+	if native_executable == nil || CFGetTypeID(native_executable) != CFStringGetTypeID() do return
+	characters := CFStringGetLength(native_executable)
+	if characters >= len(buffer) do return
+	if CFStringGetFileSystemRepresentation(native_executable, &buffer[0], len(buffer)) == 0 do return
+	if (bytes.cstring_at(buffer, 0) or_else "") != executable[strings.last_index_byte(executable, '/') + 1:] do return
+
+	// A C string comparison cannot check a suffix after an embedded NUL.
+	for index in 0..<characters {
+		if CFStringGetCharacterAtIndex(native_executable, index) == 0 do return
+	}
+
+	identifier := CFDictionaryGetValue(dictionary, kCFBundleIdentifierKey)
+	if identifier == nil || CFGetTypeID(identifier) != CFStringGetTypeID() do return
+	if CFStringGetCString(identifier, &buffer[0], len(buffer), CF_STRING_UTF8) == 0 do return
+	id := bytes.cstring_at(buffer, 0) or_else ""
+	// Bundle identifiers use ASCII; checking the length also rejects an embedded NUL.
+	if id == "" || len(id) != CFStringGetLength(identifier) do return
+
+	for character in transmute([]u8) id {
+		lower := ascii.lower_byte(character)
+		if !(lower >= 'a' && lower <= 'z') && !(character >= '0' && character <= '9') &&
+		character != '.' && character != '-' do return
+	}
+
+	name := path[strings.last_index_byte(path, '/') + 1:len(path) - len(".app")]
+	if name == "" do return
+	owned_id         := strings.clone(id, context.temp_allocator) or { return }
+	bundle.path       = path
+	bundle.identifier = owned_id
+	bundle.name       = name
+	return
+}
+
+// Insert by exact bundle path. The stable catalog index groups multiple instances of one installed bundle.
+darwin_catalog_match_process :: proc(catalog: ^Catalog, facts: Proc_Facts) -> int {
+	if catalog == nil do return -1
+	if demo_app := facts.extra.demo_app; demo_app != "" {
+		return collections.get(&catalog.keys, unwrapped(key_of(demo_app))) or_else -1
+	}
+	bundle := facts.extra.bundle
+	if bundle.path == "" || bundle.identifier == "" || bundle.name == "" do return -1
+	if index, found := collections.get(&catalog.keys, bundle.path); found do return index
+
+	// Catalog indices stay stable while rows refer to them. Bound retained metadata under install and process churn.
+	BUNDLE_CACHE_LIMIT :: 2048
+	index := catalog.entries.count
+	if index >= BUNDLE_CACHE_LIMIT do return -1
+	key := strings.clone(bundle.path, context.allocator) or_else ""
+	entry := App_Entry {
+		id         = strings.clone(bundle.path, context.allocator) or_else "",
+		name       = strings.clone(bundle.name, context.allocator) or_else "",
+		name_lower = strings.to_lower(bundle.name, context.allocator) or_else "",
+		icon       = strings.clone(bundle.path, context.allocator) or_else "",
+	}
+	if key != "" && entry.id != "" && entry.name != "" && entry.name_lower != "" {
+		if collections.reserve(&catalog.entries, index + 1) == .None && collections.set(&catalog.keys, key, index) == .None {
+			_ = collections.append(&catalog.entries, entry)
+			return index
+		}
+	}
+	mem.free(key, context.allocator)
+	mem.free(entry.id, context.allocator)
+	mem.free(entry.name, context.allocator)
+	mem.free(entry.name_lower, context.allocator)
+	mem.free(entry.icon, context.allocator)
+	return -1
+}
+
+@(test)
+darwin_process_adapter_groups_exact_bundle_paths :: proc(t: ^testing.T) {
+	EXAMPLE_BUNDLE :: "/Applications/Example.app"
+	EXAMPLE_MAIN :: EXAMPLE_BUNDLE + "/Contents/MacOS/Example"
+	OTHER_COPY :: "/Applications/Test/Example.app"
+
+	testing.expect_value(t, darwin_catalog_root(EXAMPLE_MAIN), EXAMPLE_BUNDLE)
+	testing.expect_value(t, darwin_catalog_root("/opt/example/bin/Example"), "")
+	testing.expect_value(t, darwin_catalog_root(EXAMPLE_BUNDLE + "/Contents/MacOS/subdirectory/tool"), "")
+	testing.expect_value(t, darwin_catalog_root("/Applications/\xff.app/Contents/MacOS/Example"), "")
+	testing.expect_value(t, darwin_catalog_root("/Applications/Example.app/Contents/MacOS/E\x00x"), "")
+	testing.expect_value(t, darwin_catalog_root("/Applications/Éditeur.app/Contents/MacOS/Éditeur"), "/Applications/Éditeur.app")
+	testing.expect_value(t, darwin_catalog_root("/Applications/Example.APP/Contents/MacOS/Example"), "/Applications/Example.APP")
+	too_long: [DARWIN_PROCESS_PATH_MAX]u8
+
+	for &byte in too_long { byte = 'a' }
+
+	testing.expect_value(t, darwin_catalog_root(fmt.temp("/{}/Example.app/Contents/MacOS/Example", string(too_long[:]))), "")
+
+	catalog: Catalog
+	catalog_load(&catalog)
+	defer catalog_destroy(&catalog)
+	facts := Proc_Facts {extra = {bundle = {path = EXAMPLE_BUNDLE, identifier = "org.example.App", name = "Example"}}}
+	first := darwin_catalog_match_process(&catalog, facts)
+	testing.expect(t, first >= 0, "a verified bundle enters the catalog")
+	testing.expect_value(t, darwin_catalog_match_process(&catalog, facts), first)
+	facts.extra.bundle.path = OTHER_COPY
+	second := darwin_catalog_match_process(&catalog, facts)
+	if !testing.expect(t, second > first, "another installed copy keeps a separate identity") do return
+	testing.expect_value(t, catalog.entries.data[first].id, EXAMPLE_BUNDLE)
+	testing.expect_value(t, catalog.entries.data[second].id, OTHER_COPY)
+	testing.expect_value(t, catalog.entries.data[first].icon, EXAMPLE_BUNDLE)
+	facts.extra.bundle = {}
+	testing.expect_value(t, darwin_catalog_match_process(&catalog, facts), -1)
+}
+
+@(test)
+darwin_process_adapter_bundle_requires_the_main_executable :: proc(t: ^testing.T) {
+	folder, create_error := os.make_directory_temp("", "inspecteur-bundle-", context.temp_allocator)
+	if !testing.expect(t, create_error == .None) do return
+	defer _ = os.remove_all(folder)
+	root, path_error := os.canonical_path(folder, context.temp_allocator)
+	if !testing.expect(t, path_error == .None) do return
+
+	path      := fmt.temp("{}/Éditeur.app", root)
+	directory := fmt.temp("{}/Contents/MacOS", path)
+	if !testing.expect(t, os.make_directory_all(directory) == .None) do return
+	PLIST :: `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Editor</string>
+<key>CFBundleIdentifier</key><string>org.example.Editor</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>`
+	if !testing.expect(t, os.write_entire_file(fmt.temp("{}/Contents/Info.plist", path), transmute([]u8) PLIST) == .None) do return
+	main, helper := fmt.temp("{}/Editor", directory), fmt.temp("{}/Helper", directory)
+
+	for executable in [main, helper] {
+		if !testing.expect(t, os.write_entire_file(executable, nil) == .None) do return
+	}
+
+	testing.expect_value(t, darwin_catalog_bundle(main), Darwin_Catalog_Bundle {path, "org.example.Editor", "Éditeur"})
+	testing.expect_value(t, darwin_catalog_bundle(helper), Darwin_Catalog_Bundle {})
+}

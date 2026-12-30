@@ -1,0 +1,129 @@
+#+build darwin
+#module inspecteur
+
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+i18n :: #import "trame:i18n"
+
+@(private = "file")
+PROPS_FIXTURE_PID :: i32(51) // Only the simulated libproc callback receives this PID.
+@(private = "file")
+PROPS_FIXTURE_SECONDS :: u64(1_700_000_000) // A valid BSD creation time in the Unix epoch.
+
+@(test)
+darwin_props_sample_loss_hides_old_reading :: proc(t: ^testing.T) {
+	REVISION :: u64(1) // The revision before the sampler drops the row.
+	bsd        := Darwin_Process_Bsd {pid = u32(PROPS_FIXTURE_PID), start_seconds = PROPS_FIXTURE_SECONDS, status = u32(Darwin_Props_Process_State.Runnable)}
+	start      := darwin_reader_stamp(bsd, PROPS_FIXTURE_PID)
+	properties := Props {pid = PROPS_FIXTURE_PID, .start, revision = REVISION, tab = .History}
+	defer props_destroy(&properties)
+	stale := mem.new(Props_Data, context.allocator) or { testing.expect(t, false, "allocate the stale reading"); return }
+	stale^ = {read_tab = .History, native = {identity = .Read, .bsd}}
+	props_take_read(&properties, stale)
+
+	props_observe_sample(&properties, true)
+	testing.expect(t, !props_read_needed(&properties), "the current tab has a fresh reading")
+	testing.expect_value(t, props_platform_exit_note(stale), i18n.tr("Reading process information…"))
+	props_observe_sample(&properties, false)
+	testing.expect(t, props_read_needed(&properties), "an absent row requires a read before the refresh deadline")
+	testing.expect(t, !props_request_current(&properties, REVISION, PROPS_FIXTURE_PID, start), "a read started before the row vanished cannot publish")
+	testing.expect_value(t, props_exit_note(&properties), i18n.tr("Reading process information…"))
+	_, state := props_platform_title(&properties, nil)
+	testing.expect_value(t, state, "")
+
+	verification := properties.revision
+	props_observe_sample(&properties, false)
+	testing.expect(t, props_request_current(&properties, verification, PROPS_FIXTURE_PID, start), "repeated absent rows preserve the verification request")
+	exit_query :: proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 {
+		darwin_props_errno_address()^ = .ESRCH
+		return 0
+	}
+	ended         := mem.new(Props_Data, context.allocator) or { testing.expect(t, false, "allocate the verification reading"); return }
+	ended.read_tab = .History
+	darwin_props_read(ended, PROPS_FIXTURE_PID, start, .History, exit_query)
+	props_take_read(&properties, ended)
+	testing.expect(t, properties.gone && !properties.checking_exit, "the native exit result ends verification")
+	testing.expect_value(t, props_exit_note(&properties), i18n.tr("The process has ended."))
+}
+
+@(test)
+darwin_props_reaped_child_reports_exit :: proc(t: ^testing.T) {
+	EXIT_LIMIT :: 5 * time.Second // Bound the wait for the child to read EOF and exit.
+	reader, writer, failure := os.pipe()
+	if !testing.expect(t, failure == .None, "create a private pipe for the child") do return
+	defer _ = os.close(reader)
+	child: os.Process
+	writer_open := true
+	defer {
+		if writer_open { _ = os.close(writer) }
+		if child.running { _, _ = os.process_wait(&child, EXIT_LIMIT) }
+		if child.pid > 0 { _ = os.process_close(&child) }
+	}
+	child, failure = os.process_start({command = {"/bin/cat"}, stdin = reader, stdout = os.null_file, stderr = os.null_file})
+	if !testing.expect(t, failure == .None, "start a child that waits for EOF on the private pipe") do return
+
+	bsd: Darwin_Process_Bsd
+	size := i32(size_of(Darwin_Process_Bsd))
+	if !testing.expect(t, proc_pidinfo(child.pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size, "read the live child's BSD record") do return
+	pid   := child.pid
+	start := darwin_reader_stamp(bsd, pid)
+	if !testing.expect(t, start != 0, "identify the live child") do return
+	properties := Props {.pid, .start, tab = .History}
+	defer props_destroy(&properties)
+	live         := mem.new(Props_Data, context.allocator) or { testing.expect(t, false, "allocate the live child reading"); return }
+	live.read_tab = .History
+	darwin_props_read(live, pid, start, .History, proc_pidinfo)
+	props_take_read(&properties, live)
+	testing.expect_value(t, properties.data.native.identity, Read_State.Read)
+
+	failure     = os.close(writer)
+	writer_open = false
+	if !testing.expect(t, failure == .None, "send EOF to the child") do return
+	state, wait_failure := os.process_wait(&child, EXIT_LIMIT)
+	if !testing.expect(t, wait_failure == .None && state.success, "reap the child after EOF") do return
+	props_observe_sample(&properties, false)
+	testing.expect_value(t, props_exit_note(&properties), i18n.tr("Reading process information…"))
+	ended         := mem.new(Props_Data, context.allocator) or { testing.expect(t, false, "allocate the exit reading"); return }
+	ended.read_tab = .History
+	darwin_props_read(ended, pid, start, .History, proc_pidinfo)
+	props_take_read(&properties, ended)
+	testing.expect_value(t, props_exit_note(&properties), i18n.tr("The process has ended."))
+}
+
+@(test)
+darwin_props_reads_unreaped_identity :: proc(t: ^testing.T) {
+	query :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, capacity: i32) -> i32 {
+		if pid != PROPS_FIXTURE_PID || flavor != PROC_PIDTBSDINFO || capacity != size_of(Darwin_Process_Bsd) { return 0 }
+		if argument == 0 {
+			darwin_props_errno_address()^ = .ESRCH
+			return 0
+		}
+		(^Darwin_Process_Bsd)(buffer)^ = {pid = u32(pid), start_seconds = PROPS_FIXTURE_SECONDS, status = u32(Darwin_Props_Process_State.Zombie)}
+		return capacity
+	}
+	start := darwin_reader_stamp({pid = u32(PROPS_FIXTURE_PID), start_seconds = PROPS_FIXTURE_SECONDS}, PROPS_FIXTURE_PID)
+	data: Props_Data
+	defer mem.destroy(&data.arena)
+	// History uses both BSD queries without looking up a synthetic PID in the host's other APIs.
+	darwin_props_read(&data, PROPS_FIXTURE_PID, start, .History, query)
+	testing.expect_value(t, data.native.identity, Read_State.Read)
+	testing.expect_value(t, darwin_props_process_state(data.native.bsd.status), i18n.tr("Exited (awaiting parent)"))
+}
+
+@(test)
+darwin_props_title_uses_verified_state :: proc(t: ^testing.T) {
+	data       := Props_Data {native = {identity = .Read, bsd = {status = u32(Darwin_Props_Process_State.Runnable)}}}
+	properties := Props {data = &data, tab = .Files}
+	process    := Proc {name = "Sample name", state = .Sleeping}
+
+	name, state := props_platform_title(&properties, &process)
+	testing.expect_value(t, name, process.name)
+	testing.expect_value(t, state, fmt.temp("  ·  {}", i18n.tr("Runnable")))
+
+	properties.data = nil
+	_, state        = props_platform_title(&properties, &process)
+	testing.expect_value(t, state, fmt.temp("  ·  {}", state_text(process.state)))
+}

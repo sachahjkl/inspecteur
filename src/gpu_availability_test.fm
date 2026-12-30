@@ -1,0 +1,32 @@
+#module inspecteur
+
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+gpu_history_requires_reported_counters :: proc(t: ^testing.T) {
+	VIDEO_BYTES :: 1024 * 1024 // The fixture uses one MiB of dedicated memory.
+	m: Machine
+	defer machine_destroy(&m)
+	snapshot := Gpu_Snapshot {count = 1, readings = 1}
+	reading  := &snapshot.gpus[0]
+	reading.has_util, reading.has_mem, reading.has_temp = true, true, true
+	reading.util = 50
+	reading.mem_total, reading.mem_used = VIDEO_BYTES, VIDEO_BYTES / 2
+	reading.temp_c = 45
+	if !testing.expect(t, gpu_sample_read(&m, &snapshot, true)) do return
+	gpu := &m.gpus.data[0]
+	testing.expect(t, gpu.util_hist.count == 1 && gpu.mem_hist.count == 1 && gpu.temp_hist.count == 1)
+
+	snapshot.readings += 1
+	reading^ = {inventory_only = true}
+	if !testing.expect(t, gpu_sample_read(&m, &snapshot, false)) do return
+	testing.expect(t, gpu.util_hist.count == 0 && gpu.mem_hist.count == 0 && gpu.temp_hist.count == 0)
+
+	snapshot.readings += 1
+	reading^ = {has_util = true}
+	if !testing.expect(t, gpu_sample_read(&m, &snapshot, true)) do return
+	testing.expect_value(t, gpu.util_hist.count, 1)
+	testing.expect_value(t, ui.value_history_last(&gpu.util_hist), f32(0))
+	testing.expect_value(t, gpu.mem_hist.count, 0)
+}

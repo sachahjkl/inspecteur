@@ -2,7 +2,7 @@
 
 <p align="center"><b>What runs on your computer, at a glance.</b></p>
 
-Inspecteur is a system monitor and task manager for Linux (Wayland first) and Windows (10 / 11): what runs, what it uses,
+Inspecteur is a system monitor and task manager for Linux (Wayland first), Windows (10 / 11), and macOS (13 or later on Apple Silicon): what runs, what it uses,
 which services and sockets it has, what starts with the session, and a way to end it. It is one small native program,
 written in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/trame). Its window comes up
 in about 270 ms on Linux, and it uses about 1 % of one core while it refreshes its table each second.
@@ -13,7 +13,15 @@ Information.
 
 ![inspecteur's window](docs/screenshots/processes.png)
 
-## Features
+## macOS
+
+Inspecteur shows Mission Control, Processes, Performance, Services, Startup, Connections, and Information.
+Processes groups apps by bundle and can show the process tree. Inspecteur checks a process's identity before sending a signal.
+Permissions can limit process details and socket ownership. Performance lists Metal devices without system-wide GPU counters.
+Services shows launchd jobs and their details. Startup shows LaunchAgent definitions and can open Login Items.
+Manage the app bundle in Finder.
+
+## Linux and Windows features
 
 - **Mission Control** (Ctrl+1): the whole machine on one page, in panels you arrange: the machine's tiles and graphs,
   what the diagnosis says, the busiest processes by CPU and by memory, the failed services, the network's sockets, what
@@ -134,6 +142,8 @@ CPU % is a share of the whole machine: 100 % is every core busy. Preferences: [d
 
 ## Install
 
+- **macOS disk image**: Open `Inspecteur.dmg` and drag Inspecteur to Applications. Use Finder to replace the app when you update it.
+
 - **Linux archive**: `inspecteur-<version>-linux-x64.tar.gz`, one program. At its first start it offers to install itself
   for the user (or `./inspecteur --install`): the program in `~/.local/share/inspecteur`, its menu entry and its icons. The
   installed copy updates itself from the signed releases (`update.auto`). It needs a Wayland desktop, Vulkan and fontconfig.
@@ -160,6 +170,8 @@ A copy that runs from the Nix store is the Nix package's: Nix installs and updat
 Inspecteur with Ctrl+Shift+Escape, bind that key to `inspecteur` in the desktop's keyboard settings.
 
 ## Build
+
+For Apple Silicon, see [macOS development](docs/development.md#macos).
 
 ```sh
 git clone --recurse-submodules <this repository> && cd inspecteur

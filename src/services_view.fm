@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // The Services section: a table of the services of the system's manager or of the user's (System and
@@ -252,32 +253,6 @@ service_cmd_action :: proc(c: Cmd) -> Service_Action {
 	case .Service_Disable: return .Disable
 	}
 	return .None
-}
-
-// Whether `action` means something for the service `u` (a running one is not started, a disabled one not disabled).
-service_takes :: proc(u: Service, action: Service_Action) -> bool {
-	running := u.active == "active" || u.active == "activating" || u.active == "reloading"
-	#partial switch action {
-	case .Start: return !running && u.load != "masked"
-	case .Stop: return running
-	case .Restart: return u.load != "masked" && u.load != "not-found"
-	case .Enable: return u.file == "disabled"
-	case .Disable: return u.file == "enabled" || u.file == "enabled-runtime" || u.file == "linked"
-	}
-	return false
-}
-
-// The services selected that `action` means something for, in the order shown.
-service_targets :: proc(app: ^App, action: Service_Action) -> []Service {
-	s   := &app.services
-	out := collections.array_make(Service, 0, context.temp_allocator)
-	if s.list == nil || s.list.manager != s.manager { return collections.to_slice(&out) }
-
-	for r in selected_rows(&s.rows.table) {
-		if r < s.list.units.count && service_takes(s.list.units.data[r], action) { _ = collections.append(&out, s.list.units.data[r]) }
-	}
-
-	return collections.to_slice(&out)
 }
 
 // Asks the manager to act on the services selected that the action means something for. Stop and Restart are asked

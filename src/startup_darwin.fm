@@ -1,112 +1,236 @@
+#+build darwin
 #module inspecteur
 
+fmt :: #import "std:format"
+#import "std:log"
+mem :: #import "std:memory"
 #import "std:os"
 time :: #import "std:temporal"
-#import "std:threads"
+#import "trame:cli"
+#import "trame:devtools"
+config :: #import "trame:config"
 #import "trame:host"
-#import "trame:i18n"
 #import "trame:instance"
 #import "trame:platform"
+#import "trame:setup"
+#import "trame:tasks"
+prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
-Darwin_Instance_Action :: enum u32 { None, Raise, Quit, Closing }
+@(private = "file")
+DARWIN_SHELL_USAGE :: `inspecteur: what runs on this computer
 
-Darwin_Instance :: struct {
-	server: ^instance.Server,
-	action: Atomic(Darwin_Instance_Action),
-	wake:   Atomic(rawptr),
+  inspecteur                         open the window
+  inspecteur --section name          show "mission control", processes, performance, services, startup, connections, or information
+  inspecteur --demo                  use sample data instead of this computer's data
+  inspecteur --first-frame           print first-frame diagnostics
+  inspecteur --status                check whether the running copy answers
+  inspecteur --quit                  ask the running copy to close
+  inspecteur prefs                   list preferences
+  inspecteur --version               print the version
+  --pref name=value                  set a preference for this run
+`
+
+shell_usage :: proc() -> string { return DARWIN_SHELL_USAGE }
+
+shell_self_install :: proc() -> bool { return false }
+
+shell_early_command :: proc(args: []string) -> (cli.Exit, bool) {
+	if len(args) != 1 do return {}, false
+	switch args[0] {
+	case "version", "--version":
+		_ = os.write_standard_output(fmt.temp("inspecteur {}\n", APP_VERSION))
+		return .Done, true
+	case "help", "-h", "--help":
+		_ = os.write_standard_output(DARWIN_SHELL_USAGE)
+		return .Done, true
+	case "--status": return shell_setup_command(.Status)
+	case "--quit": return shell_setup_command(.Quit)
+	}
+	return {}, false
 }
 
-Darwin_Startup :: struct {
-	section_requested: bool,
-	forwarded:         bool,
-	language: ^i18n.Language,
-	service:  Darwin_Instance,
-}
-
-darwin_startup_language :: proc(system_tag: string) -> ^i18n.Language {
-	language, _ := i18n.load(system_tag, PROGRAM_CATALOGUES, allocator = os.heap_allocator())
-	return language
-}
-
-darwin_startup_work :: proc(data: rawptr) {
-	startup := (^Darwin_Startup)(data)
-	// The startup helper supplies the heap allocator because the endpoint outlives this worker.
-	forwarded, owner, owns := one_copy_acquire(.Processes, startup.section_requested)
-	startup.forwarded       = forwarded
-	if forwarded do return
-	if owns {
-		startup.service.server = instance.serve_start(owner, darwin_instance_message, &startup.service)
-		if startup.service.server == nil {
-			_ = os.write_standard_error("inspecteur: cannot serve the single-instance endpoint\n")
+shell_setup_command :: proc(command: setup.Command) -> (cli.Exit, bool) {
+	switch command {
+	case .None: return {}, false
+	case .Status:
+		if one_copy_running() {
+			_ = os.write_standard_output("inspecteur: running\n")
+			return .Done, true
 		}
-	}
-	startup.language = darwin_startup_language(platform.system_language(context.temp_allocator))
-	_ = ui.chores()
-}
-
-darwin_instance_message :: proc(data: rawptr, message: []byte) {
-	service := (^Darwin_Instance)(data)
-	if service.action.load(.Acquire) == .Closing do return
-	action := Darwin_Instance_Action.Raise
-	switch string(message) {
-	case instance.MESSAGE_PING:
-		return
-	case instance.MESSAGE_QUIT:
-		action = .Quit
-	case:
-		if _, ok := instance.launch_decode(message); !ok do return
-	}
-
-	// A quit supersedes a launch. Neither can reopen a sealed mailbox.
-	pending := service.action.load(.Acquire)
-
-	for pending == .None || (pending == .Raise && action == .Quit) {
-		previous, published := service.action.compare_exchange(pending, action, .Acq_Rel, .Acquire)
-		if published {
-			if wake := service.wake.load(.Acquire); wake != nil { platform.wake_signal(wake) }
-			return
-		}
-		pending = previous
-	}
-}
-
-darwin_instance_after_poll :: proc(service: ^Darwin_Instance, window: ^host.Host) {
-	if service.action.load(.Acquire) == .Closing do return
-	switch service.action.exchange(.None, .Acq_Rel) {
-	case .None, .Closing:
-	case .Raise:
-		platform.raise_window(window.win)
-		host.host_settle(window)
+		_ = os.write_standard_output("inspecteur: no running copy answered\n")
+		return .Failed, true
 	case .Quit:
-		platform.request_close(window.win)
-	}
-}
-
-darwin_instance_stop_begin :: proc(service: ^Darwin_Instance, stop: ^instance.Stop) {
-	service.action.store(.Closing, .Release)
-	server        := service.server
-	service.server = nil
-	instance.serve_stop_begin(server, stop)
-}
-
-darwin_instance_stop_done :: proc(service: ^Darwin_Instance, stop: ^instance.Stop) -> bool {
-	if !instance.serve_stop_done(stop) do return false
-	service.wake.store(nil, .Release)
-	return true
-}
-
-darwin_instance_stop :: proc(service: ^Darwin_Instance, window: ^platform.Window) {
-	stop: instance.Stop
-	darwin_instance_stop_begin(service, &stop)
-
-	for !darwin_instance_stop_done(service, &stop) {
-		if window != nil {
-			// A closed window no longer frames. Drain its events and check completion between waits.
-			_ = platform.poll_events(window, true, DARWIN_WORKER_POLL_MILLISECONDS)
-		} else {
-			// There is no native event pump before opening the window.
-			threads.sleep(time.Millisecond)
+		if one_copy_quit() {
+			_ = os.write_standard_output("inspecteur: close requested\n")
+			return .Done, true
 		}
+		_ = os.write_standard_error("inspecteur: no running copy accepted the close request\n")
+		return .Failed, true
+	case .Setup, .Install, .Uninstall, .System_Install, .System_Uninstall:
+		_ = os.write_standard_error("inspecteur: manage the macOS app bundle in Finder\n")
+		return .Usage, true
 	}
+	return .Usage, true
+}
+
+@(private = "file")
+Darwin_Shell_Startup :: struct {
+	raw:     []string,
+	run:     Run_Startup,
+	program: host.Program_Start,
+	app:     ^App,
+	exit:    cli.Exit,
+	open:    bool,
+}
+
+// AppKit must start on this thread. Complete startup I/O before it owns an event loop.
+shell_run :: proc(raw: []string) -> cli.Exit {
+	startup := Darwin_Shell_Startup {.raw}
+	if !tasks.run_startup(darwin_shell_prepare, &startup) {
+		_ = os.write_standard_error("inspecteur: cannot start the launch worker\n")
+		return .Failed
+	}
+	if !startup.open do return startup.exit
+
+	ok: bool
+	push_context (logger = startup.program.logger) {
+		ok = app_run(&startup.run.prefs, startup.run.opts, startup.app)
+	}
+	darwin_shutdown_wait(darwin_shell_finish, &startup)
+	return ok ? .Done: .Failed
+}
+
+darwin_shutdown_wait :: proc(work: proc(data: rawptr), data: rawptr) {
+	// Each phase has time for local IPC (a 1 s instance read or a 2 s launchctl read)
+	// and for writes. A stalled disk or IOKit call must not keep the closed app alive.
+	shutdown_bound :: 10 * time.Second
+	if !platform.run_shutdown(work, data, shutdown_bound) {
+		// The worker did not start. Other publishers can still borrow the app's state.
+		_ = os.write_standard_error("inspecteur: cannot start the shutdown worker\n")
+		cli.exit(.Failed)
+	}
+}
+
+darwin_shell_close_windows :: proc(app: ^App) {
+	// A producer can be waiting on a full queue in a detached window.
+	for h := app.shared.hosts; h != nil; h = h.next {
+		ui.post_close(&h.state)
+		h.win.on_frame = nil
+	}
+
+	for h := app.shared.hosts; h != nil; h = h.next { platform.darwin_close_panels(h.win) }
+}
+
+@(private = "file")
+Darwin_Shell_Shutdown :: struct {
+	app:     ^App,
+	started: bool,
+}
+
+darwin_shell_quiesce :: proc(app: ^App, started: bool) {
+	app.closing = true
+	darwin_shell_close_windows(app)
+	shell_window_detach(app)
+	devtools.stop_begin(app.devtools, &app.main.state)
+	if started && app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
+	prefs_page.placement_keeper_destroy(&app.placement)
+	shutdown := Darwin_Shell_Shutdown {.app, .started}
+	darwin_shutdown_wait(darwin_shell_stop_workers, &shutdown)
+	process_view_stop(app)
+}
+
+@(private = "file")
+darwin_shell_stop_workers :: proc(data: rawptr) {
+	shutdown := (^Darwin_Shell_Shutdown)(data)
+	app      := shutdown.app
+	if app.start != nil {
+		worker_context       := context
+		worker_context.logger = app.start.logger
+		context = worker_context
+	}
+	if !shutdown.started && app.main.win != nil { log.error("cannot attach the launch service to the window") }
+	darwin_shell_instance_quiesce(&app.darwin_instance)
+	if shutdown.started {
+		startup_stop(&app.startup)
+		connections_stop(&app.connections)
+		services_stop(&app.services)
+	}
+	shell_finish_devtools(app)
+	// The shutdown watchdog owns the deadline, including for chores blocked in disk or IOKit calls.
+	if !ui.chores_stop(bound = 0) { cli.exit(.Failed) }
+
+	for h := app.shared.hosts; h != nil; h = h.next {
+		if !ui.post_discard_closed(&h.state) { cli.exit(.Failed) }
+	}
+
+	// Discard does not run the licence's reply. The joined worker no longer borrows its store.
+	app.licence.busy = false
+	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) {
+		log.error("the preferences cannot be written")
+	}
+}
+
+darwin_shell_detach_storage :: proc(app: ^App) {
+	for h := app.shared.hosts; h != nil; h = h.next {
+		ui.file_pickers_destroy_begin(&h.state, &app.storage_close)
+	}
+
+	// Destroying the view registry closes its detached hosts.
+	ui.views_destroy_begin(&app.views, &app.storage_close)
+	ui.palette_destroy_begin(&app.palette, &app.storage_close)
+}
+
+@(private = "file")
+darwin_shell_finish :: proc(data: rawptr) {
+	startup := (^Darwin_Shell_Startup)(data)
+	ui.storage_close_finish(&startup.app.storage_close)
+	process_view_destroy(startup.app)
+	// The catalog, process list and rankings borrow one arena owned by the sampler.
+	sampling_destroy(&startup.app.sampling)
+	machine_destroy(&startup.app.machine)
+	host.program_end(&startup.program)
+	run_startup_destroy(&startup.run)
+	darwin_shell_instance_stop(&startup.app.darwin_instance)
+	mem.free(startup.app, context.allocator)
+}
+
+@(private = "file")
+darwin_shell_prepare :: proc(data: rawptr) {
+	startup := (^Darwin_Shell_Startup)(data)
+	defer if !startup.open {
+		run_startup_destroy(&startup.run)
+		mem.free(startup.app, context.allocator)
+	}
+	startup.exit, startup.open = run_prepare(startup.raw, &startup.run)
+	if !startup.open do return
+	app := mem.new(App, context.allocator) or_else nil
+	if app == nil {
+		if startup.run.opts.owns { instance.owner_stop(&startup.run.opts.owner) }
+		startup.open, startup.exit = false, .Failed
+		return
+	}
+	startup.app = app
+	if startup.run.opts.owns && !darwin_shell_instance_start(&app.darwin_instance, startup.run.opts.owner) {
+		_ = os.write_standard_error("inspecteur: cannot serve the single-instance endpoint\n")
+		startup.open, startup.exit = false, .Failed
+		return
+	}
+
+	if !shell_prepare_tasks(app) {
+		darwin_shell_instance_stop(&app.darwin_instance)
+		_ = os.write_standard_error("inspecteur: cannot start the task pool\n")
+		startup.open, startup.exit = false, .Failed
+		return
+	}
+	startup.program        = host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	startup.run.opts.start = &startup.program
+	_ = prefs_page.language_start(&startup.run.prefs, PROGRAM_CATALOGUES)
+	if !startup.run.opts.demo {
+		ui.views_init(&app.views, {path = startup.run.opts.files.views})
+	}
+}
+
+startup_action_pending :: proc(s: ^Startup) -> bool {
+	return s.lifetime != nil && s.lifetime.pending.load(.Acquire)
 }

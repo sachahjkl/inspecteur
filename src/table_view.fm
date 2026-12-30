@@ -103,7 +103,8 @@ heat_colors :: proc(heat: f32, page: ui.Color) -> (bg, border: ui.Color) {
 PROCESS_NAME_MIN_EM :: 20
 
 build_processes :: proc(app: ^App, em, width: f32) {
-	if app.table.query != app.query {
+	worker_rows := process_view_filter_active(app)
+	if !worker_rows && app.table.query != app.query {
 		mem.free(app.table.query, context.allocator)
 		app.table.query = (strings.clone(app.query, context.allocator) or_else "")
 		// a new search starts from its first process (rows_again)
@@ -177,6 +178,7 @@ tool_button :: proc(id, icon, tip: string, enabled: bool, em: f32, command: Mayb
 
 // The button of a command: greyed when it cannot act; clicked, it runs.
 cmd_button :: proc(app: ^App, id, icon: string, c: Cmd, em: f32) {
+	if !cmd_listed(c) do return
 	if tool_button(id, icon, cmd_tip(c), cmd_can(app, c), em, c) { cmd_run(app, c) }
 }
 
@@ -229,14 +231,17 @@ build_rows :: proc(app: ^App, em: f32) {
 	// (narrower than the columns, the rows scroll sideways: Shift+wheel, a touchpad)
 	least := ui.table_min_width(&t.layout)
 	ui.next({width = ui.fill(), height = ui.fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
-	rows, ok := ui.vlist("###rows", &app.vl, collections.to_slice(&t.ids), nil, collections.to_slice(&t.selectable), ids_version = t.ids_version)
-	if !ok do return
+	process_view_build_rows(app, em, row_h, least)
+}
+
+build_process_row_slice :: proc(app: ^App, em, row_h, least: f32, first, last: int) {
+	t := &app.table
 	// (the search has the keyboard, yet the selection is the window's: it shows as strong as a focused list's)
 	app.vl.focused = true
 	page := ui.color("background") // (the busy cells' tint is seen over it: their text is chosen for the mix)
 	now  := app.sampler.last_ns // (the fades step with the samples)
 
-	for i in rows.first..<rows.last {
+	for i in first..<last {
 		r := t.rows.data[i]
 		ui.next({width = ui.fill_least(least), height = ui.px(row_h)})
 		if r.kind == .Section {
@@ -246,7 +251,8 @@ build_rows :: proc(app: ^App, em: f32) {
 		}
 		tint := row_tint(app, r, now)
 		row  := ui.list_row(&app.vl, i, row_label(app, r), tint = tint)
-		tip  := ""
+		if row.pressed || row.right_clicked { process_view_selection_gesture(app) }
+		tip := ""
 		if ui.parent(row.box) { tip = build_cells(app, r, em, page) }
 		ui.table_cell_tip(row, tip)
 		if i == app.vl.sel { app.sel_rect = row.box.rect }
@@ -274,7 +280,7 @@ row_label :: proc(app: ^App, r: Row) -> string {
 	#partial switch r.kind {
 	case .Process:
 		p := app.sampler.procs.data[r.index]
-		return fmt.temp(i18n.tr("{}, PID {}"), ui.text_shown(p.name), p.pid)
+		return fmt.temp(i18n.tr("{}, PID {}"), ui.text_shown(process_table_name(p.name)), p.pid)
 	case .App:
 		g := app.table.groups.data[r.index]
 		return fmt.temp(i18n.tr(g.count, "{}, {} process", "{}, {} processes"), ui.text_shown(app.catalog.entries.data[g.entry].name), g.count)
@@ -334,6 +340,7 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 	case .Section:
 		return
 	}
+	name = process_table_name(name)
 	cell :: proc(t: ^Table, c: Column, text: string, tip: ^string, weak := false, heat: f32 = 0, page: ui.Color = {}) {
 		bg, fg, border: Maybe(ui.Color)
 		if heat >= HEAT_MIN {
@@ -380,10 +387,12 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 			}
 		}
 		// its app's window, a click away (an app's row, or a process of an app with a window)
-		if list := windows_of(app, row_entry(app, r)); len(list) > 0 {
-			ui.space(ui.SPACE_1)
-			ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.4), font_size = em * 0.9, text_pad = 0})
-			if ui.button("win", icon = lucide.APP_WINDOW, o = { tip = fmt.temp("{} ({})", window_tip(list), ui.command_shortcut(COMMANDS[.Show_Window])) }).clicked { window_show(app, row_entry(app, r)) }
+		if cmd_listed(.Show_Window) {
+			if list := windows_of(app, row_entry(app, r)); len(list) > 0 {
+				ui.space(ui.SPACE_1)
+				ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.4), font_size = em * 0.9, text_pad = 0})
+				if ui.button("win", icon = lucide.APP_WINDOW, o = { tip = fmt.temp("{} ({})", window_tip(list), ui.command_shortcut(COMMANDS[.Show_Window])) }).clicked { window_show(app, row_entry(app, r)) }
+			}
 		}
 		// (no fill() spacer after them: a fill() is the cell's whole width, so the row was always too wide, and the name,
 		// the one part that may shrink, gave its share of that excess with the spacer: cut with the column half empty)
@@ -396,6 +405,10 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 	for k in t.layout.order {
 		c := Column(k)
 		if c == .Name || !t.layout.shown[k] do continue
+		if !process_column_known(&p, c, g_ptr) {
+			cell(t, c, "—", &tip, weak = true)
+			continue
+		}
 		#partial switch c {
 		case .Name:
 		case .PID: cell(t, c, fmt.temp("{}", p.pid), &tip, weak = true)
@@ -431,26 +444,12 @@ cpu_graph_cell :: proc(app: ^App, r: Row, page: ui.Color, em: f32) -> (tip: stri
 	d      := ui.frame_new(Cpu_Graph_Draw)
 	d.dark  = ui.luminance(page) < HEAT_DARK_PAGE
 	d.scale = ui.scale()
-	buf: [CPU_GRAPH_POINTS]f32
 	#partial switch r.kind {
 	case .Process:
 		p := &app.sampler.procs.data[r.index]
 		if p.hist != nil { d.count = history_tail(&p.hist.cpu, d.values) }
 	case .App:
-		g := app.table.groups.data[r.index]
-
-		for m in collections.to_slice(&app.table.members)[g.first:][:g.count] {
-			q := &app.sampler.procs.data[m]
-			if q.hist == nil do continue
-			n := history_tail(&q.hist.cpu, buf)
-
-			// (each process's points end at the same sample: the newest at the right)
-			for k in 0..<n { d.values[CPU_GRAPH_POINTS - n + k] += buf[k] }
-
-			d.count = max(d.count, n)
-		}
-
-		copy(d.values[:], d.values[CPU_GRAPH_POINTS - d.count:])
+		process_view_group_graph(app, r.index, d)
 	}
 	w := app.table.layout.width[int(Column.CPU_Graph)]
 	ui.next({width = w == 0 ?ui.fill(): ui.px(em * w), height = ui.pct(1)})
@@ -465,7 +464,29 @@ cpu_graph_cell :: proc(app: ^App, r: Row, page: ui.Color, em: f32) -> (tip: stri
 	return
 }
 
-@(private = "file")
+Process_Group_Graph :: struct {
+	values: [CPU_GRAPH_POINTS]f32,
+	count:  int,
+}
+
+process_group_graph :: proc(sampler: ^Sampler, table: ^Table, group: Group, values: []f32) -> (count: int) {
+	buffer: [CPU_GRAPH_POINTS]f32
+
+	for member in table.members.data[group.first:group.first + group.count] {
+		process := &sampler.procs.data[member]
+		if process.hist == nil do continue
+		points := history_tail(&process.hist.cpu, buffer)
+
+		// Align every history on the newest sample.
+		for i in 0..<points { values[len(values) - points + i] += buffer[i] }
+
+		count = max(count, points)
+	}
+
+	copy(values, values[len(values) - count:])
+	return
+}
+
 Cpu_Graph_Draw :: struct {
 	values: [CPU_GRAPH_POINTS]f32,
 	count:  int,
@@ -539,4 +560,11 @@ icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	at   := ui.Vec2 {b.rect.min.x + (b.rect.max.x - b.rect.min.x - side) * 0.5, b.rect.min.y + (h - side) * 0.5}
 	if d.tile { draw.rect(dc, { at, at + ui.Vec2 { side, side } }, ui.Color(d.tint), side * 0.22); return }
 	draw.image(dc, d.tex, {at, at + ui.Vec2 {side, side}})
+}
+
+process_table_build_rows :: proc(app: ^App, em, row_h, least: f32) {
+	t        := &app.table
+	rows, ok := ui.vlist("###rows", &app.vl, collections.to_slice(&t.ids), nil, collections.to_slice(&t.selectable), ids_version = t.ids_version)
+	if !ok do return
+	build_process_row_slice(app, em, row_h, least, rows.first, rows.last)
 }

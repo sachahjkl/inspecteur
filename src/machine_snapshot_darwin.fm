@@ -1,0 +1,86 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:strings"
+
+// Build into a fresh output on the worker. On failure it owns no data.
+machine_snapshot :: proc(m: ^Machine, out: ^Machine) -> (ok: bool) {
+	assert(m != out)
+	out.data = m.data
+	out.core_total, out.core_idle, out.core_cpu, out.core_hist = {}, {}, {}, {}
+	out.core_mhz, out.core_celsius, out.gpu_processes = {}, {}, {}
+	out.info.model, out.disks, out.nets, out.gpus     = "", {}, {}, {}
+	defer { if !ok { machine_snapshot_destroy(out) } }
+
+	if !snapshot_array(&out.core_total, &m.core_total) || !snapshot_array(&out.core_idle, &m.core_idle) ||
+	!snapshot_array(&out.core_cpu, &m.core_cpu) || !snapshot_array(&out.core_hist, &m.core_hist) ||
+	!snapshot_array(&out.core_mhz, &m.core_mhz) || !snapshot_array(&out.core_celsius, &m.core_celsius) ||
+	!snapshot_array(&out.gpu_processes, &m.gpu_processes) do return false
+	out.info.model       = strings.clone(m.info.model, context.allocator) or { return false }
+	out.owns_gpu_vendors = true
+	if collections.resize(&out.gpus, m.gpus.count) != .None do return false
+
+	for gpu, index in collections.to_slice(&m.gpus) {
+		vendor := strings.clone(gpu.read.vendor, context.allocator) or { return false }
+		out.gpus.data[index] = gpu
+		out.gpus.data[index].read.vendor = vendor
+	}
+
+	if collections.resize(&out.disks, m.disks.count) != .None do return false
+
+	for disk, index in collections.to_slice(&m.disks) {
+		target := &out.disks.data[index]
+		target^ = disk
+		target.name, target.model, target.kind, target.mounts = "", "", "", {}
+		target.name  = strings.clone(disk.name, context.allocator) or { return false }
+		target.model = strings.clone(disk.model, context.allocator) or { return false }
+		target.kind  = strings.clone(disk.kind, context.allocator) or { return false }
+		if !snapshot_strings(&target.mounts, disk.mounts) do return false
+	}
+
+	if collections.resize(&out.nets, m.nets.count) != .None do return false
+
+	for net, index in collections.to_slice(&m.nets) {
+		target := &out.nets.data[index]
+		target^ = net
+		target.name, target.kind, target.mac, target.addrs, target.shown_addresses = "", "", "", {}, {}
+		target.name = strings.clone(net.name, context.allocator) or { return false }
+		target.kind = strings.clone(net.kind, context.allocator) or { return false }
+		target.mac  = strings.clone(net.mac, context.allocator) or { return false }
+		if !snapshot_strings(&target.addrs, net.addrs) do return false
+		net_prepare_addresses(target)
+	}
+
+	return true
+}
+
+@(private = "file")
+snapshot_array :: proc(out: ^collections.Array($Element), source: ^collections.Array(Element)) -> bool {
+	return collections.append_slice(out, collections.to_slice(source)) == .None
+}
+
+@(private = "file")
+snapshot_strings :: proc(out: ^collections.Array(string), source: collections.Array(string)) -> bool {
+	if collections.resize(out, source.count) != .None do return false
+
+	for text, index in collections.to_slice(&source) {
+		out.data[index] = strings.clone(text, context.allocator) or { return false }
+	}
+
+	return true
+}
+
+// Only the frame owner exchanges data; retire the previous data off the window thread.
+machine_snapshot_swap :: proc(window, incoming: ^Machine) {
+	window.data, incoming.data = incoming.data, window.data
+}
+
+darwin_machine_install :: proc(app: ^App, r: ^Reading) {
+	if !r.display.machine_ready do return
+	app.device = device_rebase(app.device, &app.machine, &r.display.machine)
+	machine_snapshot_swap(&app.machine, &r.display.machine)
+	r.display.machine_ready = false
+}
+
+machine_snapshot_destroy :: proc(m: ^Machine) { machine_data_destroy(m) }

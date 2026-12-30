@@ -1,0 +1,76 @@
+#+build !windows
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+process :: #import "trame:process"
+#import "trame:ui"
+
+@(test)
+process_selection_confirmation_reports_full_action_queue :: proc(t: ^testing.T) {
+	target := Target {pid = max(i32), start = TEST_START} // A synthetic PID outside both process namespaces.
+	app    := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate the app"); return }
+	defer mem.free(app, context.allocator)
+	defer ui.status_destroy(&app.status)
+	defer ui.destroy(&app.main.state)
+	defer sampler_destroy(&app.sampler)
+	defer confirm_free(&app.menu.confirm)
+	ui.post_configure(&app.main.state)
+	if !testing.expect(t, collections.append(&app.sampler.procs, Proc { pid = target.pid, start = target.start }) == .None) do return
+	confirmation := &app.menu.confirm
+	confirmation.act, confirmation.sig = .Signal, .Kill
+	if !testing.expect(t, collections.append(&confirmation.chosen.targets, target) == .None) do return
+
+	pool := ui.chores()
+	defer testing.expect(t, ui.chores_stop(), "drain the filler jobs")
+	if !testing.expect(t, len(pool.submissions) > 0) do return
+	// Hold ingress consumption until the confirmation tries to submit the signal.
+	sync.mutex_lock(&pool.lock)
+	defer sync.mutex_unlock(&pool.lock)
+
+	for _ in pool.submissions {
+		if !testing.expect(t, ui.chore_submit(proc(_: rawptr) {}, nil), "fill an ingress slot") do return
+	}
+
+	admitted := pool.submission_head
+	confirm_act(app)
+	testing.expect(t, strings.contains(app.status.text, "Could not queue the process action"), app.status.text)
+	testing.expect_value(t, pool.submission_head, admitted)
+	testing.expect(t, !ui.posts_pending(&app.main.state), "refusal queues no completion")
+}
+
+@(private = "file") TEST_PROCESS_REUSED :: i32(201) // The same PID now has a different start stamp.
+@(private = "file") TEST_PROCESS_DENIED :: i32(202) // The platform refused access.
+@(private = "file") TEST_PROCESS_ALLOWED :: i32(203) // A refusal earlier in the batch must not skip this target.
+@(private = "file") TEST_PROCESS_SELF :: i32(204) // A protected PID must not reach dispatch.
+@(private = "file") TEST_START :: u64(1_700_000_000_123_456) // A start stamp with a nonzero fraction.
+@(private = "file") TEST_REPLACEMENT_START :: TEST_START + 1
+
+@(test)
+process_selection_batch_rechecks_each_target_after_a_refusal :: proc(t: ^testing.T) {
+	dispatch :: proc(pid: i32, expected: u64, signal: process.Signal) -> (process.Act_Result, int) {
+		actual := pid == TEST_PROCESS_REUSED ?TEST_REPLACEMENT_START: TEST_START
+		if expected != actual do return .Gone, 0
+		if signal != .Terminate do return .Failed, 0
+		#partial switch pid {
+		case TEST_PROCESS_DENIED: return .Denied, 0
+		case TEST_PROCESS_ALLOWED: return .Done, 0
+		}
+		return .Failed, 0
+	}
+	action := Act {sig = .Terminate}
+	defer collections.destroy(&action.targets)
+
+	for pid in [TEST_PROCESS_REUSED, TEST_PROCESS_DENIED, TEST_PROCESS_ALLOWED, TEST_PROCESS_SELF] {
+		_ = collections.append(&action.targets, Target {pid, TEST_START})
+	}
+
+	act_signals(&action, TEST_PROCESS_SELF, dispatch)
+	// One reused identity, one OS refusal, one protected target and one successful dispatch.
+	tuple := [4]int {action.gone, action.denied, action.failed, action.sent}
+	taken := [1, 2, 0, 1]
+	testing.expect_value(t, tuple, taken)
+}

@@ -1,0 +1,94 @@
+#+build !windows
+#+build !darwin
+#module inspecteur
+
+config :: #import "trame:config"
+i18n :: #import "trame:i18n"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
+
+COMMAND_REFRESH_KEYS := [1]ui.Chord {{.F5, {}}}
+SERVICE_DETAILS_COMMAND_LABEL :: #run i18n.later("Details and journal")
+SERVICE_DETAILS_COMMAND_TAGS := ["log", "journal", "status"]
+SERVICE_FILE_COMMAND\  _LABEL :: #run i18n.later("Open unit file")
+SERVICE_MANAGER_COMMAND_LABEL :: #run i18n.later("System or user services")
+SERVICE_MANAGER_COMMAND_ARGUMENTS: [0]config.Def
+STARTUP_OPEN_COMMAND_LABEL :: #run i18n.later("Open file location")
+STARTUP_COPY_COMMAND_LABEL :: #run i18n.later("Copy command")
+
+cmd_listed :: proc(c: Cmd) -> bool { return c != .Startup_Login_Items }
+
+Platform_Command_State :: struct {
+	service_pending: Service_Action,
+	journal_serial:  int,
+}
+
+platform_command_state :: proc(app: ^App) -> Platform_Command_State {
+	return {app.services.pending, app.services.pane.serial}
+}
+
+platform_command_choices :: proc(_: string) -> ([]string, []string) { return nil, nil }
+
+platform_command_run_with :: proc(app: ^App, c: Cmd, _: string) { cmd_run(app, c) }
+
+process_selection_can_act :: proc(app: ^App) -> bool {
+	return selected_proc(app) != nil || app.vl.selected.count > 0
+}
+
+process_cursor_can_act :: proc(app: ^App) -> bool { return selected_is_process(app) && process_selection_can_act(app) }
+
+process_pin_can :: proc(_: ^App) -> bool { return true }
+
+process_properties_can :: proc(p: ^Proc) -> bool { return p != nil }
+
+priority_menu_open :: proc(app: ^App) { props_selected(app) }
+
+platform_command_can :: proc(app: ^App, c: Cmd, p: ^Proc) -> bool {
+	#partial switch c {
+	case .Check_Updates: return app.updates.updater != nil
+	case .Affinity: return p != nil && selected_is_process(app)
+	case .Go_To_Service: return p != nil && selected_is_process(app) && p.unit != ""
+	case .Show_Window: r, ok := selected_row(app); return ok && len(windows_of(app, row_entry(app, r))) > 0
+	case .Dump: return p != nil && selected_is_process(app)
+	case .Service_Start, .Service_Stop, .Service_Restart, .Service_Enable, .Service_Disable, .Service_Open, .Service_Copy, .Service_Open_File: return service_can(app, c)
+	case .Service_Manager: return true
+	case .Journal_Search, .Journal_Level, .Journal_Boot, .Journal_Follow, .Journal_Copy, .Journal_Copy_Entry, .Journal_Window: return journal_can(app, c)
+	case .Startup_Enable, .Startup_Disable, .Startup_Toggle, .Startup_Open, .Startup_Copy: return startup_can(app, c)
+	case .Socket_End_Task, .Socket_Kill, .Socket_Open:
+		s, ok := selected_socket(app)
+		return ok && s.pid > 0
+	case .Socket_Copy:
+		_, ok := selected_socket(app)
+		return ok
+	case .Props_Suspend, .Props_End_Task, .Props_Kill, .Props_Raise_Priority, .Props_Lower_Priority, .Props_Affinity:
+		return props_shown(app) && find_proc(&app.sampler, app.props.pid, app.props.start) != nil
+	}
+	return false
+}
+
+platform_command_run :: proc(app: ^App, c: Cmd) {
+	#partial switch c {
+	case .Check_Updates:
+		if prefs_page.update_check(app.updates.updater) { say(app, i18n.tr("Checking for updates…")) }
+	case .Affinity: if p := selected_proc(app); p != nil { affinity_open(app, p) }
+	case .Go_To_Service: if p := selected_proc(app); p != nil { go_to_service(app, p) }
+	case .Show_Window: if r, ok := selected_row(app); ok { window_show(app, row_entry(app, r)) }
+	case .Dump: if p := selected_proc(app); p != nil { dump_ask(app, p) }
+	case .Service_Start: service_do(app, .Start)
+	case .Service_Stop: service_do(app, .Stop)
+	case .Service_Restart: service_do(app, .Restart)
+	case .Service_Enable: service_do(app, .Enable)
+	case .Service_Disable: service_do(app, .Disable)
+	case .Service_Manager: services_switch(app, app.services.manager == .System ? .User: .System)
+	case .Journal_Search, .Journal_Level, .Journal_Boot, .Journal_Follow, .Journal_Copy, .Journal_Copy_Entry, .Journal_Window: journal_run(app, c)
+	case .Startup_Enable: startup_toggle(app, true)
+	case .Startup_Disable: startup_toggle(app, false)
+	case .Startup_Toggle: if it, ok := selected_startup(app); ok { startup_toggle(app, !it.enabled) }
+	case .Props_Suspend: props_suspend(app)
+	case .Props_End_Task: props_signal(app, false)
+	case .Props_Kill: props_signal(app, true)
+	case .Props_Raise_Priority: if p := find_proc(&app.sampler, app.props.pid, app.props.start); p != nil { priority_step(app, p, -1) }
+	case .Props_Lower_Priority: if p := find_proc(&app.sampler, app.props.pid, app.props.start); p != nil { priority_step(app, p, 1) }
+	case .Props_Affinity: if p := find_proc(&app.sampler, app.props.pid, app.props.start); p != nil { affinity_open(app, p) }
+	}
+}

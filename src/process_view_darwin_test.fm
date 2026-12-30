@@ -1,0 +1,251 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:ui"
+
+@(private = "file") PROCESS_SELECTION_WORK_LIMIT :: 5 * time.Second // Fixtures perform no system reads.
+
+@(private)
+process_selection_on_worker :: proc(t: ^testing.T, run: proc(test: ^testing.T)) {
+	Fixture :: struct { test: ^testing.T, execute: proc(test: ^testing.T), done: sync.Sema }
+	fixture := mem.new(Fixture, os.heap_allocator()) or {
+		testing.expect(t, false, "allocate fixture")
+		return
+	}
+	fixture.test, fixture.execute = t, run
+	_ = ui.chores()
+	defer if ui.chores_stop() { mem.free(fixture, os.heap_allocator()) }
+	if !testing.expect(t, ui.chore_submit(proc(data: rawptr) {
+				fixture := (^Fixture)(data)
+				fixture.execute(fixture.test)
+				sync.sema_post(&fixture.done)
+			}, fixture), "submit fixture") do return
+	testing.expect(t, sync.sema_wait_with_timeout(&fixture.done, PROCESS_SELECTION_WORK_LIMIT), "fixture completed")
+}
+
+@(private = "file") FIXTURE_PARENT :: i32(51) // The parent PID follows its child's PID.
+@(private = "file") FIXTURE_CHILD :: i32(40)
+@(private = "file") FIXTURE_OLD_CHILD :: i32(43) // Its earlier stamp rules out the apparent parent.
+@(private = "file") FIXTURE_NO_STAMP :: i32(46) // A visible PID with no verified process identity.
+@(private = "file") FIXTURE_SELF :: i32(75)
+@(private = "file") FIXTURE_STAMP :: u64(1_700_000_000_123_456)
+@(private = "file") FIXTURE_LOW_STAMP_COLLISION :: FIXTURE_STAMP + (u64(1) << 32)
+
+@(test)
+process_selection_projects_visible_exact_identities :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			app := mem.new(App, os.heap_allocator()) or { testing.expect(test, false, "allocate the process view"); return }
+			defer mem.free(app, os.heap_allocator())
+			app.vl.multi, app.vl.sel = true, -1
+			app.process_view.active  = true
+			defer ui.vlist_destroy(&app.vl)
+			defer { process_view_stop(app); process_view_destroy(app) }
+			procs := [3]Proc {
+				{pid = FIXTURE_CHILD, start = FIXTURE_STAMP, entry = -1, name = "child"},
+				{pid = FIXTURE_NO_STAMP, entry = -1, name = "unverified"},
+				{pid = FIXTURE_PARENT, start = FIXTURE_STAMP, entry = -1, name = "parent"},
+			}
+			sampler: Sampler
+			defer collections.destroy(&sampler.procs)
+
+			for p in procs { _ = collections.append(&sampler.procs, p) }
+
+			base := Process_View_Job {.app, sampler = &sampler, catalog = &app.catalog, sort = int(Column.PID), own_pid = FIXTURE_SELF}
+			process_view_work(&base)
+			if !testing.expect(test, base.ready, "prepare the original rows") do return
+			if !testing.expect(test, process_view_publish(&base), "publish the original rows") do return
+			before := process_projection_hold(app.process_view.current)
+			defer process_projection_release(before)
+			first\    _id := before.fixed.rows.ids[1] // Row zero is a section heading.
+			unverified_id := before.fixed.rows.ids[2]
+			last\     _id := before.fixed.rows.ids[3]
+			select_row(app, 3)
+			select_all(app)
+			original      := process_rows(app)
+			selection, ok := ui.item_selection_snapshot(&app.vl.selection, original)
+			if !testing.expect(test, ok && selection.count == len(procs), "Select All excludes the heading") do return
+			defer ui.item_selection_snapshot_destroy(&selection)
+			sampler.procs.data[0].start = FIXTURE_LOW_STAMP_COLLISION
+			second := Process_View_Job {
+				.app, sampler = &sampler, catalog = &app.catalog, sort = int(Column.PID), descending = true, own_pid = FIXTURE_SELF,
+				.before, .selection,
+			}
+			process_view_work(&second)
+			if !testing.expect(test, second.ready, "prepare replacement") do return
+			defer if second.after != nil { process_projection_release(second.after) }
+			testing.expect_value(test, second.after.fixed.rows.ids[1], last_id)
+			testing.expect(test, second.after.fixed.rows.ids[3] != first_id, "PID reuse never keeps the old row identity")
+			testing.expect(test, second.after.fixed.rows.ids[2] != unverified_id, "a PID without a start stamp cannot keep its row identity")
+			testing.expect(test, !second.after.nodes[1].allowed, "the unidentified process cannot receive an action")
+			select_row(app, 3)
+			select_all(app)
+			testing.expect(test, !process_view_publish(&second), "a new selection invalidates the prepared projection")
+			testing.expect(test, app.process_view.current == before, "the current generation stays displayed")
+			ui.item_selection_projection_destroy(&second.projected)
+			latest, captured := ui.item_selection_snapshot(&app.vl.selection, process_rows(app))
+			if !testing.expect(test, captured, "take the new selection") do return
+			defer ui.item_selection_snapshot_destroy(&latest)
+			second.selection = latest
+			process_view_project_selection(&second)
+			if !testing.expect(test, process_view_publish(&second), "publish rows and the projected selection together") do return
+			testing.expect_value(test, process_selection_count(app), 1)
+			testing.expect_value(test, app.vl.sel, 1)
+			testing.expect(test, ui.item_selection_has(&app.vl.selection, process_rows(app), 1))
+		})
+}
+
+@(test)
+process_selection_tree_actions_include_hidden_descendants_and_reject_wrong_parent :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			app := mem.new(App, os.heap_allocator()) or { testing.expect(test, false, "allocate the process view"); return }
+			defer mem.free(app, os.heap_allocator())
+			app.vl.multi, app.vl.sel = true, -1
+			app.process_view.active  = true
+			defer ui.vlist_destroy(&app.vl)
+			defer { process_view_stop(app); process_view_destroy(app) }
+			// Adjacent timestamps make the kernel's creation order explicit.
+			parent\ _stamp := FIXTURE_STAMP
+			child\  _stamp := parent_stamp + 1
+			procs := [5]Proc {
+				{pid = 1, start = parent_stamp - 1, entry = -1, name = "launchd"},
+				{pid = FIXTURE_CHILD, ppid = FIXTURE_PARENT, start = child_stamp, entry = -1, name = "child"},
+				{pid = FIXTURE_OLD_CHILD, ppid = FIXTURE_PARENT, start = parent_stamp - 1, entry = -1, name = "old"},
+				{pid = FIXTURE_PARENT, ppid = 1, start = parent_stamp, entry = -1, name = "parent"},
+				{pid = FIXTURE_SELF, ppid = 1, start = child_stamp, entry = -1, name = "self"},
+			}
+			sampler: Sampler
+			defer collections.destroy(&sampler.procs)
+
+			for p in procs { _ = collections.append(&sampler.procs, p) }
+
+			parent_id := proc_key(procs[3])
+			job := Process_View_Job {
+				.app, sampler = &sampler, catalog = &app.catalog, tree = true, sort = int(Column.PID),
+				own_pid = FIXTURE_SELF, disclosure = Process_Disclosure {key = parent_id, identity = {FIXTURE_PARENT, parent_stamp}},
+			}
+			process_view_work(&job)
+			if !testing.expect(test, job.ready, "prepare the collapsed tree") do return
+			if !testing.expect(test, process_view_publish(&job), "publish the collapsed tree") do return
+			source := app.process_view.current
+			testing.expect(test, !collections.has(&source.visible_positions, proc_key(procs[1])), "the child is hidden")
+			parent := collections.get(&source.visible_positions, parent_id) or_else -1
+			select_row(app, parent)
+			snapshot, ok := ui.item_selection_snapshot(&app.vl.selection, process_rows(app))
+			if !testing.expect(test, ok && snapshot.count == 1, "select the parent alone") do return
+			defer ui.item_selection_snapshot_destroy(&snapshot)
+			batch := Process_Action_Job {.source, selection = snapshot, cursor = parent, signal = .Terminate, tree = true}
+			process_action_resolve(&batch)
+			defer chosen_free(&batch.chosen)
+			want := [2]Target {{FIXTURE_CHILD, child_stamp}, {FIXTURE_PARENT, parent_stamp}}
+			testing.expect(test, slice.equal(collections.to_slice(&batch.chosen.targets), want), "only the true child and parent, deepest first")
+			testing.expect(test, !source.nodes[0].allowed && !source.nodes[4].allowed, "protect launchd and Inspecteur")
+			testing.expect_value(test, source.parents[2], -1)
+		})
+}
+
+@(test)
+process_selection_reveal_expands_the_actual_app_owner :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			catalog: Catalog
+			defer catalog_destroy(&catalog)
+			catalog_add_entry(&catalog, "org.example.fixture", "Fixture", "", "", "")
+			sampler: Sampler
+			defer collections.destroy(&sampler.procs)
+			// The child's own entry is absent. Only its sampled parent identifies the group.
+			child := Proc {pid = FIXTURE_CHILD, ppid = FIXTURE_PARENT, start = FIXTURE_STAMP + 1, entry = -1, name = "child"}
+			_      = collections.append(&sampler.procs, child)
+			_      = collections.append(&sampler.procs, Proc {pid = FIXTURE_PARENT, start = FIXTURE_STAMP, entry = 0, name = "parent"})
+			job   := Process_View_Job {sampler = &sampler, catalog = &catalog, own_pid = FIXTURE_SELF, reveal = Target {child.pid, child.start}}
+			process_view_work(&job)
+			defer process_projection_release(job.after)
+			if !testing.expect(test, job.ready, "reveal projection prepared") do return
+			row, selected := job.force_row.?
+			if !testing.expect(test, selected && row >= 0, "the child's row is selected") do return
+			testing.expect_value(test, job.after.row_identities[row].process, Target {child.pid, child.start})
+			testing.expect(test, job.after.display_parents[row] >= 0, "its app row is open")
+		})
+}
+
+@(test)
+process_selection_app_action_deduplicates_visible_members :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			app := mem.new(App, os.heap_allocator()) or { testing.expect(test, false, "allocate the process view"); return }
+			defer mem.free(app, os.heap_allocator())
+			app.vl.multi, app.vl.sel = true, -1
+			app.process_view.active  = true
+			defer ui.vlist_destroy(&app.vl)
+			defer { process_view_stop(app); process_view_destroy(app) }
+			defer catalog_destroy(&app.catalog)
+			defer collections.destroy(&app.sampler.procs)
+			catalog_add_entry(&app.catalog, "org.example.batch", "Batch", "", "", "")
+			root  := Target {FIXTURE_PARENT, FIXTURE_STAMP}
+			child := Target {FIXTURE_CHILD, FIXTURE_STAMP + 1}
+			_      = collections.append(&app.sampler.procs, Proc {pid = child.pid, start = child.start, ppid = root.pid, entry = -1})
+			_      = collections.append(&app.sampler.procs, Proc {pid = root.pid, start = root.start, entry = 0})
+
+			closed := Process_View_Job {.app, sampler = &app.sampler, catalog = &app.catalog, own_pid = FIXTURE_SELF}
+			process_view_work(&closed)
+			if !testing.expect(test, closed.ready, "prepare the app row") do return
+			if !testing.expect(test, process_view_publish(&closed), "publish the closed rows") do return
+			before := process_projection_hold(app.process_view.current)
+			defer process_projection_release(before)
+			app_row := collections.get(&before.visible_positions, APP_ID_MARK) or_else -1
+			select_row(app, app_row)
+			selected, ok := ui.item_selection_snapshot(&app.vl.selection, process_rows(app))
+			if !testing.expect(test, ok && selected.count == 1, "select the closed app group") do return
+			defer ui.item_selection_snapshot_destroy(&selected)
+			end := Process_Action_Job {source = before, selection = selected, signal = .Terminate}
+			process_action_resolve(&end)
+			defer chosen_free(&end.chosen)
+			testing.expect(test, slice.equal(collections.to_slice(&end.chosen.targets), []Target {root}), "End task takes only the app root")
+
+			opened := Process_View_Job {
+				.app, sampler = &app.sampler, catalog = &app.catalog, .before, selection = selected, own_pid = FIXTURE_SELF,
+				disclosure = Process_Disclosure {key = APP_ID_MARK, group = true, open = true},
+			}
+			process_view_work(&opened)
+			if !testing.expect(test, opened.ready, "expand the app") do return
+			if !testing.expect(test, process_view_publish(&opened), "publish the expanded app") do return
+			select_all(app)
+			expanded, ready := ui.item_selection_snapshot(&app.vl.selection, process_rows(app))
+			if !testing.expect(test, ready && expanded.count == 3, "select the app row and its two process rows") do return
+			defer ui.item_selection_snapshot_destroy(&expanded)
+			kill := Process_Action_Job {source = app.process_view.current, selection = expanded, signal = .Kill}
+			process_action_resolve(&kill)
+			defer chosen_free(&kill.chosen)
+			targets := collections.to_slice(&kill.chosen.targets)
+			if !testing.expect_value(test, len(targets), 2) do return
+			testing.expect(test, (targets[0] == root && targets[1] == child) || (targets[0] == child && targets[1] == root),
+				"Kill takes each app member once, even when its own row is selected")
+		})
+}
+
+@(test)
+process_selection_launchd_palette_owns_labels_after_domain_changes :: proc(t: ^testing.T) {
+	service := launchd_services_snapshot_new() or { testing.expect(t, false, "allocate the launchd snapshot"); return }
+	domain  := Manager.Gui
+	service.list.manager = domain
+	allocator         := arena_allocator(&service.list.arena)
+	service.list.units = collections.array_make(Service, allocator = allocator)
+	label :: "org.example.fixture"
+	_      = collections.append(&service.list.units, Service {name = strings.clone(label, allocator) or_else ""})
+	state := Services {current = {snapshot = service}, list = &service.list, manager = domain}
+	held  := launchd_services_snapshot_hold(&state)
+	if !testing.expect(t, held != nil, "retain the shown domain") { launchd_services_snapshot_release(service); return }
+	state.manager, state.list, state.current.snapshot = .User, nil, nil
+	testing.expect(t, launchd_services_snapshot_hold(&state) == nil, "an old domain is not a new palette source")
+	launchd_services_snapshot_release(service)
+	items := go_to_launchd_items(held, "Services", context.temp_allocator)
+	launchd_services_snapshot_release(held)
+	if !testing.expect_value(t, len(items), 1) do return
+	testing.expect_value(t, items[0].id, "gui/" + label)
+	testing.expect_value(t, items[0].title, label)
+}

@@ -1,0 +1,482 @@
+#+build darwin
+#module inspecteur
+
+#import "std:bytes"
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:sys/darwin"
+#import "std:sys/posix"
+process :: #import "trame:process"
+time :: #import "std:temporal"
+#import "std:testing"
+strconv :: #import "std:text/strconv"
+utf8 :: #import "std:text/utf8"
+i18n :: #import "trame:i18n"
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/proc.h
+@(private = "file") DARWIN_READER_SRUN :: u32(2)
+@(private = "file") DARWIN_READER_SSLEEP :: u32(3)
+@(private = "file") DARWIN_READER_SSTOP :: u32(4)
+@(private = "file") DARWIN_READER_SZOMB :: u32(5)
+// sys/proc_info.h: the process is traced, which explains a stopped state.
+@(private = "file") DARWIN_READER_TRACED :: u32(2)
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/resource.h
+// V2 is the first layout with storage byte counters.
+@(private = "file") DARWIN_READER_RUSAGE_V2 :: i32(2)
+@(private = "file")
+Darwin_Reader_Usage :: struct {
+	uuid: [16]u8,
+	user_time, system_time, package_idle_wakeups, interrupt_wakeups, page_ins: u64,
+	wired, resident, footprint, start_time, exit_time: u64,
+	child_user_time, child_system_time, child_package_idle_wakeups, child_interrupt_wakeups, child_page_ins, child_elapsed_time: u64,
+	bytes_read, bytes_written: u64,
+}
+#assert(size_of(Darwin_Reader_Usage) == 160)
+#assert(offset_of(Darwin_Reader_Usage, resident) == 64)
+#assert(offset_of(Darwin_Reader_Usage, footprint) == 72)
+#assert(offset_of(Darwin_Reader_Usage, bytes_read) == 144)
+#assert(offset_of(Darwin_Reader_Usage, bytes_written) == 152)
+
+// https://github.com/apple-oss-distributions/Libinfo/blob/main/lookup.subproj/pwd.h
+@(private = "file")
+Darwin_Reader_Passwd :: struct {
+	name, unused_account_field: cstring,
+	uid, gid: u32,
+	change:   i64,
+	class_name, full_name, directory, shell: cstring,
+	expire: i64,
+}
+#assert(size_of(Darwin_Reader_Passwd) == 72)
+#assert(offset_of(Darwin_Reader_Passwd, name) == 0)
+#assert(offset_of(Darwin_Reader_Passwd, change) == 24)
+#assert(offset_of(Darwin_Reader_Passwd, expire) == 64)
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/syslimits.h
+DARWIN_PROCESS_PATH_MAX :: 1024
+// sys/proc_info.h: PROC_PIDPATHINFO_MAXSIZE is four times MAXPATHLEN.
+DARWIN_PROCESS_PATH_BUFFER :: 4 * DARWIN_PROCESS_PATH_MAX
+@(private = "file") darwin_reader_system :: #foreign "/usr/lib/libSystem.B.dylib"
+#foreign darwin_reader_system {
+	proc_pidpath :: proc "c" (pid: i32, buffer: rawptr, capacity: u32) -> i32 ---
+	proc_pid_rusage :: proc "c" (pid, flavor: i32, usage: ^Darwin_Reader_Usage) -> i32 ---
+	getpwuid_r :: proc "c" (uid: u32, record: ^Darwin_Reader_Passwd, buffer: [^]u8, capacity: uint, result: ^^Darwin_Reader_Passwd) -> i32 ---
+}
+
+Proc_Reader :: struct {
+	native:  Darwin_Process_Reader,
+	users:   collections.Map(u32, string), // The sampler borrows these strings until the reader stops.
+	problem: string,
+}
+
+proc_reader_init :: proc(reader: ^Proc_Reader) -> bool {
+	reader.native.timebase = darwin_process_timebase()
+	return true
+}
+
+proc_reader_destroy :: proc(reader: ^Proc_Reader) {
+	for entry in reader.users.entries {
+		if entry.state == .Occupied { mem.free(entry.value, context.allocator) }
+	}
+
+	collections.destroy(&reader.users)
+	collections.destroy(&reader.native.pids)
+	reader^ = {}
+}
+
+procs_read_problem :: proc(reader: ^Proc_Reader) -> string { return reader.problem }
+
+procs_read :: proc(reader: ^Proc_Reader, out: ^collections.Array(Proc_Counters)) {
+	collections.clear(out)
+	reader.problem = ""
+	pids, listed  := darwin_process_ids(&reader.native)
+	if !listed {
+		reader.problem = i18n.tr("macOS did not return a complete process list.")
+		return
+	}
+	if collections.reserve(out, len(pids)) != .None {
+		reader.problem = i18n.tr("There is not enough memory for the process list.")
+		return
+	}
+
+	// Libproc does not promise PID order. The shared merge needs strictly increasing PIDs.
+	slice.sort(pids)
+	previous: i32
+
+	for pid in pids {
+		if pid <= 0 || pid == previous do continue
+		previous = pid
+		if reading := darwin_reader_counters(pid, reader.native.timebase); reading.pid != 0 {
+			_ = collections.append(out, reading)
+		}
+	}
+}
+
+Darwin_Reader_Query :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, bytes: i32) -> i32
+@(private = "file")
+Darwin_Reader_Usage_Query :: proc "c" (pid, flavor: i32, usage: ^Darwin_Reader_Usage) -> i32
+
+darwin_reader_stamp :: proc(bsd: Darwin_Process_Bsd, pid: i32) -> u64 {
+	MICROSECONDS_PER_SECOND :: u64(time.Second / time.Microsecond)
+	if pid <= 0 || bsd.pid != u32(pid) || bsd.start_seconds == 0 || bsd.start_microseconds >= MICROSECONDS_PER_SECOND do return 0
+	stamp := u128(bsd.start_seconds) * u128(MICROSECONDS_PER_SECOND) + u128(bsd.start_microseconds)
+	return stamp <= u128(max(u64)) ?u64(stamp): 0
+}
+
+darwin_reader_bsd :: proc(pid: i32, query: Darwin_Reader_Query, gone: ^bool = nil) -> (bsd: Darwin_Process_Bsd, stamp: u64) {
+	if pid <= 0 do return
+	written := query(pid, PROC_PIDTBSDINFO, 0, &bsd, i32(size_of(Darwin_Process_Bsd)))
+	if gone != nil { gone^ = written == 0 && posix.errno() == .ESRCH }
+	if written != size_of(Darwin_Process_Bsd) do return {}, 0
+	return bsd, darwin_reader_stamp(bsd, pid)
+}
+
+@(private = "file")
+darwin_reader_state :: proc(bsd: Darwin_Process_Bsd) -> Proc_State {
+	#partial switch bsd.status {
+	case DARWIN_READER_SRUN: return .Running
+	case DARWIN_READER_SSLEEP: return .Sleeping
+	case DARWIN_READER_SSTOP: return (bsd.flags & DARWIN_READER_TRACED) != 0 ? .Traced: .Stopped
+	case DARWIN_READER_SZOMB: return .Zombie
+	}
+	return .Unknown
+}
+
+// The name borrows the BSD record.
+darwin_reader_name :: proc(bsd: ^Darwin_Process_Bsd) -> string {
+	name := bytes.cstring_at(bsd.name, 0) or_else ""
+	if name == "" || !utf8.is_valid_string(name, reject_controls = true) {
+		name = bytes.cstring_at(bsd.command, 0) or_else ""
+		if !utf8.is_valid_string(name, reject_controls = true) do return ""
+	}
+	return name
+}
+
+@(private)
+darwin_reader_counters :: proc(
+	pid: i32, base: Darwin_Timebase, query: Darwin_Reader_Query = proc_pidinfo,
+	usage_query: Darwin_Reader_Usage_Query = proc_pid_rusage,
+) -> (reading: Proc_Counters) {
+	if pid <= 0 do return
+	reading.pid = pid
+
+	info: Darwin_Process_All
+	written := query(pid, PROC_PIDTASKALLINFO, 0, &info, i32(size_of(Darwin_Process_All)))
+	// A second PID lookup after ESRCH can find a replacement.
+	if written == 0 && posix.errno() == .ESRCH do return {}
+	task_read := written == size_of(Darwin_Process_All)
+	if task_read {
+		reading.start = darwin_reader_stamp(info.bsd, pid)
+	} else {
+		gone: bool
+		info.bsd, reading.start = darwin_reader_bsd(pid, query, &gone)
+		if gone do return {}
+	}
+	if reading.start == 0 do return
+
+	reading.ppid  = i32(info.bsd.parent)
+	reading.comm  = strings.clone(darwin_reader_name(&info.bsd), context.temp_allocator) or_else ""
+	reading.state = darwin_reader_state(info.bsd)
+	reading.nice  = i8(clamp(info.bsd.nice, i32(min(i8)), i32(max(i8))))
+	reading.extra.bsd_known = true
+	reading.extra.uid       = info.bsd.uid
+	if task_read {
+		if info.task.resident_bytes <= u64(max(i64)) {
+			reading.resident = info.task.resident_bytes
+			reading.extra.resident_known = true
+		}
+		if info.task.thread_count >= 0 {
+			reading.threads = info.task.thread_count
+			reading.extra.threads_known = true
+		}
+		if base.denominator != 0 && base.numerator != 0 {
+			ticks       := u128(info.task.user_ticks) + u128(info.task.system_ticks)
+			nanoseconds := ticks * u128(base.numerator) / u128(base.denominator)
+			if nanoseconds <= u128(max(u64)) {
+				reading.cpu_ns = u64(nanoseconds)
+				reading.extra.cpu_known = true
+			}
+		}
+	}
+
+	usage: Darwin_Reader_Usage
+	if usage_query(pid, DARWIN_READER_RUSAGE_V2, &usage) != 0 {
+		if posix.errno() == .ESRCH do return {}
+		return
+	}
+	gone: bool
+	_, stamp := darwin_reader_bsd(pid, query, &gone)
+	if gone || (stamp != 0 && stamp != reading.start) do return {}
+	if stamp == 0 do return
+
+	if usage.footprint <= u64(max(i64)) {
+		reading.private = usage.footprint
+		reading.extra.footprint_known = true
+	}
+	if !reading.extra.resident_known && usage.resident <= u64(max(i64)) {
+		reading.resident = usage.resident
+		reading.extra.resident_known = true
+	}
+	reading.io_read, reading.io_write = usage.bytes_read, usage.bytes_written
+	reading.io_known = true
+	return
+}
+
+@(private = "file")
+Darwin_Account_Query :: proc "c" (uid: u32, record: ^Darwin_Reader_Passwd, buffer: [^]u8, capacity: uint, result: ^^Darwin_Reader_Passwd) -> i32
+
+@(private = "file")
+darwin_reader_user :: proc(reader: ^Proc_Reader, uid: u32, query: Darwin_Account_Query = getpwuid_r) -> string {
+	if name, present := collections.get(&reader.users, uid); present do return name
+	// Borrowed names cannot be evicted. Bound durable growth if the machine sees many short-lived accounts.
+	ACCOUNT_CACHE_LIMIT :: 1024
+	if reader.users.count >= ACCOUNT_CACHE_LIMIT do return ""
+
+	// Bound the directory service result; ERANGE or a missing account leaves the numeric uid.
+	ACCOUNT_BUFFER_BYTES :: 16 * 1024
+	buffer: [ACCOUNT_BUFFER_BYTES]u8
+	record: Darwin_Reader_Passwd
+	result: ^Darwin_Reader_Passwd
+	name := ""
+	if query(uid, &record, &buffer[0], uint(len(buffer)), &result) == 0 && result != nil && record.name != nil {
+		first, address := uintptr(&buffer[0]), uintptr(record.name)
+		if address >= first && address - first < uintptr(len(buffer)) {
+			name = bytes.cstring_at(buffer, int(address - first)) or_else ""
+			if !utf8.is_valid_string(name, reject_controls = true) { name = "" }
+		}
+	}
+	// A u32 needs at most ten decimal digits.
+	UID_DIGITS :: 10
+	digits: [UID_DIGITS]u8
+	if name == "" { name = strconv.format_u64(digits, u64(uid)) or { return "" } }
+	owned := strings.clone(name, context.allocator) or { return "" }
+	if collections.set(&reader.users, uid, owned) != .None {
+		mem.free(owned, context.allocator)
+		return ""
+	}
+	return owned
+}
+
+proc_facts :: proc(reader: ^Proc_Reader, counters: Proc_Counters) -> (facts: Proc_Facts) {
+	if counters.start == 0 || !counters.extra.bsd_known do return
+	facts.name    = counters.comm
+	facts.started = i64(counters.start / u64(time.Second / time.Microsecond))
+	facts.user    = darwin_reader_user(reader, counters.extra.uid)
+
+	path: [DARWIN_PROCESS_PATH_BUFFER]u8
+	length := proc_pidpath(counters.pid, &path[0], u32(len(path)))
+	if length <= 0 || length >= len(path) do return
+	executable := bytes.cstring_at(path, 0) or_else ""
+	if len(executable) != int(length) || !strings.has_prefix(executable, "/") || !utf8.is_valid_string(executable, reject_controls = true) do return
+	_, stamp := darwin_reader_bsd(counters.pid, proc_pidinfo)
+	if stamp != counters.start do return
+
+	facts.exe = strings.clone(executable, context.temp_allocator) or_else ""
+	if facts.name == "" {
+		// The executable path is already verified and outlives this reading.
+		facts.name = facts.exe[strings.last_index_byte(facts.exe, '/') + 1:]
+	}
+	facts.extra.bundle = darwin_catalog_bundle(facts.exe)
+	return
+}
+
+darwin_action_state :: proc(target: Target, query: Darwin_Reader_Query = proc_pidinfo,
+	last_error: type_of(posix.errno) = posix.errno) -> (Proc_State, process.Act_Result, int) {
+	if target.start == 0 do return .Unknown, .Gone, 0
+	bsd: Darwin_Process_Bsd
+	written := query(target.pid, PROC_PIDTBSDINFO, 0, &bsd, i32(size_of(Darwin_Process_Bsd)))
+	if written <= 0 {
+		reason := last_error()
+		#partial switch reason {
+		case .ESRCH: return .Unknown, .Gone, int(reason)
+		case .EPERM, .EACCES: return .Unknown, .Denied, int(reason)
+		}
+		return .Unknown, .Failed, reason != 0 ?int(reason): int(posix.Errno.EIO)
+	}
+	if written != size_of(Darwin_Process_Bsd) do return .Unknown, .Failed, int(posix.Errno.EIO)
+	if bsd.pid != u32(target.pid) do return .Unknown, .Gone, 0
+	stamp := darwin_reader_stamp(bsd, target.pid)
+	if stamp == 0 do return .Unknown, .Failed, int(posix.Errno.EINVAL)
+	if stamp != target.start do return .Unknown, .Gone, 0
+	state := darwin_reader_state(bsd)
+	if state == .Unknown do return .Unknown, .Failed, int(posix.Errno.EINVAL)
+	return state, .Done, 0
+}
+
+@(test)
+darwin_process_adapter_retries_account_after_clone_failure :: proc(t: ^testing.T) {
+	ACCOUNT_NAME :: "fixture-account"
+	ACCOUNT_UID :: u32(501) // A normal Darwin user ID in the fixture.
+	query :: proc "c" (_: u32, record: ^Darwin_Reader_Passwd, buffer: [^]u8, capacity: uint, result: ^^Darwin_Reader_Passwd) -> i32 {
+		assert(capacity > len(ACCOUNT_NAME))
+		_ = copy(buffer[:len(ACCOUNT_NAME)], ACCOUNT_NAME)
+		buffer[len(ACCOUNT_NAME)] = 0
+		record.name = cstring(buffer)
+		result^     = record
+		return 0
+	}
+	reader: Proc_Reader
+	defer proc_reader_destroy(&reader)
+	// Reserve the map first so the only denied allocation is the owned account name.
+	if !testing.expect(t, collections.map_reserve(&reader.users, 1) == .None) do return
+	backing: [len(ACCOUNT_NAME) - 1]u8
+	arena := mem.arena_make(backing)
+	name: string
+	push_context (allocator = mem.fixed_arena_allocator(&arena)) {
+		name = darwin_reader_user(&reader, ACCOUNT_UID, query)
+	}
+	testing.expect_value(t, name, "")
+	testing.expect_value(t, reader.users.count, 0)
+	testing.expect_value(t, darwin_reader_user(&reader, ACCOUNT_UID, query), ACCOUNT_NAME)
+	testing.expect_value(t, reader.users.count, 1)
+}
+
+@(test)
+darwin_process_adapter_self :: proc(t: ^testing.T) {
+	reader: Proc_Reader
+	if !testing.expect(t, proc_reader_init(&reader), "initialise the process reader") do return
+	defer proc_reader_destroy(&reader)
+
+	pid         := i32(os.pid())
+	counters    := darwin_reader_counters(pid, reader.native.timebase)
+	facts       := proc_facts(&reader, counters)
+	_, identity := darwin_reader_bsd(pid, proc_pidinfo)
+	testing.expect(t, identity > 0 && counters.start == identity, "task and BSD queries agree on the creation stamp")
+	testing.expect(t, counters.pid == pid && counters.ppid > 0 && counters.comm != "", "BSD process metadata identifies the test process")
+	testing.expect(t, counters.extra.cpu_known && counters.cpu_ns > 0, "task info supplies CPU time")
+	testing.expect(t, counters.extra.resident_known && counters.resident > 0, "task info supplies resident bytes")
+	testing.expect(t, counters.extra.threads_known && counters.threads > 0, "task info supplies the thread count")
+	testing.expect(t, counters.extra.footprint_known && counters.private > 0, "rusage supplies physical footprint")
+	testing.expect(t, counters.io_known, "rusage supplies storage counters, even if they are zero")
+	testing.expect(t, facts.started > 0 && facts.user != "" && strings.has_prefix(facts.exe, "/"), "facts contain the start date, account and an executable path")
+	testing.expect(t, facts.scope == "" && !facts.user_unit, "no unit is asserted for the test process")
+	if counters.start > 0 {
+		state, result, _ := darwin_action_state({pid, counters.start})
+		testing.expect(t, result == .Done && state != .Unknown, "the live identity has a state")
+		_, stale, _ := darwin_action_state({pid, counters.start - 1})
+		testing.expect_value(t, stale, process.Act_Result.Gone)
+	}
+	_, unverified, _ := darwin_action_state({pid, 0})
+	testing.expect_value(t, unverified, process.Act_Result.Gone)
+}
+
+@(test)
+darwin_process_adapter_keeps_bsd_only :: proc(t: ^testing.T) {
+	// A documented private-use example PID and a wall-clock creation stamp for the fake kernel response.
+	EXAMPLE_PID :: i32(42)
+	EXAMPLE_PARENT :: u32(1)
+	EXAMPLE_UID :: u32(501)
+	EXAMPLE_STARTED :: u64(1_700_000_000)
+	fixture :: proc "c" (_: i32, flavor: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
+		if flavor != PROC_PIDTBSDINFO || capacity != size_of(Darwin_Process_Bsd) {
+			darwin.__error()^ = darwin.EACCES
+			return 0
+		}
+		(^Darwin_Process_Bsd)(buffer)^ = {
+			pid = u32(EXAMPLE_PID), parent = EXAMPLE_PARENT, uid = EXAMPLE_UID, start_seconds = EXAMPLE_STARTED, status = DARWIN_READER_SSLEEP,
+		}
+		return capacity
+	}
+
+	denied :: proc "c" (_: i32, _: i32, _: ^Darwin_Reader_Usage) -> i32 {
+		// libproc reports failure with -1 and sets errno.
+		darwin.__error()^ = darwin.EPERM
+		return -1
+	}
+	process := darwin_reader_counters(EXAMPLE_PID, {}, fixture, denied)
+	testing.expect_value(t, process.start, EXAMPLE_STARTED * u64(time.Second / time.Microsecond))
+	testing.expect_value(t, process.ppid, i32(EXAMPLE_PARENT))
+	testing.expect_value(t, process.extra.uid, EXAMPLE_UID)
+	testing.expect_value(t, process.state, Proc_State.Sleeping)
+	testing.expect(t, process.extra.bsd_known && !process.extra.cpu_known && !process.extra.resident_known &&
+		!process.extra.footprint_known && !process.extra.threads_known && !process.io_known, "task and rusage refusal keeps only BSD fields")
+}
+
+@(test)
+darwin_process_adapter_discards_reused_pid_usage :: proc(t: ^testing.T) {
+	// The same example PID appears with two consecutive microsecond stamps.
+	EXAMPLE_PID :: i32(42)
+	EXAMPLE_STARTED :: u64(1_700_000_000)
+	RESIDENT_BYTES :: u64(8 * 1024 * 1024)
+	NEW_FOOTPRINT :: u64(16 * 1024 * 1024)
+	fixture :: proc "c" (_: i32, flavor: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
+		if flavor == PROC_PIDTASKALLINFO && capacity == size_of(Darwin_Process_All) {
+			(^Darwin_Process_All)(buffer)^ = {
+				bsd  = {pid = u32(EXAMPLE_PID), start_seconds = EXAMPLE_STARTED},
+				task = {resident_bytes = RESIDENT_BYTES},
+			}
+			return capacity
+		}
+		if flavor == PROC_PIDTBSDINFO && capacity == size_of(Darwin_Process_Bsd) {
+			(^Darwin_Process_Bsd)(buffer)^ = {pid = u32(EXAMPLE_PID), start_seconds = EXAMPLE_STARTED, start_microseconds = 1}
+			return capacity
+		}
+		return 0
+	}
+
+	usage :: proc "c" (_: i32, flavor: i32, record: ^Darwin_Reader_Usage) -> i32 {
+		if flavor != DARWIN_READER_RUSAGE_V2 do return -1
+		record^ = {footprint = NEW_FOOTPRINT}
+		return 0
+	}
+
+	process := darwin_reader_counters(EXAMPLE_PID, {}, fixture, usage)
+	testing.expect_value(t, process, Proc_Counters {})
+}
+
+@(test)
+darwin_process_adapter_refused_identity_is_read_only :: proc(t: ^testing.T) {
+	// A listed PID can outlive a permission change.
+	EXAMPLE_PID :: i32(42)
+	denied :: proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 {
+		darwin.__error()^ = darwin.EPERM
+		return 0
+	}
+	process := darwin_reader_counters(EXAMPLE_PID, {}, denied)
+	testing.expect_value(t, process.pid, EXAMPLE_PID)
+	testing.expect_value(t, process.start, u64(0))
+	testing.expect(t, process.comm == "" && !process.extra.bsd_known && !process.io_known, "a missing identity cannot supply measurements")
+}
+
+@(test)
+darwin_process_adapter_does_not_retry_a_missing_pid :: proc(t: ^testing.T) {
+	EXAMPLE_PID :: i32(42) // The next lookup for this PID can find a replacement.
+	EXAMPLE_STARTED :: u64(1_700_000_000) // The replacement's creation time in Unix seconds.
+	vanished :: proc "c" (_: i32, flavor: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
+		if flavor == PROC_PIDTASKALLINFO {
+			darwin.__error()^ = darwin.ESRCH
+			return 0
+		}
+		(^Darwin_Process_Bsd)(buffer)^ = {pid = u32(EXAMPLE_PID), start_seconds = EXAMPLE_STARTED}
+		return capacity
+	}
+	testing.expect_value(t, darwin_reader_counters(EXAMPLE_PID, {}, vanished), Proc_Counters {})
+
+	vanished_after_denial :: proc "c" (_: i32, flavor: i32, _: u64, _: rawptr, _: i32) -> i32 {
+		darwin.__error()^ = flavor == PROC_PIDTASKALLINFO ?darwin.EPERM: darwin.ESRCH
+		return 0
+	}
+	testing.expect_value(t, darwin_reader_counters(EXAMPLE_PID, {}, vanished_after_denial), Proc_Counters {})
+}
+
+@(test)
+darwin_process_adapter_names_require_complete_utf8 :: proc(t: ^testing.T) {
+	bsd: Darwin_Process_Bsd
+	testing.expect_value(t, darwin_reader_name(&bsd), "")
+	_ = copy(bsd.command[:], "command")
+	_ = copy(bsd.name[:], "Éditeur")
+	testing.expect_value(t, darwin_reader_name(&bsd), "Éditeur")
+	// An invalid registered name cannot hide the valid command name.
+	bsd.name[0] = 0xff
+	testing.expect_value(t, darwin_reader_name(&bsd), "command")
+	_ = copy(bsd.command[:], "bad\nname")
+	testing.expect_value(t, darwin_reader_name(&bsd), "")
+
+	for &byte in bsd.name { byte = 'a' }
+
+	testing.expect_value(t, darwin_reader_name(&bsd), "")
+}

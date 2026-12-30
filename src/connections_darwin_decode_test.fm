@@ -1,0 +1,98 @@
+#module inspecteur
+
+net :: #import "std:net/address"
+#import "std:testing"
+
+@(test)
+darwin_connection_decode_tcp :: proc(t: ^testing.T) {
+	// Use a dual-stack socket with an IPv4 PCB, as XNU does for an IPv4 connection accepted by an IPv6 listener.
+	HTTPS\  _PORT :: 443
+	CLIENT\ _PORT :: 52001 // An example high client port.
+	server := net.IP4_LOOPBACK
+	client := net.Ip4 {192, 0, 2, 24} // RFC 5737 documentation address.
+	info := Darwin_Connection_Socket_Fd {
+		socket_type = DARWIN_CONNECTION_STREAM, protocol = DARWIN_CONNECTION_TCP, family = DARWIN_CONNECTION_AF_INET6,
+		kind = DARWIN_CONNECTION_KIND_TCP, tcp_state = .Established,
+		ip = {version = DARWIN_CONNECTION_IPV4, local_port = u16be(HTTPS_PORT), remote_port = u16be(CLIENT_PORT)},
+	}
+	copy(info.ip.local[DARWIN_CONNECTION_IPV4_OFFSET:], server[:])
+	copy(info.ip.remote[DARWIN_CONNECTION_IPV4_OFFSET:], client[:])
+	row, result := darwin_connection_decode(&info)
+	testing.expect_value(t, result, Darwin_Connection_Decode.Present)
+	testing.expect_value(t, row.proto, Proto.TCP)
+	testing.expect_value(t, row.state, Socket_State.Established)
+	testing.expect_value(t, endpoint_text(row.local, row.lport, row.v6), "127.0.0.1:443")
+	testing.expect_value(t, remote_text(row), "192.0.2.24:52001")
+
+	// SOCKINFO_GENERIC is returned when the protocol-specific PCB is absent.
+	info.kind   = DARWIN_CONNECTION_KIND_GENERIC
+	_, missing := darwin_connection_decode(&info)
+	testing.expect_value(t, missing, Darwin_Connection_Decode.Unavailable)
+}
+
+@(test)
+darwin_connection_decode_udp_and_row_identity :: proc(t: ^testing.T) {
+	DNS_PORT :: 53
+	TEST_PID :: 246
+	TEST_DESCRIPTOR :: 5
+	TEST_START :: u64(1_700_000_000_000_001) // A Unix creation time in microseconds.
+	TEST_GENERATION :: u64(17) // The PCB instance number in this fixture.
+	info := Darwin_Connection_Socket_Fd {
+		socket_type = DARWIN_CONNECTION_DATAGRAM, protocol = DARWIN_CONNECTION_UDP, family = DARWIN_CONNECTION_AF_INET6,
+		kind = DARWIN_CONNECTION_KIND_IN,
+		ip   = {version = DARWIN_CONNECTION_IPV6, local_port = u16be(DNS_PORT), local = net.IP6_LOOPBACK},
+	}
+	open, result := darwin_connection_decode(&info)
+	testing.expect_value(t, result, Darwin_Connection_Decode.Present)
+	testing.expect_value(t, open.state, Socket_State.Open)
+	testing.expect_value(t, endpoint_text(open.local, open.lport, open.v6), "[::1]:53")
+	testing.expect_value(t, remote_text(open), "")
+
+	info.ip.remote      = net.IP6_LOOPBACK
+	info.ip.remote_port = u16be(DNS_PORT)
+	info.state = DARWIN_CONNECTION_CONNECTED
+	connected, outcome := darwin_connection_decode(&info)
+	testing.expect_value(t, outcome, Darwin_Connection_Decode.Present)
+	testing.expect_value(t, connected.state, Socket_State.Connected)
+	testing.expect_value(t, remote_text(connected), "[::1]:53")
+
+	connected.pid, connected.start = TEST_PID, TEST_START
+	before := darwin_connection_row_key(connected, TEST_DESCRIPTOR, TEST_GENERATION)
+	// Two owners of the same endpoint must have distinct table rows.
+	connected.pid += 1
+	testing.expect(t, darwin_connection_row_key(connected, TEST_DESCRIPTOR, TEST_GENERATION) != before)
+	connected.pid    = TEST_PID
+	connected.start += 1
+	testing.expect(t, darwin_connection_row_key(connected, TEST_DESCRIPTOR, TEST_GENERATION) != before)
+}
+
+@(test)
+darwin_connection_decode_link_local_zone :: proc(t: ^testing.T) {
+	MDNS_PORT :: u16be(5353)
+	FIXTURE_INTERFACE_INDEX :: 4 // XNU stores this in the link-local address's second word.
+	LINK_LOCAL_FIXTURE := [16]u8 {0xfe, 0x80, 0, FIXTURE_INTERFACE_INDEX, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+	info := Darwin_Connection_Socket_Fd {
+		socket_type = DARWIN_CONNECTION_DATAGRAM, protocol = DARWIN_CONNECTION_UDP, family = DARWIN_CONNECTION_AF_INET6,
+		kind = DARWIN_CONNECTION_KIND_IN,
+		ip   = {version = DARWIN_CONNECTION_IPV6, local_port = MDNS_PORT, local = LINK_LOCAL_FIXTURE},
+	}
+	row, result := darwin_connection_decode(&info)
+	testing.expect_value(t, result, Darwin_Connection_Decode.Present_Without_Zone)
+	testing.expect_value(t, endpoint_text(row.local, row.lport, row.v6), "[fe80::1]:5353")
+
+	// mDNS on the link and all nodes on the interface have the same embedded zone as unicast.
+	MDNS_GROUP      := [16]u8 {0xff, 0x02, 0, FIXTURE_INTERFACE_INDEX, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb}
+	INTERFACE_NODES := [16]u8 {0xff, 0x01, 0, FIXTURE_INTERFACE_INDEX, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+	info.ip.local, info.ip.remote = MDNS_GROUP, INTERFACE_NODES
+	row, result = darwin_connection_decode(&info)
+	testing.expect_value(t, result, Darwin_Connection_Decode.Present_Without_Zone)
+	testing.expect_value(t, endpoint_text(row.local, row.lport, row.v6), "[ff02::fb]:5353")
+	testing.expect_value(t, endpoint_text(row.remote, row.lport, row.v6), "[ff01::1]:5353")
+
+	// RFC 3306: a unicast-based link-local group encodes a prefix length here, not a zone.
+	PREFIX_GROUP := [16]u8 {0xff, 0x32, 0, 64, 0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 1}
+	info.ip.local, info.ip.remote = PREFIX_GROUP, {}
+	row, result = darwin_connection_decode(&info)
+	testing.expect_value(t, result, Darwin_Connection_Decode.Present)
+	testing.expect(t, row.local == PREFIX_GROUP)
+}

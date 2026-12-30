@@ -573,7 +573,7 @@ ranking_and_churn_memory_stay_exact_and_bounded :: proc(t: ^testing.T) {
 			})
 	}
 
-	ranking_make(app)
+	ranking_make(&app.ranking, &app.sampler)
 	ref_threads: i32
 
 	for p in collections.to_slice(&app.sampler.procs) { ref_threads += p.threads }

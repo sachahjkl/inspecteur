@@ -538,7 +538,7 @@ win_services_work :: proc(data: rawptr) {
 win_services_posted :: proc(data: rawptr, _: u64) {
 	l   := (^Win_Service_List)(data)
 	app := the_app
-	if app == nil { win_service_list_free(l); return }
+	if app == nil || app.closing { win_service_list_free(l); return }
 	s := &app.services
 	win_service_list_free(s.list)
 	s.list      = l

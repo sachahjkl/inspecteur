@@ -1,0 +1,85 @@
+#+build !windows
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
+
+INFO_KEY\   _EM :: 13 // the labels' column
+INFO_WIDTH\ _EM :: 60 // the text's width at most: long lines read badly
+INFO_ICON\  _EM :: 1.6 // a group's icon
+INFO_GROUP_LINE_IDS :: 1000 // Keep the row IDs of consecutive groups disjoint.
+
+Info_Line :: struct { key, value: string }
+Info_Group :: struct { title, icon: string, lines: []Info_Line }
+
+// The report as plain text: a title per group, then "label: value" lines.
+info_text :: proc(groups: []Info_Group) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+
+	for g, i in groups {
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = fmt.write(&b, "{}\n", g.title)
+
+		for l in g.lines { _, _ = fmt.write(&b, "  {}: {}\n", l.key, l.value) }
+	}
+
+	return strings.to_string(&b)
+}
+
+build_information :: proc(app: ^App, em: f32) {
+	section_bar(app, i18n.tr("Information"), info_page_subtitle(app), em, info_actions)
+	groups := info_report(app)
+	screen := info_window_display(app)
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.scroll_y("###info") {
+		ui.space(ui.SPACE_2)
+
+		for g, k in groups {
+			// (the lines straight in the scroll: a wrapped paragraph's height is known only there)
+			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
+			if ui.row(.Center, {}, fmt.temp("###head_{}", k)) {
+				ui.space(ui.SPACE_3)
+				ui.icon(g.icon, em * INFO_ICON_EM, ui.color("accent"))
+				ui.space(ui.ICON_GAP)
+				ui.next({width = ui.text_size(), height = ui.pct(1), font_size = em * 1.15, text_pad = 0})
+				ui.label(fmt.temp("{}###title", g.title))
+			}
+
+			for l, i in g.lines { info_line(l, k * INFO_GROUP_LINE_IDS + i, em) }
+
+			if k == len(groups) - 1 && screen != nil { info_line(screen.?, k * INFO_GROUP_LINE_IDS + len(g.lines), em) }
+
+			ui.space(ui.SPACE_2)
+		}
+	}
+}
+
+// A line: its label, its value (wrapped).
+@(private = "file")
+info_line :: proc(l: Info_Line, i: int, em: f32) {
+	ui.next({width = ui.fill(), height = ui.children_sum()})
+	if ui.row(.Start, {}, fmt.temp("###line_{}", i)) {
+		// (not a gap: the labels line up with their group's title, past the head's lead, icon and gap)
+		ui.spacer(ui.px(math.round(em * ui.SPACE_3) + em * INFO_ICON_EM + math.round(em * ui.ICON_GAP)))
+		if ui.tags("weak") {
+			ui.next({width = ui.px(em * INFO_KEY_EM)})
+			if ui.style({ text_pad = 0 }) { ui.paragraph(fmt.temp("{}###k", ui.text_shown(l.key))) }
+		}
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.px(em * INFO_WIDTH_EM)})
+		if ui.style({ text_pad = 0 }) { ui.paragraph(fmt.temp("{}###v", ui.text_shown(l.value))) }
+		ui.spacer(ui.fill())
+	}
+	ui.space(ui.SPACE_1)
+}
+
+@(private = "file")
+info_actions :: proc(app: ^App, em: f32) {
+	if info_copy_ready(app) { cmd_button(app, "copy_all", lucide.COPY, .Info_Copy, em) }
+	else if tool_button("copy_all", lucide.COPY, cmd_tip(.Info_Copy), false, em, Cmd.Info_Copy) { info_copy(app) }
+	if tool_button("read_again", lucide.REFRESH_CW, cmd_tip(.Read_Again), !information_busy(&app.information), em, Cmd.Read_Again) { refresh_now(app) }
+}

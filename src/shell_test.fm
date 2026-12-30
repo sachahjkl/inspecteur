@@ -1,0 +1,79 @@
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:testing"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+shell_shared_view_keeps_filter_settings_and_section_navigation :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+			ui.palette_destroy(&app.palette)
+			palette_list_destroy(&app.palette_list)
+			prefs_page.destroy(&app.settings_page)
+			// This fixture has no Setup job, install path, or vendor texture.
+			if shell_self_install() { prefs_page.install_end_begin(&app.install) }
+			settings_free(&app.settings)
+			config.prefs_destroy(&app.prefs)
+			ui.line_edit_destroy(&app.search)
+			ui.vlist_destroy(&app.vl)
+			ui.status_destroy(&app.status)
+			table_destroy(&app.table)
+			sampler_destroy(&app.sampler)
+			catalog_destroy(&app.catalog)
+			ranking_destroy(&app.ranking)
+			machine_destroy(&app.machine)
+			mem.free(app.query, context.allocator)
+			mem.free(app, context.allocator)
+		}, app)
+	app.prefs = config.prefs_make()
+	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults())
+	config.register(&app.prefs, PREF_DEFS)
+	config.register(&app.prefs, OS_PREF_DEFS)
+	config.register(&app.prefs, PREF_DEFS_AFTER)
+	app.settings = prefs_read(&app.prefs)
+	if shell_self_install() { prefs_page.install_init(&app.install, &app.prefs, setup_options()) }
+
+	demo: Demo
+	app.demo        = &demo
+	app.tab         = .Processes
+	app.main.user   = app
+	app.main.shared = &app.shared
+	table_columns_init(&app.table)
+	machine_init(&app.machine, &demo)
+
+	window := session.start(t, {
+			user = app, size = WINDOW_SIZE, no_renderer = true,
+			build = proc(window: ^session.Session) {
+				app         := (^App)(window.user)
+				app.main.win = window.win
+				app.icons    = window.state.icon_font
+				app.shared.font = window.state.base_style.font
+				view_build(&app.main, {f32(window.win.size.x), f32(window.win.size.y)})
+			},
+		})
+	testing.expect(t, app.search_key != 0, "the shared Processes view builds its filter")
+	session.key(window, .F, {.Ctrl})
+	session.type_text(window, "Safari")
+	testing.expect_value(t, app.query, "safari")
+	session.key(window, .Space, {.Ctrl})
+	testing.expect(t, app.paused, "the shared refresh command pauses sampling")
+	session.click(window, "settings_button")
+	testing.expect(t, app.settings_open)
+	testing.expect(t, one_copy_launch(&app.main, {}), "plain activation raises the existing window")
+	testing.expect(t, app.settings_open, "plain activation leaves settings open")
+	testing.expect(t, one_copy_launch(&app.main, {args = {"Performance"}}))
+	session.frame(window)
+	testing.expect(t, !app.settings_open)
+	testing.expect_value(t, app.tab, Tab.Performance)
+	testing.expect_value(t, config.string_of(&app.prefs, "view.section"), "performance")
+	session.click(window, "palette_button")
+	testing.expect(t, ui.palette_is_open(&app.palette))
+	app.closing = true
+	testing.expect(t, !one_copy_launch(&app.main, {args = {"Processes"}}))
+	testing.expect_value(t, app.tab, Tab.Performance)
+}

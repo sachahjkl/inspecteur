@@ -1,0 +1,27 @@
+#module inspecteur
+
+#import "std:collections"
+process :: #import "trame:process"
+
+act_signal_own_pid :: proc() -> i32 { return 0 }
+
+act_priority_allowed :: proc(_: i32) -> bool { return true }
+
+act_suspend_state :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
+	return proc_state_now(target.pid, target.start), .Done, 0
+}
+
+act_report_signal :: proc(_: ^App, _: ^Act) -> bool { return false }
+
+act_priority_applied :: proc(app: ^App, a: ^Act) {
+	if p := find_proc(&app.sampler, a.targets.data[0].pid, a.targets.data[0].start); p != nil { p.nice = a.nice }
+}
+
+act_signal_applied :: proc(app: ^App, a: ^Act) {
+	#partial switch a.sig {
+	case .Stop, .Continue:
+		for t in collections.to_slice(&a.targets) {
+			if p := find_proc(&app.sampler, t.pid, t.start); p != nil { p.state = a.sig == .Stop ? .Stopped: .Sleeping }
+		}
+	}
+}

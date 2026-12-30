@@ -1,0 +1,51 @@
+#+build !windows
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+props_request_rejects_replaced_selection :: proc(t: ^testing.T) {
+	PID :: i32(51) // The selected process.
+	START :: u64(1) // Its first observed creation time.
+	REVISION :: u64(1) // The first time the dialog opened.
+	properties := Props {pid = PID, start = START, revision = REVISION}
+	testing.expect(t, props_request_current(&properties, REVISION, PID, START), "the current request can be displayed")
+	testing.expect(t, !props_request_current(&properties, REVISION, PID, START + 1), "a reused PID cannot publish its result")
+	testing.expect(t, !props_request_current(&properties, REVISION, PID + 1, START), "a different process cannot publish its result")
+	properties.revision += 1
+	testing.expect(t, !props_request_current(&properties, REVISION, PID, START), "reopening the same process invalidates the old request")
+}
+
+@(test)
+props_request_clears_pending_after_refusal_and_discard :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	demo: Demo
+	app.demo = &demo
+	state   := &app.main.state
+	defer ui.destroy(state)
+	defer props_destroy(&app.props)
+	slot := &app.props.read_task
+	ring_capacity :: 2 // A full ring forces the reply to use its reservation.
+	ui.post_configure(state, capacity = ring_capacity, overflow = .Fail)
+
+	assert(ui.chores_stop(), "stop any earlier test's chores")
+	props_read(app)
+	testing.expect(t, !ui.task_pending(slot), "refusal leaves Properties ready for another read")
+
+	for _ in 0..<ring_capacity {
+		testing.expect(t, ui.post(state, proc(_: rawptr, _: u64) {}))
+	}
+
+	_ = ui.chores()
+	props_read(app)
+	assert(ui.chores_stop(), "finish the demo reading without draining the post ring")
+	testing.expect(t, ui.task_pending(slot), "the queued reply still owns the request")
+	testing.expect_value(t, ui.post_stats(state).spilled, 1)
+	ui.post_close(state)
+	testing.expect(t, ui.post_discard_closed(state))
+	testing.expect(t, !ui.task_pending(slot), "discard releases the request without running its receiver")
+	testing.expect(t, app.props.data == nil)
+}

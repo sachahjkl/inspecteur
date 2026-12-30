@@ -1,0 +1,52 @@
+#+build !windows
+#+build !darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+process :: #import "trame:process"
+
+Props_Tab :: enum u8 { General, History, Threads, Files, Modules, Environment }
+
+PROPS_TAB_LABELS := [Props_Tab]string {.General = i18n.later("General"), .History = i18n.later("History"), .Threads = i18n.later("Threads"), .Files = i18n.later("Open files"), .Modules = i18n.later("Modules"), .Environment = i18n.later("Environment")}
+
+Props_Native_Data :: struct {}
+Props_Native_State :: struct {}
+
+props_platform_take :: proc(_: ^Props, _: ^Props_Data) {}
+
+props_platform_query :: proc(_: ^Props) -> string { return "" }
+
+props_platform_listed :: proc(tab: Props_Tab) -> bool { return tab != .General && tab != .History }
+
+props_platform_dirty :: proc(_: ^Props) -> bool { return false }
+
+props_platform_gone :: proc(_: ^Props_Data) -> bool { return false }
+
+props_platform_sample_exit :: proc() -> bool { return true }
+
+props_platform_read :: proc(d: ^Props_Data, pid: i32, start: u64, tab: Props_Tab, demo: ^Demo, _: string) {
+	a        := arena_allocator(&d.arena)
+	d.threads = collections.array_make(Thread_Row, 0, a)
+	d.files   = collections.array_make(File_Row, 0, a)
+	d.modules = collections.array_make(Module_Row, 0, a)
+	d.env     = collections.array_make(string, 0, a)
+	if demo != nil { demo_props_read(demo, pid, d, a); return }
+	switch tab {
+	case .General:
+		d.cwd, d.cwd_read = proc_cwd(pid, start, a)
+		if set, res, _ := process.affinity(pid, start); res == .Done {
+			cpus := collections.array_make(bool, process.CPU_SET_MAX, context.temp_allocator)
+
+			for i in 0..<process.CPU_SET_MAX { _ = collections.append(&cpus, process.cpu_set_has(set, i)) }
+
+			d.cpus = (strings.clone(cpu_list_text(collections.to_slice(&cpus)), a) or_else "")
+		}
+	case .History: // (the sampler's: Proc.hist)
+	case .Threads: d.list_read = proc_threads(pid, start, &d.threads, a)
+	case .Files: d.list_read = proc_files(pid, start, &d.files, a)
+	case .Modules: d.list_read = proc_modules(pid, start, &d.modules, a)
+	case .Environment: d.list_read = proc_environment(pid, start, &d.env, a)
+	}
+}

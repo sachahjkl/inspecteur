@@ -6,19 +6,28 @@ toolbox :: #import "trame:toolbox"
 
 @(test)
 inspecteur_darwin_build_uses_the_macos_sdk :: proc(t: ^testing.T) {
-	options := build_options()
-	testing.expect(t, .Darwin in toolbox.project_systems(options.project))
-	plan := toolbox.formula_build_plan({
-			pkg         = options.src,
-			out         = options.program,
-			target      = "darwin",
-			collections = toolbox.project_collections(options.project),
-			link_native = !options.native_carried,
-		})
-	testing.expect(t, slice.contains(plan.compile_cmd, "darwin"))
-	testing.expect(t, slice.contains(plan.link_cmd, "-mmacosx-version-min=13.0"))
-	testing.expect(t, slice.contains(plan.link_cmd, "AppKit"))
-	testing.expect(t, slice.contains(plan.link_cmd, "Metal"))
-	testing.expect(t, !slice.contains(plan.link_cmd, "-no-pie"))
-	testing.expect(t, !slice.contains(plan.link_cmd, "-lfontconfig"))
+	testing.expect(t, .Darwin in toolbox.project_systems(project()))
+
+	for test in [false, true] {
+		options := darwin_build_options("build/build_plan", release = !test, test = test)
+		plan    := toolbox.formula_build_plan(options)
+		testing.expect(t, slice.contains(plan.compile_cmd, "darwin"))
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "--test"), test)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DARWIN_DESKTOP_TEST=true"), test)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "TOOLKIT_BLOCKING_CHECK=true"), test)
+		testing.expect(t, slice.contains(plan.link_cmd, "-mmacosx-version-min=13.0"))
+
+		for framework in ["AppKit", "Metal", "IOKit", "Security"] {
+			linked := false
+
+			for argument, index in plan.link_cmd {
+				if index > 0 && plan.link_cmd[index - 1] == "-framework" && argument == framework { linked = true; break }
+			}
+
+			testing.expect(t, linked, framework)
+		}
+
+		testing.expect(t, !slice.contains(plan.link_cmd, "-no-pie"))
+		testing.expect(t, !slice.contains(plan.link_cmd, "-lfontconfig"))
+	}
 }

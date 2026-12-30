@@ -1,0 +1,105 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:testing"
+process :: #import "trame:process"
+#import "trame:ui"
+
+@(test)
+darwin_action_suspend_reports_replaced_gone_and_denied :: proc(t: ^testing.T) {
+	pid :: max(i32) // A synthetic PID outside the Darwin process namespace.
+	start_seconds :: u64(1_700_000_000)
+	start_fraction :: u64(123_456) // Compare the full stamp, including the fractional field.
+	start := darwin_reader_stamp({pid = u32(pid), .start_seconds, start_microseconds = start_fraction}, pid)
+	app   := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate the app"); return }
+	defer mem.free(app, context.allocator)
+	defer ui.status_destroy(&app.status)
+	action := Act {kind = .Suspend, name = "fixture"}
+	defer collections.destroy(&action.targets)
+	if !testing.expect(t, collections.append(&action.targets, Target { pid, start }) == .None) do return
+	dispatch :: proc(_: i32, _: u64, _: process.Signal) -> (process.Act_Result, int) {
+		panic("an unverified target must not reach signal dispatch")
+	}
+
+	replaced :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
+		return darwin_action_state(target, proc "c" (pid, _: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
+				(^Darwin_Process_Bsd)(buffer)^ = {pid = u32(pid), .start_seconds, start_microseconds = start_fraction + 1}
+				return capacity
+			})
+	}
+
+	refused :: proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 { return 0 }
+
+	missing :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
+		return darwin_action_state(target, refused, proc "contextless" () -> posix.Errno { return .ESRCH })
+	}
+
+	denied :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
+		return darwin_action_state(target, refused, proc "contextless" () -> posix.Errno { return .EPERM })
+	}
+	cases := []struct {
+		read_state: type_of(act_suspend_state),
+		result:     process.Act_Result,
+		reason:     int,
+		message:    string,
+	} {
+		{replaced, .Gone, 0, "fixture has ended already"},
+		{missing, .Gone, int(posix.Errno.ESRCH), "fixture has ended already"},
+		{denied, .Denied, int(posix.Errno.EPERM), "Access denied for fixture"},
+	}
+
+	for example in cases {
+		act_suspend(&action, example.read_state, dispatch)
+		testing.expect_value(t, action.result, example.result)
+		testing.expect_value(t, action.errno, example.reason)
+		testing.expect_value(t, action.sent, 0)
+		signal_said(app, &action)
+		testing.expect_value(t, app.status.text, example.message)
+	}
+}
+
+@(test)
+darwin_action_signals_match_owned_child :: proc(t: ^testing.T) {
+	child_lifetime :: "60" // Let the test signal the child before sleep can finish on a slow runner.
+	exit_limit :: 5 * time.Second // Bound both the expected exit and cleanup.
+	signal_status_base :: 128 // Formula reports Darwin signal exit status as 128 plus the signal number.
+	terminate_signal :: 15 // SIGTERM in the Darwin ABI.
+
+	child, err := process.start({command = {"/bin/sleep", child_lifetime}})
+	if !testing.expect_value(t, err, os.Error.None) do return
+	exited := false
+	defer {
+		if !exited {
+			_    = os.process_kill(&child)
+			_, _ = os.process_wait(&child, exit_limit)
+		}
+		_ = os.process_close(&child)
+	}
+
+	pid      := i32(child.pid)
+	_, start := darwin_reader_bsd(pid, proc_pidinfo)
+	if !testing.expect(t, start > 0, "identify the owned child with the application's reader") do return
+	action := Act {sig = .Terminate}
+	defer collections.destroy(&action.targets)
+	replacement_start := start + 1 // A different creation stamp for the same PID.
+	if !testing.expect(t, collections.append(&action.targets, Target { pid, replacement_start }) == .None, "record the stale target") do return
+	act_signals(&action, i32(os.pid()))
+	if !testing.expect_value(t, action.gone, 1) || !testing.expect_value(t, action.sent, 0) do return
+	state, _ := os.process_wait(&child, 0)
+	exited    = state.exited
+	if !testing.expect(t, !exited, "the stale identity did not stop the child") do return
+
+	action.targets.data[0].start = start
+	act_signals(&action, i32(os.pid()))
+	if !testing.expect_value(t, action.sent, 1) do return
+	state, wait_error := os.process_wait(&child, exit_limit)
+	exited = state.exited
+	testing.expect_value(t, wait_error, os.Error.None)
+	testing.expect(t, exited)
+	testing.expect_value(t, state.exit_code, signal_status_base + terminate_signal)
+}

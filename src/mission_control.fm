@@ -256,9 +256,9 @@ mission_panel :: proc(app: ^App, p: Mission_Panel, em: f32) {
 		case .Health: mission_health(app, em)
 		case .Cpu: mission_busiest(app, em, false)
 		case .Memory: mission_busiest(app, em, true)
-		case .Services: mission_services(app, em)
+		case .Services: mission_service_panel(app, em)
 		case .Network: mission_network(app, em)
-		case .Startup: mission_startup(app, em)
+		case .Startup: mission_startup_panel(app, em)
 		case .System: mission_system(app, em)
 		}
 	}
@@ -274,7 +274,11 @@ mission_machine :: proc(app: ^App, em: f32) {
 	if ui.row(id = "###mc_graphs") {
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
-		if ui.column(id = "###mc_cpu") { captioned_graph(app, "mc_cpu_graph", i18n.tr("CPU"), []Series { { &m.cpu_hist, hue(app, HUE_CPU), "" } }, 100, percent_top, em, ui.fill()) }
+		if ui.column(id = "###mc_cpu") {
+			// Capture waits for this graph to contain a measurement, even when it is zero.
+			id := m.cpu_available && m.cpu_hist.count > 0 ?"mc_cpu_graph": "mc_cpu_graph_empty"
+			captioned_graph(app, id, i18n.tr("CPU"), []Series {{&m.cpu_hist, hue(app, HUE_CPU), ""}}, 100, percent_top, em, ui.fill())
+		}
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
 		if ui.column(id = "###mc_mem") { captioned_graph(app, "mc_mem_graph", i18n.tr("Memory"), []Series { { &m.mem_hist, hue(app, HUE_MEMORY), "" } }, 100, percent_top, em, ui.fill()) }
@@ -293,8 +297,9 @@ mission_health :: proc(app: ^App, em: f32) {
 
 	for f in findings { worst = max(worst, f.level) }
 
-	tag  := worst == .Bad ?"bad": worst == .Warn ?"warn": "good"
-	word := worst == .Bad ?i18n.tr("Struggling"): worst == .Warn ?i18n.tr("Under strain"): i18n.tr("Healthy")
+	tag  := worst == .Bad ?"bad": worst == .Warn ?"warn": worst == .Unknown ?"weak": "good"
+	word := worst == .Bad ?i18n.tr("Struggling"): worst == .Warn ?i18n.tr("Under strain"):
+	worst == .Unknown ?i18n.tr("Health unknown"): i18n.tr("Healthy")
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), axis = .X, cross = .Center})
 	if ui.row(.Center, {}, "###mc_health_head") {
 		ui.space(ui.SPACE_3)
@@ -302,11 +307,13 @@ mission_health :: proc(app: ^App, em: f32) {
 			ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, font_size = em * 1.25})
 			ui.label(fmt.temp("{}###mc_health_word", word))
 		}
-		ui.space(ui.SPACE_2)
-		if ui.tags("weak") {
-			ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-			cpu_txt := fmt.temp(i18n.tr("CPU {}"), percent_text(f64(app.machine.cpu)))
-			ui.label(fmt.temp("{}###mc_health_cpu", cpu_txt))
+		if app.machine.cpu_available {
+			ui.space(ui.SPACE_2)
+			if ui.tags("weak") {
+				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
+				cpu_txt := fmt.temp(i18n.tr("CPU {}"), percent_text(f64(app.machine.cpu)))
+				ui.label(fmt.temp("{}###mc_health_cpu", cpu_txt))
+			}
 		}
 		ui.spacer(ui.fill())
 		// (i): every finding, in its words
@@ -321,7 +328,8 @@ mission_health :: proc(app: ^App, em: f32) {
 					for f, k in findings {
 						ui.next({width = ui.fill()})
 						// (a tooltip's: it goes when the pointer moves, so nothing selects in it; the diagnosis has the words)
-						if ui.style({ text_pad = em * ui.SPACE_1 }) { ui.paragraph(fmt.temp("{} {}###f{}", f.level == .Bad ?"●": f.level == .Warn ?"▲": "✓", ui.text_shown(f.text), k), selectable = false) }
+						symbol := f.level == .Bad ?"●": f.level == .Warn ?"▲": f.level == .Unknown ?"–": "✓"
+						if ui.style({ text_pad = em * ui.SPACE_1 }) { ui.paragraph(fmt.temp("{} {}###f{}", symbol, ui.text_shown(f.text), k), selectable = false) }
 					}
 
 					if ui.tags("weak") {
@@ -340,7 +348,7 @@ mission_health :: proc(app: ^App, em: f32) {
 	d.grid        = ui.color("border")
 	d.scale, d.em = ui.scale(), em
 	d.phase, d.flash = 1, 0
-	if ui.animations_on() {
+	if app.machine.cpu_available && ui.animations_on() {
 		since := time.duration_milliseconds(time.monotonic_since(app.machine.cpu_at))
 		moving: bool
 		d.phase, d.flash, moving = pulse_motion(since, f64(app.settings.refresh_ms), app.machine.cpu)
@@ -492,7 +500,9 @@ mission_busiest :: proc(app: ^App, em: f32, memory: bool) {
 		p     := procs[i]
 		value := memory ?timefmt.size(i64(p.private)): percent_text(f64(p.cpu), 1)
 		share := memory ?f32(p.private) / most: p.cpu / most
-		if mission_line(app, fmt.temp("mc_{}_{}", memory ?"mem": "cpu", k), p.name, fmt.temp(i18n.tr("PID {}"), p.pid), value, share, "", em, { kind = .Process, pid = p.pid, start = p.start }) {
+		line: Mission_Line
+		if mission_process_available(&p) { line = { kind = .Process, pid = p.pid, start = p.start } }
+		if mission_line(app, fmt.temp("mc_{}_{}", memory ?"mem": "cpu", k), p.name, fmt.temp(i18n.tr("PID {}"), p.pid), value, share, "", em, line) && line.kind == .Process {
 			processes_reveal(app, p.pid, p.start)
 		}
 	}
@@ -503,20 +513,37 @@ mission_busiest :: proc(app: ^App, em: f32, memory: bool) {
 mission_network :: proc(app: ^App, em: f32) {
 	m := &app.machine
 	c := &app.connections
-	// (counted when the sockets were read: connections_count)
-	mission_note(fmt.temp(i18n.tr("{} now; {} listening, {} connected"), timefmt.rate(m.net_rate, {bits = true}), c.listening, c.connected), em)
+	if mission_network_rate_available(app) {
+		rate := timefmt.rate(m.net_rate, {bits = true})
+		if c.status.observed {
+			mission_note(fmt.temp(i18n.tr("{} now; {} listening, {} connected"), rate, c.listening, c.connected), em)
+		} else {
+			mission_note(fmt.temp(i18n.tr("{} now"), rate), em)
+		}
+	} else if c.status.observed {
+		mission_note(fmt.temp(i18n.tr("{} listening, {} connected"), c.listening, c.connected), em)
+	}
+	if note := connections_access_note(c); note != "" { mission_note(note, em) }
 	list := collections.to_slice(&c.holders)
 	most := len(list) > 0 ?f32(list[0].n): 1
 
-	for h, k in list[:min(len(list), MISSION_TOP)] {
-		name := fmt.temp(i18n.tr("PID {}"), h.pid)
-		// (by its pid alone: a socket's process often comes with no start time)
-		start := h.start
-		if q := find_pid(&app.sampler, h.pid); q != nil && !q.ended { name, start = q.name, q.start }
-		if mission_line(app, fmt.temp("mc_net_{}", k), name, fmt.temp(i18n.tr("PID {}"), h.pid), fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, { kind = .Process, pid = h.pid, .start }) {
-			mission_show_connections(app, h.pid)
+	for h in list[:min(len(list), MISSION_TOP)] {
+		pid := fmt.temp(i18n.tr("PID {}"), h.pid)
+		name, detail := pid, ""
+		target       := Target {h.pid, h.start}
+		process      := mission_socket_owner(&app.sampler, h)
+		if process != nil {
+			target.start = process.start
+			if process.name != "" { name, detail = process.name, pid }
+		}
+		line: Mission_Line
+		if mission_socket_navigation_available(process) { line = { kind = .Process, pid = target.pid, start = target.start } }
+		if mission_line(app, fmt.temp("mc_net_{}:{}", h.pid, h.start), name, detail, fmt.temp(i18n.tr(h.n, "{} socket", "{} sockets"), h.n), f32(h.n) / most, "", em, line) {
+			mission_connections_filter(app, target)
 		}
 	}
+
+	if mission_more(app, "mc_open_connections", i18n.tr("Show in Connections"), em) { tab_show(app, .Connections) }
 }
 
 // A line of a list panel: its name, a faint detail, its value at the right, a bar of its share (-1: none), in the
@@ -530,10 +557,12 @@ mission_network :: proc(app: ^App, em: f32) {
 mission_line :: proc(app: ^App, id, name, detail, value: string, share: f32, tag: string, em: f32, line: Mission_Line) -> bool {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.9)), axis = .X, cross = .Center})
 	ui.push_tags("list_row")
-	b := ui.build_box({.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###{}", id))
+	flags := ui.Box_Flags {}
+	if line.kind != .None { flags = { .Clickable, .Draw_Hot_Effects, .Hot_Within } }
+	b := ui.build_box(flags, fmt.temp("###{}", id))
 	ui.pop_tags()
-	b.cursor = .Hand
-	sig     := ui.signal(b)
+	if line.kind != .None { b.cursor = .Hand }
+	sig := ui.signal(b)
 	// (the row's width at the last layout: 0 at its first build, shown whole then)
 	wide := b.size.x <= 0 || b.size.x >= em * MISSION_FULL_EM
 	bar  := b.size.x <= 0 || b.size.x >= em * MISSION_BAR_EM
@@ -591,29 +620,27 @@ mission_line_menu :: proc(app: ^App, em: f32) {
 			ui.menu_close()
 		case .Process:
 			p := find_proc(&app.sampler, line.pid, line.start)
-			if p == nil { ui.menu_close(); return }
+			if !mission_process_available(p) { ui.menu_close(); return }
 			if ui.menu_item(i18n.tr("Show in Processes"), icon = lucide.LAYOUT_LIST, icon_font = app.icons).clicked { processes_reveal(app, p.pid, p.start) }
 			if ui.menu_item(cmd_label(.Properties), icon = COMMANDS[.Properties].icon, icon_font = app.icons).clicked {
 				props_open(app, p.pid, p.start)
 			}
 			ui.menu_separator()
-			if ui.menu_item(cmd_label(.Go_To_Service), icon = COMMANDS[.Go_To_Service].icon, disabled = !proc_has_service(p), icon_font = app.icons).clicked { go_to_service(app, p) }
-			if ui.menu_item(i18n.tr("Show its connections"), icon = lucide.GLOBE, icon_font = app.icons).clicked { mission_show_connections(app, p.pid) }
+			if cmd_listed(.Go_To_Service) {
+				if ui.menu_item(cmd_label(.Go_To_Service), icon = COMMANDS[.Go_To_Service].icon, disabled = !proc_has_service(p), icon_font = app.icons).clicked { go_to_service(app, p) }
+			}
+			if ui.menu_item(i18n.tr("Show its connections"), icon = lucide.GLOBE, icon_font = app.icons).clicked { mission_connections_filter(app, { p.pid, p.start }) }
 			ui.menu_separator()
 			if ui.menu_item(cmd_label(.Open_Location), icon = COMMANDS[.Open_Location].icon, disabled = p.exe == "", icon_font = app.icons).clicked { open_location(app, p) }
-			if ui.menu_item(cmd_label(.Copy_Command), icon = COMMANDS[.Copy_Command].icon, disabled = p.cmdline == "", icon_font = app.icons).clicked { copy_command(app, p) }
+			if cmd_listed(.Copy_Command) {
+				if ui.menu_item(cmd_label(.Copy_Command), icon = COMMANDS[.Copy_Command].icon, disabled = p.cmdline == "", icon_font = app.icons).clicked { copy_command(app, p) }
+			}
 		case .Service:
-			mission_service_menu_items(app, line.name)
+			mission_service_menu(app, line.name)
 		case .Startup:
-			if ui.menu_item(i18n.tr("Show in Startup"), icon = lucide.POWER, icon_font = app.icons).clicked { tab_show(app, .Startup) }
+			mission_startup_menu(app, line.name)
 		}
 	}
-}
-
-// Connections, filtered on the process's pid.
-mission_show_connections :: proc(app: ^App, pid: i32) {
-	tab_show(app, .Connections)
-	ui.line_edit_set(&app.search, fmt.temp("{}", pid))
 }
 
 mission_note :: proc(text: string, em: f32) {

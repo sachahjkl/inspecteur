@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 #module inspecteur
 
 // A service's journal on its own (Ctrl+Shift+J, or the button of the details' journal): a view per service (its

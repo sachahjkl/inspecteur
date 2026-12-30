@@ -1,0 +1,74 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:i18n"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+darwin_gpu_inventory_keeps_vendor_and_leaves_counters_absent :: proc(test: ^testing.T) {
+	facts  := darwin_info_read(true)
+	reader := Gpu_Reader {devices = facts.metal, enumerated = true}
+	snapshot: Gpu_Snapshot
+
+	// Hiding GPU columns or leaving Performance must keep the same hardware inventory.
+	for wanted in [false, true, false] {
+		gpu_read(&reader, &snapshot, wanted)
+		if !testing.expect(test, snapshot.count == facts.metal.count) do return
+		reading := &snapshot.gpus[0]
+		testing.expect_value(test, gpu_name(reading), "Apple M2")
+		testing.expect_value(test, reading.vendor, "Apple")
+		testing.expect(test, reading.inventory_only && !reading.has_util && !reading.has_mem && !reading.has_temp &&
+			!reading.has_power && !reading.has_clock)
+		testing.expect_value(test, snapshot.proc_count, 0)
+	}
+
+	previous := i18n.current()
+	defer i18n.use(previous)
+	i18n.use(nil)
+	app := mem.new(App, context.allocator) or_else nil
+	if !testing.expect(test, app != nil) do return
+	defer mem.free(app, context.allocator)
+	defer collections.destroy(&app.machine.gpus)
+	app.device        = {.Gpu, 0}
+	snapshot.readings = 1
+	if !testing.expect(test, gpu_sample_read(&app.machine, &snapshot, true)) do return
+	gpu := &app.machine.gpus.data[0]
+	testing.expect(test, gpu.util_hist.count == 0 && gpu.mem_hist.count == 0 && gpu.temp_hist.count == 0)
+
+	// Leave room for the GPU detail columns without creating a graphics device.
+	size :: [2]int {1000, 480}
+	screen := session.start(test, { .size, user = app, no_renderer = true, build = proc(screen: ^session.Session) {
+				app := (^App)(screen.user)
+				build_performance(app, ui.font_size())
+			}})
+	session.frame(screen)
+	row := session.get(screen, "d0", within = session.get(screen, "details"))
+	testing.expect_value(test, session.get(screen, "l", within = row).text, "Vendor")
+	testing.expect_value(test, session.get(screen, "v", within = row).text, "Apple")
+	testing.expect(test, session.find(screen, "none") != nil)
+	testing.expect(test, session.find(screen, "d1", within = session.get(screen, "details")) == nil, "no inferred GPU power state")
+	testing.expect(test, session.find(screen, "gpu_util") == nil && session.find(screen, "gpu_mem") == nil)
+	device := session.get(screen, "dev_4_0")
+	testing.expect(test, session.find(screen, "spark", within = device) == nil)
+}
+
+@(test)
+darwin_gpu_demo_retains_utilization_memory_and_process_samples :: proc(t: ^testing.T) {
+	demo := Demo {start = time.instant_now()}
+	m: Machine
+	defer machine_destroy(&m)
+	machine_darwin_gpu_sample(&m, &demo, true)
+	if !testing.expect(t, m.gpus.count == 1) do return
+	gpu := &m.gpus.data[0]
+	testing.expect(t, gpu.read.has_util && gpu.read.has_mem && !gpu.read.inventory_only)
+	testing.expect(t, gpu.util_hist.count == 1 && gpu.mem_hist.count == 1 && gpu.temp_hist.count == 1)
+	_, process_readings := gpu_procs(&m)
+	testing.expect(t, process_readings)
+	machine_darwin_gpu_sample(&m, &demo, true)
+	testing.expect_value(t, gpu.util_hist.count, 1)
+}

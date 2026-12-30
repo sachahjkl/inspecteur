@@ -36,7 +36,7 @@ main :: proc() {
 	p    := project()
 	r    := release.commands(release_config(p))
 	l    := toolbox.licence_commands(LICENCE_TOOL)
-	b    := toolbox.build_commands(build_options())
+	b    := platform_build_commands()
 	cmds := collections.array_make(toolbox.Command, 20, context.temp_allocator)
 	_ = collections.append_slice(&cmds, []toolbox.Command {
 			b[0], b[1], b[2],
@@ -54,5 +54,6 @@ main :: proc() {
 			site_command(),
 			l[0], l[1],
 		})
+	platform_commands(&cmds)
 	toolbox.tool_main("inspecteurtool", collections.to_slice(&cmds), toolbox.ROOT_MARK_DEFAULT)
 }

@@ -1,0 +1,224 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+timefmt :: #import "trame:timefmt"
+#import "trame:ui"
+
+@(private = "file")
+darwin_info_access_text :: proc(access: Darwin_Info_Access) -> string {
+	if access == .Denied do return i18n.tr("Access denied")
+	return i18n.tr("Unavailable")
+}
+
+@(private = "file")
+darwin_info_string_text :: proc(text: Darwin_Info_String) -> string {
+	if text.access == .Read do return text.value
+	return darwin_info_access_text(text.access)
+}
+
+@(private = "file")
+darwin_info_version_text :: proc(version: Darwin_Info_String) -> string {
+	if version.access == .Read do return fmt.temp("macOS {}", version.value)
+	return darwin_info_access_text(version.access)
+}
+
+@(private = "file")
+darwin_info_digits :: proc(number: Darwin_Info_Number) -> string {
+	if number.access == .Read do return fmt.temp("{}", number.value)
+	return darwin_info_access_text(number.access)
+}
+
+@(private = "file")
+darwin_info_size :: proc(number: Darwin_Info_Number) -> string {
+	if number.access == .Read && number.value <= u64(max(i64)) do return timefmt.size(i64(number.value))
+	return darwin_info_access_text(number.access)
+}
+
+@(private = "file")
+darwin_info_yes_no :: proc(value: bool) -> string {
+	return value ?i18n.tr("Yes"): i18n.tr("No")
+}
+
+darwin_info_groups :: proc(facts: ^Darwin_Info_Facts) -> []Info_Group {
+	system := collections.array_make(Info_Line, 0, context.temp_allocator)
+	_ = collections.append_slice(&system, []Info_Line {
+			{i18n.tr("Version"), darwin_info_version_text(facts.version)},
+			{i18n.tr("Build"), darwin_info_string_text(facts.build)},
+			{i18n.tr("Model identifier"), darwin_info_string_text(facts.model)},
+		})
+	hardware := collections.array_make(Info_Line, 0, context.temp_allocator)
+	_ = collections.append_slice(&hardware, []Info_Line {
+			{i18n.tr("Chip"), darwin_info_string_text(facts.chip)},
+			{i18n.tr("Physical cores"), darwin_info_digits(facts.cores)},
+			{i18n.tr("Logical processors"), darwin_info_digits(facts.logical_processors)},
+			{i18n.tr("Installed memory"), darwin_info_size(facts.memory)},
+		})
+	session := collections.array_make(Info_Line, 0, context.temp_allocator)
+	if facts.session.access == .Read {
+		_ = collections.append_slice(&session, []Info_Line {
+				{i18n.tr("Graphics access"), darwin_info_yes_no(facts.session.graphics)},
+				{i18n.tr("Terminal"), darwin_info_yes_no(facts.session.terminal)},
+				{i18n.tr("Remote login"), darwin_info_yes_no(facts.session.remote)},
+			})
+	} else {
+		_ = collections.append(&session, {i18n.tr("Caller session"), darwin_info_access_text(facts.session.access)})
+	}
+	groups := collections.array_make(Info_Group, 0, context.temp_allocator)
+	_ = collections.append_slice(&groups, []Info_Group {
+			{i18n.tr("macOS"), lucide.MONITOR, collections.to_slice(&system)},
+			{i18n.tr("Hardware"), lucide.CPU, collections.to_slice(&hardware)},
+			{i18n.tr("Session"), lucide.APP_WINDOW, collections.to_slice(&session)},
+			{i18n.tr("Graphics"), lucide.APP_WINDOW, darwin_info_graphics_lines(&facts.metal)},
+			{i18n.tr("Displays"), lucide.MONITOR, darwin_info_display_lines(&facts.displays)},
+		})
+	return collections.to_slice(&groups)
+}
+
+@(private = "file")
+darwin_info_graphics_lines :: proc(capabilities: ^Darwin_Info_Metal) -> []Info_Line {
+	lines := collections.array_make(Info_Line, 0, context.temp_allocator)
+	if !capabilities.complete {
+		_ = collections.append(&lines, {i18n.tr("Metal devices"), i18n.tr("Some device information is unavailable.")})
+	} else if capabilities.count == 0 {
+		_ = collections.append(&lines, {i18n.tr("Metal devices"), i18n.tr("No Metal devices reported.")})
+	}
+
+	for &device, index in capabilities.devices[:capabilities.count] {
+		name := string(device.name[:device.name_length])
+		if name == "" { name = i18n.tr("Name unavailable") }
+		limit := i18n.tr("Unavailable")
+		if device.maximum_buffer > 0 { limit = darwin_info_size({ device.maximum_buffer, .Read }) }
+		budget := i18n.tr("Unavailable")
+		if device.recommended_working_set > 0 { budget = darwin_info_size({ device.recommended_working_set, .Read }) }
+		_ = collections.append_slice(&lines, []Info_Line {
+				{fmt.temp(i18n.tr("Metal device {}"), index + 1), name},
+				{i18n.tr("Unified memory"), darwin_info_yes_no(device.unified_memory)},
+				{i18n.tr("Recommended working set"), budget},
+				{i18n.tr("Maximum buffer size"), limit},
+				{i18n.tr("Metal ray tracing"), darwin_info_yes_no(device.ray_tracing)},
+			})
+	}
+
+	if capabilities.truncated {
+		_ = collections.append(&lines, {i18n.tr("Metal devices"), i18n.tr("Additional devices omitted.")})
+	}
+	_ = collections.append(&lines, {i18n.tr("Live GPU counters"), i18n.tr("Public Metal APIs do not report system-wide GPU utilization or device memory use.")})
+	return collections.to_slice(&lines)
+}
+
+@(private = "file")
+darwin_info_display_lines :: proc(displays: ^Darwin_Info_Displays) -> []Info_Line {
+	lines := collections.array_make(Info_Line, 0, context.temp_allocator)
+	if displays.count == 0 {
+		status := i18n.tr("No online displays reported.")
+		if !displays.listed { status = i18n.tr("Display information is unavailable in this session.") }
+		_ = collections.append(&lines, {i18n.tr("Online displays"), status})
+	}
+
+	for display, index in displays.displays[:displays.count] {
+		label := fmt.temp(i18n.tr("Display {}"), index + 1)
+		if display.builtin { label = fmt.temp(i18n.tr("Built-in display {}"), index + 1) }
+		mode := i18n.tr("Current display mode unavailable")
+		if display.width > 0 && display.height > 0 {
+			mode = fmt.temp(i18n.tr("{}×{} mode size"), display.width, display.height)
+			if display.pixel_width > 0 && display.pixel_height > 0 {
+				if display.width == display.pixel_width && display.height == display.pixel_height {
+					mode = fmt.temp(i18n.tr("{}×{} pixels"), display.pixel_width, display.pixel_height)
+				} else {
+					mode = fmt.temp(i18n.tr("{}; {}×{} pixels"), mode, display.pixel_width, display.pixel_height)
+				}
+			}
+			if display.rate > 0 {
+				mode = fmt.temp(i18n.tr("{}; {:.2f} Hz"), mode, display.rate)
+			} else {
+				mode = fmt.temp(i18n.tr("{}; refresh rate unavailable"), mode)
+			}
+		}
+		_ = collections.append(&lines, {label, mode})
+	}
+
+	if displays.truncated {
+		_ = collections.append(&lines, {i18n.tr("Online displays"), i18n.tr("Additional displays omitted.")})
+	}
+	return collections.to_slice(&lines)
+}
+
+info_report :: proc(app: ^App) -> []Info_Group {
+	if data := app.information.data; data != nil do return darwin_info_groups(&data.facts)
+	return nil
+}
+
+info_copy_ready :: proc(app: ^App) -> bool { return app.information.data != nil }
+
+info_page_subtitle :: proc(app: ^App) -> string {
+	if app.information.data == nil {
+		if information_busy(&app.information) do return i18n.tr("Reading…")
+		return i18n.tr("Refresh to read information about this Mac.")
+	}
+	if information_busy(&app.information) do return i18n.tr("Refreshing…")
+	return i18n.tr("This Mac")
+}
+
+info_window_display :: proc(app: ^App) -> Maybe(Info_Line) {
+	if app.information.data == nil || app.information.demo do return nil
+	size  := app.screen_size
+	value := i18n.tr("Unavailable")
+	if size.x > 0 && size.y > 0 {
+		value = fmt.temp(i18n.tr("{}×{} backing pixels"), size.x, size.y)
+	}
+	return Info_Line {i18n.tr("This window's screen"), value}
+}
+
+darwin_info_copy_text :: proc(app: ^App) -> string {
+	text := info_text(info_report(app))
+	if screen := info_window_display(app); screen != nil {
+		return fmt.temp("{}  {}: {}\n", text, screen.?.key, screen.?.value)
+	}
+	return text
+}
+
+info_copy :: proc(app: ^App) {
+	if !info_copy_ready(app) {
+		say(app, i18n.tr("No information to copy yet."))
+		return
+	}
+	if platform.clipboard_set_later(app.main.win, { text = darwin_info_copy_text(app) }) {
+		say(app, i18n.tr("Copy requested"))
+	} else {
+		say(app, i18n.tr("Could not queue the clipboard copy."))
+	}
+}
+
+mission_system :: proc(app: ^App, em: f32) {
+	line_height_em :: 1.7 // Use the compact Mission Control facts layout.
+	label_width_em :: 7
+	data := app.information.data
+	if data == nil { mission_note(info_page_subtitle(app), em); return }
+	facts := &data.facts
+	lines := [4]Info_Line {
+		{i18n.tr("System"), darwin_info_version_text(facts.version)},
+		{i18n.tr("Computer"), darwin_info_string_text(facts.model)},
+		{i18n.tr("Chip"), darwin_info_string_text(facts.chip)},
+		{i18n.tr("Memory"), darwin_info_size(facts.memory)},
+	}
+
+	for fact, index in lines {
+		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * line_height_em)), axis = .X, cross = .Center})
+		if ui.row(.Center, {}, fmt.temp("###mc_sys_{}", index)) {
+			ui.space(ui.SPACE_3)
+			if ui.tags("weak") {
+				ui.next({width = ui.px(em * label_width_em), height = ui.pct(1), text_pad = 0})
+				ui.label(fmt.temp("{}###k", fact.key))
+			}
+			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
+			ui.label_tip(fmt.temp("{}###v", ui.text_shown(fact.value)))
+		}
+	}
+
+	if mission_more(app, "mc_system_more", i18n.tr("Information"), em) { tab_show(app, .Information) }
+}

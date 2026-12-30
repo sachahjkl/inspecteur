@@ -1,0 +1,71 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:tasks"
+#import "trame:ui"
+
+@(test)
+darwin_connections_refusal_and_drop_release_the_reader :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	connections_init(&app.connections, app)
+	defer connections_destroy(&app.connections)
+	state := &app.main.state
+	ui.post_configure(state)
+	defer ui.destroy(state)
+	pool := ui.chores()
+	defer assert(ui.chores_stop(), "join Connections before releasing its owner")
+
+	connections_request(app) // No window is attached, so the worker never scans the host.
+	wait_limit :: 5 * time.Second // Fail if the Connections worker does not return.
+	if !testing.expect(t, tasks.wait_rest(pool, wait_limit)) do return
+	testing.expect(t, app.connections.busy.load(.Acquire) && ui.posts_pending(state))
+	ui.post_close(state)
+	testing.expect(t, ui.post_discard_closed(state))
+	testing.expect(t, !app.connections.busy.load(.Acquire) && !app.connections.read)
+
+	connections_request(app)
+	testing.expect(t, !app.connections.busy.load(.Acquire) && !ui.posts_pending(state))
+}
+
+@(test)
+mission_darwin_socket_holder_counts_distinct_lifetimes :: proc(t: ^testing.T) {
+	// Each start is a Unix microsecond timestamp. The greater timestamp is a later lifetime of the same PID.
+	first :: Target {pid = 42, start = 1_700_000_000_000_000}
+	second :: Target {pid = first.pid, start = 1_700_000_001_000_000}
+	sample: Connections_Snapshot
+	sample.sockets = collections.array_make(Socket, allocator = context.temp_allocator)
+	_ = collections.append(&sample.sockets, Socket {pid = first.pid, start = first.start})
+	_ = collections.append(&sample.sockets, Socket {pid = second.pid, start = second.start})
+	_ = collections.append(&sample.sockets, Socket {pid = first.pid, start = first.start})
+	_ = collections.append(&sample.sockets, Socket {pid = first.pid}) // No birth time establishes no owner.
+	connections_count(&sample)
+	defer collections.destroy(&sample.holders)
+	testing.expect_value(t, sample.holders.count, 2)
+	if sample.holders.count == 2 {
+		testing.expect_value(t, sample.holders.data[0].start, first.start)
+		testing.expect_value(t, sample.holders.data[0].n, 2)
+		testing.expect_value(t, sample.holders.data[1].start, second.start)
+	}
+}
+
+@(test)
+mission_darwin_socket_selection_refuses_unapplied_filter :: proc(t: ^testing.T) {
+	app: App
+	app.connections.sockets = collections.array_make(Socket, allocator = context.temp_allocator)
+	_      = collections.append(&app.connections.sockets, Socket {pid = 42, start = 1_700_000_000_000_000})
+	table := &app.connections.rows.table
+	table.rows = collections.array_make(int, allocator = context.temp_allocator)
+	_ = collections.append(&table.rows, 0)
+	table.vl.sel = 0
+
+	_, current := selected_socket(&app)
+	testing.expect_value(t, current, true)
+	app.query = "443" // A new port search is waiting for the worker's projection.
+	_, stale := selected_socket(&app)
+	testing.expect_value(t, stale, false)
+}

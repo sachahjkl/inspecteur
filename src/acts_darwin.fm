@@ -1,0 +1,49 @@
+#module inspecteur
+
+#import "std:os"
+#import "std:sys/posix"
+i18n :: #import "trame:i18n"
+process :: #import "trame:process"
+
+act_signal_own_pid :: proc() -> i32 { return i32(os.pid()) }
+
+act_priority_allowed :: proc(pid: i32) -> bool {
+	LAUNCHD_PID :: 1 // PID 0 is also reserved.
+	return pid > LAUNCHD_PID && pid != act_signal_own_pid()
+}
+
+act_suspend_state :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
+	if !act_priority_allowed(target.pid) do return .Unknown, .Denied, int(posix.Errno.EPERM)
+	return darwin_action_state(target)
+}
+
+act_priority_applied :: proc(_: ^App, _: ^Act) {}
+
+act_signal_applied :: proc(_: ^App, _: ^Act) {}
+
+act_report_signal :: proc(app: ^App, a: ^Act) -> bool {
+	if a.kind == .Suspend && a.result == .Denied {
+		say(app, i18n.tr("Access denied for {}"), a.name)
+		return true
+	}
+	if a.kind == .Signal {
+		switch {
+		case a.targets.count > 1:
+			say(app, i18n.tr("Signals sent: {}. Ended or replaced: {}. Access denied: {}. Other failures: {}."),
+				a.sent, a.gone, a.denied, a.failed)
+			if a.sent > 0 { sample_soon(app) }
+			return true
+		case a.denied > 0:
+			say(app, i18n.tr("Access denied for {}"), a.name)
+			return true
+		case a.failed > 0:
+			say(app, i18n.tr("Could not send {} to {} (error {})"), signal_name(a.sig), a.name, a.errno)
+			return true
+		case a.sent > 0 && a.sig not_in bit_set[process.Signal] {.Terminate, .Kill, .Stop, .Continue}:
+			say(app, i18n.tr("Sent {} to {}"), signal_name(a.sig), a.name)
+			sample_soon(app)
+			return true
+		}
+	}
+	return false
+}

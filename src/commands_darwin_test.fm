@@ -1,0 +1,82 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+#import "std:slice"
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+darwin_commands_hide_unavailable_actions :: proc(t: ^testing.T) {
+	app := demo_rows()
+	defer demo_rows_free(app)
+	defer ui.keymap_destroy(&app.keymap)
+	commands_keymap_known(app)
+
+	for c in ([]Cmd { .About, .Check_Updates, .Affinity, .Dump, .Show_Window, .Copy_Command,
+			.Service_Stop, .Journal_Window, .Startup_Enable, .Startup_Disable, .Startup_Toggle, .Props_Affinity}) {
+		testing.expectf(t, !cmd_listed(c) && !cmd_can(app, c), "{} is unavailable", COMMANDS[c].id)
+		testing.expectf(t, !collections.has(&app.keymap.known, COMMANDS[c].id), "{} has no keymap entry", COMMANDS[c].id)
+	}
+
+	for c in ([]Cmd { .Settings, .Properties, .End_Tree, .Select_All, .Service_Details, .Service_Manager, .Startup_Open,
+			.Startup_Copy, .Startup_Login_Items, .Socket_Open, .Info_Copy}) {
+		testing.expectf(t, cmd_listed(c), "{} stays in the registry", COMMANDS[c].id)
+		testing.expectf(t, collections.has(&app.keymap.known, COMMANDS[c].id), "{} has a keymap entry", COMMANDS[c].id)
+	}
+
+	for c in Cmd {
+		if cmd_is_props(c) { testing.expect_value(t, cmd_listed(c), props_platform_key(c)) }
+	}
+
+	cmd_run(app, .About)
+	testing.expect(t, !app.about_open, "AppKit owns About")
+}
+
+@(test)
+darwin_commands_keep_native_choices_and_shared_keys :: proc(t: ^testing.T) {
+	labels, values := command_choices(nil, 0, "domain")
+	testing.expect(t, slice.equal(values, []string {"system", "user", "gui"}), "launchd exposes all three domains")
+	testing.expect_value(t, len(labels), len(values))
+	testing.expect_value(t, COMMANDS[.Service_Details].label, "Job details")
+	testing.expect_value(t, COMMANDS[.Service_Open_File].label, "Reveal definition in Finder")
+	testing.expect_value(t, COMMANDS[.Service_Manager].label, "Launchd domain…")
+	testing.expect_value(t, COMMANDS[.Startup_Open].label, "Reveal definition in Finder")
+	testing.expect_value(t, COMMANDS[.Startup_Copy].label, "Copy definition path")
+	testing.expect_value(t, COMMANDS[.Read_Again].keys[0], ui.Chord {.R, {.Ctrl}})
+	testing.expect(t, slice.contains(COMMANDS[.Read_Again].keys, ui.Chord {.F5, {}}), "refresh retains the F5 binding")
+}
+
+@(test)
+darwin_commands_require_a_verified_process_identity :: proc(t: ^testing.T) {
+	app := demo_rows()
+	defer demo_rows_free(app)
+	p := selected_proc(app)
+	if !testing.expect(t, p != nil, "the demo process is selected") do return
+	// A Unix timestamp with a nonzero fractional part catches a seconds conversion.
+	START_UNIX_MICROSECONDS :: u64(1_700_000_000_123_456)
+	p.start = START_UNIX_MICROSECONDS
+	testing.expect(t, cmd_can(app, .Properties), "properties accept the process identity")
+	chosen, ok := chosen_of_selection(app, true)
+	defer chosen_free(&chosen)
+	if testing.expect(t, ok, "the selected process is an action target") {
+		testing.expect_value(t, chosen.targets.data[0].start, START_UNIX_MICROSECONDS)
+	}
+	app.own_pid = p.pid
+	testing.expect(t, !cmd_can(app, .Kill), "Inspecteur is not an action target")
+	testing.expect(t, cmd_can(app, .Properties), "Inspecteur remains inspectable")
+	p.start = 0
+	testing.expect(t, !cmd_can(app, .Properties), "an enumerated PID without a start time has no properties")
+	testing.expect(t, !cmd_can(app, .Default_Action), "Enter cannot open a process without its identity")
+}
+
+@(test)
+darwin_commands_gate_copy_and_login_items :: proc(t: ^testing.T) {
+	app := demo_rows()
+	defer demo_rows_free(app)
+	testing.expect(t, !cmd_can(app, .Info_Copy), "the report is not ready")
+	app.information.data = &app.information.slots[0]
+	testing.expect(t, cmd_can(app, .Info_Copy), "a completed report can be copied")
+	app.tab = .Startup
+	testing.expect(t, !cmd_can(app, .Startup_Login_Items), "the demo cannot open System Settings")
+}

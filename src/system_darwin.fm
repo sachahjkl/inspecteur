@@ -1,0 +1,52 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+fmt :: #import "std:format"
+i18n :: #import "trame:i18n"
+timefmt :: #import "trame:timefmt"
+
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/resource.h
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/kern/kern_resource.c
+// Ventura clamps setpriority to PRIO_MIN through PRIO_MAX, inclusive. These are nice values, not QoS classes.
+@(private = "file") DARWIN_NICE_MAX :: 20
+
+PRIORITIES := [6]Priority {
+	{i18n.later("High (-10)"), -10}, {i18n.later("Above normal (-5)"), -5}, {i18n.later("Normal (0)"), 0},
+	{i18n.later("Below normal (5)"), 5}, {i18n.later("Low (10)"), 10}, {i18n.later("Lowest (20)"), DARWIN_NICE_MAX},
+}
+
+PRIORITY_COLUMN: string = i18n.later("Nice")
+ADMIN :: "root"
+SETUP_TASK_MANAGER_WORDS :: ""
+PRIORITY_DENIED: string    = i18n.later("Raising priority or changing another user's process requires root")
+PROCS_READ_FAILED: string  = i18n.later("macOS did not return the process list (libproc)")
+HANDLES_LABEL: string      = i18n.later("Open files")
+GPU_NVIDIA_MISSING: string = i18n.later("NVIDIA utilization is not available on macOS.")
+
+priority_text :: proc(nice: i8) -> string { return fmt.temp(i18n.tr("nice {}"), nice) }
+
+memory_page_stats :: proc(m: ^Machine, in_use: u64) -> (big, details: []Stat) {
+	fields  := m.mem
+	summary := collections.array_make(Stat, 0, context.temp_allocator)
+	info    := collections.array_make(Stat, 0, context.temp_allocator)
+	if fields.total > 0 {
+		_ = collections.append(&summary, Stat {i18n.tr("In use"), timefmt.size(i64(in_use))})
+		_ = collections.append(&summary, Stat {i18n.tr("Available (estimated)"), timefmt.size(i64(fields.available))})
+		_ = collections.append(&info, Stat {i18n.tr("Free"), timefmt.size(i64(fields.free))})
+		_ = collections.append(&info, Stat {i18n.tr("File-backed memory"), timefmt.size(i64(fields.cached))})
+		_ = collections.append(&info, Stat {i18n.tr("Purgeable memory"), timefmt.size(i64(fields.reclaimable))})
+		if fields.has_wired_compressed {
+			_ = collections.append(&info, Stat {i18n.tr("Wired memory"), timefmt.size(i64(fields.wired))})
+			_ = collections.append(&info, Stat {i18n.tr("Compressed memory"), timefmt.size(i64(fields.compressed))})
+		}
+	}
+	swap := i18n.tr("Unavailable")
+	if fields.has_swap {
+		swap = fmt.temp("{} / {}", timefmt.size(i64(fields.swap_total - fields.swap_free)), timefmt.size(i64(fields.swap_total)))
+	}
+	_ = collections.append(&summary, Stat {i18n.tr("Swap"), swap})
+	return collections.to_slice(&summary), collections.to_slice(&info)
+}
+
+PERF_NATIVE_ABSENCE :: true

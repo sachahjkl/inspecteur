@@ -15,8 +15,7 @@
 // A button that runs a command states it at its build (ui.act_command, through cmd_button and tool_button): Shift+Enter
 // on the command in the palette goes to that button.
 //
-// The actions of a system (Cmd, COMMANDS, the palette's values, cmd can, cmd run) are in commands other module (Linux,
-// macOS) and commands windows module.
+// The platform adapters supply command availability and actions that differ between systems.
 
 #import "std:collections"
 #import "std:slice"
@@ -24,6 +23,19 @@
 i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
+
+commands_keymap_known :: proc(app: ^App) {
+	list: [len(COMMANDS)]ui.Command
+	count := 0
+
+	for c in Cmd {
+		if !cmd_listed(c) do continue
+		list[count] = COMMANDS[c]
+		count      += 1
+	}
+
+	ui.keymap_known(&app.keymap, list[:count])
+}
 
 // The command's label as shown (COMMANDS keeps the English, the catalogue's keys: the toolkit translates the palette's,
 // the sheet's and the tooltips' itself).
@@ -34,6 +46,7 @@ cmd_tip :: proc(c: Cmd) -> string { return ui.command_tip(COMMANDS[c]) }
 
 // A menu's line of the command: its label, its key, greyed when it cannot act; clicked: it is run.
 cmd_item :: proc(app: ^App, c: Cmd, label := "") {
+	if !cmd_listed(c) do return
 	if ui.menu_item(label != "" ?label: cmd_label(c), ui.command_shortcut(COMMANDS[c]), icon = COMMANDS[c].icon, disabled = !cmd_can(app, c), icon_font = app.icons).clicked { cmd_run(app, c) }
 }
 
@@ -54,7 +67,7 @@ editing_chord :: proc(ch: ui.Chord) -> bool {
 // some text: its editing keys are its own.
 commands_keys :: proc(app: ^App, field_keeps: bool, window_only := false) {
 	for c in Cmd {
-		if cmd_is_props(c) || COMMANDS[c].scope == .Window do continue
+		if !cmd_listed(c) || cmd_is_props(c) || COMMANDS[c].scope == .Window do continue
 		if t, ok := cmd_tab(c).?; ok && (window_only || t != app.tab) { continue }
 		cmd := COMMANDS[c]
 		if field_keeps {
@@ -74,7 +87,7 @@ window_keys :: proc(app: ^App) {
 	ui.palette_keys(&app.palette)
 
 	for c in Cmd {
-		if COMMANDS[c].scope != .Window do continue
+		if !cmd_listed(c) || COMMANDS[c].scope != .Window do continue
 		if ui.command_pressed(COMMANDS[c], !cmd_can(app, c)) { cmd_run(app, c) }
 	}
 }
@@ -93,10 +106,53 @@ Palette_List :: struct {
 	tab:      Tab, // the section it was made for
 	can:      Palette_Can, // what `disabled` was read for
 	version:  u64, // 0: not made
+	form:     Maybe(Palette_Form_Target),
+}
+
+Palette_Form_Target :: struct {
+	command:      Cmd,
+	process:      Target,
+	cursor, rows: int,
+	reading, selection: u64,
+}
+
+@(private = "file")
+palette_form_target :: proc(app: ^App, command: Cmd) -> Maybe(Palette_Form_Target) {
+	binding := Palette_Form_Target {.command}
+	if command == .Set_Priority {
+		p := selected_proc(app)
+		if p == nil || !selected_is_process(app) || p.pid <= 0 || p.start == 0 do return nil
+		binding.process = {p.pid, p.start}
+	}
+	if !palette_form_bind_native(app, &binding) do return nil
+	return binding
+}
+
+// Trame calls this at form open, before a sample can replace the selected row.
+@(private = "file")
+palette_form_initial :: proc(user: rawptr, index: int, _: string, _: Allocator) -> (string, bool) {
+	app := (^App)(user)
+	app.palette_list.form = nil
+	if index >= 0 && index < app.palette_list.cmds.count {
+		command := app.palette_list.cmds.data[index]
+		if cmd_can(app, command) { app.palette_list.form = palette_form_target(app, command) }
+	}
+	return "", false
+}
+
+@(private)
+palette_form_run :: proc(app: ^App, command: Cmd, arguments: []string,
+	run: proc(app: ^App, command: Cmd, arguments: []string) = cmd_run_with) {
+	binding := app.palette_list.form
+	app.palette_list.form = nil
+	if len(arguments) != len(COMMANDS[command].arguments) || !cmd_can(app, command) do return
+	opened, captured := binding.?
+	current, valid   := palette_form_target(app, command).?
+	if captured && valid && opened == current { run(app, command, arguments) }
 }
 
 // The commands source's table and `disabled` as they are now, given to the palette (which compares the version only).
-@(private = "file")
+@(private)
 palette_list_keep :: proc(app: ^App) {
 	l    := &app.palette_list
 	made := l.version == 0 || l.tab != app.tab
@@ -106,7 +162,7 @@ palette_list_keep :: proc(app: ^App) {
 
 		for c in Cmd {
 			// (the Properties' commands act in their view)
-			if cmd_is_props(c) do continue
+			if !cmd_listed(c) || cmd_is_props(c) do continue
 			if t, ok := cmd_tab(c).?; ok && t != app.tab { continue }
 			_ = collections.append(&l.cmds, c)
 			_ = collections.append(&l.table, COMMANDS[c])
@@ -122,7 +178,8 @@ palette_list_keep :: proc(app: ^App) {
 
 		l.version += 1
 	}
-	ui.palette_commands(&app.palette, collections.to_slice(&l.table), collections.to_slice(&l.disabled), {version = l.version, choices = command_choices, user = app})
+	ui.palette_commands(&app.palette, collections.to_slice(&l.table), collections.to_slice(&l.disabled),
+		{version = l.version, choices = command_choices, initial = palette_form_initial, user = app})
 }
 
 palette_list_destroy :: proc(l: ^Palette_List) {
@@ -140,10 +197,18 @@ palette_build :: proc(app: ^App) {
 	l := &app.palette_list
 	palette_list_keep(app)
 	c, ok := ui.palette_chosen(&app.palette)
+	defer if ui.palette_run_level(&app.palette) != .Form { l.form = nil }
 	if !ok do return
 	if i, is := ui.palette_chosen_command(&app.palette, c); is {
 		// (by its id too: the table is made again with the section, a choice of the table before is not run)
-		if i < l.cmds.count && l.table.data[i].id == c.id { cmd_run_with(app, l.cmds.data[i], c.arguments) }
+		if i >= 0 && i < l.cmds.count && l.table.data[i].id == c.id {
+			command := l.cmds.data[i]
+			if len(COMMANDS[command].arguments) == 0 {
+				cmd_run(app, command)
+			} else {
+				palette_form_run(app, command, c.arguments)
+			}
+		}
 		return
 	}
 	go_to_chosen(app, c)
@@ -161,11 +226,11 @@ palette_settings_add :: proc(app: ^App) {
 // does not change, and the sheet translates the labels itself. Its address stays, so the sheet needs no version.
 shortcuts_open :: proc(app: ^App) {
 	if app.sheet_commands.count == 0 {
-		for c in Cmd { if cmd_tab(c) == nil && !cmd_is_props(c) { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_listed(c) && cmd_tab(c) == nil && !cmd_is_props(c) { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
 
-		for c in Cmd { if _, ok := cmd_tab(c).?; ok { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_listed(c) && cmd_tab(c) != nil { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
 
-		for c in Cmd { if cmd_is_props(c) { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
+		for c in Cmd { if cmd_listed(c) && cmd_is_props(c) { _ = collections.append(&app.sheet_commands, COMMANDS[c]) } }
 	}
 	ui.shortcuts_sheet_open(&app.sheet, collections.to_slice(&app.sheet_commands))
 }

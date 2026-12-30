@@ -1,0 +1,172 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+#import "std:testing"
+
+// Ventura's time.h: the calling process's user and system CPU time.
+CLOCK_PROCESS_CPUTIME_ID :: u32(12)
+// getrusage rounds each of the live and exited user and system times to microseconds.
+PROCESS_CLOCK_ROUNDING :: u64(4 * time.Microsecond)
+
+@(test)
+darwin_process_adapter_self_native_units :: proc(t: ^testing.T) {
+	base := darwin_process_timebase()
+	if !testing.expect(t, base.numerator > 0 && base.denominator > 0, "Mach supplies the timebase") do return
+
+	pid         := i32(os.pid())
+	first_lower := darwin.clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+	first       := darwin_reader_counters(pid, base)
+	first_upper := darwin.clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+
+	// Build enough CPU time to distinguish the Mach scale from nanoseconds even on a noisy runner.
+	CPU_WORK :: 25 * time.Millisecond
+	// A stalled or descheduled test must fail instead of hanging.
+	WALL_LIMIT :: 2 * time.Second
+	thread_start := os.thread_cpu_nanoseconds()
+	if !testing.expect(t, thread_start > 0, "the calling thread has a CPU clock") do return
+	deadline := time.monotonic_advance(time.monotonic_now(), WALL_LIMIT)
+
+	for os.thread_cpu_nanoseconds() - thread_start < i64(CPU_WORK) {
+		if time.monotonic_now() >= deadline {
+			testing.expect(t, false, "the test thread reaches its CPU budget before the wall deadline")
+			return
+		}
+	}
+
+	second_lower := darwin.clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+	second       := darwin_reader_counters(pid, base)
+	second_upper := darwin.clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+	basic: Darwin_Test_Task_Basic
+	count  := u32(size_of(Darwin_Test_Task_Basic) / size_of(i32))
+	slots  := count
+	status := task_info(mach_task_self_, MACH_TASK_BASIC_INFO, (^i32)(&basic), &count)
+	wall   := time.instant_to_unix_nanoseconds(time.instant_now())
+	testing.expect_value(t, first.pid, pid)
+	testing.expect_value(t, second.pid, pid)
+	testing.expect(t, first.comm != "", "libproc supplies the process name")
+	testing.expect_value(t, second.comm, first.comm)
+	testing.expect(t, first.start > 0 && i128(first.start) * i128(time.Microsecond) <= wall, "creation time uses the Unix epoch")
+	testing.expect_value(t, second.start, first.start)
+	testing.expect(t, first.extra.resident_known && second.extra.resident_known && first.resident > 0 && second.resident > 0,
+		"both libproc readings supply positive resident bytes")
+	testing.expect(t, status == KERN_SUCCESS && count == slots && basic.resident_bytes > 0,
+		"Mach supplies an independent resident byte reading")
+	// Allow page faults between the two native queries, without accepting a change of units.
+	RESIDENT_SLACK :: u64(256 * 1024)
+	difference := max(second.resident, basic.resident_bytes) - min(second.resident, basic.resident_bytes)
+	testing.expectf(t, difference <= RESIDENT_SLACK, "libproc resident size {} bytes agrees with Mach {} bytes",
+		second.resident, basic.resident_bytes)
+
+	first_cpu, second_cpu := first.cpu_ns, second.cpu_ns
+	if !testing.expect(t, first.extra.cpu_known && second.extra.cpu_known, "both libproc readings supply CPU totals") do return
+	testing.expectf(t, first_lower > 0 && first_cpu + PROCESS_CLOCK_ROUNDING >= first_lower && first_cpu <= first_upper + PROCESS_CLOCK_ROUNDING,
+		"first CPU total {} ns falls within the process clock interval [{}..{}] ns", first_cpu, first_lower, first_upper)
+	testing.expectf(t, second_lower > first_upper && second_cpu + PROCESS_CLOCK_ROUNDING >= second_lower && second_cpu <= second_upper + PROCESS_CLOCK_ROUNDING,
+		"second CPU total {} ns falls within the process clock interval [{}..{}] ns", second_cpu, second_lower, second_upper)
+}
+
+@(test)
+darwin_process_adapter_rejects_an_invalid_pid :: proc(t: ^testing.T) {
+	// A negative PID cannot name any process, even if a PID is reused during the test.
+	INVALID_PID :: i32(-1)
+	testing.expect_value(t, darwin_reader_counters(INVALID_PID, {}), Proc_Counters {})
+}
+
+@(test)
+darwin_pid_enumeration_contains_self :: proc(t: ^testing.T) {
+	reader: Darwin_Process_Reader
+	defer collections.destroy(&reader.pids)
+	pids, listed := darwin_process_ids(&reader)
+	testing.expect(t, listed && slice.contains(pids, i32(os.pid())), "the native process list includes the test process")
+}
+
+@(test)
+darwin_pid_enumeration_retries_full_buffer :: proc(t: ^testing.T) {
+	// Two PID slots start full. The second buffer has room for the same two PIDs and a spare slot.
+	INITIAL_BYTES :: 2 * PROCESS_PID_BYTES
+	FIRST\ _PID :: i32(51)
+	LAST\  _PID :: FIRST_PID + 1
+	reader: Darwin_Process_Reader
+	defer collections.destroy(&reader.pids)
+	pids, listed := darwin_process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+			if buffer == nil do return INITIAL_BYTES
+			if capacity == INITIAL_BYTES do return capacity
+			pids := ([^]i32)(buffer)
+			pids[0], pids[1] = FIRST_PID, LAST_PID
+			return INITIAL_BYTES
+		})
+	testing.expect(t, listed && len(pids) == int(INITIAL_BYTES / PROCESS_PID_BYTES) &&
+		pids[0] == FIRST_PID && pids[len(pids) - 1] == LAST_PID, "retry returns the complete list")
+}
+
+@(test)
+darwin_pid_enumeration_rejects_bad_counts :: proc(t: ^testing.T) {
+	reader: Darwin_Process_Reader
+	defer collections.destroy(&reader.pids)
+	// One PID is sufficient to test invalid sizes without allocating a large buffer.
+	EMPTY_OR_ERROR :: i32(0)
+	INVALID_BYTE_COUNT :: PROCESS_PID_BYTES - 1
+	fixtures := Darwin_List_Pids.[
+		proc "c" (_: u32, _: u32, _: rawptr, _: i32) -> i32 { return EMPTY_OR_ERROR },
+		proc "c" (_: u32, _: u32, _: rawptr, _: i32) -> i32 { return INVALID_BYTE_COUNT },
+		proc "c" (_: u32, _: u32, buffer: rawptr, _: i32) -> i32 {
+			return buffer == nil ?PROCESS_PID_BYTES: EMPTY_OR_ERROR
+		},
+		proc "c" (_: u32, _: u32, buffer: rawptr, _: i32) -> i32 {
+			return buffer == nil ?PROCESS_PID_BYTES: INVALID_BYTE_COUNT
+		},
+		proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+			return buffer == nil ?PROCESS_PID_BYTES: capacity + PROCESS_PID_BYTES
+		},
+		proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+			return buffer == nil ?PROCESS_PID_BYTES: capacity
+		},
+	]
+
+	for list, index in fixtures {
+		pids, listed := darwin_process_ids(&reader, list)
+		testing.expectf(t, !listed && len(pids) == 0, "fixture {} must not publish a partial list", index)
+	}
+}
+
+@(test)
+darwin_pid_enumeration_rejects_allocation_failure :: proc(t: ^testing.T) {
+	// The fixed arena cannot hold even the one PID that the sizing query reports.
+	backing: [PROCESS_PID_BYTES - 1]u8
+	arena  := mem.arena_make(backing)
+	reader := Darwin_Process_Reader {pids = collections.array_make(i32, allocator = mem.fixed_arena_allocator(&arena))}
+	defer collections.destroy(&reader.pids)
+	pids, listed := darwin_process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, _: i32) -> i32 {
+			// The collector must allocate a buffer before calling libproc to fill it.
+			assert(buffer == nil)
+			return PROCESS_PID_BYTES
+		})
+	testing.expect(t, !listed && len(pids) == 0, "allocation failure gives no list")
+}
+
+darwin_test_system :: #foreign "/usr/lib/libSystem.B.dylib"
+#foreign darwin_test_system {
+	task_info :: proc "c" (task: u32, flavor: i32, info: ^i32, count: ^u32) -> i32 ---
+}
+
+// mach/task_info.h: the LP64 basic statistics buffer, with two time_value_t records.
+MACH_TASK_BASIC_INFO :: i32(20)
+Darwin_Test_Task_Basic :: struct {
+	virtual_bytes, resident_bytes, peak_resident_bytes: u64,
+	user_seconds, user_microseconds, system_seconds, system_microseconds: i32,
+	policy, suspend_count: i32,
+}
+
+@(test)
+darwin_process_adapter_host_load_is_nonnegative :: proc(t: ^testing.T) {
+	load, load_known := darwin_host_load().?
+	testing.expect(t, load_known, "libc supplies all load averages")
+
+	for average in load { testing.expect(t, average >= 0, "load averages are nonnegative") }
+}

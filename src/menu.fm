@@ -46,7 +46,7 @@ Row_Menu :: struct {
 }
 
 // What a confirmation does when it is confirmed: send a signal to processes, or ask the service manager to act.
-Confirm_Act :: enum u8 { Signal, Service, Dump }
+Confirm_Act :: enum u8 { None, Signal, Service, Dump }
 
 // What the question asked (the toolkit's confirmation, a view: ui.confirm_open) acts on once it is confirmed. Its words
 // are given when it opens (the toolkit clones them).
@@ -91,6 +91,8 @@ selected_is_process :: proc(app: ^App) -> bool {
 // (`whole`: every process of the group; else the app's own, whose children end with them). A process met twice (its own
 // row and its group's) is chosen once.
 chosen_of_selection :: proc(app: ^App, whole: bool) -> (c: Chosen, ok: bool) {
+	if !process_selection_can_act_here(app) do return
+
 	rows := collections.array_make(Row, 0, context.temp_allocator)
 	if app.vl.selected.count > 0 {
 		// (by the ids of the rows now: a sample since the last build made the rows again)
@@ -105,7 +107,8 @@ chosen_of_selection :: proc(app: ^App, whole: bool) -> (c: Chosen, ok: bool) {
 	}
 	seen := collections.map_make(i32, bool, 16, context.temp_allocator)
 	add :: proc(c: ^Chosen, seen: ^collections.Map(i32, bool), p: Proc) {
-		if collections.has(seen, p.pid) do return
+		if p.ended || p.pid <= 0 || collections.has(seen, p.pid) do return
+		if !process_action_has_identity(p) do return
 		_ = collections.set(seen, p.pid, true)
 		_ = collections.append(&c.targets, Target {p.pid, p.start})
 	}
@@ -213,8 +216,8 @@ url_query :: proc(text: string) -> string {
 dump_ask :: proc(app: ^App, p: ^Proc) {
 	m := &app.menu.confirm
 	confirm_free(m)
-	m.act = .Dump
-	_     = collections.append(&m.chosen.targets, Target {p.pid, p.start})
+	if collections.append(&m.chosen.targets, Target { p.pid, p.start }) != nil do return
+	m.act         = .Dump
 	m.chosen.name = fmt.to_string(i18n.tr("{} (PID {})"), p.name, p.pid, allocator = context.allocator)
 	ui.confirm_open(CONFIRM_VIEW, {
 			title = fmt.temp(i18n.tr("Create a dump file of {}?"), m.chosen.name),
@@ -227,20 +230,32 @@ ROW_MENU :: "inspecteur_row_menu"
 
 // Opens the menu of the selected row at `pos` (window pixels).
 row_menu_open :: proc(app: ^App, pos: ui.Vec2, from_keyboard := false) {
-	if selected_proc(app) == nil do return
+	if !row_menu_available(app) do return
 	ui.menu_open(ROW_MENU, pos, from_keyboard = from_keyboard)
+}
+
+@(private = "file")
+row_menu_available :: proc(app: ^App) -> bool {
+	row, selected := selected_row(app)
+	return selected && (row.kind == .App || selected_proc(app) != nil)
 }
 
 // The menu when open, and the confirmation's answer (built at the end of the window's build).
 row_menu_build :: proc(app: ^App, _: f32) {
 	row_menu_items(app)
-	if ui.confirm_answer(CONFIRM_VIEW) == .Confirmed { confirm_act(app) }
+	#partial switch ui.confirm_answer(CONFIRM_VIEW) {
+	case .Confirmed:
+		confirm_act(app)
+		confirm_free(&app.menu.confirm)
+	case .Cancelled:
+		confirm_free(&app.menu.confirm)
+	}
 }
 
 @(private = "file")
 row_menu_items :: proc(app: ^App) {
 	if ui.menu(ROW_MENU) {
-		if selected_proc(app) == nil { ui.menu_close(); return }
+		if !row_menu_available(app) { ui.menu_close(); return }
 		cmd_item(app, .End_Task)
 		cmd_item(app, .Kill)
 		cmd_item(app, .End_Tree)
@@ -283,6 +298,7 @@ copy_command :: proc(app: ^App, p: ^Proc) {
 // Asks the selected processes to end (SIGTERM). Several rows are asked once, the confirmation naming their count and
 // listing their processes: a row selected by mistake among many is seen before it ends.
 end_selected :: proc(app: ^App) {
+	if process_action_request(app, .Terminate) do return
 	c, ok := chosen_of_selection(app, whole = false)
 	defer chosen_free(&c)
 	if !ok do return
@@ -291,6 +307,7 @@ end_selected :: proc(app: ^App) {
 
 // Asks to confirm a kill of the selected processes (an app's: all of them).
 kill_selected :: proc(app: ^App) {
+	if process_action_request(app, .Kill) do return
 	c, ok := chosen_of_selection(app, whole = true)
 	defer chosen_free(&c)
 	if ok { confirm_ask(app, c, .Kill) }
@@ -298,6 +315,7 @@ kill_selected :: proc(app: ^App) {
 
 // Asks to confirm the end of the selected processes and of every process under them.
 end_tree_selected :: proc(app: ^App) {
+	if process_action_request(app, .Terminate, tree = true) do return
 	c, ok := chosen_tree(app)
 	defer chosen_free(&c)
 	if ok { confirm_ask(app, c, .Terminate, tree = true) }
@@ -313,8 +331,8 @@ suspend_selected :: proc(app: ^App) {
 // Its state is read when the act runs, not the last sample's: the process may have been resumed since.
 suspend_or_resume :: proc(app: ^App, p: ^Proc) {
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: nothing was sent")); return }
-	a      := act_new(.Suspend, fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid))
-	_       = collections.append(&a.targets, Target {p.pid, p.start})
+	a := act_new(.Suspend, fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid), Target {p.pid, p.start})
+	if a == nil do return
 	a.guard = guard_of(app, p.pid)
 	act_start(app, a)
 }
@@ -352,10 +370,9 @@ signal_or_confirm :: proc(app: ^App, c: ^Chosen, sig: process.Signal) {
 confirm_ask :: proc(app: ^App, c: Chosen, sig: process.Signal, tree := false) {
 	m := &app.menu.confirm
 	confirm_free(m)
-	m.act, m.sig   = .Signal, sig
-	targets_slice := c.targets.data[:c.targets.count]
-
-	for t in targets_slice { _ = collections.append(&m.chosen.targets, t) }
+	targets_slice := collections.to_slice(&c.targets)
+	if len(targets_slice) == 0 || collections.append_slice(&m.chosen.targets, targets_slice) != nil do return
+	m.act, m.sig = .Signal, sig
 
 	m.chosen.name       = (strings.clone(c.name, context.allocator) or_else "")
 	server, inspecteur := false, false
@@ -395,10 +412,10 @@ confirm_ask :: proc(app: ^App, c: Chosen, sig: process.Signal, tree := false) {
 }
 
 // What the confirmation was asked for, done.
-@(private = "file")
 confirm_act :: proc(app: ^App) {
 	m := &app.menu.confirm
 	switch m.act {
+	case .None: return
 	case .Signal: send_signal(app, &m.chosen, m.sig)
 	case .Service: confirm_service_run(app, &m.service)
 	case .Dump: dump_start(app, m.chosen.targets.data[0], m.chosen.name)
@@ -409,17 +426,16 @@ confirm_act :: proc(app: ^App) {
 send_signal :: proc(app: ^App, c: ^Chosen, sig: process.Signal) {
 	// (the demo says what it would have sent, and to which: the act is seen with no process of the system touched)
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: {} was not sent to {}"), signal_name(sig), c.name); return }
-	a    := act_new(.Signal, c.name)
-	a.sig = sig
-
-	for t in collections.to_slice(&c.targets) {
-		p := find_proc(&app.sampler, t.pid, t.start)
-		if p == nil do continue
-		_ = collections.append(&a.targets, t)
-		_ = collections.append(&a.owners, p.user)
+	a := act_new(.Signal, c.name)
+	if a != nil {
+		a.sig = sig
+		if signal_targets_copy(app, c, a) {
+			if act_start(app, a) do return
+		} else {
+			act_free(a)
+		}
 	}
-
-	act_start(app, a)
+	say(app, i18n.tr("Could not queue the process action. Try again."))
 }
 
 // The next sample comes soon: the rows show what an action did.
@@ -430,9 +446,9 @@ sample_soon :: proc(app: ^App) {
 
 // Opens the Properties of the selected row's process (an app's: its first process).
 props_selected :: proc(app: ^App) {
-	if p := selected_proc(app); p != nil {
-		props_open(app, p.pid, p.start)
-	}
+	p := selected_proc(app)
+	if !process_properties_available(p) do return
+	props_open(app, p.pid, p.start)
 }
 
 // Enter: an app's group opens or closes; a process shows its Properties.
@@ -447,8 +463,8 @@ default_action :: proc(app: ^App) {
 set_priority :: proc(app: ^App, p: ^Proc, nice: i8) {
 	name := fmt.temp(i18n.tr("{} (PID {})"), p.name, p.pid)
 	if app.demo != nil { say(app, i18n.tr("The demo's processes are not the system's: {} does not run at {}"), name, priority_text(nice)); return }
-	a     := act_new(.Priority, name)
-	_      = collections.append(&a.targets, Target {p.pid, p.start})
+	a := act_new(.Priority, name, Target {p.pid, p.start})
+	if a == nil do return
 	a.nice = nice
 	act_start(app, a)
 }

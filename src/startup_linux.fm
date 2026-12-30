@@ -316,3 +316,5 @@ desktop_entry_set :: proc(text, key, value: string) -> string {
 	if in_group && !done { put(&b, key, value) }
 	return strings.to_string(&b)
 }
+
+startup_action_pending :: proc(s: ^Startup) -> bool { return s.pending }

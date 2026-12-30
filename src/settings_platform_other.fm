@@ -1,0 +1,17 @@
+#+build !darwin
+#module inspecteur
+
+#import "std:collections"
+#import "trame:config"
+#import "trame:prefs_page"
+
+settings_open :: proc(prefs: ^config.Prefs, files: prefs_page.Program_Files, args: []string) -> (collections.Array(string), collections.Array(string)) {
+	defs := [][]config.Def {PREF_DEFS[:], OS_PREF_DEFS[:], PREF_DEFS_AFTER[:]}
+	return prefs_page.prefs_open(prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, args)
+}
+
+settings_platform_options :: proc(app: ^App, options: ^prefs_page.Page_Options) {
+	options.install = &app.install
+	options.updater = app.updates.updater
+	options.restart = proc(user: rawptr) { updates_restart((^App)(user)) }
+}

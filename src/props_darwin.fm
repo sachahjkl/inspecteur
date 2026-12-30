@@ -1,0 +1,582 @@
+#+build darwin
+#module inspecteur
+
+#import "std:bytes"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+posix :: #import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:testing"
+utf8 :: #import "std:text/utf8"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+Props_Tab :: enum u8 { General, History, Threads, Files, Modules, Environment }
+
+// Reserve the former Modules position for Permissions so the shared demo keeps its existing enum.
+DARWIN_PROPS_PERMISSIONS_TAB :: Props_Tab.Modules
+PROPS_TAB_LABELS := [int(DARWIN_PROPS_PERMISSIONS_TAB) + 1]string {
+	i18n.later("General"), i18n.later("History"), i18n.later("Threads"), i18n.later("Open files"), i18n.later("Permissions"),
+}
+
+@(private = "file")
+Darwin_Props_List_Row :: struct {
+	id:    u64,
+	cells: [5]string,
+}
+
+Darwin_Props_Resource :: enum { CPU, File_Size, Open_Files }
+
+Props_Native_Data :: struct {
+	identity, path_state, limits_state, resident_state: Read_State,
+	bsd:      Darwin_Process_Bsd,
+	path:     string,
+	resident: u64,
+	limits:   [Darwin_Props_Resource]Maybe(Darwin_Props_Limit),
+	rows:     []Darwin_Props_List_Row,
+	shown:    []int,
+	ids:      []u64,
+	query:    string,
+}
+
+Props_Native_State :: struct {
+	list: Process_View_Controls,
+	scroll_to_top: bool,
+}
+
+props_platform_take :: proc(p: ^Props, next: ^Props_Data) {
+	if p.data == nil || p.data.read_tab != next.read_tab || p.data.native.query != next.native.query {
+		p.native.list.page     = 0
+		p.native.scroll_to_top = true
+	}
+}
+
+@(private = "file")
+PROC_PIDTASKINFO :: i32(4)
+@(private = "file")
+PROC_PIDLISTFDS :: i32(1)
+@(private = "file")
+PROC_PIDLISTTHREADIDS :: i32(28)
+@(private = "file")
+PROC_PIDTHREADID64INFO :: i32(15)
+@(private = "file")
+DARWIN_PROPS_MAX_PATH :: 4 * 1024 // PROC_PIDPATHINFO_MAXSIZE is four MAXPATHLEN buffers.
+@(private = "file")
+DARWIN_PROPS_THREAD_NAME_BYTES :: 64 // MAXTHREADNAMESIZE.
+
+@(private = "file")
+Darwin_Props_Task :: struct {
+	virtual_bytes, resident_bytes: u64,
+	counters: [DARWIN_PROPS_TASK_BYTES - 2 * size_of(u64)]u8,
+}
+@(private = "file")
+DARWIN_PROPS_TASK_BYTES :: 96
+#assert(size_of(Darwin_Props_Task) == DARWIN_PROPS_TASK_BYTES)
+#assert(offset_of(Darwin_Props_Task, resident_bytes) == size_of(u64))
+
+@(private = "file")
+Darwin_Props_Thread :: struct {
+	user_ns, system_ns: u64,
+	cpu_usage, policy, run_state, flags, sleep_seconds: i32,
+	current_priority, priority, max_priority: i32,
+	name: [DARWIN_PROPS_THREAD_NAME_BYTES]u8,
+}
+
+@(private = "file")
+Darwin_Props_Thread_Layout :: enum int { Size = 112, System_Time = 8, Run_State = 24, Current_Priority = 36, Name = 48 }
+#assert(size_of(Darwin_Props_Thread) == int(Darwin_Props_Thread_Layout.Size))
+#assert(offset_of(Darwin_Props_Thread, system_ns) == int(Darwin_Props_Thread_Layout.System_Time))
+#assert(offset_of(Darwin_Props_Thread, run_state) == int(Darwin_Props_Thread_Layout.Run_State))
+#assert(offset_of(Darwin_Props_Thread, current_priority) == int(Darwin_Props_Thread_Layout.Current_Priority))
+#assert(offset_of(Darwin_Props_Thread, name) == int(Darwin_Props_Thread_Layout.Name))
+
+@(private = "file")
+Darwin_Props_Fd :: struct { number: i32, kind: u32 }
+#assert(size_of(Darwin_Props_Fd) == size_of(i32) + size_of(u32))
+#assert(offset_of(Darwin_Props_Fd, kind) == size_of(i32))
+
+// BSD resource.h: https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/resource.h
+DARWIN_PROPS_LIMIT_UNLIMITED :: u64(max(i64))
+@(private = "file")
+DARWIN_PROPS_RESOURCE_CODES :: [Darwin_Props_Resource]i32 {.CPU = 0, .File_Size = 1, .Open_Files = 8}
+Darwin_Props_Limit :: struct { soft, hard: u64 }
+#assert(size_of(Darwin_Props_Limit) == 2 * size_of(u64))
+#assert(offset_of(Darwin_Props_Limit, hard) == size_of(u64))
+
+// libproc and libc: https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h
+// __error supplies errno's address. Clear it where libproc can succeed with a zero byte count.
+darwin_props_system :: #foreign "/usr/lib/libSystem.B.dylib"
+#foreign darwin_props_system {
+	@(link_name = "__error")
+	darwin_props_errno_address :: proc "c" () -> ^posix.Errno ---
+	@(link_name = "proc_pidpath")
+	darwin_props_pidpath :: proc "c" (pid: i32, buffer: rawptr, capacity: u32) -> i32 ---
+	@(link_name = "getrlimit")
+	darwin_props_getrlimit :: proc "c" (resource: i32, limit: ^Darwin_Props_Limit) -> i32 ---
+}
+
+@(private = "file")
+Darwin_Props_Query :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, capacity: i32) -> i32
+
+@(private = "file")
+darwin_props_error :: proc(err: posix.Errno) -> Read_State {
+	#partial switch err {
+	case .EPERM, .EACCES: return .Denied
+	case .ESRCH: return .Gone
+	}
+	return .Unavailable
+}
+
+@(private = "file")
+darwin_props_identity :: proc(pid: i32, start: u64, query: Darwin_Props_Query) -> (Darwin_Process_Bsd, Read_State) {
+	// XNU searches the zombie list for PROC_PIDTBSDINFO only when the argument is nonzero.
+	INCLUDE_ZOMBIES :: u64(1)
+	if pid <= 0 || start == 0 do return {}, .Unavailable
+	bsd: Darwin_Process_Bsd
+	size    := i32(size_of(Darwin_Process_Bsd))
+	err     := darwin_props_errno_address()
+	err^     = posix.Errno(0)
+	written := query(pid, PROC_PIDTBSDINFO, INCLUDE_ZOMBIES, &bsd, size)
+	if written != size do return {}, written == 0 ?darwin_props_error(err^): .Unavailable
+	actual := darwin_reader_stamp(bsd, pid)
+	if actual == 0 do return {}, .Unavailable
+	if actual != start do return {}, .Changed
+	return bsd
+}
+
+@(private = "file")
+darwin_props_executable :: proc(pid: i32, a: Allocator) -> (string, Read_State) {
+	buffer: [DARWIN_PROPS_MAX_PATH]u8
+	count := darwin_props_pidpath(pid, &buffer, u32(len(buffer)))
+	if count <= 0 {
+		state := darwin_props_error(posix.errno())
+		// The path alone cannot prove exit. The final BSD query verifies the process.
+		return "", state == .Gone ? .Unavailable: state
+	}
+	path, ok := bytes.cstring_at(buffer, 0)
+	if !ok || len(path) != int(count) || !utf8.is_valid_string(path, reject_controls = true) do return "", .Unavailable
+	owned := strings.clone(path, a) or { return "", .Unavailable }
+	return owned
+}
+
+@(private = "file")
+darwin_props_limits :: proc(pid: i32, data: ^Props_Native_Data) {
+	data.limits_state = .Unavailable
+	if pid != i32(os.pid()) do return
+	data.limits_state = .Read
+
+	for resource in Darwin_Props_Resource {
+		limit: Darwin_Props_Limit
+		if darwin_props_getrlimit(DARWIN_PROPS_RESOURCE_CODES[resource], &limit) == 0 {
+			data.limits[resource] = limit
+		} else {
+			data.limits_state = .Partial
+		}
+	}
+}
+
+// A full list can have been truncated. Grow to a bounded budget rather than chase a changing process.
+// A descriptor costs one record; a thread also needs one detail call.
+@(private = "file")
+DARWIN_PROPS_FIRST_LIST :: 64
+@(private = "file")
+DARWIN_PROPS_FD_BUDGET :: 16 * 1024
+@(private = "file")
+DARWIN_PROPS_THREAD_BUDGET :: 4 * 1024
+
+@(private = "file")
+darwin_props_list :: proc($Record: typeid, query: Darwin_Props_Query, pid, flavor: i32, budget: int) -> ([]Record, Read_State) {
+	capacity := min(DARWIN_PROPS_FIRST_LIST, budget)
+	err      := darwin_props_errno_address()
+
+	for {
+		buffer       := mem.make_slice(Record, capacity, context.temp_allocator) or { return nil, .Unavailable }
+		record_bytes := i32(size_of(Record))
+		size         := i32(len(buffer)) * record_bytes
+		err^     = posix.Errno(0)
+		written := query(pid, flavor, 0, &buffer[0], size)
+		if written == 0 && err^ != posix.Errno(0) {
+			state := darwin_props_error(err^)
+			return nil, state == .Gone ? .Unavailable: state
+		}
+		if written < 0 || written > size || written % record_bytes != 0 do return nil, .Unavailable
+		if written < size do return buffer[:int(written / record_bytes)], .Read
+		if capacity == budget do return buffer, .Partial
+		capacity = min(capacity * 2, budget)
+	}
+}
+
+// Only the view's active tab is read. It gets an owned result or a specific refusal.
+props_platform_read :: proc(d: ^Props_Data, pid: i32, start: u64, tab: Props_Tab, demo: ^Demo, filter: string) {
+	d.native.query    = strings.clone(filter, arena_allocator(&d.arena)) or_else ""
+	d.native.identity = .Unavailable
+	d.list_read       = .Unavailable
+	if demo != nil do return // The shared demo has Linux-only property data.
+	darwin_props_read(d, pid, start, tab, proc_pidinfo)
+}
+
+darwin_props_read :: proc(d: ^Props_Data, pid: i32, start: u64, tab: Props_Tab, query: Darwin_Props_Query) {
+	native   := &d.native
+	a        := arena_allocator(&d.arena)
+	_, state := darwin_props_identity(pid, start, query)
+	native.identity, d.list_read = state, state
+	if state != .Read do return
+
+	#partial switch tab {
+	case .General:
+		native.path, native.path_state = darwin_props_executable(pid, a)
+		native.resident_state = .Unavailable
+		task: Darwin_Props_Task
+		size    := i32(size_of(Darwin_Props_Task))
+		err     := darwin_props_errno_address()
+		err^     = posix.Errno(0)
+		written := query(pid, PROC_PIDTASKINFO, 0, &task, size)
+		if written == size && task.resident_bytes <= u64(max(i64)) {
+			native.resident, native.resident_state = task.resident_bytes, .Read
+		} else if written == 0 && darwin_props_error(err^) == .Denied {
+			native.resident_state = .Denied
+		}
+	case DARWIN_PROPS_PERMISSIONS_TAB: darwin_props_limits(pid, native)
+	case .Threads: d.list_read = darwin_props_threads(native, pid, query, a)
+	case .Files: d.list_read = darwin_props_files(native, pid, query, a)
+	}
+
+	bsd, final := darwin_props_identity(pid, start, query)
+	if final != .Read {
+		native^     = {identity = final, query = native.query}
+		d.list_read = final
+		return
+	}
+	native.bsd = bsd
+	if props_tab_listed(tab) && (d.list_read == .Read || d.list_read == .Partial) {
+		if !darwin_props_filter(native, a) { d.list_read = .Unavailable }
+	}
+}
+
+props_platform_listed :: proc(tab: Props_Tab) -> bool { return tab == .Threads || tab == .Files }
+
+props_platform_query :: proc(p: ^Props) -> string { return props_tab_listed(p.tab) ?ui.line_edit_string(&p.filter): "" }
+
+props_platform_dirty :: proc(p: ^Props) -> bool { return p.data != nil && p.data.native.query != props_platform_query(p) }
+
+props_platform_gone :: proc(d: ^Props_Data) -> bool { return d.native.identity == .Gone || d.native.identity == .Changed }
+
+props_platform_sample_exit :: proc() -> bool { return false }
+
+// proc_info.h uses Mach's thread run states. A runnable thread need not be on a CPU.
+@(private = "file")
+Darwin_Props_Thread_State :: enum i32 { Running = 1, Stopped = 2, Waiting = 3, Uninterruptible = 4, Halted = 5 }
+
+@(private = "file")
+darwin_props_thread_state :: proc(state: i32) -> string {
+	#partial switch Darwin_Props_Thread_State(state) {
+	case .Running: return i18n.tr("Runnable")
+	case .Stopped: return i18n.tr("Stopped")
+	case .Waiting: return i18n.tr("Waiting")
+	case .Uninterruptible: return i18n.tr("Uninterruptible")
+	case .Halted: return i18n.tr("Halted")
+	}
+	return i18n.tr("Unknown")
+}
+
+// proc_info.h's PROX_FDTYPE values. Some entries describe kernel objects with no pathname.
+@(private = "file")
+Darwin_Props_Fd_Kind :: enum u32 {
+	AppleTalk = 0, Vnode = 1, Socket = 2, Shared_Memory = 3, Semaphore = 4,
+	Kqueue = 5, Pipe = 6, File_System_Events = 7, Network_Policy = 9, Channel = 10, Nexus = 11,
+}
+
+@(private = "file")
+darwin_props_fd_kind :: proc(kind: u32) -> string {
+	#partial switch Darwin_Props_Fd_Kind(kind) {
+	case .AppleTalk: return i18n.tr("AppleTalk")
+	case .Vnode: return i18n.tr("File or device")
+	case .Socket: return i18n.tr("Socket")
+	case .Shared_Memory: return i18n.tr("Shared memory")
+	case .Semaphore: return i18n.tr("Semaphore")
+	case .Kqueue: return i18n.tr("kqueue")
+	case .Pipe: return i18n.tr("Pipe")
+	case .File_System_Events: return i18n.tr("File system events")
+	case .Network_Policy: return i18n.tr("Network policy")
+	case .Channel: return i18n.tr("Channel")
+	case .Nexus: return i18n.tr("Nexus")
+	}
+	return fmt.temp(i18n.tr("Unknown type ({})"), kind)
+}
+
+@(private = "file")
+darwin_props_files :: proc(native: ^Props_Native_Data, pid: i32, query: Darwin_Props_Query, a: Allocator) -> Read_State {
+	files, state := darwin_props_list(Darwin_Props_Fd, query, pid, PROC_PIDLISTFDS, DARWIN_PROPS_FD_BUDGET)
+	if state != .Read && state != .Partial do return state
+	rows := mem.make_slice(Darwin_Props_List_Row, len(files), a) or { return .Unavailable }
+
+	for fd, index in files {
+		if fd.number < 0 do return .Unavailable
+		number := fmt.to_string("{}", fd.number, allocator = a)
+		kind   := strings.clone(darwin_props_fd_kind(fd.kind), a) or { return .Unavailable }
+		if number == "" do return .Unavailable
+		// ui.vlist reserves zero as the unselected key; descriptor 0 is valid.
+		rows[index] = {u64(fd.number) + 1, {number, kind}}
+	}
+
+	native.rows = rows
+	return state
+}
+
+@(private = "file")
+darwin_props_threads :: proc(native: ^Props_Native_Data, pid: i32, query: Darwin_Props_Query, a: Allocator) -> Read_State {
+	ids, state := darwin_props_list(u64, query, pid, PROC_PIDLISTTHREADIDS, DARWIN_PROPS_THREAD_BUDGET)
+	if state != .Read && state != .Partial do return state
+	rows    := mem.make_slice(Darwin_Props_List_Row, len(ids), a) or { return .Unavailable }
+	missing := 0
+	denied  := 0
+
+	for id, index in ids {
+		if id == 0 do return .Unavailable
+		number := fmt.to_string("{}", id, allocator = a)
+		if number == "" do return .Unavailable
+		info: Darwin_Props_Thread
+		size    := i32(size_of(Darwin_Props_Thread))
+		err     := darwin_props_errno_address()
+		err^     = posix.Errno(0)
+		written := query(pid, PROC_PIDTHREADID64INFO, id, &info, size)
+		if written != size {
+			missing += 1
+			message := i18n.tr("Unavailable")
+			if written == 0 && darwin_props_error(err^) == .Denied {
+				denied += 1
+				message = i18n.tr("Access denied")
+			}
+			note       := strings.clone(message, a) or { return .Unavailable }
+			rows[index] = {id, {number, note}}
+			continue
+		}
+
+		name, terminated := bytes.cstring_at(info.name, 0)
+		if !terminated || !utf8.is_valid_string(name, reject_controls = true) { name = i18n.tr("Unavailable") }
+		name       = strings.clone(name, a) or { return .Unavailable }
+		run_state := strings.clone(darwin_props_thread_state(info.run_state), a) or { return .Unavailable }
+		cpu       := i18n.tr("Unavailable")
+		// XNU bsd_kern.c converts both thread time_value_t values to nanoseconds before copying them out.
+		if info.user_ns <= max(u64) - info.system_ns {
+			cpu = cpu_time_text(info.user_ns + info.system_ns)
+		}
+		cpu       = strings.clone(cpu, a) or { return .Unavailable }
+		priority := fmt.to_string("{}", info.current_priority, allocator = a)
+		if priority == "" do return .Unavailable
+		rows[index] = {id, {number, name, run_state, cpu, priority}}
+	}
+
+	if denied > 0 && denied == len(ids) do return .Denied
+	native.rows = rows
+	return missing > 0 ? .Partial: state
+}
+
+@(private = "file")
+darwin_props_filter :: proc(native: ^Props_Native_Data, a: Allocator) -> bool {
+	query := strings.to_lower(native.query, context.temp_allocator) or { return false }
+	shown := mem.make_slice(int, len(native.rows), a) or { return false }
+	ids   := mem.make_slice(u64, len(native.rows), a) or { return false }
+	count := 0
+
+	for row, index in native.rows {
+		keep := query == ""
+		if !keep {
+			for cell in row.cells {
+				lower := strings.to_lower(cell, context.temp_allocator) or { return false }
+				if strings.contains(lower, query) { keep = true; break }
+			}
+		}
+		if keep {
+			shown[count] = index
+			ids[count]   = row.id
+			count       += 1
+		}
+	}
+
+	native.shown, native.ids = shown[:count], ids[:count]
+	return true
+}
+
+@(test)
+darwin_props_own_process :: proc(t: ^testing.T) {
+	pid := i32(os.pid())
+	bsd: Darwin_Process_Bsd
+	size := i32(size_of(Darwin_Process_Bsd))
+	if !testing.expect(t, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size, "libproc supplies the test process record") do return
+	start := darwin_reader_stamp(bsd, pid)
+	if !testing.expect(t, start > 0, "the native reader supplies the test process creation time") do return
+
+	general: Props_Data
+	defer mem.destroy(&general.arena)
+	darwin_props_read(&general, pid, start, .General, proc_pidinfo)
+	testing.expect_value(t, general.native.identity, Read_State.Read)
+	testing.expect_value(t, general.native.path_state, Read_State.Read)
+	testing.expect(t, strings.has_prefix(general.native.path, "/"), "the executable query supplies an absolute path")
+	testing.expect_value(t, general.native.resident_state, Read_State.Read)
+	testing.expect(t, general.native.resident > 0 && general.native.bsd.parent > 0, "resident memory and parent PID are present")
+
+	permissions: Props_Data
+	defer mem.destroy(&permissions.arena)
+	darwin_props_read(&permissions, pid, start, DARWIN_PROPS_PERMISSIONS_TAB, proc_pidinfo)
+	testing.expect_value(t, permissions.native.limits_state, Read_State.Read)
+	limit, known := permissions.native.limits[.Open_Files].?
+	testing.expect(t, known && limit.soft > 0 && limit.hard >= limit.soft, "the test process has ordered descriptor limits")
+
+	threads: Props_Data
+	defer mem.destroy(&threads.arena)
+	darwin_props_read(&threads, pid, start, .Threads, proc_pidinfo)
+	testing.expect(t, threads.list_read == .Read || threads.list_read == .Partial, "libproc lists the test's threads")
+	valid := false
+
+	for row in threads.native.rows {
+		if row.id != 0 && row.cells[2] != "" && row.cells[3] != "" && row.cells[4] != "" { valid = true; break }
+	}
+
+	testing.expect(t, valid, "at least one thread has state, CPU time and priority")
+
+	reader, writer, failure := os.pipe()
+	if !testing.expect(t, failure == .None, "the test owns an anonymous pipe") do return
+	defer _ = os.close(reader)
+	defer _ = os.close(writer)
+	files: Props_Data
+	defer mem.destroy(&files.arena)
+	files.native.query = i18n.tr("Pipe")
+	darwin_props_read(&files, pid, start, .Files, proc_pidinfo)
+	testing.expect_value(t, files.list_read, Read_State.Read)
+	PIPE_ENDS :: 2
+	testing.expect(t, len(files.native.shown) >= PIPE_ENDS, "the descriptor filter finds both ends of a native pipe")
+
+	stale: Props_Data
+	defer mem.destroy(&stale.arena)
+	darwin_props_read(&stale, pid, start + 1, .Files, proc_pidinfo)
+	testing.expect_value(t, stale.native.identity, Read_State.Changed)
+	testing.expect(t, len(stale.native.rows) == 0, "the wrong start time refuses the descriptor list")
+}
+
+@(private = "file")
+DARWIN_PROPS_TEST_PID :: i32(51) // An injected identity. No query goes to the host for it.
+@(private = "file")
+DARWIN_PROPS_TEST_SECONDS :: u64(1_700_000_000) // A plausible BSD timestamp in the Unix epoch.
+@(private = "file")
+darwin_props_test_replaced: bool
+
+@(test)
+darwin_props_discards_reused_pid_result :: proc(t: ^testing.T) {
+	// The fixture reassigns the PID immediately after it supplies a descriptor.
+	darwin_props_test_replaced = false
+	data: Props_Data
+	defer mem.destroy(&data.arena)
+	start := darwin_reader_stamp({pid = u32(DARWIN_PROPS_TEST_PID), start_seconds = DARWIN_PROPS_TEST_SECONDS}, DARWIN_PROPS_TEST_PID)
+	query := proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, _: i32) -> i32 {
+		if flavor == PROC_PIDLISTFDS {
+			(^Darwin_Props_Fd)(buffer)^ = {number = 0, kind = u32(Darwin_Props_Fd_Kind.Pipe)}
+			darwin_props_test_replaced  = true
+			return i32(size_of(Darwin_Props_Fd))
+		}
+		bsd := (^Darwin_Process_Bsd)(buffer)
+		bsd^ = {pid = u32(pid), start_seconds = DARWIN_PROPS_TEST_SECONDS, start_microseconds = darwin_props_test_replaced ?1: 0}
+		return i32(size_of(Darwin_Process_Bsd))
+	}
+	darwin_props_read(&data, DARWIN_PROPS_TEST_PID, start, .Files, query)
+	testing.expect(t, darwin_props_test_replaced, "the reader reached the descriptor query before the PID was reused")
+	testing.expect_value(t, data.native.identity, Read_State.Changed)
+	testing.expect(t, len(data.native.rows) == 0 && len(data.native.ids) == 0, "discard rows from a changed identity")
+}
+
+@(test)
+darwin_props_denied_absent_and_empty :: proc(t: ^testing.T) {
+	start  := darwin_reader_stamp({pid = u32(DARWIN_PROPS_TEST_PID), start_seconds = DARWIN_PROPS_TEST_SECONDS}, DARWIN_PROPS_TEST_PID)
+	errors := []posix.Errno {.EACCES, .EPERM, .ESRCH, posix.Errno(0)}
+
+	for errno in errors {
+		// Check the interpretation independently from any permissions on this host.
+		expected := Read_State.Unavailable
+		#partial switch errno {
+		case .EACCES, .EPERM: expected = .Denied
+		case .ESRCH: expected = .Gone
+		}
+		testing.expect_value(t, darwin_props_error(errno), expected)
+	}
+
+	darwin_props_read_query_denied := proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 {
+		darwin_props_errno_address()^ = .EACCES
+		return 0
+	}
+	denied: Props_Data
+	defer mem.destroy(&denied.arena)
+	darwin_props_read(&denied, DARWIN_PROPS_TEST_PID, start, .Files, darwin_props_read_query_denied)
+	testing.expect_value(t, denied.native.identity, Read_State.Denied)
+	testing.expect(t, len(denied.native.rows) == 0, "a refusal cannot become an empty successful list")
+
+	query_empty := proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 { return 0 }
+	darwin_props_errno_address()^ = .EACCES
+	empty, state := darwin_props_list(Darwin_Props_Fd, query_empty, DARWIN_PROPS_TEST_PID, PROC_PIDLISTFDS, DARWIN_PROPS_FD_BUDGET)
+	testing.expect(t, len(empty) == 0 && state == .Read, "a genuine empty descriptor list does not inherit stale errno")
+}
+
+@(test)
+darwin_props_partial_threads_and_filter :: proc(t: ^testing.T) {
+	// Use a Mach ID above the 32-bit range and one thread that exits before the detail query.
+	ACTIVE_ID :: u64(max(u32)) + 1
+	EXITED_ID :: ACTIVE_ID + 1
+	THREAD_COUNT :: 2
+	ACTIVE_PRIORITY :: i32(31) // A scheduling priority, not a nice value.
+	ACTIVE_TIME :: u64(time.Millisecond)
+	data: Props_Data
+	defer mem.destroy(&data.arena)
+	data.native.query = "WORKER"
+	query := proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, _: i32) -> i32 {
+		#partial switch flavor {
+		case PROC_PIDTBSDINFO:
+			(^Darwin_Process_Bsd)(buffer)^ = {pid = u32(pid), start_seconds = DARWIN_PROPS_TEST_SECONDS}
+			return i32(size_of(Darwin_Process_Bsd))
+		case PROC_PIDLISTTHREADIDS:
+			names := ([^]u64)(buffer)
+			names[0], names[1] = ACTIVE_ID, EXITED_ID
+			return i32(THREAD_COUNT * size_of(u64))
+		case PROC_PIDTHREADID64INFO:
+			if argument == EXITED_ID {
+				darwin_props_errno_address()^ = .ESRCH
+				return 0
+			}
+			info := (^Darwin_Props_Thread)(buffer)
+			info^ = {run_state = i32(Darwin_Props_Thread_State.Waiting), user_ns = ACTIVE_TIME, current_priority = ACTIVE_PRIORITY}
+
+			for character, index in "worker" { info.name[index] = u8(character) }
+
+			return i32(size_of(Darwin_Props_Thread))
+		}
+		return 0
+	}
+	start := darwin_reader_stamp({pid = u32(DARWIN_PROPS_TEST_PID), start_seconds = DARWIN_PROPS_TEST_SECONDS}, DARWIN_PROPS_TEST_PID)
+	darwin_props_read(&data, DARWIN_PROPS_TEST_PID, start, .Threads, query)
+	testing.expect_value(t, data.native.identity, Read_State.Read)
+	testing.expect_value(t, data.list_read, Read_State.Partial)
+	testing.expect(t, len(data.native.rows) == THREAD_COUNT, "a missing detail does not erase the other thread")
+	if testing.expect(t, len(data.native.ids) == 1, "the case-folded filter keeps only the named row") {
+		testing.expect_value(t, data.native.ids[0], ACTIVE_ID)
+	}
+
+	limits: Props_Data
+	defer mem.destroy(&limits.arena)
+	other := i32(os.pid()) + 1 // Only the injected reader sees this different PID.
+	darwin_props_read(&limits, other, start, DARWIN_PROPS_PERMISSIONS_TAB, query)
+	testing.expect_value(t, limits.native.identity, Read_State.Read)
+	testing.expect_value(t, limits.native.limits_state, Read_State.Unavailable)
+}
+
+@(test)
+darwin_props_bounds_list_bytes :: proc(t: ^testing.T) {
+	RECORD_BYTES :: i32(size_of(Darwin_Props_Fd))
+	TEST_BUDGET :: 2 // Two descriptor records fit in the test buffer.
+	malformed    := proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 { return RECORD_BYTES - 1 }
+	items, state := darwin_props_list(Darwin_Props_Fd, malformed, DARWIN_PROPS_TEST_PID, PROC_PIDLISTFDS, TEST_BUDGET)
+	testing.expect(t, len(items) == 0 && state == .Unavailable, "reject a partial ABI record")
+
+	full        := proc "c" (_: i32, _: i32, _: u64, _: rawptr, capacity: i32) -> i32 { return capacity }
+	items, state = darwin_props_list(Darwin_Props_Fd, full, DARWIN_PROPS_TEST_PID, PROC_PIDLISTFDS, TEST_BUDGET)
+	testing.expect(t, len(items) == TEST_BUDGET && state == .Partial, "a full capped buffer is marked partial")
+}

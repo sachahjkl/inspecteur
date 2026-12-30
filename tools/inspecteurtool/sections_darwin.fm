@@ -1,0 +1,128 @@
+#module inspecteurtool
+
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:threads"
+cdp :: #import "trame:cdp"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+DARWIN_SECTIONS_DIR :: "build/darwin-sections"
+DARWIN_READER\     _WAIT :: 30 * time.Second // Allow for native enumeration on a shared runner.
+DARWIN_CAPTURE_READ_WAIT :: DARWIN_READER_WAIT + 5 * time.Second // Allow a final frame after the server's wait.
+DARWIN_LOCAL_ADDRESS_CELL :: "c3" // The Local address column in Connections.
+
+Darwin_Section :: struct {
+	sidebar, file_name, ready_box, ready_text: string,
+}
+
+// Each readiness check identifies data, not just the section title. The LaunchAgent count can be zero.
+DARWIN_SECTIONS := []Darwin_Section {
+	{"side_1", "processes", "n", ""},
+	{"side_2", "performance", "cpu_graph", ""},
+	{"side_3", "services", "counts", "running"},
+	{"side_4", "startup", "counts", "LaunchAgent definition"},
+	{"side_5", "connections", "counts", "listening or open"},
+	{"side_6", "information", "counts", "This Mac"},
+	// The measured graph uses this ID only after a CPU interval enters the history.
+	{"side_0", "mission-control", "mc_cpu_graph", ""},
+}
+
+capture_darwin :: proc(_: []string) -> cli.Exit {
+	if os.get_env("GITHUB_ACTIONS", context.temp_allocator) != "true" || os.get_env("RUNNER_OS", context.temp_allocator) != "macOS" {
+		return toolbox.done("capture-darwin requires a GitHub macOS runner")
+	}
+	version, code := toolbox.capture({"/usr/bin/sw_vers", "-productVersion"})
+	if code != 0 || !strings.has_prefix(version, "26.") do return toolbox.done("capture-darwin requires macOS 26")
+	mode, known := toolbox.build_mode_of(PROGRAM)
+	if !known || mode != .Debug do return toolbox.done("capture-darwin requires an Inspecteur debug build")
+	return toolbox.done(darwin_capture_sections())
+}
+
+darwin_capture_sections :: proc() -> string {
+	root := os.make_directory_temp(DARWIN_TEMP_DIR, "inspecteur-window-*", context.temp_allocator) or { return "cannot create the section test directory" }
+	defer _ = os.remove_all(root)
+	if failure := os.make_directory_all(DARWIN_SECTIONS_DIR); failure != .None && failure != .Already_Exists {
+		return "cannot create the section capture directory"
+	}
+	port     := toolbox.free_port() or { return "no free port for Inspecteur DevTools" }
+	log_path := fmt.temp("{}/app.log", root)
+	log      := os.open(log_path, { .Write, .Create, .Inheritable }) or { return "cannot open the section test log" }
+	defer _ = os.close(log)
+	executable := os.absolute_path(PROGRAM, context.temp_allocator) or { return "cannot resolve the debug app" }
+	child := os.process_start({
+			command = {executable, "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window"},
+			working_dir = root, stdout = log, stderr = log, kill_tree = true,
+			env = {fmt.temp("HOME={}", root), fmt.temp("TMPDIR={}", root), "PATH=/usr/bin:/bin", fmt.temp("TRAME_DEVTOOLS={}", port)},
+		}) or { return "cannot start the debug app" }
+	exited := false
+	defer {
+		if !exited {
+			_    = os.process_kill(&child)
+			_, _ = os.process_wait(&child, toolbox.PROGRAM_END_WAIT)
+		}
+		_ = os.process_close(&child)
+	}
+	websocket := darwin_wait_for_socket(log_path, port)
+	if websocket == "" do return "the debug app did not announce its DevTools socket"
+	client := cdp.open(port, websocket) or { return "cannot connect to the debug app's DevTools socket" }
+	defer cdp.close(&client)
+	cdp.set_read_limit(&client, DARWIN_CAPTURE_READ_WAIT)
+	if !cdp.wait_name(&client, DARWIN_SECTIONS[0].sidebar, DARWIN_READER_WAIT) do return "the debug app did not show the sidebar"
+
+	for section in DARWIN_SECTIONS {
+		if !cdp.click_name(&client, section.sidebar) ||
+		!cdp.wait_name(&client, section.ready_box, DARWIN_READER_WAIT, text = section.ready_text) {
+			return fmt.temp("{} did not show a native reading", section.file_name)
+		}
+		endpoint := ""
+		if section.file_name == "connections" {
+			// The app's own loopback listener must appear in its native libproc results.
+			endpoint = fmt.temp("127.0.0.1:{}", port)
+			if !cdp.click_name(&client, "field") || !cdp.type_text(&client, endpoint) ||
+			!cdp.wait_name(&client, DARWIN_LOCAL_ADDRESS_CELL, DARWIN_READER_WAIT, text = endpoint) {
+				return "Connections did not list the app's own loopback listener"
+			}
+		}
+		path := fmt.temp("{}/{}.png", DARWIN_SECTIONS_DIR, section.file_name)
+		if !cdp.shot(&client, path) do return fmt.temp("cannot capture {}", path)
+		_ = os.write_standard_output(fmt.temp("wrote {}\n", path))
+		if endpoint != "" && (!cdp.key(&client, "Escape") || !cdp.wait_name(&client, "field", DARWIN_READER_WAIT, gone = true, text = endpoint)) {
+			return "cannot clear the Connections filter"
+		}
+	}
+
+	if !cdp.send(&client, "Browser.close") do return "cannot ask the debug window to close"
+	state, err := os.process_wait(&child, toolbox.PROGRAM_END_WAIT)
+	exited      = state.exited
+	if err != .None || !toolbox.succeeded(state) do return "the debug app did not close normally"
+	return ""
+}
+
+// Use the random WebSocket target from the child's log. A different process can claim a free port before launch.
+darwin_wait_for_socket :: proc(log: string, port: int) -> string {
+	start  := time.monotonic_now()
+	prefix := fmt.temp("devtools: listening on ws://127.0.0.1:{}/devtools/page/", port)
+
+	for time.monotonic_since(start) < toolbox.PROGRAM_START_WAIT {
+		data := os.read_entire_file(log, os.heap_allocator()) or { return "" }
+		defer mem.free(data, os.heap_allocator())
+		text := string(data)
+
+		for line in strings.lines_iterator(&text) {
+			if strings.has_prefix(line, "devtools: cannot listen") do return ""
+			if !strings.has_prefix(line, prefix) do continue
+			target := line[len(prefix):]
+			if space := strings.index_byte(target, ' '); space > 0 {
+				return fmt.temp("/devtools/page/{}", target[:space])
+			}
+		}
+
+		threads.sleep(cdp.CONNECT_POLL)
+	}
+
+	return ""
+}

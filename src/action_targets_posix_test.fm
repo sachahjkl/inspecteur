@@ -1,0 +1,30 @@
+#+build !windows
+#module inspecteur
+
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+action_targets_signal_rejects_batch_selection_changes :: proc(t: ^testing.T) {
+	app := demo_rows()
+	defer demo_rows_free(app)
+	defer palette_list_destroy(&app.palette_list)
+	defer ui.palette_destroy(&app.palette)
+	app.tab, app.vl.multi = .Processes, true
+	select_all(app)
+	if !testing.expect(t, process_selection_count(app) > 1, "both processes are selected") do return
+	args := []string {SIGNAL_ARGUMENTS[0].default.s}
+	action_form_capture(t, app, .Send_Signal, "signal")
+	palette_form_run(app, .Send_Signal, args, record_action_target)
+	testing.expect_value(t, app.frames, 1)
+
+	action_form_capture(t, app, .Send_Signal, "signal")
+	app.refreshes += 1
+	palette_form_run(app, .Send_Signal, args, record_action_target)
+	testing.expect_value(t, app.frames, 1)
+
+	action_form_capture(t, app, .Send_Signal, "signal")
+	select_row(app, app.vl.sel)
+	palette_form_run(app, .Send_Signal, args, record_action_target)
+	testing.expect_value(t, app.frames, 1)
+}

@@ -1,0 +1,66 @@
+#+build !darwin
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "trame:i18n"
+#import "trame:lucide"
+#import "trame:ui"
+
+Connections_Presentation :: struct {}
+
+connections_presentation_destroy :: proc(_: ^Connections_Presentation) {}
+
+connections_table_init :: proc(_: ^ui.Table) {}
+
+connections_table_build :: proc(app: ^App, empty: string) -> ui.Table_Events {
+	return section_table_build(&app.connections.rows, empty)
+}
+
+connections_request :: proc(app: ^App) {
+	c := &app.connections
+	if !c.busy.exchange(true, .Acq_Rel) && !ui.chore_submit(connections_work, c) {
+		c.busy.store(false, .Release)
+	}
+}
+
+connections_project :: proc(app: ^App) {
+	c := &app.connections
+	if c.rows.table.query != app.query { ui.table_apply(&c.rows.table, &c.rows.data, app.query) }
+}
+
+connections_sort :: proc(app: ^App) {
+	c := &app.connections
+	ui.table_apply(&c.rows.table, &c.rows.data, app.query)
+}
+
+connections_projection_current :: proc(_: ^App) -> bool { return true }
+
+connection_action_rows :: proc(app: ^App) -> []int { return selected_rows(&app.connections.rows.table) }
+
+connection_holder_identity :: proc(socket: Socket) -> Target { return { pid = socket.pid } }
+
+mission_socket_owner :: proc(sampler: ^Sampler, holder: Socket_Holder) -> ^Proc {
+	process := find_pid(sampler, holder.pid)
+	return process if process != nil && !process.ended else nil
+}
+
+mission_connections_filter :: proc(app: ^App, target: Target) {
+	tab_show(app, .Connections)
+	ui.line_edit_set(&app.search, fmt.temp("{}", target.pid))
+}
+
+mission_service_panel :: proc(app: ^App, em: f32) { mission_services(app, em) }
+
+mission_startup_panel :: proc(app: ^App, em: f32) { mission_startup(app, em) }
+
+mission_startup_menu :: proc(app: ^App, _: string) {
+	if ui.menu_item(i18n.tr("Show in Startup"), icon = lucide.POWER, icon_font = app.icons).clicked { tab_show(app, .Startup) }
+}
+
+mission_service_menu :: proc(app: ^App, name: string) { mission_service_menu_items(app, name) }
+
+mission_network_rate_available :: proc(_: ^App) -> bool { return true }
+
+mission_socket_navigation_available :: proc(_: ^Proc) -> bool { return true }
+
+mission_process_available :: proc(p: ^Proc) -> bool { return p != nil && !p.ended }

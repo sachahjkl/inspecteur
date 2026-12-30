@@ -1,3 +1,4 @@
+#+build !darwin
 #module inspecteur
 
 // Updates: trame's (prefs_page.updates_*, over trame:update: its docs/update.md and docs/prefs_page.md) check

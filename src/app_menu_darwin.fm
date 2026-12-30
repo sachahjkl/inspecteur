@@ -1,0 +1,167 @@
+#+build darwin
+#module inspecteur
+
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+prefs_page :: #import "trame:prefs_page"
+
+@(private = "file")
+Darwin_Shell_Menu_Entry :: struct {
+	group:   platform.Menu_Group,
+	command: Cmd,
+	section: Maybe(Tab),
+}
+
+// AppKit supplies About, Edit, Quit, Close and the standard window actions.
+// Keep row actions in their views. A menu ID cannot carry the identity of a selected row.
+@(private = "file")
+DARWIN_SHELL_MENU := Darwin_Shell_Menu_Entry.[
+	{.Application, .Settings},
+	{.View, .Filter},
+	{.View, .Clear_Filter},
+	{.View, .Read_Again},
+	{.View, .Pause_Refresh},
+	{.View, .Refresh_Speed},
+	{.View, .Zoom_In},
+	{.View, .Zoom_Out},
+	{.View, .Zoom_Reset},
+	{.View, .Light_Dark},
+	{.Go, .Show_Mission_Control, .Mission_Control},
+	{.Go, .Show_Processes, .Processes},
+	{.Go, .Show_Performance, .Performance},
+	{.Go, .Show_Services, .Services},
+	{.Go, .Show_Startup, .Startup},
+	{.Go, .Show_Connections, .Connections},
+	{.Go, .Show_Information, .Information},
+	{.Go, .Next_Section},
+	{.Go, .Previous_Section},
+	{.Help, .Shortcuts},
+]
+
+Darwin_Shell_Menu_Context :: struct {
+	tab: Tab,
+	settings, modal, in_view, editing, search: bool,
+}
+
+@(private = "file")
+darwin_shell_menu_context :: proc(app: ^App) -> Darwin_Shell_Menu_Context {
+	field := ui.box_from_key(ui.focus_key())
+	return {
+		tab = app.tab, settings = app.settings_open,
+		modal = app.about_open || ui.dialog_open() || ui.menu_any_open() ||
+		ui.views_hold_keys(&app.views) || ui.file_dialog_shown(&app.main.state) || ui.palette_is_open(&app.palette),
+		in_view = focus_in_view(app),
+		editing = field != nil && .Text_Input in field.flags,
+		search  = app.search_key != 0 && app.search_key == ui.focus_key(),
+	}
+}
+
+@(private = "file")
+darwin_shell_menu_enabled :: proc(app: ^App, c: Cmd, scope: Darwin_Shell_Menu_Context) -> bool {
+	if app.closing || scope.modal do return false
+	#partial switch c {
+	case .Filter:
+		return !scope.in_view && (scope.settings || app.search_key != 0) && cmd_can(app, c)
+	case .Clear_Filter:
+		return !scope.settings && !scope.in_view && (!scope.editing || scope.search) && cmd_can(app, c)
+	}
+	return cmd_can(app, c)
+}
+
+Darwin_Shell_Menu_Model :: [len(DARWIN_SHELL_MENU) + 1]platform.Menu_Command
+
+darwin_shell_menu_model :: proc(app: ^App, scope: Darwin_Shell_Menu_Context) -> Darwin_Shell_Menu_Model {
+	items: Darwin_Shell_Menu_Model
+
+	for entry, index in DARWIN_SHELL_MENU {
+		command := COMMANDS[entry.command]
+		item := platform.Menu_Command {
+			menu = entry.group, title = cmd_label(entry.command), command = command.id,
+			disabled = !darwin_shell_menu_enabled(app, entry.command, scope),
+			checked  = entry.section == Maybe(Tab)(scope.tab) && !scope.settings ||
+			entry.command == .Pause_Refresh && app.paused,
+		}
+		item.key, item.mods = ui.command_menu_key(command, &app.keymap)
+		items[index]        = item
+	}
+
+	palette   := ui.palette_command()
+	key, mods := ui.command_menu_key(palette, &app.keymap)
+	items[len(DARWIN_SHELL_MENU)] = {.View, title = i18n.tr(palette.label), command = palette.id, .key, .mods, disabled = scope.modal || app.closing}
+	return items
+}
+
+darwin_shell_menu_choose :: proc(app: ^App, id: string, published, current: Darwin_Shell_Menu_Context) -> bool {
+	if app.closing || current.modal do return false
+	if id == ui.palette_command().id {
+		ui.palette_toggle(&app.palette)
+		return true
+	}
+
+	for entry in DARWIN_SHELL_MENU {
+		c := entry.command
+		if COMMANDS[c].id != id do continue
+		// Relative navigation and filter actions belong to the page that showed them.
+		#partial switch c {
+		case .Filter, .Clear_Filter, .Next_Section, .Previous_Section:
+			if published.tab != current.tab || published.settings != current.settings do return false
+		}
+		if !darwin_shell_menu_enabled(app, c, current) do return false
+		if c == .Filter && current.settings {
+			prefs_page.focus_search(&app.settings_page)
+		} else {
+			if entry.group == .Go { app.settings_open = false }
+			cmd_run(app, c)
+		}
+		return true
+	}
+
+	return false
+}
+
+@(private = "file")
+darwin_shell_menu_publish :: proc(h: ^host.Host) {
+	app := (^App)(h.user)
+	if h.win.offscreen || platform.is_closed(h.win) || app.closing do return
+	ui.use(&h.state)
+	scope := darwin_shell_menu_context(app)
+	items := darwin_shell_menu_model(app, scope)
+	if platform.set_menu_commands(h.win, items) { app.darwin_menu_scope = scope }
+}
+
+shell_window_build :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+
+	for !h.win.offscreen {
+		id := platform.take_menu_command(h.win, context.temp_allocator)
+		if id == "" do break
+		if !h.win.focused || platform.is_closed(h.win) do continue
+		if darwin_shell_menu_choose(app, id, app.darwin_menu_scope, darwin_shell_menu_context(app)) { host.host_settle(h) }
+	}
+
+	view_build(h, size)
+	platform.window_test_ready(h.win, darwin_processes_visible(app))
+}
+
+darwin_processes_visible :: proc(app: ^App) -> bool {
+	if app.closing || app.demo != nil || app.settings_open || app.tab != .Processes do return false
+	return app.sampling.display.current != nil && app.sampler.procs.count > 0 &&
+	app.process_view.active && process_view_current(app) && app.table.rows.count > 0
+}
+
+shell_window_attach :: proc(app: ^App) -> bool {
+	if app.darwin_instance.server != nil && !darwin_shell_instance_attach(&app.darwin_instance, &app.main.state) do return false
+	app.main.after_frame = darwin_shell_menu_publish
+	return true
+}
+
+shell_window_take :: proc(app: ^App) { darwin_shell_instance_take(app) }
+
+shell_window_detach :: proc(app: ^App) {
+	app.main.after_frame = nil
+	darwin_shell_instance_detach(&app.darwin_instance)
+}
+
+shell_title_has_name :: proc(app: ^App) -> bool { return platform.is_integrated_title(app.main.win) }

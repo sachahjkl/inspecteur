@@ -1,10 +1,6 @@
 #module inspecteur
 
-// The preferences: one registry (trame:config). The user's file is $XDG_CONFIG_HOME/FromentSoftware/Inspecteur/prefs; `--pref name=value`
-// overrides a preference for one run. The look, the text, the scrolling, the input, the delays, the rendering, the
-// updates and the messages are the toolkit's standard settings (prefs_page.standard_register, trame
-// docs/settings.md); inspecteur's own come after each with its line in docs/configuration.md (settings test checks it).
-// checks it).
+// Use one registry for the settings page, the saved profile and one-run overrides.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -43,7 +39,7 @@ ROWS_DEFAULTS := [2]prefs_page.Standard_Value {{prefs_page.ROWS_ZEBRA_PREF, "tru
 PREF_COLUMNS :: 0
 
 PREF_DEFS := [9]config.Def {
-	{name = "processes.columns", description = "The columns of the Processes table besides the name, apart by commas: pid, ppid, user, state, nice, cpu, cpu_graph (the CPU of the last 30 seconds), memory (private memory), resident, gpu (the share of a GPU's time: NVIDIA's), gpu_memory, read, write, threads, started, command, executable. A right click on the table's header (or Ctrl+Shift+C) changes them.", kind = .String, default = {s = "pid,user,cpu,cpu_graph,memory,read,write,threads"}, hidden = true},
+	{name = "processes.columns", description = "Comma-separated column keys from the Processes table. Use the header menu to choose the columns available on this system. The name is always shown.", kind = .String, default = {s = "pid,user,cpu,cpu_graph,memory,read,write,threads"}, hidden = true},
 	{name = "processes.widths", description = "The widths of the columns that were resized, in ems, apart by commas (pid=6,command=30). Dragging the line before a column's title changes them.", kind = .String, default = {s = ""}, hidden = true},
 	{name = "processes.order", description = "The order of the Processes table's columns after the name, apart by commas (cpu,pid,user). Dragging a column's title sideways changes it.", kind = .String, default = {s = ""}, hidden = true},
 	{name = "processes.sort", description = "The column the processes are sorted by (one of processes.columns, or name; none: by PID, as they are read). A click on a title sorts by it, a second the other way, a third gives none.", kind = .String, default = {s = "name"}, hidden = true},
@@ -51,11 +47,10 @@ PREF_DEFS := [9]config.Def {
 	{name = "processes.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the processes and the machine are read again, in milliseconds: a point of the Performance section's graphs each time. The title bar's refresh menu (Ctrl+Shift+R) changes it."), kind = .Int, default = {i = 1000}, min = 250, max = 10_000, bounded = true, value_kind = .Duration, unit = .Millisecond, tags = []string {"speed", "interval", "update", "period"}},
 	{name = "processes.view", title = i18n.later("View"), description = i18n.later("How the processes are listed: apps, the apps' groups and the background processes; tree, every process under its parent. Ctrl+T switches them."), kind = .String, default = {s = "apps"}, choices = []string {"apps", "tree"}, choice_labels = []string {i18n.later("Apps"), i18n.later("Tree")}, tags = []string {"tree", "apps", "group"}},
 	{name = "processes.pinned", description = "The apps and processes pinned over the others, by name, apart by commas. Alt+P pins or unpins the selected row.", kind = .String, default = {s = ""}, hidden = true},
-	{name = "processes.summary", title = i18n.later("Summary"), description = i18n.later("Show the summary of the machine over the Processes table: CPU, memory, disks, network, GPU, temperature and pressure, each with its last minute. Ctrl+B shows or hides it."), kind = .Bool, default = {b = true}, tags = []string {"header", "overview"}},
+	{name = "processes.summary", title = i18n.later("Summary"), description = i18n.later("Show the machine's measurements and recent history above the Processes table."), kind = .Bool, default = {b = true}, tags = []string {"header", "overview"}},
 }
 
-// (after the services' preferences, which each system has of its own: OS PREF DEFS, settings other module and
-// settings windows module. The order is the order they are listed in.)
+// These preferences follow the platform's service preferences in the registry.
 PREF_DEFS_AFTER := [10]config.Def {
 	{name = "startup.widths", description = "The widths of the Startup table's columns that were resized, in ems (command=24).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "startup.order", description = "The order of the Startup table's columns, apart by commas (name,status,command).", kind = .String, default = {s = ""}, hidden = true},
@@ -63,7 +58,7 @@ PREF_DEFS_AFTER := [10]config.Def {
 	{name = "connections.widths", description = "The widths of the Connections table's columns that were resized, in ems (remote_address=20).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "connections.order", description = "The order of the Connections table's columns, apart by commas (process,state,remote_address).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "connections.sort", description = "The column the sockets are sorted by (process, pid, protocol, local_address, remote_address, state), a - before it for the largest (or Z) first.", kind = .String, default = {s = "process"}, hidden = true},
-	{name = "connections.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the sockets are read again while Connections or Mission Control is shown, in milliseconds. A reading goes through every process's open files: a longer period costs less."), kind = .Int, default = {i = 3000}, min = 1000, max = 60_000, bounded = true, value_kind = .Duration, unit = .Millisecond, tags = []string {"network", "sockets", "speed", "interval"}},
+	{name = "connections.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the sockets are read again while Connections or Mission Control is shown, in milliseconds."), kind = .Int, default = {i = 3000}, min = 1000, max = 60_000, bounded = true, value_kind = .Duration, unit = .Millisecond, tags = []string {"network", "sockets", "speed", "interval"}},
 	{name = "services.refresh_ms", title = i18n.later("Refresh"), description = i18n.later("How often the services are read again while their section is shown, in milliseconds."), kind = .Int, default = {i = 3000}, min = 1000, max = 60_000, bounded = true, value_kind = .Duration, unit = .Millisecond},
 	{name = "view.section", description = "The section shown at the start: the one shown last (mission control, processes, performance, services, startup, connections, information). --section shows another.", kind = .String, default = {s = "processes"}, hidden = true},
 	{name = "performance.cpu_view", description = "The CPU's page in Performance: one graph for all the processors (overall), or one per logical processor (logical). Ctrl+G switches them.", kind = .String, default = {s = "overall"}, choices = []string {"overall", "logical"}, hidden = true},
@@ -179,6 +174,19 @@ column_keys :: proc() -> []string {
 section_layout_load :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
 	t    := &st.table
 	keys := section_column_keys(st.columns)
+	if shown := config.string_of(p, fmt.temp("{}.columns", section)); shown != "" {
+		for i in 1..<len(keys) {
+			t.layout.shown[i] = false
+			text := shown
+
+			for key in strings.split_iterator(&text, ",") {
+				if strings.trim_space(key) == keys[i] {
+					t.layout.shown[i] = true
+					break
+				}
+			}
+		}
+	}
 	ui.table_widths_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.widths", section)))
 	ui.table_order_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.order", section)))
 	ui.table_sort_apply(&t.layout, keys, config.string_of(p, fmt.temp("{}.sort", section)))
@@ -188,9 +196,21 @@ section_layout_load :: proc(st: ^Section_Table, p: ^config.Prefs, section: strin
 section_layout_save :: proc(st: ^Section_Table, p: ^config.Prefs, section: string) {
 	t    := &st.table
 	keys := section_column_keys(st.columns)
-	_     = config.set_from_string(p, fmt.temp("{}.widths", section), ui.table_widths_text(&t.layout, keys), .User)
-	_     = config.set_from_string(p, fmt.temp("{}.order", section), ui.table_order_text(&t.layout, keys), .User)
-	_     = config.set_from_string(p, fmt.temp("{}.sort", section), ui.table_sort_text(&t.layout, keys), .User)
+	visibility := fmt.temp("{}.columns", section)
+	if config.ref_of(p, visibility) != config.NO_REF {
+		shown := collections.array_make(string, 0, context.temp_allocator)
+
+		for key, i in keys {
+			if t.layout.shown[i] { _ = collections.append(&shown, key) }
+		}
+
+		// The first column is always shown. An empty value still means the platform defaults.
+		text := strings.join(collections.to_slice(&shown), ",", context.temp_allocator) or_else ""
+		_     = config.set_from_string(p, visibility, text, .User)
+	}
+	_ = config.set_from_string(p, fmt.temp("{}.widths", section), ui.table_widths_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.temp("{}.order", section), ui.table_order_text(&t.layout, keys), .User)
+	_ = config.set_from_string(p, fmt.temp("{}.sort", section), ui.table_sort_text(&t.layout, keys), .User)
 }
 
 // "Remote address" is remote_address (temporary allocator).

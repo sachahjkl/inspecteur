@@ -1,0 +1,185 @@
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "trame:ui"
+
+action_form_capture :: proc(t: ^testing.T, app: ^App, command: Cmd, argument: string) {
+	palette_list_keep(app)
+
+	for listed, index in collections.to_slice(&app.palette_list.cmds) {
+		if listed != command do continue
+		_, _ = ui.palette_command_initial(&app.palette, index, argument)
+		return
+	}
+
+	testing.expect(t, false, "the palette lists the command")
+}
+
+record_action_target :: proc(app: ^App, _: Cmd, _: []string) {
+	app.frames += 1
+	if p := selected_proc(app); p != nil { app.props.pid, app.props.start = p.pid, p.start }
+}
+
+@(test)
+action_targets_priority_rejects_replaced_selection_and_reused_pid :: proc(t: ^testing.T) {
+	app := demo_rows()
+	defer demo_rows_free(app)
+	defer palette_list_destroy(&app.palette_list)
+	defer ui.palette_destroy(&app.palette)
+	app.tab = .Processes
+	p      := selected_proc(app)
+	if !testing.expect(t, p != nil, "the first process is selected") do return
+	original, cursor := p^, app.vl.sel
+	args := []string {PRIORITY_ARGUMENTS[0].default.s}
+
+	action_form_capture(t, app, .Set_Priority, "priority")
+	// A filtered process disappears and the next match moves into its row.
+	p^ = app.sampler.procs.data[1]
+	app.refreshes += 1
+	testing.expect_value(t, app.vl.sel, cursor)
+	testing.expect(t, cmd_can(app, .Set_Priority), "the replacement is independently eligible")
+	palette_form_run(app, .Set_Priority, args, record_action_target)
+	testing.expect_value(t, app.frames, 0)
+
+	p^ = original
+	action_form_capture(t, app, .Set_Priority, "priority")
+	// A packed 32-bit start stamp would treat this process as the original.
+	TRUNCATED_START_BITS :: 32
+	p.start += u64(1) << TRUNCATED_START_BITS
+	palette_form_run(app, .Set_Priority, args, record_action_target)
+	testing.expect_value(t, app.frames, 0)
+
+	p^ = original
+	action_form_capture(t, app, .Set_Priority, "priority")
+	p.start = 0
+	palette_form_run(app, .Set_Priority, args, record_action_target)
+	testing.expect_value(t, app.frames, 0)
+
+	p^ = original
+	action_form_capture(t, app, .Set_Priority, "priority")
+	other_row := -1
+
+	for row, index in collections.to_slice(&app.table.rows) {
+		if row.kind == .Process && index != cursor { other_row = index; break }
+	}
+
+	if !testing.expect(t, other_row >= 0, "the table has a second process row") do return
+	select_row(app, other_row)
+	palette_form_run(app, .Set_Priority, args, record_action_target)
+	testing.expect_value(t, app.frames, 0)
+
+	select_row(app, cursor)
+	action_form_capture(t, app, .Set_Priority, "priority")
+	// A sort moves the original process to the other row without changing its identity.
+	app.table.rows.data[cursor], app.table.rows.data[other_row] = app.table.rows.data[other_row], app.table.rows.data[cursor]
+	select_row(app, other_row)
+	app.refreshes += 1
+	palette_form_run(app, .Set_Priority, args, record_action_target)
+	testing.expect_value(t, app.frames, 1)
+	testing.expect_value(t, Target {app.props.pid, app.props.start}, Target {original.pid, original.start})
+	palette_form_run(app, .Set_Priority, args, record_action_target)
+	testing.expect_value(t, app.frames, 1)
+}
+
+@(private = "file")
+Action_Allocation_Probe :: struct { fail_at, attempts, live: int }
+
+@(private = "file")
+action_probe_allocator :: proc(probe: ^Action_Allocation_Probe) -> Allocator {
+	dispatch :: proc(
+		data: rawptr, mode: mem.Allocator_Mode, size, alignment: int,
+		old_memory: rawptr, old_size: int, location: Source_Place,
+	) -> ([]u8, mem.Allocator_Error) {
+		p       := (^Action_Allocation_Probe)(data)
+		heap    := os.heap_allocator()
+		backing := transmute(mem.Allocator_Proc) heap.procedure
+		switch mode {
+		case .Allocate, .Allocate_Non_Zeroed:
+			p.attempts += 1
+			if p.attempts == p.fail_at do return nil, .Out_Of_Memory
+			bytes, err := backing(heap.data, mode, size, alignment, old_memory, old_size, location)
+			if err == nil { p.live += 1 }
+			return bytes, err
+		case .Free:
+			if old_memory != nil { p.live -= 1 }
+			return backing(heap.data, mode, size, alignment, old_memory, old_size, location)
+		case:
+			return nil, .Mode_Not_Implemented
+		}
+	}
+	return Allocator {procedure = transmute(rawptr) dispatch, data = probe}
+}
+
+@(test)
+action_targets_single_target_allocation_failure_releases_the_action :: proc(t: ^testing.T) {
+	// Allocation order: action, owned display name, target array.
+	TARGET_ALLOCATION :: 3
+	app := demo_rows()
+	defer demo_rows_free(app)
+	p := selected_proc(app)
+	if !testing.expect(t, p != nil, "the fixture has one selected process") do return
+	identity := Target {p.pid, p.start}
+
+	for kind in Act_Kind {
+		if kind == .Signal do continue
+
+		for failure in 1..=TARGET_ALLOCATION {
+			probe := Action_Allocation_Probe {fail_at = failure}
+			action: ^Act
+			push_context (allocator = action_probe_allocator(&probe)) {
+				action = act_new(kind, p.name, identity)
+			}
+			if !testing.expect(t, action == nil, "a partial action is never returned") { act_free(action) }
+			testing.expect_value(t, probe.attempts, failure)
+			testing.expect_value(t, probe.live, 0)
+		}
+	}
+
+	probe: Action_Allocation_Probe
+	action: ^Act
+	push_context (allocator = action_probe_allocator(&probe)) {
+		action = act_new(.Priority, p.name)
+	}
+	if !testing.expect(t, action != nil, "allocate the empty action") do return
+	// A nil application traps if the empty action attempts to reach the queue.
+	testing.expect(t, !act_start(nil, action), "the empty action is refused before submission")
+	testing.expect_value(t, probe.live, 0)
+}
+
+@(test)
+action_targets_icon_refusal_leaves_no_placeholder_and_retries :: proc(t: ^testing.T) {
+	icons: collections.Map(string, Icon)
+	// Allocation order: cache key, request, request's own name.
+	REQUEST\    _ALLOCATION :: 2
+	REQUEST_NAME_ALLOCATION :: 3
+	NAME :: "fixture-icon"
+	probe: Action_Allocation_Probe
+	defer icons_destroy(&icons, nil)
+
+	for failure in 1..=REQUEST_NAME_ALLOCATION {
+		probe.fail_at, probe.attempts = failure, 0
+		push_context (allocator = action_probe_allocator(&probe)) {
+			_ = icon_cached(&icons, nil, NAME)
+		}
+		testing.expect(t, !collections.has(&icons, NAME), "allocation failure cannot install a placeholder")
+		testing.expect_value(t, probe.live, 0)
+	}
+
+	probe.fail_at, probe.attempts = 0, 0
+	// A nil state refuses the task without starting a worker or opening an icon.
+	push_context (allocator = action_probe_allocator(&probe)) {
+		_ = icon_cached(&icons, nil, NAME)
+	}
+	testing.expect(t, !collections.has(&icons, NAME), "admission refusal cannot install a placeholder")
+	testing.expect_value(t, probe.live, 0)
+	before       := probe.attempts
+	probe.fail_at = before + REQUEST_ALLOCATION
+	push_context (allocator = action_probe_allocator(&probe)) {
+		_ = icon_cached(&icons, nil, NAME)
+	}
+	testing.expect_value(t, probe.attempts - before, REQUEST_ALLOCATION)
+	testing.expect_value(t, probe.live, 0)
+}

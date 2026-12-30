@@ -1,313 +1,116 @@
 #+build !darwin
 #module inspecteur
 
-#import "std:collections"
-fmt :: #import "std:format"
 #import "std:log"
-mem :: #import "std:memory"
-#import "std:os"
+#import "std:threads"
 time :: #import "std:temporal"
+#import "trame:cli"
 config :: #import "trame:config"
-crash_bar :: #import "trame:crash_bar"
 #import "trame:devtools"
-#import "trame:font"
 #import "trame:host"
-i18n :: #import "trame:i18n"
-instance :: #import "trame:instance"
-lucide :: #import "trame:lucide"
-#import "trame:platform"
+#import "trame:instance"
 prefs_page :: #import "trame:prefs_page"
-#import "trame:render"
-setup :: #import "trame:setup"
 #import "trame:ui"
-identity :: #import "identity"
 
-app_run :: proc(prefs: ^config.Prefs, opts: Run_Options) -> bool {
-	app := (mem.new(App, context.allocator) or_else nil)
-	defer mem.free(app, context.allocator)
-	the_app = app
-	defer the_app = nil
-	app.files    = opts.files
-	app.start    = opts.start
-	app.prefs    = prefs^
-	prefs^       = {}
-	app.settings = prefs_read(&app.prefs)
-	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
-	// (the language before anything is formatted for display: the first build, the window's toasts, the demo's texts)
-	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
-	// (no file read here: the user's themes come at the first builds, read by a task)
-	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES)
-	demo: Demo
-	if opts.demo {
-		demo_init(&demo)
-		app.demo = &demo
-	}
-	defer if opts.demo { demo_destroy(&demo) }
-
-	// the processes are read while the window opens: its first frame shows them (sampling_attach)
-	t_main := time.monotonic_now()
-	machine_init(&app.machine, app.demo)
-	sampling_init(&app.sampling, app.demo)
+shell_demo_preroll :: proc(app: ^App) {
 	if app.demo != nil { demo_preroll(app.demo, app, i64(time.monotonic_now())) }
-	app.sampling.themes = app.themes_file.path // (not the preroll's, which runs on this thread)
-	table_layout_load(&app.table, app.settings)
-	app.table.tree = app.settings.tree
-	pins_load(&app.table, app.settings.pinned)
-	app.vl.multi = true // (Ctrl and Shift clicks, Shift and the moves, Ctrl+A: End task and Kill act on every row selected)
-	app.tab      = opts.tab
-	app.cpu_grid = config.string_of(&app.prefs, "performance.cpu_view") == "logical"
-	_ = ui.chores()
+}
+
+shell_sample_before_open :: proc(app: ^App) {
 	sample_ask(app)
+}
 
-	t_read := time.monotonic_now()
-	platform.set_app_id(APP_NAME)
-	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title }, view_build, app) {
-		if opts.owns { instance.owner_stop(&opts.owner) }
-		log.error("no window")
-		return false
-	}
-	ui.set_app_look(&app.shared.theme, MONITOR_LOOK)
-	// (from here the program ends through the loop's end, which stops the writer)
-	config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs)
-	h   := &app.main
-	win := h.win
-	app.announcer.window = win
-	app.announcer.state  = &app.main.state // (a command runs between builds too: its toast goes to this window)
-	// (program_start wrote its warning in the log)
-	if opts.start != nil && opts.start.last_crash != "" { crash_bar.init(&app.crash_bar, opts.start.last_crash) }
-	sampling_attach(app, &h.state)
-	app.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
-	if logo, ok := setup.logo_make(&app.shared.r, identity.ICONS[4].png); ok {
-		app.logo         = {tex = logo.texture, ok = true}
-		app.install.logo = logo
-	}
-	// (the vendor signs the install's dialog and page: "By <mark> Froment Software")
-	prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
-	h.state.icon_font = app.icons
-	// (the title bar's logo, at the size the screen asks: 1.7 em, up to 200 %)
-	ui.set_logo(&h.state, [][]u8 {identity.ICONS[1].png, identity.ICONS[2].png, identity.ICONS[3].png, identity.ICONS[4].png})
-	// (the ids known before the first command_pressed: else a person's key on one acts only from a later frame, and the
-	// command's own key acts once in between)
-	ui.keymap_known(&app.keymap, (COMMANDS)[:])
-	ui.keymap_use(&h.state, &app.keymap)
-	// (the file is read by a task: the window's state is made, its chores run it; none in the demo)
-	ui.palette_memory_open(&app.palette, &h.state, app.demo == nil ?app.files.palette_choices: "")
-	// (the zoom, the rounding, the scrolling, the delays, partial redraw, the person's keys...: applied now, then each as
-	// it changes)
-	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
-	licence_init(app)
-	h.params       = app_params
-	app.devtools   = devtools.start_from_env(win, "inspecteur")
-	h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
-	window_activation_attach(h)
-	connections_init(&app.connections, app)
-	information_init(&app.information, app)
-	services_init(&app.services, app)
-	startup_init(&app.startup, app)
-	mission_init(app)
-	section_first_show(app)
-	// (the views' memory read, the panels open again as they were: before the first frame)
-	views_start(app)
-	// (the palette's sources but the commands', which its first build gives)
-	palette_settings_add(app)
-	go_to_add(app)
-	// (the install is read on a task: until it says this copy is the installed one, the updates check nothing by
-	// themselves. Never offered in the demo)
-	prefs_page.install_offer(&app.install, &h.state, offer = !opts.setup && !opts.from_task_manager && app.demo == nil)
-	updates_start(app)
-	// (after an update, once: a message that stays opens the settings at What's new; never the demo's)
-	app.changelog.english = CHANGELOG
-	if app.demo == nil {
-		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
-				app := (^App)(user)
-				app.settings_open = true
-				prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
-			}, app)
-	}
-	app.setup_due = opts.setup
-	if opts.owns { one_copy_serve(app, opts.owner) }
+shell_open_failed :: proc(app: ^App, opened: bool, owner: ^instance.Owner) {
+	shell_end_install_begin(app)
+	Failed_Open :: struct { app: ^App, owner: ^instance.Owner }
+	failure := Failed_Open {.app, .owner}
+	shell_wait_for_cleanup(proc(data: rawptr) {
+			failure := (^Failed_Open)(data)
+			shell_finish_devtools(failure.app)
+			if !ui.chores_stop() { cli.exit(.Failed) }
+			prefs_page.install_end_finish(&failure.app.install)
+			if failure.owner != nil { instance.owner_stop(failure.owner) }
+		}, &failure)
+	sampling_destroy(&app.sampling)
+	machine_destroy(&app.machine)
+	shell_destroy_views(app)
+	shell_destroy_palette(app)
+	if opened { host.host_close(&app.main) }
+	shell_finish_storage(app)
+	log.error("cannot open the window or attach its launch service")
+}
 
-	t_window := time.monotonic_now()
-	// (the window as it was left: its size, maximized or not; its place too where the system lets a program set it)
-	prefs_page.placement_restore(&app.placement, &app.prefs, win)
-	platform.show_window(win)
-	screen_follow(app)
-	host.host_frame(h)
-	if opts.first_frame {
-		// (a tool reads it: the end of the first frame, then where the time went since main)
-		ms :: proc(a, b: time.Monotonic_Instant) -> f64 { return time.duration_milliseconds(time.monotonic_diff(a, b)) }
-		_ = os.write_standard_output(fmt.temp("first-frame {} read {:.1f} window {:.1f} frame {:.1f} (draw {:.1f}, present {:.1f})\n", time.instant_to_unix_nanoseconds(time.instant_now()), ms(t_main, t_read), ms(t_read, t_window), ms(t_window, time.monotonic_now()), time.duration_milliseconds(h.times.draw), time.duration_milliseconds(h.times.present)))
-	}
-	// (the views' windows are the main window's: host_frame builds them right after each of its frames, so they show
-	// what that frame took; hosts_wait counts them)
-	hosts := [1]^host.Host {h}
-
-	for !platform.is_closed(win) {
-		timer := readings_wait(app, hosts)
-		if !app.paused && !app.held && time.monotonic_diff(app.next_sample, time.monotonic_now()) >= 0 { sample_ask(app) }
-		if !app.paused && !app.held {
-			services_tick(app)
-			connections_tick(app)
-		}
-		journals_tick(app)
-		updates_follow(app)
-		// (a reading asked shows nothing yet: its frame comes with it)
-		if timer && !frame_due(app, hosts) {
-			mem.free_all(context.temp_allocator)
-			continue
-		}
-
-		t_frame := time.monotonic_now()
-		screen_follow(app)
-		host.host_frame(h)
-		zoom_follow(app)
-		app.frame_time += time.monotonic_since(t_frame)
-		app.frames     += 1
-		// (the window's place kept as it moves: a crash or an update's restart finds it; never the demo's)
-		if app.demo == nil { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
-		// (what this round changed in the preferences: the writer's thread writes the file)
-		config.user_writer_save(&app.prefs_writer, &app.prefs)
-		if config.user_writer_failed(&app.prefs_writer) {
-			say(app, i18n.tr("The preferences cannot be written"))
-			host.host_settle(h)
-		}
-	}
-
-	if opts.first_frame {
-		mean :: proc(d: time.Duration, n: int) -> f64 { return n > 0 ?time.duration_milliseconds(d) / f64(n): 0 }
-		_ = os.write_standard_output(fmt.temp("costs: {} samples, {:.2f} ms each; {} frames, {:.2f} ms each\n", app.refreshes, mean(app.refresh_time, app.refreshes), app.frames, mean(app.frame_time, app.frames)))
-	}
+shell_close_readers :: proc(app: ^App) {
+	win        := app.main.win
+	app.closing = true
+	shell_window_detach(app)
 	if app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, win) }
 	prefs_page.placement_keeper_destroy(&app.placement)
+	shell_end_install_begin(app)
+	shell_wait_for_cleanup(shell_stop_workers, app)
+	// Legacy readers post to the main state. Release their replies while the receiving views still exist.
+	ui.drain_posts(&app.main.state, max(int))
+}
+
+@(private = "file")
+shell_end_install_begin :: proc(app: ^App) {
+	for h := app.shared.hosts; h != nil; h = h.next { ui.post_close(&h.state) }
+
+	devtools.stop_begin(app.devtools, &app.main.state)
+	prefs_page.install_end_begin(&app.install)
+}
+
+@(private = "file")
+shell_stop_workers :: proc(data: rawptr) {
+	app := (^App)(data)
 	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.error("the preferences cannot be written") }
-	// (what the chores still run ends first: their work reads and writes what is freed below; what they posted is taken,
-	// so that it is freed with the rest)
-	app.closing = true
 	services_stop(&app.services)
 	startup_stop(&app.startup)
-	ui.chores_stop()
-	ui.drain_posts(&h.state)
-	devtools.stop(app.devtools)
-	one_copy_stop(app)
-	app_windows_clear(app)
-	collections.destroy(&app.windows)
+	connections_stop(&app.connections)
+	shell_finish_devtools(app)
+	if !ui.chores_stop() { cli.exit(.Failed) }
 	prefs_page.updates_stop(&app.updates)
-	// (the chores have stopped: no task of theirs holds the themes file or the licence's store)
-	prefs_page.themes_file_destroy(&app.themes_file)
-	licence_destroy(app)
-	prefs_page.destroy(&app.settings_page)
-	mission_destroy(app)
-	connections_destroy(&app.connections)
-	information_destroy(&app.information)
-	services_destroy(&app.services)
-	startup_destroy(&app.startup)
-	mem.free(app.query, context.allocator)
-	icons_destroy(&app.app_icons, &app.shared.r)
-	if app.logo.ok { render.destroy_texture(&app.shared.r, app.logo.tex) }
-	prefs_page.install_end(&app.install) // (and the vendor's mark)
-	prefs_page.changelog_destroy(&app.changelog)
-	crash_bar.destroy(&app.crash_bar)
-	// (after the last build, while the window's State is there: which views were open is written, their windows close;
-	// then their data goes)
-	ui.views_destroy(&app.views)
-	journals_destroy(app)
-	// (before its window's State goes; its usage memory writes what changed and waits for its writer's thread)
-	ui.palette_destroy(&app.palette)
-	host.host_close(h)
-	ui.line_edit_destroy(&app.search)
-	ui.vlist_destroy(&app.vl)
-	table_destroy(&app.table)
+	prefs_page.install_end_finish(&app.install)
+	one_copy_stop(app)
+}
+
+// No frames remain. Keep the caller's data live until the worker returns.
+@(private = "file")
+shell_wait_for_cleanup :: proc(work: proc(data: rawptr), data: rawptr) {
+	worker := threads.create_and_start_with_data(data, work, Context {allocator = context.allocator, logger = context.logger})
+	if worker == nil {
+		log.error("cannot start the shutdown worker")
+		cli.exit(.Failed)
+	}
+	if !threads.join(worker) {
+		log.error("cannot join the shutdown worker")
+		cli.exit(.Failed)
+	}
+	threads.destroy(worker)
+}
+
+shell_destroy_views :: proc(app: ^App) {
+	for h := app.shared.hosts; h != nil; h = h.next {
+		ui.file_pickers_destroy_begin(&h.state, &app.storage_close)
+	}
+
+	ui.views_destroy_begin(&app.views, &app.storage_close)
+}
+
+shell_destroy_palette :: proc(app: ^App) { ui.palette_destroy_begin(&app.palette, &app.storage_close) }
+
+@(private = "file")
+shell_finish_storage :: proc(app: ^App) {
+	if app.storage_close.head != nil {
+		shell_wait_for_cleanup(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &app.storage_close)
+	}
+}
+
+shell_destroy_readings :: proc(app: ^App) {
+	shell_finish_storage(app)
 	catalog_destroy(&app.catalog)
 	sampler_destroy(&app.sampler)
 	ranking_destroy(&app.ranking)
 	sampling_destroy(&app.sampling)
 	machine_destroy(&app.machine)
-	ui.status_destroy(&app.status)
-	row_menu_destroy(&app.menu)
-
-	for u in app.own_units { mem.free(u, context.allocator) }
-
-	mem.free(app.own_units, context.allocator)
-	props_destroy(&app.props)
-
-	for &vl in app.props_lists { ui.vlist_destroy(&vl) }
-
-	palette_list_destroy(&app.palette_list)
-	ui.shortcuts_sheet_destroy(&app.sheet)
-	collections.destroy(&app.sheet_commands)
-	settings_free(&app.settings)
-	prefs_page.standard_unwatch(&app.standard)
-	// (after the watch, whose writer of keys.custom it calls, and after the window and the palette that read it)
-	ui.keymap_destroy(&app.keymap)
-	config.prefs_destroy(&app.prefs)
-	prefs_page.install_launch(&app.install) // (the installed copy the install's dialog opened, once the instance is free)
-	return true
-}
-
-@(private = "file")
-screen_follow :: proc(app: ^App) {
-	window  := app.main.win
-	stale   := window.display_stale
-	display := platform.display_info(window)
-	if stale || app.screen_size.x == 0 || app.screen_serial != display.serial {
-		app.screen_size   = platform.monitor_size(window)
-		app.screen_rate   = display.hz
-		app.screen_serial = display.serial
-	}
-}
-
-// The milliseconds until the next sample (at least 1; max(int) while the refresh is paused or Ctrl is held, or while a
-// reading is under way: it wakes the window when it is in).
-until_sample :: proc(app: ^App) -> int {
-	if app.paused || app.held || app.sampling.asked do return max(int) // (Ctrl's release wakes the window)
-	return max(int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), app.next_sample))) + 1, 1)
-}
-
-// The soonest background polling timer across samples, services, connections and journals (max(int) when none is due).
-@(private = "file")
-poll_due_ms :: proc(app: ^App) -> int {
-	return min(until_sample(app), services_due_ms(app), connections_due_ms(app), journals_due_ms(app))
-}
-
-// The loop's wait: host.hosts_wait, which a reading's time ends too. True: that time alone ended it; whatever else did
-// (input, a post, another thread's wake) is owed a frame, as hosts_wait's callers give it.
-@(private = "file")
-readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
-	now, wake := host.hosts_due(hosts)
-	if now || ui.posts_pending(&app.main.state) do return false
-	due   := poll_due_ms(app)
-	timer  = due < max(int) && (wake == 0 || due < wake)
-	ms    := timer ?due: wake
-	began := time.monotonic_now()
-	platform.wait_event(app.main.win, ms)
-
-	for h in hosts { h.slept = !h.word_due }
-
-	return timer && time.monotonic_since(began) >= time.Duration(ms) * time.Millisecond
-}
-
-// Whether the window or a view's window has a frame to make: input, what moves or settles, a posted reading, a wake of
-// the interface that is due (a view's own too: the soonest wake counts them all).
-@(private = "file")
-frame_due :: proc(app: ^App, hosts: []^host.Host) -> bool {
-	if platform.is_closed(app.main.win) || ui.view_window_due(&app.main.state) { return true }
-
-	for v in collections.to_slice(&app.shared.views) { if ui.view_window_due(&v.host.state) do return true }
-
-	now, _ := host.hosts_due(hosts)
-	return now
-}
-
-// What each build of the window is given: the theme, the base style of the preferences. (The views' windows follow the
-// main window's style: the toolkit's style_follow.)
-@(private = "file")
-app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
-	app := (^App)(h.user)
-	// (applied only when it changes, or the system goes light or dark: a palette applied starts a cross-fade)
-	choice := prefs_page.appearance_choice(app.settings.look)
-	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) { platform.set_dark_title(h.win, !app.theme_shown.light) }
-	// (in a window the user is not in, the search's caret neither shows nor blinks: at rest, one frame per sample)
-	bp.inactive = !h.win.active
-	// (the toolkit's zoom: Ctrl+wheel, Ctrl+=, Ctrl+-, Ctrl+0; zoom_follow keeps it)
-	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(26)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
 }

@@ -211,7 +211,7 @@ win_startup_work :: proc(data: rawptr) {
 win_startup_posted :: proc(data: rawptr, _: u64) {
 	l   := (^Win_Startup_List)(data)
 	app := the_app
-	if app == nil { win_startup_list_free(l); return }
+	if app == nil || app.closing { win_startup_list_free(l); return }
 	s := &app.startup
 	win_startup_list_free(s.list)
 	s.list = l

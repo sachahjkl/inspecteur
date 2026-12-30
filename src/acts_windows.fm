@@ -36,13 +36,14 @@ Refusal_Kind :: enum u8 {
 }
 
 Act :: struct {
-	kind:    Act_Kind,
-	name:    string, // owned
-	targets: collections.Array(Target),
-	owners:  collections.Array(string),
-	sig:     process.Signal,
-	guard:   Guard,
-	nice:    i8,
+	kind:      Act_Kind,
+	allocator: Allocator,
+	name:      string, // owned
+	targets:   collections.Array(Target),
+	owners:    collections.Array(string),
+	sig:       process.Signal,
+	guard:     Guard,
+	nice:      i8,
 	efficiency_on: bool,
 	set: process.Cpu_Set,
 	// outcomes
@@ -57,26 +58,28 @@ Act :: struct {
 	refusal_detail: string, // owned: e.g. "PPL (Antimalware)"
 }
 
-act_start :: proc(app: ^App, a: ^Act) {
-	ui.task(&app.main.state, act_work, act_done, a, act_lost)
+act_start :: proc(app: ^App, a: ^Act) -> bool {
+	if a == nil do return false
+	if a.targets.count == 0 { act_free(a); return false }
+	return ui.task(&app.main.state, act_work, act_done, a, act_lost)
 }
 
-act_new :: proc(kind: Act_Kind, name: string) -> ^Act {
-	a        := (mem.new(Act, context.allocator) or_else nil)
-	a.kind    = kind
-	a.name    = (strings.clone(name, context.allocator) or_else "")
-	a.targets = collections.array_make(Target, 0, context.allocator)
-	a.owners  = collections.array_make(string, 0, context.allocator)
+act_new :: proc(kind: Act_Kind, name: string, target: Maybe(Target) = nil) -> ^Act {
+	a := mem.new(Act, context.allocator) or { return nil }
+	a.kind, a.allocator = kind, context.allocator
+	a.name = strings.clone(name, a.allocator) or { act_free(a); return nil }
+	if identity, has := target.?; has {
+		if collections.append(&a.targets, identity) != nil { act_free(a); return nil }
+	}
 	return a
 }
 
-@(private = "file")
 act_free :: proc(a: ^Act) {
-	mem.free(a.name, context.allocator)
+	mem.free(a.name, a.allocator)
 	collections.destroy(&a.targets)
 	collections.destroy(&a.owners)
-	mem.free(a.refusal_detail, context.allocator)
-	mem.free(a, context.allocator)
+	mem.free(a.refusal_detail, a.allocator)
+	mem.free(a, a.allocator)
 }
 
 @(private = "file")
@@ -324,8 +327,8 @@ act_work :: proc(data: rawptr) {
 			} else if r != .Gone {
 				a.result, a.errno, a.refusal = r, e, ref
 				if det != "" {
-					mem.free(a.refusal_detail, context.allocator)
-					a.refusal_detail = (strings.clone(det, context.allocator) or_else "")
+					mem.free(a.refusal_detail, a.allocator)
+					a.refusal_detail = (strings.clone(det, a.allocator) or_else "")
 				}
 				if i < len(owners) { a.owner = owners[i] }
 			}
@@ -342,7 +345,7 @@ act_work :: proc(data: rawptr) {
 			a.sent = 1
 		} else if r != .Gone {
 			a.result, a.errno, a.refusal = r, e, ref
-			if det != "" { a.refusal_detail = (strings.clone(det, context.allocator) or_else "") }
+			if det != "" { a.refusal_detail = (strings.clone(det, a.allocator) or_else "") }
 		}
 	case .Priority:
 		r, e, ref, det := win_act_priority(targets[0].pid, targets[0].start, a.nice)
@@ -361,8 +364,8 @@ act_work :: proc(data: rawptr) {
 @(private = "file")
 act_keep :: proc(a: ^Act, r: process.Act_Result, e: int, refusal: Refusal_Kind, detail: string) {
 	a.result, a.errno, a.refusal = r, e, refusal
-	mem.free(a.refusal_detail, context.allocator)
-	a.refusal_detail = (strings.clone(detail, context.allocator) or_else "")
+	mem.free(a.refusal_detail, a.allocator)
+	a.refusal_detail = (strings.clone(detail, a.allocator) or_else "")
 }
 
 // Says why Windows' own processes are not touched. False: nothing was refused.

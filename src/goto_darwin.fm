@@ -1,0 +1,114 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
+
+@(private = "file")
+Go_To_Launchd :: struct {
+	app:      ^App,
+	snapshot: ^Launchd_Snapshot,
+	version:  u64,
+	question: ui.Palette_Question,
+	answer:   ui.Palette_Answer,
+	group:    string,
+}
+
+go_to_launchd_read :: proc(app: ^App, question: ui.Palette_Question) {
+	job := mem.new(Go_To_Launchd, os.heap_allocator()) or {
+		ui.palette_question_drop_here(question)
+		return
+	}
+	job^       = {.app, snapshot = launchd_services_snapshot_hold(&app.services), version = app.services.readings, .question}
+	allocator := ui.palette_answer_allocator(&job.answer)
+	job.group  = strings.clone(i18n.tr("Services"), allocator) or_else ""
+	_ = ui.task(&app.main.state, go_to_launchd_work, go_to_launchd_done, job, go_to_launchd_lost)
+}
+
+@(private = "file")
+go_to_launchd_work :: proc(data: rawptr) {
+	job := (^Go_To_Launchd)(data)
+	job.answer.items = go_to_launchd_items(job.snapshot, job.group, ui.palette_answer_allocator(&job.answer))
+	launchd_services_snapshot_release(job.snapshot)
+	job.snapshot = nil
+}
+
+go_to_launchd_items :: proc(snapshot: ^Launchd_Snapshot, group: string, allocator: Allocator) -> []ui.Palette_Item {
+	if snapshot == nil do return nil
+	units := collections.to_slice(&snapshot.list.units)
+	items := mem.make_slice(ui.Palette_Item, len(units), allocator) or { return nil }
+
+	for unit, i in units {
+		items[i] = {
+			id     = go_to_service_id(snapshot.list.manager, unit.name, allocator),
+			title  = strings.clone(unit.name, allocator) or_else "",
+			detail = strings.clone(unit.description, allocator) or_else "",
+			icon   = lucide.SETTINGS,
+			.group,
+		}
+	}
+
+	return items
+}
+
+@(private = "file")
+go_to_launchd_done :: proc(data: rawptr, _: u64) {
+	job := (^Go_To_Launchd)(data)
+	if job.app.closing || job.version != job.app.services.readings {
+		if !ui.chore_submit(go_to_launchd_lost, job) { go_to_launchd_lost(job) }
+		return
+	}
+	_ = ui.palette_answer_here(job.question, &job.answer)
+	mem.free(job, os.heap_allocator())
+}
+
+@(private = "file")
+go_to_launchd_lost :: proc(data: rawptr) {
+	job := (^Go_To_Launchd)(data)
+	launchd_services_snapshot_release(job.snapshot)
+	ui.palette_question_drop(job.question)
+	ui.palette_answer_free(&job.answer)
+	mem.free(job, os.heap_allocator())
+}
+
+go_to_processes_version :: proc(app: ^App) -> u64 {
+	if !app.process_view.active do return app.sampler.changes
+	projection := app.process_view.current
+	return projection != nil ?projection.changes + 1: 0
+}
+
+go_to_processes_capture :: proc(app: ^App, job: ^Go_To_Proc_Job, allocator: Allocator) {
+	if app.process_view.active {
+		job.projection = process_projection_hold(app.process_view.current)
+	} else {
+		go_to_processes_copy(app, job, allocator)
+	}
+}
+
+go_to_processes_collect :: proc(job: ^Go_To_Proc_Job, al: Allocator) {
+	if projection := (^Process_Projection)(job.projection); projection != nil {
+		lines := collections.array_make(Go_To_Proc_Line, len(projection.nodes), context.temp_allocator)
+
+		for node in projection.nodes {
+			if !node.available do continue
+			_ = collections.append(&lines, Go_To_Proc_Line {
+					pid = node.identity.pid, start = node.identity.start,
+					name = strings.clone(node.name, al) or_else "",
+					about = node.user, unit = strings.clone(node.unit, al) or_else "",
+				})
+		}
+
+		job.lines = collections.to_slice(&lines)
+	}
+}
+
+go_to_processes_release :: proc(job: ^Go_To_Proc_Job) { process_projection_release(job.projection) }
+
+go_to_services_read :: proc(_: ^ui.Command_Palette, source: ^ui.Palette_Source, question: ui.Palette_Question) {
+	go_to_launchd_read((^App)(source.user), question)
+}

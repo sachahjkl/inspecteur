@@ -3,6 +3,7 @@
 // build, test, check: the toolkit's (toolbox.build_commands), on inspecteur's toolbox.Project.
 
 #import "base:target"
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
@@ -16,6 +17,7 @@ toolbox :: #import "trame:toolbox"
 }
 REPOSITORY :: "https://github.com/sachahjkl/inspecteur"
 CHANGELOG :: "CHANGELOG.md"
+TOOL_PACKAGE :: "tools/inspecteurtool"
 
 // What a build on Linux needs: POSIX threads for std:threads.
 @(private = "file")
@@ -25,7 +27,7 @@ LINUX_DEFINES := ["THREADS_PTHREAD=true"]
 TESTS := [3]toolbox.Test_Package {
 	{path = "src", one_thread = true},
 	{path = "src/winapi"},
-	{path = "tools/inspecteurtool"},
+	{path = TOOL_PACKAGE},
 }
 
 CHECKS := [2]toolbox.Build_Check {check_no_target_os, check_winapi_targets}
@@ -55,6 +57,28 @@ project :: proc() -> toolbox.Project {
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()
 	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:], notices = true}
+}
+
+// IOKit supplies disk counters. Security describes the caller's login session.
+@(private, rodata)
+DARWIN_FRAMEWORK_FLAGS := ["-framework", "IOKit", "-framework", "Security"]
+
+@(private)
+darwin_build_options :: proc(out: string, lucide: string = "", release: bool = false, test: bool = false) -> toolbox.Formula_Build_Options {
+	p       := project()
+	defines := collections.array_make(string, 0, context.temp_allocator)
+	if test {
+		_ = collections.append_slice(&defines, toolbox.program_test_defines(p, .Darwin, lucide = lucide))
+	} else {
+		_ = collections.append_slice(&defines, toolbox.project_defines(p, .Darwin, linked = true, lucide = lucide))
+	}
+	if !release { _ = collections.append(&defines, "DEBUG=true") }
+	return {
+		pkg = p.src, .out, target = "darwin",
+		collections = toolbox.project_collections(p), defines = collections.to_slice(&defines),
+		.release, .test, link_native = true,
+		extra_link_flags = DARWIN_FRAMEWORK_FLAGS[:],
+	}
 }
 
 // Reads a file into `allocator`, returning (bytes, true) on success.
