@@ -98,7 +98,7 @@ shell_run :: proc(raw: []string) -> cli.Exit {
 		ok = app_run(&startup.run.prefs, startup.run.opts, startup.app)
 	}
 	shutdown_wait(darwin_shell_finish, &startup)
-	return ok ? .Done: .Failed
+	return ok ?startup.exit: .Failed
 }
 
 shutdown_wait :: proc(work: proc(data: rawptr), data: rawptr) {
@@ -184,6 +184,7 @@ shell_detach_storage :: proc(app: ^App) {
 @(private = "file")
 darwin_shell_finish :: proc(data: rawptr) {
 	startup := (^Darwin_Shell_Startup)(data)
+	if !process_frames_finish(&startup.app.process_frames) { startup.exit = .Failed }
 	ui.storage_close_finish(&startup.app.storage_close)
 	process_view_destroy(startup.app)
 	// The catalog, process list and rankings borrow one arena owned by the sampler.
@@ -211,6 +212,8 @@ darwin_shell_prepare :: proc(data: rawptr) {
 		return
 	}
 	startup.app = app
+	app.process_frames.enabled = os.get_env("INSPECTEUR_FRAME_STATS", context.temp_allocator) == "1" ||
+	(os.get_env("TRAME_WINDOW_READY", context.temp_allocator) == "1" && os.get_env("TRAME_WINDOW_TEST", context.temp_allocator) != "")
 	if startup.run.opts.owns && !shell_instance_start(&app.darwin_instance, startup.run.opts.owner) {
 		_ = os.write_standard_error("inspecteur: cannot serve the single-instance endpoint\n")
 		startup.open, startup.exit = false, .Failed

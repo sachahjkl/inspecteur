@@ -100,6 +100,7 @@ App :: struct {
 	darwin_instance: Shell_Instance,
 	storage_close:   ui.Storage_Close,
 	darwin_menu_scope: Shell_Menu_Context,
+	process_frames:    Process_Frames,
 	tz_offset_min:     int, // local time offset from UTC in minutes, for processes' start and journal
 	tz_set: bool,
 	local_sample_day: Maybe(int),

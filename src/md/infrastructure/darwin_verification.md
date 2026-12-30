@@ -4,6 +4,9 @@ A cross-compiled object proves what Formula emits. It does not prove that the SD
 Use the pinned Trame build and packaging actions. Add Inspecteur's IOKit and Security dependencies to the link for both application and test binaries.
 Run targeted native tests with exact positive totals. Enable the desktop test define only in the test binary, for the plist fixtures.
 Run the Health pulse pixel test separately. Its Metal frame checks the trace, blur and additive glow.
+The installed window must draw the process list on Metal. A visible window alone can also pass with a CPU raster
+and a full image upload. Check the renderer's draw calls after a current process projection reaches the window.
+Keep CPU frame costs separate from GPU completion and display latency. Record the costs without a timing threshold.
 Run each table initializer against the production registry and an empty profile. A saved layout can hide a missing default.
 Check the app's native signal dispatch with one owned child. A stale start stamp must leave the child alive.
 Run process and launchctl probes on a worker. Earlier window tests can mark the runner as the interface thread.

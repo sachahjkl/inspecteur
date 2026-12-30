@@ -33,3 +33,4 @@ shell_title_has_name :: proc(_: ^App) -> bool { return true }
 
 Shell_Instance :: struct {}
 Shell_Menu_Context :: struct {}
+Process_Frames :: struct {}

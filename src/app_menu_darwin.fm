@@ -122,9 +122,10 @@ shell_menu_choose :: proc(app: ^App, id: string, published, current: Shell_Menu_
 }
 
 @(private = "file")
-darwin_shell_menu_publish :: proc(h: ^host.Host) {
+shell_window_after_frame :: proc(h: ^host.Host) {
 	app := (^App)(h.user)
 	if h.win.offscreen || platform.is_closed(h.win) || app.closing do return
+	if app.process_frames.enabled { process_frame_end(&app.process_frames, h) }
 	ui.use(&h.state)
 	scope := darwin_shell_menu_context(app)
 	items := shell_menu_model(app, scope)
@@ -145,7 +146,9 @@ shell_menu_command :: proc(h: ^host.Host, token: string) -> bool {
 shell_window_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	view_build(h, size)
-	platform.window_test_ready(h.win, processes_visible(app))
+	ready := processes_visible(app)
+	platform.window_test_ready(h.win, ready)
+	if app.process_frames.enabled { process_frame_begin(&app.process_frames, h, ready) }
 }
 
 processes_visible :: proc(app: ^App) -> bool {
@@ -157,7 +160,7 @@ processes_visible :: proc(app: ^App) -> bool {
 shell_window_attach :: proc(app: ^App) -> bool {
 	if app.darwin_instance.server != nil && !shell_instance_attach(&app.darwin_instance, &app.main.state) do return false
 	app.main.menu_command = shell_menu_command
-	app.main.after_frame  = darwin_shell_menu_publish
+	app.main.after_frame  = shell_window_after_frame
 	return true
 }
 

@@ -1,0 +1,51 @@
+#+build darwin
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "std:os"
+time :: #import "std:temporal"
+#import "trame:host"
+#import "trame:render"
+
+// The section capture and the installed window use the same readiness check.
+Process_Frames :: struct {
+	enabled, ready: bool,
+	before:         u64,
+	count, minimum_calls, maximum_calls: int,
+	build_ms, draw_ms, submit_ms:        f64,
+}
+
+process_frame_begin :: proc(frames: ^Process_Frames, h: ^host.Host, ready: bool) {
+	frames.ready = ready
+	if ready { frames.before, _, _ = render.present_totals(&h.shared.r) }
+}
+
+process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
+	if !frames.ready do return
+	frames.ready = false
+	// A held or occluded frame can leave the preceding draw counters intact.
+	after, _, _ := render.present_totals(&h.shared.r)
+	if after == frames.before || h.frames.count == 0 do return
+	stats := render.frame_stats(&h.shared.r)
+	last  := h.frames.slots[(h.frames.count - 1) % host.FRAME_RING]
+	if frames.count == 0 { frames.minimum_calls = stats.draw_calls }
+	frames.minimum_calls = min(frames.minimum_calls, stats.draw_calls)
+	frames.maximum_calls = max(frames.maximum_calls, stats.draw_calls)
+	frames.count        += 1
+	frames.build_ms     += f64(last.build_ms)
+	frames.draw_ms      += f64(last.draw_ms)
+	frames.submit_ms    += time.duration_milliseconds(h.times.present)
+}
+
+// The shutdown worker owns the counters after the last window callback.
+process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
+	if !frames.enabled do return true
+	if frames.count == 0 || frames.minimum_calls <= 0 {
+		_ = os.write_standard_error("Inspecteur: no Metal draw calls for a submitted Processes frame\n")
+		return false
+	}
+	count := f64(frames.count)
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} frames, {} to {} draw calls, mean CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+			frames.count, frames.minimum_calls, frames.maximum_calls, frames.build_ms / count, frames.draw_ms / count, frames.submit_ms / count))
+	return true
+}

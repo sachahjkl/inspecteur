@@ -58,7 +58,7 @@ capture_sections :: proc() -> string {
 			command = {executable, "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window",
 				"--pref", "services.manager=system"},
 			working_dir = root, stdout = log, stderr = log, kill_tree = true,
-			env = {fmt.temp("HOME={}", root), fmt.temp("TMPDIR={}", root), "PATH=/usr/bin:/bin", fmt.temp("TRAME_DEVTOOLS={}", port)},
+			env = {fmt.temp("HOME={}", root), fmt.temp("TMPDIR={}", root), "PATH=/usr/bin:/bin", fmt.temp("TRAME_DEVTOOLS={}", port), "INSPECTEUR_FRAME_STATS=1"},
 		}) or { return "cannot start the debug app" }
 	exited := false
 	defer {
@@ -123,7 +123,16 @@ capture_sections :: proc() -> string {
 	state, err := os.process_wait(&child, toolbox.PROGRAM_END_WAIT)
 	exited      = state.exited
 	if err != .None || !toolbox.succeeded(state) do return "the debug app did not close normally"
-	return ""
+	data := os.read_entire_file(log_path, context.temp_allocator) or { return "cannot read the section test log" }
+	text := string(data)
+
+	for line in strings.lines_iterator(&text) {
+		if !strings.has_prefix(line, "Inspecteur: Metal Processes: ") do continue
+		_ = os.write_standard_output(fmt.temp("{}\n", line))
+		return ""
+	}
+
+	return "missing Metal counters for Processes"
 }
 
 @(private = "file")
