@@ -4,14 +4,46 @@ mem :: #import "std:memory"
 #import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"
 
+@(private = "file")
+Shell_Fixture :: struct {
+	app:  App,
+	demo: Demo,
+	test: ^testing.T,
+	chores_started, chores_drained: bool,
+}
+
 @(test)
 shell_shared_view_keeps_filter_settings_and_section_navigation :: proc(t: ^testing.T) {
-	app := mem.new(App, context.allocator) or_else nil
+	fixture := mem.new(Shell_Fixture, context.allocator) or_else nil
+	if !testing.expect(t, fixture != nil, "the shell fixture has storage") do return
+	fixture.test = t
+	app         := &fixture.app
+	// Register first so the offscreen session closes before the workers release App and Demo.
 	testing.cleanup(t, proc(data: rawptr) {
-			app := (^App)(data)
+			fixture := (^Shell_Fixture)(data)
+			app     := &fixture.app
+			had_gpu_request := app.machine.gpu.requested.load(.Acquire) != 0
+			if !testkit.run_worker(fixture.test, proc(data: rawptr) {
+					fixture := (^Shell_Fixture)(data)
+					// Keep the owner alive if a wake exceeds the normal shutdown bound.
+					fixture.chores_drained = !fixture.chores_started || ui.chores_stop()
+					if !fixture.chores_drained do return
+					watch := &fixture.app.machine.gpu
+					// Withdraw the request while the reader is still live to exercise refusal.
+					if watch.requested.load(.Acquire) != 0 { gpu_want(watch, false, false) }
+					machine_destroy(&fixture.app.machine)
+					sampler_destroy(&fixture.app.sampler)
+					catalog_destroy(&fixture.app.catalog)
+					ranking_destroy(&fixture.app.ranking)
+				}, fixture) do return
+			if !testing.expect(fixture.test, fixture.chores_drained, "the shell chores drain before GPU shutdown") do return
+			if had_gpu_request {
+				testing.expect(fixture.test, app.machine.gpu.wake_due, "the stopped chores refuse another GPU wake")
+			}
 			ui.palette_destroy(&app.palette)
 			palette_list_destroy(&app.palette_list)
 			prefs_page.destroy(&app.settings_page)
@@ -23,25 +55,29 @@ shell_shared_view_keeps_filter_settings_and_section_navigation :: proc(t: ^testi
 			ui.vlist_destroy(&app.vl)
 			ui.status_destroy(&app.status)
 			table_destroy(&app.table)
-			sampler_destroy(&app.sampler)
-			catalog_destroy(&app.catalog)
-			ranking_destroy(&app.ranking)
-			machine_destroy(&app.machine)
 			mem.free(app.query, context.allocator)
-			mem.free(app, context.allocator)
-		}, app)
+			mem.free(fixture, context.allocator)
+		}, fixture)
 	_, problems := settings_open(&app.prefs, {}, nil)
 	if !testing.expect_value(t, problems.count, 0) do return
 	app.settings = prefs_read(&app.prefs)
 	if shell_self_install() { prefs_page.install_init(&app.install, &app.prefs, setup_options()) }
 
-	demo: Demo
-	app.demo        = &demo
+	app.demo        = &fixture.demo
 	app.tab         = .Processes
 	app.main.user   = app
 	app.main.shared = &app.shared
 	table_columns_init(&app.table)
-	machine_init(&app.machine, &demo)
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Shell_Fixture)(data)
+			demo_init(&fixture.demo)
+			#if !PERF_NATIVE_ABSENCE { fixture.chores_started = ui.chores() != nil }
+			machine_init(&fixture.app.machine, &fixture.demo)
+		}, fixture) do return
+	#if !PERF_NATIVE_ABSENCE {
+		if !testing.expect(t, fixture.chores_started, "the shell chores start") do return
+		if !testing.expect(t, app.machine.gpu.thread != nil, "the demo GPU reader starts") do return
+	}
 
 	window := session.start(t, {
 			user = app, size = WINDOW_SIZE, no_renderer = true,
@@ -63,7 +99,12 @@ shell_shared_view_keeps_filter_settings_and_section_navigation :: proc(t: ^testi
 	testing.expect(t, app.settings_open)
 	testing.expect(t, one_copy_launch(&app.main, {}), "plain activation raises the existing window")
 	testing.expect(t, app.settings_open, "plain activation leaves settings open")
+	#if !PERF_NATIVE_ABSENCE { testing.expect_value(t, app.machine.gpu.requested.load(.Acquire), u8(0)) }
 	testing.expect(t, one_copy_launch(&app.main, {args = {"Performance"}}))
+	#if !PERF_NATIVE_ABSENCE {
+		testing.expect_value(t, app.machine.gpu.requested.load(.Acquire), GPU_READ_NUMBERS)
+		testing.expect(t, !app.machine.gpu.wake_due, "the Performance launch admits a GPU wake")
+	}
 	session.frame(window)
 	testing.expect(t, !app.settings_open)
 	testing.expect_value(t, app.tab, Tab.Performance)

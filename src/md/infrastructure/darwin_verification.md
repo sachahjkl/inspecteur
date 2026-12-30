@@ -5,6 +5,8 @@ Use the pinned Trame build and packaging actions. Add Inspecteur's IOKit and Sec
 Run targeted native tests with exact positive totals. Enable the desktop test define only in the test binary, for the plist fixtures.
 Run each table initializer against the production registry and an empty profile. A saved layout can hide a missing default.
 Check the app's native signal dispatch with one owned child. A stale start stamp must leave the child alive.
+Run process and launchctl probes on a worker. Earlier window tests can mark the runner as the interface thread.
+Use the same literal launchctl response for parser and process identity checks. Check the service target, state and PID before testing PID reuse.
 
 Capture all seven sections from a separate debug app on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.
 Wait for evidence of a published result in each section before taking its picture. Some providers have valid empty results or report limited access.

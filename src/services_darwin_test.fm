@@ -9,6 +9,7 @@ mem :: #import "std:memory"
 time :: #import "std:temporal"
 #import "std:testing"
 #import "trame:config"
+#import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"
 
@@ -312,10 +313,6 @@ darwin_launchd_reveal_rejects_reused_pid_and_missing_identity :: proc(t: ^testin
 }
 
 @(private = "file")
-LAUNCHD_TEST_LABEL :: "org.example.worker"
-@(private = "file")
-LAUNCHD_TEST_PID :: i32(431) // The PID in the synthetic launchctl response.
-@(private = "file")
 LAUNCHD_TEST_START :: u64(1_700_000_000_123_456) // A fractional Unix timestamp detects an incorrect unit conversion.
 @(private = "file")
 LAUNCHD_TEST_REUSED :: LAUNCHD_TEST_START + 1 // The next process starts one microsecond later.
@@ -378,8 +375,8 @@ launchd_test_bsd :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, bytes: i
 launchd_test_print :: proc(target: string, _: []u8, _: ^Atomic(bool)) -> (string, Launchd_Read) {
 	launchd_test_print_read = true
 	launchd_test_birth      = launchd_test_birth_after_print
-	if target != "system/" + LAUNCHD_TEST_LABEL do return "", .Wrong_Target
-	return fmt.temp("{} = {\n\tstate = running\n\tpid = {}\n}\n", target, LAUNCHD_TEST_PID), .Ready
+	if target != LAUNCHD_TEST_TARGET do return "", .Wrong_Target
+	return LAUNCHD_TEST_RUNNING, .Ready
 }
 
 @(test)
@@ -392,9 +389,14 @@ darwin_launchd_cancelled_request_does_not_spawn :: proc(t: ^testing.T) {
 
 @(test)
 darwin_launchd_reads_own_process_domain :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) { check_own_process_domain((^testing.T)(data)) }, t)
+}
+
+@(private = "file")
+check_own_process_domain :: proc(t: ^testing.T) {
 	// This reads only the test process's launchd domain. It never submits or controls a job.
 	target := fmt.temp("pid/{}", posix.getpid())
-	self_domain_limit :: 1024 * 1024
+	self_domain_limit :: 1024 * 1024 // Limit the diagnostic to one MiB of launchctl output.
 	buffer := mem.make_slice_non_zeroed(u8, self_domain_limit + 1, context.allocator) or {
 		testing.expect(t, false, "allocate launchctl response")
 		return

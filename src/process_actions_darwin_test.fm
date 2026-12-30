@@ -8,6 +8,7 @@ mem :: #import "std:memory"
 time :: #import "std:temporal"
 #import "std:testing"
 process :: #import "trame:process"
+#import "trame:testkit"
 #import "trame:ui"
 
 @(test)
@@ -65,6 +66,11 @@ darwin_action_suspend_reports_replaced_gone_and_denied :: proc(t: ^testing.T) {
 
 @(test)
 darwin_action_signals_match_owned_child :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) { check_owned_child_signals((^testing.T)(data)) }, t)
+}
+
+@(private = "file")
+check_owned_child_signals :: proc(t: ^testing.T) {
 	child_lifetime :: "60" // Let the test signal the child before sleep can finish on a slow runner.
 	exit_limit :: 5 * time.Second // Bound both the expected exit and cleanup.
 	signal_status_base :: 128 // Formula reports Darwin signal exit status as 128 plus the signal number.

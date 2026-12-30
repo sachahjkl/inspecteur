@@ -6,6 +6,12 @@ own, every 2 s.
 The window publishes the requested counters as one atomic value. A chore wakes the GPU thread when the request
 changes.
 
+## Shared shell fixture
+
+The offscreen session does not own the GPU wake chores. Keep the App and Demo in one allocation that outlives the session.
+Use a fixture worker to drain the chores before joining the GPU reader. Keep the allocation if cleanup cannot confirm
+both joins. A refused wake leaves a retry flag and no callback that can borrow the allocation.
+
 ## Cost and power
 
 A GPU that the kernel puts to sleep (runtime power management, a laptop's second GPU) must not be woken to be watched:

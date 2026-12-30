@@ -13,6 +13,10 @@ Mission Control opens Startup at the chosen definition path. It keeps the filter
 Trame reserves replies for projections and desktop actions. The task lifetime owns the two busy flags, so a lost
 reply can release its flag after close without accessing the window or its table.
 
+The Startup fixtures prepare projections on workers and publish them in headless builds. A filter change can scroll
+the list, so publication needs the current UI state even before the list has a box. Keep plist decoding, file fixtures
+and their cleanup on workers, even when an earlier test marked the runner as an interface thread.
+
 The demo has its own synthetic definitions for Startup and Mission Control. The demo performs no Finder, clipboard or Login Items actions.
 
 Use Finder to select the definition. Use [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice/opensystemsettingsloginitems()) to open Login Items. Apple exposes approval for an app's own services through Service Management. Use System Settings for the system's list and controls for other apps. Do not query private stores or offer a toggle in Inspecteur.

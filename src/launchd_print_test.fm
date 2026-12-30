@@ -3,19 +3,32 @@
 #import "std:collections"
 #import "std:testing"
 
+// The parser and PID reuse tests must see the same reply from launchctl.
+@(private) LAUNCHD_TEST_LABEL :: "org.example.worker"
+@(private) LAUNCHD_TEST_PID :: i32(431) // The running process in both the domain and job replies.
+@(private) LAUNCHD_TEST_TARGET :: "system/" + LAUNCHD_TEST_LABEL
+@(private) LAUNCHD_TEST_RUNNING :: LAUNCHD_TEST_TARGET + " = {\n\tstate = running\n\tpid = 431\n}\n"
+
+@(test)
+launchd_print_running_job_identifies_the_reveal_target :: proc(t: ^testing.T) {
+	details, result := launchd_print_details(LAUNCHD_TEST_RUNNING, LAUNCHD_TEST_TARGET)
+	if !testing.expect_value(t, result, Launchd_Parse.Valid) do return
+	testing.expect_value(t, details.state, "running")
+	testing.expect_value(t, details.pid, LAUNCHD_TEST_PID)
+}
+
 @(test)
 launchd_print_keeps_only_jobs_in_the_requested_domain :: proc(t: ^testing.T) {
 	domain :: "gui/501" // The fixture uses the first local account on a fresh Mac.
 	text :: "gui/501 = {\n\ttype = login\n\tservices = {\n\t\t431\t-\torg.example.worker\n\t\t0\t0\torg.example.on-demand\n\t\t-\t-15\torg.example.stopped\n\t}\n\tendpoints = {\n\t\t431\t-\torg.example.endpoint\n\t}\n}\n"
-	running_pid :: i32(431)
 	normal_exit :: i32(0)
 	signal_exit :: i32(-15) // launchctl displays termination by SIGTERM as a negative status.
 	jobs := collections.array_make(Launchd_Job)
 	defer collections.destroy(&jobs)
 	testing.expect_value(t, launchd_print_jobs(text, domain, &jobs, context.allocator), Launchd_Parse.Valid)
 	if !testing.expect_value(t, jobs.count, 3) do return
-	testing.expect_value(t, jobs.data[0].label, "org.example.worker")
-	testing.expect_value(t, jobs.data[0].pid, running_pid)
+	testing.expect_value(t, jobs.data[0].label, LAUNCHD_TEST_LABEL)
+	testing.expect_value(t, jobs.data[0].pid, LAUNCHD_TEST_PID)
 	_, status_known := jobs.data[0].exit_status.?
 	testing.expect(t, !status_known, "launchctl did not report an exit status")
 	testing.expect_value(t, jobs.data[1].pid, 0)
