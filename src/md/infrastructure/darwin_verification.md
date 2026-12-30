@@ -7,6 +7,11 @@ Run the Health pulse pixel test separately. Its Metal frame checks the trace, bl
 The installed window must draw the process list on Metal. A visible window alone can also pass with a CPU raster
 and a full image upload. Check the renderer's draw calls after a current process projection reaches the window.
 Keep CPU frame costs separate from GPU completion and display latency. Record the costs without a timing threshold.
+Separate the first ready Processes submission because startup work can dominate a short capture.
+Keep sums and per-stage maxima for later submissions in constant space. Omit timings for empty groups.
+Record the latest window totals even outside Processes. Metal display callbacks can arrive after a page change.
+Never assign a callback to a page or frame, or wait for pending callbacks at shutdown.
+Keep the diagnostic prefix on each line so the capture filter can pass only these counters.
 The name cell also exists in Mission Control. Wait for the process counts from a current projection
 after a submission, then require a name cell. Keep a zero draw count as a failure even if later frames draw.
 Report a missing submission separately from a submitted frame with no draws. In the latter case the first

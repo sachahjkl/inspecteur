@@ -7,6 +7,8 @@ time :: #import "std:temporal"
 #import "trame:host"
 #import "trame:render"
 
+Process_Frame_CPU :: struct { build_ms, draw_ms, submit_ms: f64 }
+
 // The section capture and the installed window use the same readiness check.
 Process_Frames :: struct {
 	enabled, ready: bool,
@@ -15,7 +17,8 @@ Process_Frames :: struct {
 	count, minimum_calls, maximum_calls:     int,
 	undrawn, first_instances, first_batches: int,
 	first_delta: u64,
-	build_ms, draw_ms, submit_ms: f64,
+	window_submitted, window_displayed: u64,
+	first, later_sum, later_max:        Process_Frame_CPU,
 }
 
 process_frame_begin :: proc(frames: ^Process_Frames, h: ^host.Host, ready: bool) {
@@ -27,10 +30,12 @@ process_frame_begin :: proc(frames: ^Process_Frames, h: ^host.Host, ready: bool)
 }
 
 process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
+	// A delayed Metal callback can arrive on another page. Only the window owns display totals.
+	frames.window_submitted, frames.window_displayed, _ = render.present_totals(&h.shared.r)
 	if !frames.ready do return
 	frames.ready = false
 	// A held or occluded frame can leave the preceding draw counters intact.
-	after, _, _ := render.present_totals(&h.shared.r)
+	after := frames.window_submitted
 	if after == frames.before || h.frames.count == 0 do return
 	stats := render.frame_stats(&h.shared.r)
 	last  := h.frames.slots[(h.frames.count - 1) % host.FRAME_RING]
@@ -41,29 +46,59 @@ process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
 		}
 		frames.undrawn += 1
 	}
-	if frames.count == 0 { frames.minimum_calls = stats.draw_calls }
+	cpu := Process_Frame_CPU {f64(last.build_ms), f64(last.draw_ms), time.duration_milliseconds(h.times.present)}
+	if frames.count == 0 {
+		frames.minimum_calls = stats.draw_calls
+		frames.first         = cpu
+	} else {
+		frames.later_sum.build_ms  += cpu.build_ms
+		frames.later_sum.draw_ms   += cpu.draw_ms
+		frames.later_sum.submit_ms += cpu.submit_ms
+		frames.later_max.build_ms   = max(frames.later_max.build_ms, cpu.build_ms)
+		frames.later_max.draw_ms    = max(frames.later_max.draw_ms, cpu.draw_ms)
+		frames.later_max.submit_ms  = max(frames.later_max.submit_ms, cpu.submit_ms)
+	}
 	frames.minimum_calls = min(frames.minimum_calls, stats.draw_calls)
 	frames.maximum_calls = max(frames.maximum_calls, stats.draw_calls)
 	frames.count        += 1
-	frames.build_ms     += f64(last.build_ms)
-	frames.draw_ms      += f64(last.draw_ms)
-	frames.submit_ms    += time.duration_milliseconds(h.times.present)
+}
+
+process_frames_later_mean :: proc(frames: ^Process_Frames) -> Process_Frame_CPU {
+	if frames.count <= 1 do return {}
+	count := f64(frames.count - 1)
+	sum   := frames.later_sum
+	return {sum.build_ms / count, sum.draw_ms / count, sum.submit_ms / count}
 }
 
 // The shutdown worker owns the counters after the last window callback.
 process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
 	if !frames.enabled do return true
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: window totals observed across all pages: {} submitted, {} displayed\n",
+			frames.window_submitted, frames.window_displayed))
 	if frames.count == 0 {
 		_ = os.write_standard_error(fmt.temp("Inspecteur: Metal Processes: no submission after {} ready builds\n", frames.ready_builds))
 		return false
 	}
+	first := frames.first
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: first ready submission CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+			first.build_ms, first.draw_ms, first.submit_ms))
+	if frames.count > 1 {
+		mean := process_frames_later_mean(frames)
+		peak := frames.later_max
+		_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} later ready submissions, mean CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}, max CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+				frames.count - 1, mean.build_ms, mean.draw_ms, mean.submit_ms, peak.build_ms, peak.draw_ms, peak.submit_ms))
+	} else {
+		_ = os.write_standard_output("Inspecteur: Metal Processes: 0 later ready submissions\n")
+	}
 	if frames.undrawn != 0 {
-		_ = os.write_standard_error(fmt.temp("Inspecteur: Metal Processes: {} of {} frames without a draw, first: {} instances, {} batches, {} presentations\n",
+		_ = os.write_standard_error(fmt.temp("Inspecteur: Metal Processes: {} of {} frames without a draw, first: {} instances, {} batches, {} submissions\n",
 				frames.undrawn, frames.count, frames.first_instances, frames.first_batches, frames.first_delta))
 		return false
 	}
 	count := f64(frames.count)
+	sum   := frames.later_sum
 	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} frames, {} to {} draw calls, mean CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
-			frames.count, frames.minimum_calls, frames.maximum_calls, frames.build_ms / count, frames.draw_ms / count, frames.submit_ms / count))
+			frames.count, frames.minimum_calls, frames.maximum_calls, (first.build_ms + sum.build_ms) / count,
+			(first.draw_ms + sum.draw_ms) / count, (first.submit_ms + sum.submit_ms) / count))
 	return true
 }

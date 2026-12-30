@@ -13,7 +13,7 @@ time :: #import "std:temporal"
 config :: #import "trame:config"
 
 @(test)
-darwin_metal_process_frames_require_a_presentation :: proc(t: ^testing.T) {
+darwin_metal_process_frames_require_a_submission :: proc(t: ^testing.T) {
 	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
 	defer mem.free(app, context.allocator)
 	h       := &app.main
@@ -30,21 +30,59 @@ darwin_metal_process_frames_require_a_presentation :: proc(t: ^testing.T) {
 	h.shared.r.present.presents += 1
 	process_frame_end(frames, h)
 	testing.expect_value(t, frames.count, 0)
+	testing.expect_value(t, frames.window_submitted, u64(1))
+	testing.expect_value(t, frames.window_displayed, u64(0))
+	testing.expect_value(t, process_frames_later_mean(frames).submit_ms, f64(0))
 
 	// One populated batch with no draw must remain visible after a successful frame.
 	instances :: 2
 	batches :: 1
 
-	for calls in [0, 1] {
+	// Choose exact millisecond values. The first sample exceeds every later maximum.
+	Sample :: struct { calls: int, build_ms, draw_ms: f32, submit: time.Duration }
+	cold := Sample {0, 10, 11, 12 * time.Millisecond}
+	// Draw peaks on a different sample from build and submission.
+	draw\ _peak := Sample {1, 2, 8, 4 * time.Millisecond}
+	submit_peak := Sample {1, 6, 4, 8 * time.Millisecond}
+	samples     := []Sample {cold, draw_peak, submit_peak}
+
+	for sample in samples {
 		process_frame_begin(frames, h, true)
-		h.shared.r.stats = {insts = instances, .batches, draw_calls = calls}
+		h.shared.r.stats = {insts = instances, .batches, draw_calls = sample.calls}
 		h.shared.r.present.presents += 1
-		host.frame_add(&h.frames, {})
+		h.times.present = sample.submit
+		host.frame_add(&h.frames, {build_ms = sample.build_ms, draw_ms = sample.draw_ms})
 		process_frame_end(frames, h)
 		process_frame_end(frames, h)
+		if sample.calls == 0 {
+			testing.expect_value(t, frames.count, 1)
+			testing.expect_value(t, frames.later_max.draw_ms, f64(0))
+			testing.expect_value(t, process_frames_later_mean(frames).build_ms, f64(0))
+		}
 	}
 
-	testing.expect_value(t, frames.count, 2)
+	// A display callback outside Processes changes only the window totals.
+	process_frame_begin(frames, h, false)
+	h.shared.r.present.displayed += 1
+	process_frame_end(frames, h)
+	// One submission outside Processes, and one held build before the three samples.
+	testing.expect_value(t, frames.window_submitted, u64(len(samples) + 1))
+	testing.expect_value(t, frames.window_displayed, u64(1))
+	testing.expect_value(t, frames.ready_builds, len(samples) + 1)
+	testing.expect_value(t, frames.count, len(samples))
+	testing.expect_value(t, frames.first.build_ms, f64(cold.build_ms))
+	testing.expect_value(t, frames.first.draw_ms, f64(cold.draw_ms))
+	testing.expect_value(t, frames.first.submit_ms, time.duration_milliseconds(cold.submit))
+	// The two later builds average (2 + 6) / 2. Draw and submission each average (4 + 8) / 2.
+	mean_build_ms :: 4
+	mean_draw_and_submit_ms :: 6
+	mean := process_frames_later_mean(frames)
+	testing.expect_value(t, mean.build_ms, f64(mean_build_ms))
+	testing.expect_value(t, mean.draw_ms, f64(mean_draw_and_submit_ms))
+	testing.expect_value(t, mean.submit_ms, f64(mean_draw_and_submit_ms))
+	testing.expect_value(t, frames.later_max.build_ms, f64(submit_peak.build_ms))
+	testing.expect_value(t, frames.later_max.draw_ms, f64(draw_peak.draw_ms))
+	testing.expect_value(t, frames.later_max.submit_ms, time.duration_milliseconds(submit_peak.submit))
 	testing.expect_value(t, frames.minimum_calls, 0)
 	testing.expect_value(t, frames.maximum_calls, 1)
 	testing.expect_value(t, frames.undrawn, 1)
