@@ -1,18 +1,24 @@
 # Darwin process sampling
 
-The shared sampler owns rates and histories. The Darwin worker reuses the bounded Libproc PID list and Mach timebase.
-It sorts and deduplicates PIDs before the merge. A failed list leaves the last sample intact.
+The shared sampler owns rates and histories. The Darwin worker reuses the Libproc PID buffer and Mach timebase.
+As in `std:os`, the PID buffer is limited to 4 MiB. Connections keeps its stricter limit of 32,768 PIDs.
+Apply each limit before allocation. A callback that checks only the system call can let the buffer grow past that limit.
+After sizing, the worker can read the list up to three times. If the buffer fills, grow it up to the byte limit.
+A full buffer at the limit gives no complete list. A failed list leaves the last sample intact.
+The worker sorts and deduplicates PIDs before the merge.
 If Libproc reports `ESRCH` during measurement, omit that PID. Do not retry a query for that PID after `ESRCH`.
 A different creation stamp on a subsequent query also ends the observation. Neither result identifies a replacement.
 A denied BSD read leaves only the PID. It cannot inherit identity, history or action permissions.
 If a later sample verifies the PID, learn the process and start its rates from that sample.
 
-Processes, Properties, Services and Connections share one BSD layout and one conversion to Unix microseconds.
-Each consumer must verify the PID returned by the kernel. A short read, an invalid timestamp or a mismatched PID
-cannot identify a process. A socket owner name is display text from that same verified record.
+Processes, Properties, Services and Connections use the BSD record and Libproc bindings from `std:sys/darwin`.
+They share one conversion to Unix microseconds. A short read, an invalid timestamp or a mismatched PID cannot identify a
+process. A socket owner name is display text from that same verified record.
 
-The creation stamp is Unix microseconds, as in Trame's `process_start_time`. A task-all record ties the task counters to the BSD identity.
-Keep a BSD-only row if task data is refused. Recheck the stamp around separate Libproc reads before accepting their results.
+The portable metadata API allocates its PID list and does not return the creation stamp or task counters.
+The task-all record gives Inspecteur the task counters and their BSD identity in one call.
+The creation stamp is Unix microseconds, as in Trame's `process_start_time`.
+Keep a BSD-only row if task data is refused. Recheck the stamp around separate Libproc reads, including the executable query.
 Use the registered name, the BSD command name or the verified executable's last path component, in that order.
 The table marks an absent name as unavailable. Do not query arguments or environment.
 Look up only the account name and keep bounded ownership because the sampler borrows it.

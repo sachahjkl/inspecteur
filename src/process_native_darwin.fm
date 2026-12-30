@@ -2,72 +2,36 @@
 #module inspecteur
 
 #import "std:collections"
+#import "std:memory"
+#import "std:sys/darwin"
 
-// libproc.h and sys/proc_info.h. The public queries return byte counts, including for a sizing call.
-PROC_ALL_PIDS :: u32(1)
+// sys/proc_info.h: return the BSD record and task counters in a single query.
 PROC_PIDTASKALLINFO :: i32(2)
-PROC_PIDTBSDINFO :: i32(3)
-
-// libproc stores the registered name in 2 * MAXCOMLEN bytes, with MAXCOMLEN fixed at 16.
-PROCESS_NAME_BYTES :: 2 * 16
-Process_Name :: [PROCESS_NAME_BYTES]u8
-
-// The process table, properties, sockets and launchd must agree on pbi_start_tvsec and pbi_start_tvusec.
-Process_Bsd :: struct {
-	flags, status, exit_status, pid, parent: u32,
-	uid, gid, real_uid, real_gid, saved_uid, saved_gid, reserved: u32,
-	command: [PROCESS_NAME_BYTES / 2]u8,
-	name:    Process_Name,
-	open_files, group, job_control, terminal_device, terminal_group: u32,
-	nice: i32,
-	start_seconds, start_microseconds: u64,
-}
 
 Process_Task :: struct {
-	virtual_bytes, resident_bytes: u64,
-	user_ticks, system_ticks:      u64,
-	live_user_ticks, live_system_ticks: u64,
-	policy, faults, page_ins, copy_on_write_faults: i32,
-	messages_sent, messages_received, mach_calls, unix_calls:  i32,
-	context_switches, thread_count, running_threads, priority: i32,
+	pti_virtual_size, pti_resident_size:  u64,
+	pti_total_user, pti_total_system:     u64,
+	pti_threads_user, pti_threads_system: u64,
+	pti_policy, pti_faults, pti_pageins, pti_cow_faults: i32,
+	pti_messages_sent, pti_messages_received, pti_syscalls_mach, pti_syscalls_unix: i32,
+	pti_csw, pti_threadnum, pti_numrunning, pti_priority: i32,
 }
 
-Process_All :: struct { bsd: Process_Bsd, task: Process_Task }
+Process_All :: struct { pbsd: darwin.Process_Bsd_Info, ptinfo: Process_Task }
 
 // Lock the LP64 sizes and offsets to the Ventura SDK's sys/proc_info.h.
-@(private = "file") BSD_BYTES :: 136
+@(private = "file") TASK_ALL_TASK_OFFSET :: 136
 @(private = "file") TASK_BYTES :: 96
-@(private = "file") BSD_PID_OFFSET :: 12
-@(private = "file") BSD_COMMAND_OFFSET :: 48
-@(private = "file") BSD_NAME_OFFSET :: 64
-@(private = "file") BSD_START_OFFSET :: 120
 @(private = "file") TASK_RESIDENT_OFFSET :: 8
 @(private = "file") TASK_USER_OFFSET :: 16
-@(private = "file")
-Darwin_Bsd_Offset :: enum int {
-	Status = 4, Parent = 16, User = 20, Group = 24, Real_User = 28, Real_Group = 32, Nice = 116,
-}
 @(private = "file") TASK_THREAD_COUNT_OFFSET :: 84
-#assert(size_of(Process_Bsd) == BSD_BYTES)
 #assert(size_of(Process_Task) == TASK_BYTES)
-#assert(size_of(Process_All) == BSD_BYTES + TASK_BYTES)
-#assert(offset_of(Process_All, task) == BSD_BYTES)
-#assert(offset_of(Process_Bsd, pid) == BSD_PID_OFFSET)
-#assert(offset_of(Process_Bsd, status) == int(Darwin_Bsd_Offset.Status))
-#assert(offset_of(Process_Bsd, parent) == int(Darwin_Bsd_Offset.Parent))
-#assert(offset_of(Process_Bsd, uid) == int(Darwin_Bsd_Offset.User))
-#assert(offset_of(Process_Bsd, gid) == int(Darwin_Bsd_Offset.Group))
-#assert(offset_of(Process_Bsd, real_uid) == int(Darwin_Bsd_Offset.Real_User))
-#assert(offset_of(Process_Bsd, real_gid) == int(Darwin_Bsd_Offset.Real_Group))
-#assert(offset_of(Process_Bsd, nice) == int(Darwin_Bsd_Offset.Nice))
-#assert(offset_of(Process_Bsd, command) == BSD_COMMAND_OFFSET)
-#assert(offset_of(Process_Bsd, name) == BSD_NAME_OFFSET)
-#assert(offset_of(Process_Bsd, start_seconds) == BSD_START_OFFSET)
-#assert(offset_of(Process_Bsd, start_microseconds) == BSD_START_OFFSET + size_of(u64))
-#assert(offset_of(Process_Task, resident_bytes) == TASK_RESIDENT_OFFSET)
-#assert(offset_of(Process_Task, user_ticks) == TASK_USER_OFFSET)
-#assert(offset_of(Process_Task, system_ticks) == TASK_USER_OFFSET + size_of(u64))
-#assert(offset_of(Process_Task, thread_count) == TASK_THREAD_COUNT_OFFSET)
+#assert(size_of(Process_All) == TASK_ALL_TASK_OFFSET + TASK_BYTES)
+#assert(offset_of(Process_All, ptinfo) == TASK_ALL_TASK_OFFSET)
+#assert(offset_of(Process_Task, pti_resident_size) == TASK_RESIDENT_OFFSET)
+#assert(offset_of(Process_Task, pti_total_user) == TASK_USER_OFFSET)
+#assert(offset_of(Process_Task, pti_total_system) == TASK_USER_OFFSET + size_of(u64))
+#assert(offset_of(Process_Task, pti_threadnum) == TASK_THREAD_COUNT_OFFSET)
 
 Timebase :: struct { numerator, denominator: u32 }
 
@@ -79,11 +43,8 @@ MACH_PORT_DEAD :: max(u32) // mach/port.h: the right is dead.
 Monitor_Cpu_State :: enum { User, System, Idle, Nice }
 Monitor_Cpu_Ticks :: [Monitor_Cpu_State]u32
 
-// libSystem exports both the libproc entry points and the Mach interfaces.
 libsystem :: #foreign "/usr/lib/libSystem.B.dylib"
 #foreign libsystem {
-	proc_listpids :: proc "c" (kind, filter: u32, buffer: rawptr, bytes: i32) -> i32 ---
-	proc_pidinfo :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, bytes: i32) -> i32 ---
 	mach_timebase_info :: proc "c" (info: ^Timebase) -> i32 ---
 	mach_task_self_: u32
 	mach_host_self :: proc "c" () -> u32 ---
@@ -99,22 +60,45 @@ Process_Reader :: struct {
 // Allow a busy system to outgrow the sizing result twice, without an unbounded retry on shutdown.
 PROCESS_LIST_ATTEMPTS :: 3
 PROCESS_PID_BYTES :: i32(size_of(i32))
-// A doubling leaves room for growth and avoids another sizing call.
-PROCESS_LIST_GROWTH :: 2
-List_Pids :: proc "c" (kind, filter: u32, buffer: rawptr, bytes: i32) -> i32
+// Match std:os: cap the scratch space and the byte count passed to Libproc.
+PROCESS_LIST_MAXIMUM_BYTES :: i32(4 * 1024 * 1024)
+// Fixtures substitute for the system calls without reading other processes.
+List_Pids :: #type type_of(darwin.proc_listpids)
+Reader_Query :: #type type_of(darwin.proc_pidinfo)
 
-process_ids :: proc(reader: ^Process_Reader, list: List_Pids = proc_listpids) -> ([]i32, bool) {
-	size := list(PROC_ALL_PIDS, 0, nil, 0)
-	if size <= 0 || size % PROCESS_PID_BYTES != 0 do return nil, false
+process_ids :: proc(reader: ^Process_Reader, list: List_Pids = darwin.proc_listpids) -> ([]i32, bool) {
+	return process_ids_bounded(reader, list, PROCESS_LIST_MAXIMUM_BYTES)
+}
+
+@(private)
+process_ids_bounded :: proc(reader: ^Process_Reader, list: List_Pids, $byte_limit: i32) -> ([]i32, bool) {
+	#assert(byte_limit > 0 && byte_limit <= PROCESS_LIST_MAXIMUM_BYTES && byte_limit % PROCESS_PID_BYTES == 0)
+	// All PIDs need no type filter.
+	NO_FILTER :: u32(0)
+	collections.clear(&reader.pids)
+	size := list(darwin.PROC_ALL_PIDS, NO_FILTER, nil, 0)
+	if size <= 0 || size > byte_limit || size % PROCESS_PID_BYTES != 0 do return nil, false
 
 	for _ in 0..<PROCESS_LIST_ATTEMPTS {
-		if collections.resize(&reader.pids, int(size / PROCESS_PID_BYTES)) != .None { return nil, false }
-		written := list(PROC_ALL_PIDS, 0, reader.pids.data, size)
+		slots := int(size / PROCESS_PID_BYTES)
+		if slots > reader.pids.capacity {
+			// Libproc fills the new buffer. Exact allocation avoids copying entries or rounding up past the limit.
+			allocator := reader.pids.allocator
+			if allocator.procedure == nil { allocator = context.allocator }
+			buffer := memory.make_slice(i32, slots, allocator) or { return nil, false }
+			collections.destroy(&reader.pids)
+			reader.pids = {data = raw_data(buffer), capacity = slots, .allocator}
+		}
+		written := list(darwin.PROC_ALL_PIDS, NO_FILTER, reader.pids.data, size)
 		// Ventura libproc returns zero after a failed syscall.
 		if written <= 0 || written > size || written % PROCESS_PID_BYTES != 0 { return nil, false }
-		if written < size { return collections.to_slice(&reader.pids)[:int(written / PROCESS_PID_BYTES)], true }
-		if size > max(i32) / PROCESS_LIST_GROWTH do break
-		size *= PROCESS_LIST_GROWTH
+		if written < size {
+			reader.pids.count = int(written / PROCESS_PID_BYTES)
+			return collections.to_slice(&reader.pids), true
+		}
+		if size == byte_limit do break
+		// Double the request when there is room. At the limit, a full buffer cannot prove completeness.
+		size += min(size, byte_limit - size)
 	}
 
 	return nil, false

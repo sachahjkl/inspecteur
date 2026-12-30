@@ -6,6 +6,7 @@ mem :: #import "std:memory"
 #import "std:os"
 #import "std:slice"
 #import "std:strings"
+#import "std:sys/darwin"
 time :: #import "std:temporal"
 #import "std:text/ascii"
 #import "trame:i18n"
@@ -501,7 +502,7 @@ launchd_services_build_reading :: proc(
 @(private)
 launchd_services_read_details :: proc(
 	r: ^Launchd_Service_Request, domain: string, cancelled: ^Atomic(bool),
-	query: Reader_Query = proc_pidinfo, print: type_of(launchd_print) = launchd_print,
+	query: Reader_Query = darwin.proc_pidinfo, print: type_of(launchd_print) = launchd_print,
 ) {
 	if !launchd_print_label_ok(r.label) {
 		r.detail_problem = .Wrong_Target

@@ -94,21 +94,35 @@ darwin_pid_enumeration_retries_full_buffer :: proc(t: ^testing.T) {
 	LAST\  _PID :: FIRST_PID + 1
 	reader: Process_Reader
 	defer collections.destroy(&reader.pids)
-	pids, listed := process_ids(&reader, proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
-			if buffer == nil do return INITIAL_BYTES
-			if capacity == INITIAL_BYTES do return capacity
-			pids := ([^]i32)(buffer)
-			pids[0], pids[1] = FIRST_PID, LAST_PID
-			return INITIAL_BYTES
-		})
+	list :: proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+		if buffer == nil do return INITIAL_BYTES
+		if capacity == INITIAL_BYTES do return capacity
+		pids := ([^]i32)(buffer)
+		pids[0], pids[1] = FIRST_PID, LAST_PID
+		return INITIAL_BYTES
+	}
+	pids, listed := process_ids(&reader, list)
 	testing.expect(t, listed && len(pids) == int(INITIAL_BYTES / PROCESS_PID_BYTES) &&
 		pids[0] == FIRST_PID && pids[len(pids) - 1] == LAST_PID, "retry returns the complete list")
+	buffer   := reader.pids.data
+	_, listed = process_ids(&reader, list)
+	testing.expect(t, listed && reader.pids.data == buffer, "the next sample reuses the buffer")
 }
 
 @(test)
 darwin_pid_enumeration_rejects_bad_counts :: proc(t: ^testing.T) {
 	reader: Process_Reader
 	defer collections.destroy(&reader.pids)
+	// One more PID than the byte limit must fail before allocating or asking for a fill.
+	OVERSIZED_BYTES :: PROCESS_LIST_MAXIMUM_BYTES + PROCESS_PID_BYTES
+	oversized :: proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+		assert(buffer == nil && capacity == 0, "an oversized estimate must not reach a fill call")
+		return OVERSIZED_BYTES
+	}
+	pids, listed := process_ids(&reader, oversized)
+	testing.expect(t, !listed && len(pids) == 0, "an aligned oversized estimate gives no list")
+	testing.expect_value(t, reader.pids.capacity, 0)
+
 	// One PID is sufficient to test invalid sizes without allocating a large buffer.
 	EMPTY_OR_ERROR :: i32(0)
 	INVALID_BYTE_COUNT :: PROCESS_PID_BYTES - 1
@@ -130,9 +144,30 @@ darwin_pid_enumeration_rejects_bad_counts :: proc(t: ^testing.T) {
 	]
 
 	for list, index in fixtures {
-		pids, listed := process_ids(&reader, list)
+		pids, listed = process_ids(&reader, list)
 		testing.expectf(t, !listed && len(pids) == 0, "fixture {} must not publish a partial list", index)
 	}
+
+	// Starting with three slots, the second read must use five slots instead of doubling to six.
+	INITIAL_SLOTS :: 3
+	LIMIT\ _SLOTS :: 5
+	INITIAL_BYTES :: INITIAL_SLOTS * PROCESS_PID_BYTES
+	LIMIT\ _BYTES :: LIMIT_SLOTS * PROCESS_PID_BYTES
+	FIXTURE_PID :: i32(51) // Marks the first fill at the limit so a second fill there fails.
+	full :: proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+		if buffer == nil do return INITIAL_BYTES
+		assert(capacity <= LIMIT_BYTES, "a fill must stay within the byte limit")
+		if capacity == LIMIT_BYTES {
+			first := (^i32)(buffer)
+			assert(first^ == 0, "a full buffer at the limit must not be read again")
+			first^ = FIXTURE_PID
+		}
+		return capacity
+	}
+	pids, listed = process_ids_bounded(&reader, full, LIMIT_BYTES)
+	testing.expect(t, !listed && len(pids) == 0, "a full buffer at the byte limit gives no list")
+	if !testing.expect_value(t, reader.pids.capacity, LIMIT_SLOTS) do return
+	testing.expect_value(t, reader.pids.data[0], FIXTURE_PID)
 }
 
 @(test)

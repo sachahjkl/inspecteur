@@ -55,14 +55,8 @@ Darwin_Reader_Passwd :: struct {
 #assert(offset_of(Darwin_Reader_Passwd, change) == 24)
 #assert(offset_of(Darwin_Reader_Passwd, expire) == 64)
 
-// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/libsyscall/wrappers/libproc/libproc.h
-// https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.81.2/bsd/sys/syslimits.h
-PROCESS_PATH_MAX :: 1024
-// sys/proc_info.h: PROC_PIDPATHINFO_MAXSIZE is four times MAXPATHLEN.
-PROCESS_PATH_BUFFER :: 4 * PROCESS_PATH_MAX
 @(private = "file") darwin_reader_system :: #foreign "/usr/lib/libSystem.B.dylib"
 #foreign darwin_reader_system {
-	proc_pidpath :: proc "c" (pid: i32, buffer: rawptr, capacity: u32) -> i32 ---
 	proc_pid_rusage :: proc "c" (pid, flavor: i32, usage: ^Darwin_Reader_Usage) -> i32 ---
 	getpwuid_r :: proc "c" (uid: u32, record: ^Darwin_Reader_Passwd, buffer: [^]u8, capacity: uint, result: ^^Darwin_Reader_Passwd) -> i32 ---
 }
@@ -116,41 +110,40 @@ procs_read :: proc(reader: ^Proc_Reader, out: ^collections.Array(Proc_Counters))
 	}
 }
 
-Reader_Query :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, bytes: i32) -> i32
 @(private = "file")
 Darwin_Reader_Usage_Query :: proc "c" (pid, flavor: i32, usage: ^Darwin_Reader_Usage) -> i32
 
-reader_stamp :: proc(bsd: Process_Bsd, pid: i32) -> u64 {
+reader_stamp :: proc(bsd: darwin.Process_Bsd_Info, pid: i32) -> u64 {
 	MICROSECONDS_PER_SECOND :: u64(time.Second / time.Microsecond)
-	if pid <= 0 || bsd.pid != u32(pid) || bsd.start_seconds == 0 || bsd.start_microseconds >= MICROSECONDS_PER_SECOND do return 0
-	stamp := u128(bsd.start_seconds) * u128(MICROSECONDS_PER_SECOND) + u128(bsd.start_microseconds)
+	if pid <= 0 || bsd.pbi_pid != u32(pid) || bsd.pbi_start_tvsec == 0 || bsd.pbi_start_tvusec >= MICROSECONDS_PER_SECOND do return 0
+	stamp := u128(bsd.pbi_start_tvsec) * u128(MICROSECONDS_PER_SECOND) + u128(bsd.pbi_start_tvusec)
 	return stamp <= u128(max(u64)) ?u64(stamp): 0
 }
 
-reader_bsd :: proc(pid: i32, query: Reader_Query, gone: ^bool = nil) -> (bsd: Process_Bsd, stamp: u64) {
+reader_bsd :: proc(pid: i32, query: Reader_Query, gone: ^bool = nil) -> (bsd: darwin.Process_Bsd_Info, stamp: u64) {
 	if pid <= 0 do return
-	written := query(pid, PROC_PIDTBSDINFO, 0, &bsd, i32(size_of(Process_Bsd)))
+	written := query(pid, darwin.PROC_PIDTBSDINFO, 0, &bsd, i32(size_of(darwin.Process_Bsd_Info)))
 	if gone != nil { gone^ = written == 0 && posix.errno() == .ESRCH }
-	if written != size_of(Process_Bsd) do return {}, 0
+	if written != size_of(darwin.Process_Bsd_Info) do return {}, 0
 	return bsd, reader_stamp(bsd, pid)
 }
 
 @(private = "file")
-darwin_reader_state :: proc(bsd: Process_Bsd) -> Proc_State {
-	#partial switch bsd.status {
+darwin_reader_state :: proc(bsd: darwin.Process_Bsd_Info) -> Proc_State {
+	#partial switch bsd.pbi_status {
 	case DARWIN_READER_SRUN: return .Running
 	case DARWIN_READER_SSLEEP: return .Sleeping
-	case DARWIN_READER_SSTOP: return (bsd.flags & DARWIN_READER_TRACED) != 0 ? .Traced: .Stopped
+	case DARWIN_READER_SSTOP: return (bsd.pbi_flags & DARWIN_READER_TRACED) != 0 ? .Traced: .Stopped
 	case DARWIN_READER_SZOMB: return .Zombie
 	}
 	return .Unknown
 }
 
 // The name borrows the BSD record.
-reader_name :: proc(bsd: ^Process_Bsd) -> string {
-	name := bytes.cstring_at(bsd.name, 0) or_else ""
+reader_name :: proc(bsd: ^darwin.Process_Bsd_Info) -> string {
+	name := bytes.cstring_at(mem.slice_to_bytes(bsd.pbi_name), 0) or_else ""
 	if name == "" || !utf8.is_valid_string(name, reject_controls = true) {
-		name = bytes.cstring_at(bsd.command, 0) or_else ""
+		name = bytes.cstring_at(mem.slice_to_bytes(bsd.pbi_comm), 0) or_else ""
 		if !utf8.is_valid_string(name, reject_controls = true) do return ""
 	}
 	return name
@@ -158,7 +151,7 @@ reader_name :: proc(bsd: ^Process_Bsd) -> string {
 
 @(private)
 darwin_reader_counters :: proc(
-	pid: i32, base: Timebase, query: Reader_Query = proc_pidinfo,
+	pid: i32, base: Timebase, query: Reader_Query = darwin.proc_pidinfo,
 	usage_query: Darwin_Reader_Usage_Query = proc_pid_rusage,
 ) -> (reading: Proc_Counters) {
 	if pid <= 0 do return
@@ -170,31 +163,31 @@ darwin_reader_counters :: proc(
 	if written == 0 && posix.errno() == .ESRCH do return {}
 	task_read := written == size_of(Process_All)
 	if task_read {
-		reading.start = reader_stamp(info.bsd, pid)
+		reading.start = reader_stamp(info.pbsd, pid)
 	} else {
 		gone: bool
-		info.bsd, reading.start = reader_bsd(pid, query, &gone)
+		info.pbsd, reading.start = reader_bsd(pid, query, &gone)
 		if gone do return {}
 	}
 	if reading.start == 0 do return
 
-	reading.ppid  = i32(info.bsd.parent)
-	reading.comm  = strings.clone(reader_name(&info.bsd), context.temp_allocator) or_else ""
-	reading.state = darwin_reader_state(info.bsd)
-	reading.nice  = i8(clamp(info.bsd.nice, i32(min(i8)), i32(max(i8))))
+	reading.ppid  = i32(info.pbsd.pbi_ppid)
+	reading.comm  = strings.clone(reader_name(&info.pbsd), context.temp_allocator) or_else ""
+	reading.state = darwin_reader_state(info.pbsd)
+	reading.nice  = i8(clamp(info.pbsd.pbi_nice, i32(min(i8)), i32(max(i8))))
 	reading.extra.bsd_known = true
-	reading.extra.uid       = info.bsd.uid
+	reading.extra.uid       = info.pbsd.pbi_uid
 	if task_read {
-		if info.task.resident_bytes <= u64(max(i64)) {
-			reading.resident = info.task.resident_bytes
+		if info.ptinfo.pti_resident_size <= u64(max(i64)) {
+			reading.resident = info.ptinfo.pti_resident_size
 			reading.extra.resident_known = true
 		}
-		if info.task.thread_count >= 0 {
-			reading.threads = info.task.thread_count
+		if info.ptinfo.pti_threadnum >= 0 {
+			reading.threads = info.ptinfo.pti_threadnum
 			reading.extra.threads_known = true
 		}
 		if base.denominator != 0 && base.numerator != 0 {
-			ticks       := u128(info.task.user_ticks) + u128(info.task.system_ticks)
+			ticks       := u128(info.ptinfo.pti_total_user) + u128(info.ptinfo.pti_total_system)
 			nanoseconds := ticks * u128(base.numerator) / u128(base.denominator)
 			if nanoseconds <= u128(max(u64)) {
 				reading.cpu_ns = u64(nanoseconds)
@@ -267,12 +260,12 @@ proc_facts :: proc(reader: ^Proc_Reader, counters: Proc_Counters) -> (facts: Pro
 	facts.started = i64(counters.start / u64(time.Second / time.Microsecond))
 	facts.user    = darwin_reader_user(reader, counters.extra.uid)
 
-	path: [PROCESS_PATH_BUFFER]u8
-	length := proc_pidpath(counters.pid, &path[0], u32(len(path)))
+	path: [darwin.PROC_PIDPATHINFO_MAXSIZE]u8
+	length := darwin.proc_pidpath(counters.pid, &path[0], u32(len(path)))
 	if length <= 0 || length >= len(path) do return
 	executable := bytes.cstring_at(path, 0) or_else ""
 	if len(executable) != int(length) || !strings.has_prefix(executable, "/") || !utf8.is_valid_string(executable, reject_controls = true) do return
-	_, stamp := reader_bsd(counters.pid, proc_pidinfo)
+	_, stamp := reader_bsd(counters.pid, darwin.proc_pidinfo)
 	if stamp != counters.start do return
 
 	facts.exe = strings.clone(executable, context.temp_allocator) or_else ""
@@ -284,11 +277,11 @@ proc_facts :: proc(reader: ^Proc_Reader, counters: Proc_Counters) -> (facts: Pro
 	return
 }
 
-action_state :: proc(target: Target, query: Reader_Query = proc_pidinfo,
+action_state :: proc(target: Target, query: Reader_Query = darwin.proc_pidinfo,
 	last_error: type_of(posix.errno) = posix.errno) -> (Proc_State, process.Act_Result, int) {
-	if target.start == 0 do return .Unknown, .Gone, 0
-	bsd: Process_Bsd
-	written := query(target.pid, PROC_PIDTBSDINFO, 0, &bsd, i32(size_of(Process_Bsd)))
+	if target.pid <= 0 || target.start == 0 do return .Unknown, .Gone, 0
+	bsd: darwin.Process_Bsd_Info
+	written := query(target.pid, darwin.PROC_PIDTBSDINFO, 0, &bsd, i32(size_of(darwin.Process_Bsd_Info)))
 	if written <= 0 {
 		reason := last_error()
 		#partial switch reason {
@@ -297,8 +290,8 @@ action_state :: proc(target: Target, query: Reader_Query = proc_pidinfo,
 		}
 		return .Unknown, .Failed, reason != 0 ?int(reason): int(posix.Errno.EIO)
 	}
-	if written != size_of(Process_Bsd) do return .Unknown, .Failed, int(posix.Errno.EIO)
-	if bsd.pid != u32(target.pid) do return .Unknown, .Gone, 0
+	if written != size_of(darwin.Process_Bsd_Info) do return .Unknown, .Failed, int(posix.Errno.EIO)
+	if bsd.pbi_pid != u32(target.pid) do return .Unknown, .Gone, 0
 	stamp := reader_stamp(bsd, target.pid)
 	if stamp == 0 do return .Unknown, .Failed, int(posix.Errno.EINVAL)
 	if stamp != target.start do return .Unknown, .Gone, 0
@@ -344,7 +337,7 @@ darwin_process_adapter_self :: proc(t: ^testing.T) {
 	pid         := i32(os.pid())
 	counters    := darwin_reader_counters(pid, reader.native.timebase)
 	facts       := proc_facts(&reader, counters)
-	_, identity := reader_bsd(pid, proc_pidinfo)
+	_, identity := reader_bsd(pid, darwin.proc_pidinfo)
 	testing.expect(t, identity > 0 && counters.start == identity, "task and BSD queries agree on the creation stamp")
 	testing.expect(t, counters.pid == pid && counters.ppid > 0 && counters.comm != "", "BSD process metadata identifies the test process")
 	testing.expect(t, counters.extra.cpu_known && counters.cpu_ns > 0, "task info supplies CPU time")
@@ -372,12 +365,12 @@ darwin_process_adapter_keeps_bsd_only :: proc(t: ^testing.T) {
 	EXAMPLE_UID :: u32(501)
 	EXAMPLE_STARTED :: u64(1_700_000_000)
 	fixture :: proc "c" (_: i32, flavor: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
-		if flavor != PROC_PIDTBSDINFO || capacity != size_of(Process_Bsd) {
+		if flavor != darwin.PROC_PIDTBSDINFO || capacity != size_of(darwin.Process_Bsd_Info) {
 			darwin.__error()^ = darwin.EACCES
 			return 0
 		}
-		(^Process_Bsd)(buffer)^ = {
-			pid = u32(EXAMPLE_PID), parent = EXAMPLE_PARENT, uid = EXAMPLE_UID, start_seconds = EXAMPLE_STARTED, status = DARWIN_READER_SSLEEP,
+		(^darwin.Process_Bsd_Info)(buffer)^ = {
+			pbi_pid = u32(EXAMPLE_PID), pbi_ppid = EXAMPLE_PARENT, pbi_uid = EXAMPLE_UID, pbi_start_tvsec = EXAMPLE_STARTED, pbi_status = DARWIN_READER_SSLEEP,
 		}
 		return capacity
 	}
@@ -399,6 +392,7 @@ darwin_process_adapter_keeps_bsd_only :: proc(t: ^testing.T) {
 @(test)
 darwin_process_adapter_discards_reused_pid_usage :: proc(t: ^testing.T) {
 	// The same example PID appears with two consecutive microsecond stamps.
+	NEXT_MICROSECOND :: u64(1)
 	EXAMPLE_PID :: i32(42)
 	EXAMPLE_STARTED :: u64(1_700_000_000)
 	RESIDENT_BYTES :: u64(8 * 1024 * 1024)
@@ -406,13 +400,13 @@ darwin_process_adapter_discards_reused_pid_usage :: proc(t: ^testing.T) {
 	fixture :: proc "c" (_: i32, flavor: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
 		if flavor == PROC_PIDTASKALLINFO && capacity == size_of(Process_All) {
 			(^Process_All)(buffer)^ = {
-				bsd  = {pid = u32(EXAMPLE_PID), start_seconds = EXAMPLE_STARTED},
-				task = {resident_bytes = RESIDENT_BYTES},
+				pbsd   = {pbi_pid = u32(EXAMPLE_PID), pbi_start_tvsec = EXAMPLE_STARTED},
+				ptinfo = {pti_resident_size = RESIDENT_BYTES},
 			}
 			return capacity
 		}
-		if flavor == PROC_PIDTBSDINFO && capacity == size_of(Process_Bsd) {
-			(^Process_Bsd)(buffer)^ = {pid = u32(EXAMPLE_PID), start_seconds = EXAMPLE_STARTED, start_microseconds = 1}
+		if flavor == darwin.PROC_PIDTBSDINFO && capacity == size_of(darwin.Process_Bsd_Info) {
+			(^darwin.Process_Bsd_Info)(buffer)^ = {pbi_pid = u32(EXAMPLE_PID), pbi_start_tvsec = EXAMPLE_STARTED, pbi_start_tvusec = NEXT_MICROSECOND}
 			return capacity
 		}
 		return 0
@@ -436,7 +430,11 @@ darwin_process_adapter_refused_identity_is_read_only :: proc(t: ^testing.T) {
 		darwin.__error()^ = darwin.EPERM
 		return 0
 	}
-	process := darwin_reader_counters(EXAMPLE_PID, {}, denied)
+
+	no_usage :: proc "c" (_: i32, _: i32, _: ^Darwin_Reader_Usage) -> i32 {
+		panic("a denied identity must not query usage")
+	}
+	process := darwin_reader_counters(EXAMPLE_PID, {}, denied, no_usage)
 	testing.expect_value(t, process.pid, EXAMPLE_PID)
 	testing.expect_value(t, process.start, u64(0))
 	testing.expect(t, process.comm == "" && !process.extra.bsd_known && !process.io_known, "a missing identity cannot supply measurements")
@@ -451,32 +449,78 @@ darwin_process_adapter_does_not_retry_a_missing_pid :: proc(t: ^testing.T) {
 			darwin.__error()^ = darwin.ESRCH
 			return 0
 		}
-		(^Process_Bsd)(buffer)^ = {pid = u32(EXAMPLE_PID), start_seconds = EXAMPLE_STARTED}
+		(^darwin.Process_Bsd_Info)(buffer)^ = {pbi_pid = u32(EXAMPLE_PID), pbi_start_tvsec = EXAMPLE_STARTED}
 		return capacity
 	}
-	testing.expect_value(t, darwin_reader_counters(EXAMPLE_PID, {}, vanished), Proc_Counters {})
+
+	no_usage :: proc "c" (_: i32, _: i32, _: ^Darwin_Reader_Usage) -> i32 {
+		panic("a vanished process must not query usage")
+	}
+	testing.expect_value(t, darwin_reader_counters(EXAMPLE_PID, {}, vanished, no_usage), Proc_Counters {})
 
 	vanished_after_denial :: proc "c" (_: i32, flavor: i32, _: u64, _: rawptr, _: i32) -> i32 {
 		darwin.__error()^ = flavor == PROC_PIDTASKALLINFO ?darwin.EPERM: darwin.ESRCH
 		return 0
 	}
-	testing.expect_value(t, darwin_reader_counters(EXAMPLE_PID, {}, vanished_after_denial), Proc_Counters {})
+	testing.expect_value(t, darwin_reader_counters(EXAMPLE_PID, {}, vanished_after_denial, no_usage), Proc_Counters {})
+}
+
+@(test)
+darwin_process_adapter_rejects_malformed_identity :: proc(t: ^testing.T) {
+	FIXTURE_PID :: i32(42) // The PID used in the synthetic kernel record.
+	WRONG\ _PID :: u32(FIXTURE_PID + 1) // A record for another process must not name this PID.
+	FIXTURE_SECONDS :: u64(1_700_000_000) // A nonzero creation time in Unix seconds.
+	SECONDS_OVERFLOW :: max(u64) // Converting this value to microseconds cannot fit in u64.
+	INVALID_FRACTION :: u64(time.Second / time.Microsecond) // One whole second is not a fractional part.
+	records := []darwin.Process_Bsd_Info {
+		{pbi_pid = WRONG_PID, pbi_start_tvsec = FIXTURE_SECONDS},
+		{pbi_pid = u32(FIXTURE_PID)},
+		{pbi_pid = u32(FIXTURE_PID), pbi_start_tvsec = FIXTURE_SECONDS, pbi_start_tvusec = INVALID_FRACTION},
+		{pbi_pid = u32(FIXTURE_PID), pbi_start_tvsec = SECONDS_OVERFLOW},
+	}
+
+	for record in records {
+		testing.expect_value(t, reader_stamp(record, FIXTURE_PID), u64(0))
+	}
+
+	short_record :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
+		assert(pid == FIXTURE_PID && flavor == darwin.PROC_PIDTBSDINFO && capacity == size_of(darwin.Process_Bsd_Info))
+		(^darwin.Process_Bsd_Info)(buffer)^ = {pbi_pid = u32(pid), pbi_start_tvsec = FIXTURE_SECONDS}
+		return capacity - size_of(u64) // The reported record omits the final creation-time field.
+	}
+	_, stamp := reader_bsd(FIXTURE_PID, short_record)
+	testing.expect_value(t, stamp, u64(0))
+	start := reader_stamp({pbi_pid = u32(FIXTURE_PID), pbi_start_tvsec = FIXTURE_SECONDS}, FIXTURE_PID)
+	_, action, reason := action_state({FIXTURE_PID, start}, short_record)
+	testing.expect_value(t, action, process.Act_Result.Failed)
+	testing.expect_value(t, reason, int(posix.Errno.EIO))
+
+	no_query :: proc "c" (_: i32, _: i32, _: u64, _: rawptr, _: i32) -> i32 {
+		panic("an unverified target must not query libproc")
+	}
+	_, action, reason = action_state({FIXTURE_PID, 0}, no_query)
+	testing.expect_value(t, action, process.Act_Result.Gone)
+	testing.expect_value(t, reason, 0)
+	_, action, reason = action_state({0, start}, no_query)
+	testing.expect_value(t, action, process.Act_Result.Gone)
+	testing.expect_value(t, reason, 0)
 }
 
 @(test)
 darwin_process_adapter_names_require_complete_utf8 :: proc(t: ^testing.T) {
-	bsd: Process_Bsd
+	bsd: darwin.Process_Bsd_Info
 	testing.expect_value(t, reader_name(&bsd), "")
-	_ = copy(bsd.command[:], "command")
-	_ = copy(bsd.name[:], "Éditeur")
+	_ = copy(mem.slice_to_bytes(bsd.pbi_comm), "command")
+	_ = copy(mem.slice_to_bytes(bsd.pbi_name), "Éditeur")
 	testing.expect_value(t, reader_name(&bsd), "Éditeur")
 	// An invalid registered name cannot hide the valid command name.
-	bsd.name[0] = 0xff
+	INVALID_UTF8_LEAD :: i8(-1) // A C char with all bits set cannot start a UTF-8 character.
+	bsd.pbi_name[0] = INVALID_UTF8_LEAD
 	testing.expect_value(t, reader_name(&bsd), "command")
-	_ = copy(bsd.command[:], "bad\nname")
+	_ = copy(mem.slice_to_bytes(bsd.pbi_comm), "bad\nname")
 	testing.expect_value(t, reader_name(&bsd), "")
 
-	for &byte in bsd.name { byte = 'a' }
+	for &byte in bsd.pbi_name { byte = 'a' }
 
 	testing.expect_value(t, reader_name(&bsd), "")
 }

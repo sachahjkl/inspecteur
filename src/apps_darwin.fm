@@ -7,6 +7,7 @@ fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sys/darwin"
 #import "std:testing"
 ascii :: #import "std:text/ascii"
 utf8 :: #import "std:text/utf8"
@@ -50,10 +51,10 @@ darwin_catalog_root :: proc(executable: string) -> string {
 	// https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html
 	MACOS_BUNDLE_EXECUTABLE :: "/Contents/MacOS/"
 	APP_EXTENSION :: ".app"
-	if len(executable) >= PROCESS_PATH_BUFFER || !strings.has_prefix(executable, "/") ||
+	if len(executable) >= darwin.PROC_PIDPATHINFO_MAXSIZE || !strings.has_prefix(executable, "/") ||
 	!utf8.is_valid_string(executable, reject_controls = true) do return ""
 	at := strings.last_index_string(executable, MACOS_BUNDLE_EXECUTABLE)
-	if at <= len(APP_EXTENSION) || at >= PROCESS_PATH_MAX do return ""
+	if at <= len(APP_EXTENSION) || at >= darwin.PATH_MAX do return ""
 	if !ascii.has_suffix_fold(executable[:at], APP_EXTENSION) do return ""
 	name := executable[at + len(MACOS_BUNDLE_EXECUTABLE):]
 	if name == "" || name == "." || name == ".." || strings.contains(name, "/") do return ""
@@ -75,7 +76,7 @@ catalog_bundle :: proc(executable: string) -> (bundle: Catalog_Bundle) {
 	defer CFRelease(dictionary)
 
 	// A helper stored beside the main executable belongs to the group only through its parent.
-	buffer: [PROCESS_PATH_BUFFER]u8
+	buffer: [darwin.PROC_PIDPATHINFO_MAXSIZE]u8
 	native_executable := CFDictionaryGetValue(dictionary, kCFBundleExecutableKey)
 	if native_executable == nil || CFGetTypeID(native_executable) != CFStringGetTypeID() do return
 	characters := CFStringGetLength(native_executable)
@@ -158,7 +159,7 @@ darwin_process_adapter_groups_exact_bundle_paths :: proc(t: ^testing.T) {
 	testing.expect_value(t, darwin_catalog_root("/Applications/Example.app/Contents/MacOS/E\x00x"), "")
 	testing.expect_value(t, darwin_catalog_root("/Applications/Éditeur.app/Contents/MacOS/Éditeur"), "/Applications/Éditeur.app")
 	testing.expect_value(t, darwin_catalog_root("/Applications/Example.APP/Contents/MacOS/Example"), "/Applications/Example.APP")
-	too_long: [PROCESS_PATH_MAX]u8
+	too_long: [darwin.PATH_MAX]u8
 
 	for &byte in too_long { byte = 'a' }
 

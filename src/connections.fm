@@ -32,6 +32,9 @@ SOCKET_STATE_TEXT := [Socket_State]string {
 	.Connected = i18n.later("Connected"),
 }
 
+// Keep space for the terminated registered name from Darwin's proc_bsdinfo.
+Socket_Owner_Name :: [32]u8
+
 Socket :: struct {
 	proto:  Proto,
 	v6:     bool,
@@ -42,7 +45,7 @@ Socket :: struct {
 	key:        u64, // the system's identity of the socket (an inode on Linux); 0: none
 	pid:        i32, // the process that holds it; 0: not known (another user's, or a socket in TIME_WAIT)
 	start:      u64, // and its start time (its identity, for End task)
-	owner_name: [32]u8, // The Darwin BSD name, NUL-terminated and verified with the start time.
+	owner_name: Socket_Owner_Name,
 }
 
 Connections_Issue :: enum { Denied, Stale, Unavailable }

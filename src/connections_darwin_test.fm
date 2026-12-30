@@ -3,6 +3,7 @@
 
 binary :: #import "std:bytes"
 #import "std:collections"
+mem :: #import "std:memory"
 net :: #import "std:net/address"
 tcp :: #import "std:net/socket"
 #import "std:slice"
@@ -26,7 +27,8 @@ darwin_connections_read_self_loopback :: proc(t: ^testing.T) {
 	defer collections.destroy(&rows)
 	cancelled: Atomic(bool)
 	list_self :: proc "c" (_: u32, _: u32, buffer: rawptr, bytes: i32) -> i32 {
-		if buffer == nil do return PROCESS_PID_BYTES * PROCESS_LIST_GROWTH
+		LIST_SLOTS :: 2 // The test PID and one spare slot show that the result is complete.
+		if buffer == nil do return PROCESS_PID_BYTES * LIST_SLOTS
 		if bytes < PROCESS_PID_BYTES do return 0
 		(^i32)(buffer)^ = posix.getpid()
 		return PROCESS_PID_BYTES
@@ -34,7 +36,7 @@ darwin_connections_read_self_loopback :: proc(t: ^testing.T) {
 	status := socket_rows_read(&reader, &rows, &cancelled, list = list_self)
 	testing.expect(t, status.observed, "libproc returned the test process's descriptor table")
 	pid := posix.getpid()
-	bsd, expected_start := reader_bsd(pid, proc_pidinfo)
+	bsd, expected_start := reader_bsd(pid, darwin.proc_pidinfo)
 
 	for row in collections.to_slice(&rows) {
 		if row.proto != .TCP || row.v6 || row.lport != address.port do continue
@@ -74,13 +76,13 @@ connection_fixture_info :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, b
 		darwin.__error()^ = i32(posix.Errno.EACCES)
 		return 0
 	}
-	if flavor == PROC_PIDTBSDINFO {
-		if bytes != size_of(Process_Bsd) do return 0
+	if flavor == darwin.PROC_PIDTBSDINFO {
+		if bytes != size_of(darwin.Process_Bsd_Info) do return 0
 		fraction := CONNECTION_FIXTURE_FRACTION
 		if pid == CONNECTION_FIXTURE_REUSED && connection_fixture_replaced { fraction += 1 }
-		owner := (^Process_Bsd)(buffer)
-		owner^ = {pid = u32(pid), start_seconds = CONNECTION_FIXTURE_EPOCH, start_microseconds = fraction}
-		copy(owner.name[:], transmute([]u8) string("Café"))
+		owner := (^darwin.Process_Bsd_Info)(buffer)
+		owner^ = {pbi_pid = u32(pid), pbi_start_tvsec = CONNECTION_FIXTURE_EPOCH, pbi_start_tvusec = fraction}
+		copy(mem.slice_to_bytes(owner.pbi_name), "Café")
 		return bytes
 	}
 
@@ -116,6 +118,14 @@ darwin_connections_read_retains_verified_rows_only :: proc(t: ^testing.T) {
 	rows: collections.Array(Socket)
 	defer collections.destroy(&rows)
 	cancelled: Atomic(bool)
+	// This estimate fits the process sampler but exceeds the separate connection scan budget by one PID.
+	oversized :: proc "c" (_: u32, _: u32, buffer: rawptr, capacity: i32) -> i32 {
+		assert(buffer == nil && capacity == 0, "an oversized connection scan must stop after sizing")
+		return (CONNECTION_PID_LIMIT + 1) * PROCESS_PID_BYTES
+	}
+	refused := socket_rows_read(&reader, &rows, &cancelled, oversized, connection_fixture_info, connection_fixture_socket)
+	testing.expect(t, !refused.observed && .Unavailable in refused.issues, "a partial PID list cannot identify all socket owners")
+	testing.expect_value(t, reader.processes.pids.capacity, 0)
 	status := socket_rows_read(&reader, &rows, &cancelled, connection_fixture_processes, connection_fixture_info, connection_fixture_socket)
 	testing.expect(t, status.observed && .Denied in status.issues && .Stale in status.issues, "access refusal and PID reuse both reduce coverage")
 	if !testing.expect_value(t, rows.count, 1) do return
@@ -135,15 +145,15 @@ darwin_connections_read_retains_verified_rows_only :: proc(t: ^testing.T) {
 @(test)
 darwin_connections_refuse_invalid_owner_names :: proc(t: ^testing.T) {
 	invalid :: proc "c" (pid: i32, _: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
-		if capacity != size_of(Process_Bsd) do return 0
-		owner := (^Process_Bsd)(buffer)
-		owner^ = {pid = u32(pid), start_seconds = CONNECTION_FIXTURE_EPOCH}
-		// A continuation byte without a preceding UTF-8 lead byte and a control character.
-		owner.name[0]    = 0x80
-		owner.command[0] = '\n'
+		if capacity != size_of(darwin.Process_Bsd_Info) do return 0
+		owner := (^darwin.Process_Bsd_Info)(buffer)
+		owner^ = {pbi_pid = u32(pid), pbi_start_tvsec = CONNECTION_FIXTURE_EPOCH}
+		UTF8_CONTINUATION :: min(i8) // Byte 0x80 needs a preceding UTF-8 lead byte.
+		owner.pbi_name[0] = UTF8_CONTINUATION
+		owner.pbi_comm[0] = '\n'
 		return capacity
 	}
-	name: Process_Name
+	name: Socket_Owner_Name
 	name[0]        = 'x'
 	start, issues := connection_owner_start(CONNECTION_FIXTURE_READABLE, invalid, &name)
 	testing.expect(t, start != 0 && issues == {} && name[0] == 0, "an unreadable name cannot invalidate a verified PID")

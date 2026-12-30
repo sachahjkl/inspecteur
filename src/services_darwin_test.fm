@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sys/darwin"
 #import "std:sys/posix"
 time :: #import "std:temporal"
 #import "std:testing"
@@ -366,12 +367,12 @@ launchd_test_print_read: bool
 
 @(private = "file")
 launchd_test_bsd :: proc "c" (pid, flavor: i32, _: u64, buffer: rawptr, bytes: i32) -> i32 {
-	if pid != LAUNCHD_TEST_PID || flavor != PROC_PIDTBSDINFO || bytes != size_of(Process_Bsd) || launchd_test_birth == 0 do return 0
+	if pid != LAUNCHD_TEST_PID || flavor != darwin.PROC_PIDTBSDINFO || bytes != size_of(darwin.Process_Bsd_Info) || launchd_test_birth == 0 do return 0
 	microseconds_per_second :: u64(time.Second / time.Microsecond)
-	bsd    := (^Process_Bsd)(buffer)
-	bsd.pid = u32(pid)
-	bsd.start_seconds      = launchd_test_birth / microseconds_per_second
-	bsd.start_microseconds = launchd_test_birth % microseconds_per_second
+	bsd        := (^darwin.Process_Bsd_Info)(buffer)
+	bsd.pbi_pid = u32(pid)
+	bsd.pbi_start_tvsec  = launchd_test_birth / microseconds_per_second
+	bsd.pbi_start_tvusec = launchd_test_birth % microseconds_per_second
 	return bytes
 }
 

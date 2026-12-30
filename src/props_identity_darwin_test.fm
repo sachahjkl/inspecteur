@@ -4,6 +4,7 @@
 fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
+#import "std:sys/darwin"
 time :: #import "std:temporal"
 #import "std:testing"
 i18n :: #import "trame:i18n"
@@ -16,7 +17,7 @@ PROPS_FIXTURE_SECONDS :: u64(1_700_000_000) // A valid BSD creation time in the 
 @(test)
 darwin_props_sample_loss_hides_old_reading :: proc(t: ^testing.T) {
 	REVISION :: u64(1) // The revision before the sampler drops the row.
-	bsd        := Process_Bsd {pid = u32(PROPS_FIXTURE_PID), start_seconds = PROPS_FIXTURE_SECONDS, status = u32(Props_Process_State.Runnable)}
+	bsd        := darwin.Process_Bsd_Info {pbi_pid = u32(PROPS_FIXTURE_PID), pbi_start_tvsec = PROPS_FIXTURE_SECONDS, pbi_status = u32(Props_Process_State.Runnable)}
 	start      := reader_stamp(bsd, PROPS_FIXTURE_PID)
 	properties := Props {pid = PROPS_FIXTURE_PID, .start, revision = REVISION, tab = .History}
 	defer props_destroy(&properties)
@@ -65,9 +66,9 @@ darwin_props_reaped_child_reports_exit :: proc(t: ^testing.T) {
 	child, failure = os.process_start({command = {"/bin/cat"}, stdin = reader, stdout = os.null_file, stderr = os.null_file})
 	if !testing.expect(t, failure == .None, "start a child that waits for EOF on the private pipe") do return
 
-	bsd: Process_Bsd
-	size := i32(size_of(Process_Bsd))
-	if !testing.expect(t, proc_pidinfo(child.pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size, "read the live child's BSD record") do return
+	bsd: darwin.Process_Bsd_Info
+	size := i32(size_of(darwin.Process_Bsd_Info))
+	if !testing.expect(t, darwin.proc_pidinfo(child.pid, darwin.PROC_PIDTBSDINFO, 0, &bsd, size) == size, "read the live child's BSD record") do return
 	pid   := child.pid
 	start := reader_stamp(bsd, pid)
 	if !testing.expect(t, start != 0, "identify the live child") do return
@@ -75,7 +76,7 @@ darwin_props_reaped_child_reports_exit :: proc(t: ^testing.T) {
 	defer props_destroy(&properties)
 	live         := mem.new(Props_Data, context.allocator) or { testing.expect(t, false, "allocate the live child reading"); return }
 	live.read_tab = .History
-	props_read_process(live, pid, start, .History, proc_pidinfo)
+	props_read_process(live, pid, start, .History, darwin.proc_pidinfo)
 	props_take_read(&properties, live)
 	testing.expect_value(t, properties.data.native.identity, Read_State.Read)
 
@@ -88,7 +89,7 @@ darwin_props_reaped_child_reports_exit :: proc(t: ^testing.T) {
 	testing.expect_value(t, props_exit_note(&properties), i18n.tr("Reading process information…"))
 	ended         := mem.new(Props_Data, context.allocator) or { testing.expect(t, false, "allocate the exit reading"); return }
 	ended.read_tab = .History
-	props_read_process(ended, pid, start, .History, proc_pidinfo)
+	props_read_process(ended, pid, start, .History, darwin.proc_pidinfo)
 	props_take_read(&properties, ended)
 	testing.expect_value(t, props_exit_note(&properties), i18n.tr("The process has ended."))
 }
@@ -96,26 +97,26 @@ darwin_props_reaped_child_reports_exit :: proc(t: ^testing.T) {
 @(test)
 darwin_props_reads_unreaped_identity :: proc(t: ^testing.T) {
 	query :: proc "c" (pid, flavor: i32, argument: u64, buffer: rawptr, capacity: i32) -> i32 {
-		if pid != PROPS_FIXTURE_PID || flavor != PROC_PIDTBSDINFO || capacity != size_of(Process_Bsd) { return 0 }
+		if pid != PROPS_FIXTURE_PID || flavor != darwin.PROC_PIDTBSDINFO || capacity != size_of(darwin.Process_Bsd_Info) { return 0 }
 		if argument == 0 {
 			props_errno_address()^ = .ESRCH
 			return 0
 		}
-		(^Process_Bsd)(buffer)^ = {pid = u32(pid), start_seconds = PROPS_FIXTURE_SECONDS, status = u32(Props_Process_State.Zombie)}
+		(^darwin.Process_Bsd_Info)(buffer)^ = {pbi_pid = u32(pid), pbi_start_tvsec = PROPS_FIXTURE_SECONDS, pbi_status = u32(Props_Process_State.Zombie)}
 		return capacity
 	}
-	start := reader_stamp({pid = u32(PROPS_FIXTURE_PID), start_seconds = PROPS_FIXTURE_SECONDS}, PROPS_FIXTURE_PID)
+	start := reader_stamp({pbi_pid = u32(PROPS_FIXTURE_PID), pbi_start_tvsec = PROPS_FIXTURE_SECONDS}, PROPS_FIXTURE_PID)
 	data: Props_Data
 	defer mem.destroy(&data.arena)
 	// History uses both BSD queries without looking up a synthetic PID in the host's other APIs.
 	props_read_process(&data, PROPS_FIXTURE_PID, start, .History, query)
 	testing.expect_value(t, data.native.identity, Read_State.Read)
-	testing.expect_value(t, props_process_state(data.native.bsd.status), i18n.tr("Exited (awaiting parent)"))
+	testing.expect_value(t, props_process_state(data.native.bsd.pbi_status), i18n.tr("Exited (awaiting parent)"))
 }
 
 @(test)
 darwin_props_title_uses_verified_state :: proc(t: ^testing.T) {
-	data       := Props_Data {native = {identity = .Read, bsd = {status = u32(Props_Process_State.Runnable)}}}
+	data       := Props_Data {native = {identity = .Read, bsd = {pbi_status = u32(Props_Process_State.Runnable)}}}
 	properties := Props {data = &data, tab = .Files}
 	process    := Proc {name = "Sample name", state = .Sleeping}
 

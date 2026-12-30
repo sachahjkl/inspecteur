@@ -4,6 +4,7 @@
 #import "std:collections"
 mem :: #import "std:memory"
 #import "std:os"
+#import "std:sys/darwin"
 #import "std:sys/posix"
 time :: #import "std:temporal"
 #import "std:testing"
@@ -14,9 +15,9 @@ process :: #import "trame:process"
 @(test)
 darwin_action_suspend_reports_replaced_gone_and_denied :: proc(t: ^testing.T) {
 	pid :: max(i32) // A synthetic PID outside the Darwin process namespace.
-	start_seconds :: u64(1_700_000_000)
+	start_seconds :: u64(1_700_000_000) // The synthetic creation time in Unix seconds.
 	start_fraction :: u64(123_456) // Compare the full stamp, including the fractional field.
-	start := reader_stamp({pid = u32(pid), .start_seconds, start_microseconds = start_fraction}, pid)
+	start := reader_stamp({pbi_pid = u32(pid), pbi_start_tvsec = start_seconds, pbi_start_tvusec = start_fraction}, pid)
 	app   := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate the app"); return }
 	defer mem.free(app, context.allocator)
 	defer ui.status_destroy(&app.status)
@@ -29,7 +30,7 @@ darwin_action_suspend_reports_replaced_gone_and_denied :: proc(t: ^testing.T) {
 
 	replaced :: proc(target: Target) -> (Proc_State, process.Act_Result, int) {
 		return action_state(target, proc "c" (pid, _: i32, _: u64, buffer: rawptr, capacity: i32) -> i32 {
-				(^Process_Bsd)(buffer)^ = {pid = u32(pid), .start_seconds, start_microseconds = start_fraction + 1}
+				(^darwin.Process_Bsd_Info)(buffer)^ = {pbi_pid = u32(pid), pbi_start_tvsec = start_seconds, pbi_start_tvusec = start_fraction + 1}
 				return capacity
 			})
 	}
@@ -88,7 +89,7 @@ check_owned_child_signals :: proc(t: ^testing.T) {
 	}
 
 	pid      := i32(child.pid)
-	_, start := reader_bsd(pid, proc_pidinfo)
+	_, start := reader_bsd(pid, darwin.proc_pidinfo)
 	if !testing.expect(t, start > 0, "identify the owned child with the application's reader") do return
 	action := Act {sig = .Terminate}
 	defer collections.destroy(&action.targets)

@@ -26,7 +26,7 @@ props_platform_title :: proc(p: ^Props, process: ^Proc) -> (string, string) {
 		if name == "" {
 			name = process != nil ?process.name: i18n.tr("Unknown process")
 		}
-		return name, fmt.temp("  ·  {}", props_process_state(bsd.status))
+		return name, fmt.temp("  ·  {}", props_process_state(bsd.pbi_status))
 	}
 	if process != nil do return process.name, fmt.temp("  ·  {}", state_text(process.state))
 	return i18n.tr("Unknown process"), ""
@@ -153,11 +153,11 @@ darwin_props_general :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.scroll_y("###general") {
 		ui.space(ui.SPACE_3)
-		parent := bsd.parent == 0 ?i18n.tr("None"): fmt.temp(i18n.tr("PID {}"), bsd.parent)
+		parent := bsd.pbi_ppid == 0 ?i18n.tr("None"): fmt.temp(i18n.tr("PID {}"), bsd.pbi_ppid)
 		props_line(i18n.tr("Parent"), parent, em)
-		props_line(i18n.tr("State"), props_process_state(bsd.status), em)
-		props_line(i18n.tr("Priority"), fmt.temp(i18n.tr("nice {}"), bsd.nice), em)
-		props_line(i18n.tr("Started"), started_text(app, i64(bsd.start_seconds)), em)
+		props_line(i18n.tr("State"), props_process_state(bsd.pbi_status), em)
+		props_line(i18n.tr("Priority"), fmt.temp(i18n.tr("nice {}"), bsd.pbi_nice), em)
+		props_line(i18n.tr("Started"), started_text(app, i64(bsd.pbi_start_tvsec)), em)
 		path := d.path_state == .Read ?d.path: darwin_props_status(d.path_state)
 		props_line(i18n.tr("Executable"), path, em)
 		memory := d.resident_state == .Read ?timefmt.size(i64(d.resident)): darwin_props_status(d.resident_state)
@@ -177,8 +177,8 @@ darwin_props_permissions :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.scroll_y("###permissions") {
 		ui.space(ui.SPACE_3)
-		props_line(i18n.tr("User ID"), fmt.temp(i18n.tr("{} effective, {} real"), d.bsd.uid, d.bsd.real_uid), em)
-		props_line(i18n.tr("Group ID"), fmt.temp(i18n.tr("{} effective, {} real"), d.bsd.gid, d.bsd.real_gid), em)
+		props_line(i18n.tr("User ID"), fmt.temp(i18n.tr("{} effective, {} real"), d.bsd.pbi_uid, d.bsd.pbi_ruid), em)
+		props_line(i18n.tr("Group ID"), fmt.temp(i18n.tr("{} effective, {} real"), d.bsd.pbi_gid, d.bsd.pbi_rgid), em)
 		if d.limits_state == .Unavailable {
 			props_line(i18n.tr("Resource limits"), i18n.tr("macOS reports resource limits only for Inspecteur itself."), em)
 		} else {
