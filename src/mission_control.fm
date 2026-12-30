@@ -170,7 +170,7 @@ build_mission :: proc(app: ^App, em: f32) {
 
 	for id in MISSION_VIEWS { if ui.view_is_open(&app.views, id) { shown += 1 } }
 
-	section_bar(app, i18n.tr("Mission Control"), fmt.temp(i18n.tr("{} of {} panels: a right click at the top of one moves it"), shown, len(Mission_Panel)), em, nil, mission_bar_right)
+	section_bar(app, i18n.tr("Mission Control"), fmt.temp(i18n.tr("Panels {}/{}. Right-click a panel title to move it."), shown, len(Mission_Panel)), em, nil, mission_bar_right)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(&app.views, MISSION_SPACE, MISSION_ZONES) {}
 	mission_menu(app, em)
@@ -180,7 +180,7 @@ build_mission :: proc(app: ^App, em: f32) {
 mission_closed_say :: proc(app: ^App) {
 	for id, p in MISSION_VIEWS {
 		if code, ok := ui.view_ended(&app.views, id); ok && code == ui.VIEW_CANCELLED {
-			say(app, i18n.tr("{} closed: the panels' menu brings it back"), i18n.tr(MISSION_TITLES[p]))
+			say(app, i18n.tr("{} closed. Reopen it from Panels."), i18n.tr(MISSION_TITLES[p]))
 		}
 	}
 }
@@ -334,7 +334,7 @@ mission_health :: proc(app: ^App, em: f32) {
 
 					if ui.tags("weak") {
 						ui.next({width = ui.fill()})
-						more_txt := fmt.temp(i18n.tr("A click, or {}: why it is slow, in full."), ui.command_shortcut(COMMANDS[.Diagnose]))
+						more_txt := fmt.temp(i18n.tr("Open diagnosis ({})"), ui.command_shortcut(COMMANDS[.Diagnose]))
 						if ui.style({ text_pad = em * ui.SPACE_1 }) { ui.paragraph(fmt.temp("{}###more", more_txt), selectable = false) }
 					}
 				}

@@ -55,9 +55,9 @@ connections_access_note :: proc(c: ^Connections) -> string {
 		return i18n.tr("Socket data unavailable.")
 	}
 	if c.status.issues == {} do return ""
-	if .Denied in c.status.issues do return i18n.tr("Partial socket data: access denied for some processes or sockets.")
-	if .Stale in c.status.issues do return i18n.tr("Partial socket data: some processes or sockets changed during the read.")
-	return i18n.tr("Partial socket data: some socket details were unavailable.")
+	if .Denied in c.status.issues do return i18n.tr("Incomplete socket data: access denied to some processes or sockets.")
+	if .Stale in c.status.issues do return i18n.tr("Incomplete socket data: processes or sockets changed during the read.")
+	return i18n.tr("Some socket details are unavailable.")
 }
 
 // The selected socket, when there is one.

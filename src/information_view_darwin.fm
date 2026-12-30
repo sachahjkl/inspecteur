@@ -190,7 +190,7 @@ info_copy :: proc(app: ^App) {
 	if platform.clipboard_set_later(app.main.win, { text = info_copy_text(app) }) {
 		say(app, i18n.tr("Copy requested"))
 	} else {
-		say(app, i18n.tr("Could not queue the clipboard copy."))
+		say(app, i18n.tr("Could not start copying. Try again."))
 	}
 }
 

@@ -152,7 +152,7 @@ launchd_service_content :: proc(view: ^ui.View, app: ^App, em: f32) {
 	if status, known := details.exit_status.?; known { launchd_service_line(i18n.tr("Last exit status"), fmt.temp("{}", status), em) }
 	path := details.path if details.path != "" else i18n.tr("No absolute path reported.")
 	launchd_service_line(i18n.tr("Job path"), path, em)
-	launchd_service_line(i18n.tr("Job control"), i18n.tr("Read-only. Inspecteur does not manage launchd jobs."), em)
+	launchd_service_line(i18n.tr("Job control"), i18n.tr("Read-only"), em)
 }
 
 @(private = "file")

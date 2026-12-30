@@ -140,14 +140,14 @@ info_window_display :: proc(_: ^App) -> Maybe(Info_Line) { return nil }
 
 info_page_subtitle :: proc(app: ^App) -> string {
 	if information_busy(&app.information) && app.information.data == nil { return i18n.tr("Reading…") }
-	return i18n.tr("This computer and its system")
+	return ""
 }
 
 info_copy :: proc(app: ^App) {
 	text := info_text(info_report(app))
 	ui.window_clipboard_set(text)
 	n := strings.count(text, "\n")
-	announce(app, fmt.temp(i18n.tr(n, "Copied the system's information ({} lines)", "Copied the system's information ({} lines)"), n))
+	announce(app, fmt.temp(i18n.tr(n, "System information copied: {} line", "System information copied: {} lines"), n))
 }
 
 // Mission Control's system: its name, its operating system and kernel, its processor, its memory, its GPUs, how long it

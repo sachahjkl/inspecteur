@@ -364,7 +364,7 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 				chev := ui.build_box({.Clickable, .Draw_Text, .No_Text_Trunc}, fmt.temp("{}###chev", open ?lucide.CHEVRON_DOWN: lucide.CHEVRON_RIGHT))
 				csig := ui.signal(chev)
 				if csig.clicked && t.query == "" { group_toggle(app, r) }
-				tip_after(csig, t.query != "" ?i18n.tr("Open while the filter finds some of its processes"): open ?cmd_tip(.Close_Group): cmd_tip(.Open_Group))
+				tip_after(csig, t.query != "" ?i18n.tr("Open because some processes match the filter"): open ?cmd_tip(.Close_Group): cmd_tip(.Open_Group))
 			}
 		} else {
 			ui.spacer(ui.px(em * CHEVRON_EM))

@@ -639,14 +639,14 @@ fr Les sockets ont changé avant la fin de la lecture.
 en Socket data unavailable.
 fr Données des sockets indisponibles.
 
-en Partial socket data: access denied for some processes or sockets.
-fr Données partielles : accès refusé à certains processus ou sockets.
+en Incomplete socket data: access denied to some processes or sockets.
+fr Données incomplètes : accès refusé à certains processus ou sockets.
 
-en Partial socket data: some processes or sockets changed during the read.
-fr Données partielles : certains processus ou sockets ont changé pendant la lecture.
+en Incomplete socket data: processes or sockets changed during the read.
+fr Données incomplètes : certains processus ou sockets ont changé pendant la lecture.
 
-en Partial socket data: some socket details were unavailable.
-fr Données partielles : certaines informations sur les sockets étaient indisponibles.
+en Some socket details are unavailable.
+fr Certains détails des sockets sont indisponibles.
 
 en {} processes
 en+ {} processes
@@ -938,13 +938,10 @@ fr pleine
 en not charging
 fr pas en charge
 
-en This computer and its system
-fr Cet ordinateur et son système
-
-en Copied the system's information ({} lines)
-en+ Copied the system's information ({} lines)
-fr Informations du système copiées ({} ligne)
-fr+ Informations du système copiées ({} lignes)
+en System information copied: {} line
+en+ System information copied: {} lines
+fr Informations système copiées : {} ligne
+fr+ Informations système copiées : {} lignes
 
 en {}, kernel {}
 fr {}, noyau {}
@@ -1093,8 +1090,8 @@ fr Aucune information à copier pour le moment.
 en Copy requested
 fr Copie demandée
 
-en Could not queue the clipboard copy.
-fr Impossible de mettre la copie dans le presse-papiers en attente.
+en Could not start copying. Try again.
+fr Impossible de lancer la copie. Réessayez.
 
 en OS build
 fr Build du système
@@ -1144,11 +1141,11 @@ fr sur secteur
 en System battery
 fr Batterie du système
 
-en Select a service: its journal shows here.
-fr Sélectionnez un service : son journal s'affiche ici.
+en Select a service.
+fr Sélectionnez un service.
 
-en No entry is shown: another level, or another search, shows some.
-fr Aucune entrée affichée : un autre niveau, ou une autre recherche, en affiche.
+en No matching entries. Change the level or search text.
+fr Aucune entrée correspondante. Modifiez le niveau ou le texte recherché.
 
 en All {}
 fr Toutes {}
@@ -1180,8 +1177,8 @@ fr Ce démarrage
 en Every boot
 fr Tous les démarrages
 
-en Following: new entries come in at the end ({} stops)
-fr Suivi : les nouvelles entrées arrivent à la fin ({} l'arrête)
+en Pause journal updates ({})
+fr Suspendre l’actualisation du journal ({})
 
 en Search the journal ({})
 fr Rechercher dans le journal ({})
@@ -1337,17 +1334,17 @@ fr Les processus de la démo ne sont pas ceux du système : rien n'a été envoy
 en {}, PID {}
 fr {}, PID {}
 
-en It draws the desktop: the session ends with it, and every program of the session with it. 
-fr Il dessine le bureau : la session se termine avec lui, et tous les programmes de la session avec elle. 
+en Stopping it ends the desktop session and all its programs.
+fr Son arrêt ferme la session graphique et tous ses programmes.
 
-en Inspecteur ends with it: it runs under it. 
-fr Inspecteur se termine avec lui : il tourne sous lui. 
+en Stopping it also closes Inspecteur.
+fr Son arrêt ferme aussi Inspecteur.
 
-en They end at once, without the chance to save their work. End task asks them to end on their own.
-fr Ils s'arrêtent aussitôt, sans pouvoir enregistrer leur travail. Terminer la tâche leur demande de s'arrêter d'eux-mêmes.
+en They stop immediately and cannot save changes. End task asks them to exit.
+fr Ils s’arrêtent aussitôt sans pouvoir enregistrer leurs modifications. Terminer la tâche leur demande de se fermer.
 
-en It ends at once, without the chance to save its work. End task asks it to end on its own.
-fr Il s'arrête aussitôt, sans pouvoir enregistrer son travail. Terminer la tâche lui demande de s'arrêter de lui-même.
+en It stops immediately and cannot save changes. End task asks it to exit.
+fr Il s’arrête aussitôt sans pouvoir enregistrer ses modifications. Terminer la tâche lui demande de se fermer.
 
 en Each is asked to end.
 fr Il est demandé à chacun de s'arrêter.
@@ -1373,8 +1370,8 @@ fr Terminer
 en The demo's processes are not the system's: {} was not sent to {}
 fr Les processus de la démo ne sont pas ceux du système : {} n'a pas été envoyé à {}
 
-en Could not queue the process action. Try again.
-fr Impossible de mettre l’action sur le processus en attente. Réessayez.
+en Could not start the process action. Try again.
+fr Impossible de lancer l’action sur le processus. Réessayez.
 
 en The demo's processes are not the system's: {} does not run at {}
 fr Les processus de la démo ne sont pas ceux du système : {} ne tourne pas à {}
@@ -1510,11 +1507,11 @@ fr Top CPU
 en Busiest: memory
 fr Top mémoire
 
-en {} of {} panels: a right click at the top of one moves it
-fr {} panneaux sur {} : un clic droit en haut de l'un d'eux le déplace
+en Panels {}/{}. Right-click a panel title to move it.
+fr Panneaux {}/{}. Faites un clic droit sur un titre pour déplacer son panneau.
 
-en {} closed: the panels' menu brings it back
-fr {} fermé : le menu des panneaux le fait revenir
+en {} closed. Reopen it from Panels.
+fr Panneau fermé : {}. Rouvrez-le depuis le menu Panneaux.
 
 en Panels
 fr Panneaux
@@ -1531,8 +1528,8 @@ fr État inconnu
 en Healthy
 fr En forme
 
-en A click, or {}: why it is slow, in full.
-fr Un clic, ou {} : pourquoi c'est lent, en détail.
+en Open diagnosis ({})
+fr Ouvrir le diagnostic ({})
 
 en {} now; {} listening, {} connected
 fr {} maintenant ; {} à l'écoute, {} connectés
@@ -1730,8 +1727,8 @@ fr Fabricant
 en Dedicated memory usage
 fr Utilisation de la mémoire dédiée
 
-en This GPU is asleep: the system turned it off while nothing uses it. Reading it would wake it.
-fr Ce GPU est en veille : le système l'a éteint tant que rien ne l'utilise. Le lire le réveillerait.
+en Readings pause to keep this GPU asleep.
+fr Les mesures sont suspendues pour laisser ce GPU en veille.
 
 en This GPU's driver tells no utilization without {}.
 fr Le pilote de ce GPU ne donne aucune utilisation sans {}.
@@ -2567,8 +2564,8 @@ fr Chemin de la tâche
 en Job control
 fr Gestion des tâches
 
-en Read-only. Inspecteur does not manage launchd jobs.
-fr Lecture seule. Inspecteur ne gère pas les tâches launchd.
+en Read-only
+fr Lecture seule
 
 en Inspecteur does not manage launchd jobs.
 fr Inspecteur ne gère pas les tâches launchd.
@@ -3297,8 +3294,8 @@ fr Épinglés ({})
 en Background processes ({})
 fr Processus d'arrière-plan ({})
 
-en Open while the filter finds some of its processes
-fr Ouvert tant que le filtre trouve certains de ses processus
+en Open because some processes match the filter
+fr Ouvert car des processus correspondent au filtre
 
 en CPU over the last {}: {} on average, {} at most
 fr CPU sur les dernières {} : {} en moyenne, {} au plus

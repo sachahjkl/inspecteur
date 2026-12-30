@@ -393,12 +393,12 @@ confirm_ask :: proc(app: ^App, c: Chosen, sig: process.Signal, tree := false) {
 	many := c.targets.count > 1
 	note := strings.builder_make(0, context.temp_allocator)
 	switch {
-	case server: _, _ = strings.builder_write_string(&note, i18n.tr("It draws the desktop: the session ends with it, and every program of the session with it. "))
-	case inspecteur: _, _ = strings.builder_write_string(&note, i18n.tr("Inspecteur ends with it: it runs under it. "))
+	case server: _, _ = strings.builder_write_string(&note, fmt.temp("{} ", i18n.tr("Stopping it ends the desktop session and all its programs.")))
+	case inspecteur: _, _ = strings.builder_write_string(&note, fmt.temp("{} ", i18n.tr("Stopping it also closes Inspecteur.")))
 	}
 	switch {
-	case sig == .Kill && many: _, _ = strings.builder_write_string(&note, i18n.tr("They end at once, without the chance to save their work. End task asks them to end on their own."))
-	case sig == .Kill: _, _ = strings.builder_write_string(&note, i18n.tr("It ends at once, without the chance to save its work. End task asks it to end on its own."))
+	case sig == .Kill && many: _, _ = strings.builder_write_string(&note, i18n.tr("They stop immediately and cannot save changes. End task asks them to exit."))
+	case sig == .Kill: _, _ = strings.builder_write_string(&note, i18n.tr("It stops immediately and cannot save changes. End task asks it to exit."))
 	case many: _, _ = strings.builder_write_string(&note, i18n.tr("Each is asked to end."))
 	case: _, _ = strings.builder_write_string(&note, i18n.tr("It is asked to end."))
 	}
@@ -435,7 +435,7 @@ send_signal :: proc(app: ^App, c: ^Chosen, sig: process.Signal) {
 			act_free(a)
 		}
 	}
-	say(app, i18n.tr("Could not queue the process action. Try again."))
+	say(app, i18n.tr("Could not start the process action. Try again."))
 }
 
 // The next sample comes soon: the rows show what an action did.

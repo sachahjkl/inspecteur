@@ -43,7 +43,7 @@ mission_socket_counts_replace_old_rows_on_unavailable_read :: proc(t: ^testing.T
 	testing.expect_value(t, connections.listening, 1)
 	testing.expect_value(t, connections.connected, 1)
 	testing.expect_value(t, connections.status.observed, true)
-	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Partial socket data: access denied for some processes or sockets."))
+	testing.expect_value(t, connections_access_note(&connections), i18n.tr("Incomplete socket data: access denied to some processes or sockets."))
 
 	unavailable := Connections_Snapshot {status = {issues = {.Unavailable}}}
 	connections_take(&connections, &unavailable)

@@ -755,7 +755,7 @@ gpu_page :: proc(app: ^App, g: ^Gpu, em: f32) {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 3)})
 			switch {
-			case r.asleep: ui.label(fmt.temp("{}###none", i18n.tr("This GPU is asleep: the system turned it off while nothing uses it. Reading it would wake it.")))
+			case r.asleep: ui.label(fmt.temp("{}###none", i18n.tr("Readings pause to keep this GPU asleep.")))
 			case r.vendor == "NVIDIA": ui.label(fmt.temp("{}###none", i18n.tr(GPU_NVIDIA_MISSING)))
 			case: ui.label(fmt.temp("{}###none", fmt.temp(i18n.tr("This GPU's driver tells no utilization without {}."), ADMIN)))
 			}

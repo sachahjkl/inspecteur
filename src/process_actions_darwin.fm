@@ -49,7 +49,7 @@ process_action_prepare :: proc(app: ^App, signal: process.Signal, tree := false)
 		.action_request, .signal, .tree,
 	}
 	if !ui.task(&app.main.state, process_action_work, process_action_prepared, job, process_action_drop) {
-		say(app, i18n.tr("Could not queue the process action. Try again."))
+		say(app, i18n.tr("Could not start the process action. Try again."))
 	}
 }
 
@@ -222,7 +222,7 @@ process_action_confirm :: proc(app: ^App, job: ^Process_Action_Job) {
 	fmt.temp(i18n.tr("Send {} to {}?"), signal_name(job.signal), confirmation.chosen.name)
 	note := ""
 	if kill {
-		note = i18n.tr("They end at once, without the chance to save their work. End task asks them to end on their own.")
+		note = i18n.tr("They stop immediately and cannot save changes. End task asks them to exit.")
 	}
 	if remaining := count - job.preview_count; remaining > 0 {
 		more := fmt.temp(i18n.tr(remaining, "And {} more process", "And {} more processes"), remaining)

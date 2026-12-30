@@ -123,12 +123,12 @@ darwin_action_resolution_refusal_supersedes_a_queued_reply :: proc(t: ^testing.T
 
 				admitted := pool.submission_head
 				end_selected(app)
-				testing.expect_value(test, app.status.text, "Could not queue the process action. Try again.")
+				testing.expect_value(test, app.status.text, "Could not start the process action. Try again.")
 				testing.expect_value(test, pool.submission_head, admitted)
 			}
 
 			_ = ui.drain_posts(state)
-			testing.expect_value(test, app.status.text, "Could not queue the process action. Try again.")
+			testing.expect_value(test, app.status.text, "Could not start the process action. Try again.")
 			testing.expect_value(test, app.menu.confirm.act, Confirm_Act.None)
 			if !testing.expect(test, tasks.wait_rest(pool, PUBLICATION_LIMIT), "reclaim the superseded target resolution") do return
 			testing.expect_value(test, projection.references.load(.Acquire), references)

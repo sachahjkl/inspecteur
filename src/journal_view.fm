@@ -37,14 +37,14 @@ JOURNAL_LEVEL_TAGS := ["bad", "bad", "bad", "bad", "warn", "", "", "weak"]
 journal_build :: proc(app: ^App, v: ^Journal_View, name: string, manager: Manager, wanted: bool, em: f32, in_window := false) {
 	d := v.details
 	if !wanted || d == nil || d.name != name || d.manager != manager {
-		journal_note(!wanted ?i18n.tr("Select a service: its journal shows here."): i18n.tr("Reading…"), em)
+		journal_note(!wanted ?i18n.tr("Select a service."): i18n.tr("Reading…"), em)
 		return
 	}
 	shown := journal_shown(app, v)
 	journal_bar(app, v, len(shown), em, in_window)
 	switch {
 	case d.journal.count == 0: journal_note(d.journal_problem, em); return
-	case len(shown) == 0: journal_note(i18n.tr("No entry is shown: another level, or another search, shows some."), em); return
+	case len(shown) == 0: journal_note(i18n.tr("No matching entries. Change the level or search text."), em); return
 	}
 	ids := collections.to_slice(&v.shown_ids) // (made with them: journal_shown)
 	// (the newest entry in view: at another service, and as new entries come while the view was at the end)
@@ -156,7 +156,7 @@ journal_bar :: proc(app: ^App, v: ^Journal_View, shown: int, em: f32, in_window:
 			ui.space(ui.CONTROL_GAP)
 			follow := app.settings.extra.journal_follow
 			ui.next({width = ui.px(em * 2.2), height = ui.px(bar_h)})
-			tip := follow ?fmt.temp(i18n.tr("Following: new entries come in at the end ({} stops)"), ui.command_shortcut(COMMANDS[.Journal_Follow])): cmd_tip(.Journal_Follow)
+			tip := follow ?fmt.temp(i18n.tr("Pause journal updates ({})"), ui.command_shortcut(COMMANDS[.Journal_Follow])): cmd_tip(.Journal_Follow)
 			follow_button := ui.button("svc_journal_follow", icon = follow ?lucide.ARROW_DOWN: lucide.PAUSE, o = {.tip, intent = follow ? .Primary: .Neutral, face = follow ? .Raised: .Ghost})
 			// (the commands act on the details' journal: a journal in its own window does not name them)
 			if !in_window { ui.act_command(follow_button.box, COMMANDS[.Journal_Follow].id) }

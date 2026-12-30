@@ -37,7 +37,7 @@ process_selection_confirmation_reports_full_action_queue :: proc(t: ^testing.T) 
 
 	admitted := pool.submission_head
 	confirm_act(app)
-	testing.expect(t, strings.contains(app.status.text, "Could not queue the process action"), app.status.text)
+	testing.expect(t, strings.contains(app.status.text, "Could not start the process action"), app.status.text)
 	testing.expect_value(t, pool.submission_head, admitted)
 	testing.expect(t, !ui.posts_pending(&app.main.state), "refusal queues no completion")
 }
