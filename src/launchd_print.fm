@@ -19,7 +19,17 @@ Launchd_Details :: struct {
 
 Launchd_Parse :: enum { Valid, Unexpected, Wrong_Target }
 
-Launchd_Read :: enum { Ready, Denied, Missing, Unavailable, Timeout, Too_Large, Format, Wrong_Target, Cancelled, Failed }
+Launchd_List_Error :: enum {
+	None, Header, Wrong_Target, Missing_Domain_Close, Early_Domain_Close, Missing_Table, Duplicate_Table,
+	Unclosed_Table, Row_Indent, Row_Columns, Label, Duplicate_Label, PID, Exit_Status, Allocation,
+}
+
+Launchd_List_Diagnostic :: struct {
+	reason: Launchd_List_Error,
+	line, column_tabs: int,
+}
+
+Launchd_Read :: enum { Ready, Denied, Missing, Unavailable, Timeout, Too_Large, Format, Wrong_Target, Cancelled, Failed, Projection }
 
 launchd_print_refusal :: proc(text: string) -> Launchd_Read {
 	diagnostic, _, _ := strings.cut_byte(strings.trim_space(text), '\n')
@@ -29,13 +39,14 @@ launchd_print_refusal :: proc(text: string) -> Launchd_Read {
 }
 
 @(private = "file")
-launchd_print_header :: proc(text, expected: string) -> (body: string, result: Launchd_Parse) {
+launchd_print_header :: proc(text, expected: string) -> (body: string, result: Launchd_Parse, reason: Launchd_List_Error) {
 	header, rest, found := strings.cut_byte(text, '\n')
 	opener :: " = {"
-	if !found || !strings.has_suffix(header, opener) || !strings.has_suffix(rest, "}\n") do return "", .Unexpected
+	if !found || !strings.has_suffix(header, opener) do return "", .Unexpected, .Header
 	target := header[:len(header) - len(opener)]
-	if target != expected do return "", .Wrong_Target
-	return rest, .Valid
+	if target != expected do return "", .Wrong_Target, .Wrong_Target
+	if rest != "}\n" && !strings.has_suffix(rest, "\n}\n") do return "", .Unexpected, .Missing_Domain_Close
+	return rest, .Valid, .None
 }
 
 // launchctl service targets place the label after the final slash. Never accept separators or control bytes.
@@ -60,19 +71,38 @@ launchd_print_i32 :: proc(text: string) -> (i32, bool) {
 
 // Only the first-level services table describes these jobs. Endpoint and subdomain tables are different namespaces.
 // Text fields borrow the input. The caller must discard the result on any format error.
-launchd_print_jobs :: proc(text, expected: string, jobs: ^collections.Array(Launchd_Job), allocator: Allocator) -> Launchd_Parse {
-	body, state := launchd_print_header(text, expected)
-	if state != .Valid do return state
+launchd_print_jobs :: proc(
+	text, expected: string, jobs: ^collections.Array(Launchd_Job), allocator: Allocator, diagnostic: ^Launchd_List_Diagnostic = nil,
+) -> Launchd_Parse {
+	local_diagnostic: Launchd_List_Diagnostic
+	diagnostic := diagnostic if diagnostic != nil else &local_diagnostic
+	diagnostic^ = {}
+	body, result, reason := launchd_print_header(text, expected)
+	if result != .Valid {
+		diagnostic.reason = reason
+		if reason != .Missing_Domain_Close { diagnostic.line = 1 }
+		return result
+	}
 	table_open   := false
 	table_closed := false
+	line_number  := 1
 	seen         := collections.map_make(string, bool, allocator = allocator)
 	defer collections.destroy(&seen)
 
 	for body != "" {
 		line, rest, _ := strings.cut_byte(body, '\n')
-		body = rest
+		line_number   += 1
+		body        = rest
+		diagnostic^ = {line = line_number}
+		if line == "}" {
+			if body != "" { diagnostic.reason = .Early_Domain_Close; return .Unexpected }
+			if table_open { diagnostic.reason = .Unclosed_Table; return .Unexpected }
+			if !table_closed { diagnostic.reason = .Missing_Table; return .Unexpected }
+			diagnostic^ = {}
+			return .Valid
+		}
 		if line == "\tservices = {" {
-			if table_open || table_closed do return .Unexpected
+			if table_open || table_closed { diagnostic.reason = .Duplicate_Table; return .Unexpected }
 			table_open = true
 			continue
 		}
@@ -82,41 +112,52 @@ launchd_print_jobs :: proc(text, expected: string, jobs: ^collections.Array(Laun
 			table_closed = true
 			continue
 		}
-		if !strings.has_prefix(line, "\t\t") do return .Unexpected
+		if !strings.has_prefix(line, "\t\t") { diagnostic.reason = .Row_Indent; return .Unexpected }
 		pid_column, columns, have_pid     := strings.cut_byte(line[2:], '\t')
 		status_column, label, have_status := strings.cut_byte(columns, '\t')
-		if !have_pid || !have_status do return .Unexpected
-		if !launchd_print_label_ok(label) || collections.has(&seen, label) do return .Unexpected
-		if collections.set(&seen, label, true) != .None do return .Unexpected
+		if have_pid { diagnostic.column_tabs += 1 }
+		if have_status { diagnostic.column_tabs += 1 }
+		if !have_pid || !have_status { diagnostic.reason = .Row_Columns; return .Unexpected }
+		if !launchd_print_label_ok(label) {
+			// Count extra separators without copying the row into the diagnostic.
+			for byte in label { if byte == '\t' { diagnostic.column_tabs += 1 } }
+
+			diagnostic.reason = .Label
+			return .Unexpected
+		}
+		if collections.has(&seen, label) { diagnostic.reason = .Duplicate_Label; return .Unexpected }
+		if collections.set(&seen, label, true) != .None { diagnostic.reason = .Allocation; return .Unexpected }
 		pid\  _text := strings.trim(pid_column, " ")
 		status_text := strings.trim(status_column, " ")
 		job         := Launchd_Job {.label}
 		if pid_text != "-" {
 			pid, ok := launchd_print_i32(pid_text)
 			// A numeric zero in this table also denotes a job with no backing process.
-			if !ok || pid < 0 do return .Unexpected
+			if !ok || pid < 0 { diagnostic.reason = .PID; return .Unexpected }
 			job.pid = pid
 		}
 		if status_text != "-" {
 			status, ok := launchd_print_i32(status_text)
-			if !ok do return .Unexpected
+			if !ok { diagnostic.reason = .Exit_Status; return .Unexpected }
 			job.exit_status = status
 		}
-		if collections.append(jobs, job) != .None do return .Unexpected
+		if collections.append(jobs, job) != .None { diagnostic.reason = .Allocation; return .Unexpected }
 	}
 
-	return .Valid if table_closed else .Unexpected
+	diagnostic.reason = .Missing_Domain_Close
+	return .Unexpected
 }
 
 // Ignore nested dictionaries. In particular, do not inspect ProgramArguments or environment values.
 launchd_print_details :: proc(text, expected: string) -> (details: Launchd_Details, result: Launchd_Parse) {
-	body, state := launchd_print_header(text, expected)
+	body, state, _ := launchd_print_header(text, expected)
 	if state != .Valid do return {}, state
 	have_state := false
 
 	for body != "" {
 		line, rest, _ := strings.cut_byte(body, '\n')
 		body = rest
+		if line == "}" && body != "" do return {}, .Unexpected
 		if !strings.has_prefix(line, "\t") || strings.has_prefix(line, "\t\t") do continue
 		field, value := strings.cut(line[1:], " = ") or_continue
 		switch field {

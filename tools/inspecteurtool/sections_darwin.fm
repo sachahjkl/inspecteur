@@ -14,6 +14,7 @@ DARWIN_SECTIONS_DIR :: "build/darwin-sections"
 DARWIN_READER\     _WAIT :: 30 * time.Second // Allow for native enumeration on a shared runner.
 DARWIN_CAPTURE_READ_WAIT :: DARWIN_READER_WAIT + 5 * time.Second // Allow a final frame after the server's wait.
 DARWIN_LOCAL_ADDRESS_CELL :: "c3" // The Local address column in Connections.
+DARWIN_SERVICE_LABEL_CELL :: "c0" // The Label column in Services.
 
 Darwin_Section :: struct {
 	sidebar, file_name, ready_box, ready_text: string,
@@ -23,7 +24,7 @@ Darwin_Section :: struct {
 DARWIN_SECTIONS := []Darwin_Section {
 	{"side_1", "processes", "n", ""},
 	{"side_2", "performance", "cpu_graph", ""},
-	{"side_3", "services", "counts", "running"},
+	{"side_3", "services", "launchd_ready", "running"},
 	{"side_4", "startup", "counts", "LaunchAgent definition"},
 	{"side_5", "connections", "counts", "listening or open"},
 	{"side_6", "information", "counts", "This Mac"},
@@ -54,7 +55,8 @@ darwin_capture_sections :: proc() -> string {
 	defer _ = os.close(log)
 	executable := os.absolute_path(PROGRAM, context.temp_allocator) or { return "cannot resolve the debug app" }
 	child := os.process_start({
-			command = {executable, "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window"},
+			command = {executable, "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window",
+				"--pref", "services.manager=system"},
 			working_dir = root, stdout = log, stderr = log, kill_tree = true,
 			env = {fmt.temp("HOME={}", root), fmt.temp("TMPDIR={}", root), "PATH=/usr/bin:/bin", fmt.temp("TRAME_DEVTOOLS={}", port)},
 		}) or { return "cannot start the debug app" }
@@ -74,9 +76,16 @@ darwin_capture_sections :: proc() -> string {
 	if !cdp.wait_name(&client, DARWIN_SECTIONS[0].sidebar, DARWIN_READER_WAIT) do return "the debug app did not show the sidebar"
 
 	for section in DARWIN_SECTIONS {
-		if !cdp.click_name(&client, section.sidebar) ||
-		!cdp.wait_name(&client, section.ready_box, DARWIN_READER_WAIT, text = section.ready_text) {
+		if !cdp.click_name(&client, section.sidebar) { return fmt.temp("cannot select {}", section.file_name) }
+		if !cdp.wait_name(&client, section.ready_box, DARWIN_READER_WAIT, text = section.ready_text) {
+			if section.file_name == "services" { return darwin_service_capture_failure(&client) }
 			return fmt.temp("{} did not show a native reading", section.file_name)
+		}
+		if section.file_name == "services" {
+			if !cdp.wait_name(&client, DARWIN_SERVICE_LABEL_CELL, DARWIN_READER_WAIT) {
+				return "Services published a reading but did not render a job cell"
+			}
+			if len(cdp.find_name(&client, section.ready_box)) == 0 { return darwin_service_capture_failure(&client) }
 		}
 		endpoint := ""
 		if section.file_name == "connections" {
@@ -100,6 +109,17 @@ darwin_capture_sections :: proc() -> string {
 	exited      = state.exited
 	if err != .None || !toolbox.succeeded(state) do return "the debug app did not close normally"
 	return ""
+}
+
+@(private = "file")
+darwin_service_capture_failure :: proc(client: ^cdp.Client) -> string {
+	// Log only names that Inspecteur assigns to the reading state. The tree can contain job labels.
+	for state in ([]string { "launchd_read_failed", "launchd_projection_failed", "launchd_read_pending",
+			"launchd_read_not_started", "launchd_projection_pending", "launchd_no_visible_jobs", "launchd_ready"}) {
+		if len(cdp.find_name(client, state)) != 0 { return fmt.temp("Services readiness timed out (state: {})", state) }
+	}
+
+	return "Services readiness timed out without a Services readout"
 }
 
 // Use the random WebSocket target from the child's log. A different process can claim a free port before launch.

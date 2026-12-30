@@ -26,6 +26,11 @@ sample is awaited: a write head sits at the right edge, and the trace scrolls le
   Lighter). A wide translucent line was refused: it reads as a thick line, not as light.
 - The last part of the trace, near the head, is drawn whiter: the phosphor is hottest where it was just written.
 
+The offscreen test draws a fixed history with the Health panel's callback.
+It compares the result with an empty history over the same opaque background.
+Check the bright trace, a halo beyond the stroke, and unchanged background on both sides.
+A background channel absent from the glow distinguishes Plus Lighter from source over.
+
 ## When it stops
 
 - The window asks for frames only while the head moves or a flash fades. With the refresh paused (Ctrl+Space, Ctrl

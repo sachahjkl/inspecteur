@@ -22,7 +22,7 @@ build_services :: proc(app: ^App, em: f32) {
 		count := s.list.units.count
 		note   = fmt.temp(i18n.tr(count, "{} job, {} running", "{} jobs, {} running"), count, s.list.running)
 	}
-	section_bar(app, i18n.tr("Services"), note if s.projected else "", em, launchd_services_actions, launchd_services_domains)
+	section_bar(app, i18n.tr("Services"), note if s.projected else "", em, launchd_services_actions, launchd_services_domains, launchd_services_readout_id(app))
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(&app.views, SERVICES_SPACE, { content = true }) {
 		if !s.projected {

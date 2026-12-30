@@ -1271,6 +1271,9 @@ fr Lecture des données de launchd annulée.
 en launchctl could not read this target.
 fr launchctl n’a pas pu lire cette cible.
 
+en Inspecteur cannot prepare the Services rows.
+fr Inspecteur ne peut pas préparer les lignes du tableau des services.
+
 en I/O
 fr E/S
 

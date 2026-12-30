@@ -3,13 +3,20 @@
 A cross-compiled object proves what Formula emits. It does not prove that the SDK links it, a native reader runs, or AppKit presents the window.
 Use the pinned Trame build and packaging actions. Add Inspecteur's IOKit and Security dependencies to the link for both application and test binaries.
 Run targeted native tests with exact positive totals. Enable the desktop test define only in the test binary, for the plist fixtures.
+Run the Health pulse pixel test separately. Its Metal frame checks the trace, blur and additive glow.
 Run each table initializer against the production registry and an empty profile. A saved layout can hide a missing default.
 Check the app's native signal dispatch with one owned child. A stale start stamp must leave the child alive.
 Run process and launchctl probes on a worker. Earlier window tests can mark the runner as the interface thread.
 Use the same literal launchctl response for parser and process identity checks. Check the service target, state and PID before testing PID reuse.
+Probe the system domain through the application reader and prepare its unfiltered projection on a worker.
+Report only the read result, parser stage, line and column tab count on failure. Never log any part of the launchctl response.
 
 Capture all seven sections from a separate debug app on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.
 Wait for evidence of a published result in each section before taking its picture. Some providers have valid empty results or report limited access.
+Lock Services to the system domain in the capture profile. Require a current, successful projection with visible jobs.
+On timeout, identify the Services stage without printing any DevTools box text.
+Run capture after a failed native test if the debug build succeeded, so the two checks can diagnose different stages.
+Require both checks before packaging.
 For Mission Control, the existing CPU graph's readiness ID requires a measured history point. An empty graph cannot satisfy the wait.
 Use the app's own DevTools listener to make a connection observable. Never change launchd or Login Items.
 Close through the checked DevTools connection and verify normal exit. On failure, stop only the child that the tool started.

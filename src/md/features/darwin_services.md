@@ -7,6 +7,8 @@ Inspect loaded launchd jobs in the system domain, the current user's background 
 
 The supported [launchctl commands](https://keith.github.io/xcode-man-pages/launchctl.1.html) can inspect these domains without a privileged helper. macOS does not document a structured job enumeration for these domains. Treat the human-readable `print` output as a versioned observation: check the returned domain, service table and selected job header. Refuse an unrecognized format. Use absolute arguments and bound each query. Only extract the job label, reported process and exit status, state, and definition path. Do not retain, log or display arguments, environment variables, or raw diagnostics.
 Split service rows at the column tabs. Keep spaces in labels because launchctl takes the entire service target as one argument.
+Require a standalone domain close after the services table. A nested close cannot complete the domain.
+On a rejected list, report only the parser stage and line number. For an invalid row, count the column tabs without reading their values into the diagnostic.
 
 A job's path, label prefix, or owner does not prove that Inspecteur manages the job. Inspecteur installs no managed jobs. Leave launchd jobs read-only and explain this in their details. Keep copy, process navigation, and reveal of a reported local definition. Inspecteur neither unloads jobs nor changes their launch policy. The Services view does not read a journal or imply that a loaded job is a login item.
 

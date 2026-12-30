@@ -33,6 +33,7 @@ launchd_read_problem :: proc(result: Launchd_Read) -> string {
 	case .Format: return i18n.tr("Inspecteur does not recognize this launchctl response.")
 	case .Cancelled: return i18n.tr("The launchd reading was cancelled.")
 	case .Failed: return i18n.tr("launchctl could not read this target.")
+	case .Projection: return i18n.tr("Inspecteur cannot prepare the Services rows.")
 	}
 	return ""
 }

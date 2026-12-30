@@ -20,11 +20,11 @@ one_copy_options :: proc() -> instance.Instance_Options {
 }
 
 // Whether an Inspecteur runs and answers (--status: setup.Setup_Options.running).
-one_copy_running :: proc() -> bool { return instance.running(one_copy_options()) }
+one_copy_running :: proc(_: rawptr) -> bool { return instance.running(one_copy_options()) }
 
 // Asks the Inspecteur that runs to end as its own Quit does (--quit: setup.Setup_Options.quit); true when it took the
 // request. The setup's --quit then waits for the process to end.
-one_copy_quit :: proc() -> bool { return instance.quit(one_copy_options()) }
+one_copy_quit :: proc(_: rawptr) -> bool { return instance.quit(one_copy_options()) }
 
 // A start with an explicit section hands it to the owner; an ordinary start only asks it to raise the window.
 one_copy_acquire :: proc(tab: Tab, asked: bool) -> (instance.Outcome, instance.Owner) {

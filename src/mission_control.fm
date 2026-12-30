@@ -359,7 +359,7 @@ mission_health :: proc(app: ^App, em: f32) {
 	ui.custom("###mc_pulse", pulse_draw, d)
 }
 
-@(private = "file")
+@(private)
 Pulse_Draw :: struct { values: []f32, color, grid: ui.Color, scale, em, phase, flash: f32 }
 
 @(private = "file")
@@ -397,7 +397,7 @@ PULSE_BEAT := [11][2]f32 {{0, 0}, {0.28, 0}, {0.33, 0.09}, {0.38, 0}, {0.42, -0.
 // A beat's width, in ems: the trace shows as many as fit.
 @(private = "file") PULSE_BEAT_EM :: 3.6
 
-@(private = "file")
+@(private)
 pulse_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d    := (^Pulse_Draw)(user)
 	r    := b.rect

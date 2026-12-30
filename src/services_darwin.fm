@@ -334,7 +334,7 @@ launchd_services_request_free :: proc(data: rawptr) {
 	mem.free(request, os.heap_allocator())
 }
 
-@(private = "file")
+@(private)
 launchd_services_generation_free :: proc(generation: ^Launchd_Service_Generation) {
 	launchd_services_snapshot_release(generation.snapshot)
 	collections.destroy(&generation.rows)
@@ -361,13 +361,10 @@ launchd_services_work :: proc(data: rawptr) {
 	request := (^Launchd_Service_Request)(data)
 	s       := &request.app.services
 	launchd_services_reclaim(s)
-	domain := launchd_domain_target(request.manager)
 	snapshot: ^Launchd_Snapshot
 	if request.reload { request.next = time.monotonic_advance(time.monotonic_now(), request.refresh_interval) }
-	if domain == "" {
-		request.list_problem = .Failed
-	} else if request.reload {
-		snapshot, request.list_problem = launchd_services_read(domain, request.manager, &s.cancelled)
+	if request.reload {
+		snapshot, request.list_problem = launchd_services_read(request.manager, &s.cancelled)
 	} else if request.reproject {
 		snapshot, request.prior = request.prior, nil
 	}
@@ -375,12 +372,16 @@ launchd_services_work :: proc(data: rawptr) {
 		if s.cancelled.load(.Acquire) || !launchd_services_project(request, snapshot) {
 			launchd_services_snapshot_release(snapshot)
 			request.projection_failed = true
-			if request.reload { request.list_problem = .Failed }
+			if request.reload { request.list_problem = .Projection }
 		}
 	}
 	if request.detail_id != 0 {
 		request.detail_problem = request.list_problem
-		if request.list_problem == .Ready { launchd_services_read_details(request, domain, &s.cancelled) }
+		if request.list_problem == .Ready {
+			domain := launchd_domain_target(request.manager)
+			if domain == "" { request.detail_problem = .Failed }
+			else { launchd_services_read_details(request, domain, &s.cancelled) }
+		}
 	}
 	if s.cancelled.load(.Acquire) {
 		launchd_services_request_lost(request)
@@ -397,8 +398,13 @@ launchd_services_reply :: proc(request: ^Launchd_Service_Request) {
 	_ = ui.task_reply_post(reply, launchd_services_post, request, launchd_services_request_lost)
 }
 
-@(private = "file")
-launchd_services_read :: proc(domain: string, manager: Manager, cancelled: ^Atomic(bool)) -> (^Launchd_Snapshot, Launchd_Read) {
+@(private)
+launchd_services_read :: proc(
+	manager: Manager, cancelled: ^Atomic(bool), diagnostic: ^Launchd_List_Diagnostic = nil,
+) -> (^Launchd_Snapshot, Launchd_Read) {
+	if diagnostic != nil { diagnostic^ = {} }
+	domain := launchd_domain_target(manager)
+	if domain == "" do return nil, .Failed
 	// Domain output includes endpoint tables beyond the services we need. Cap the entire response.
 	domain_limit :: 4 * 1024 * 1024
 	heap   := os.heap_allocator()
@@ -407,9 +413,23 @@ launchd_services_read :: proc(domain: string, manager: Manager, cancelled: ^Atom
 	text, result := launchd_print(domain, buffer, cancelled)
 	if result != .Ready do return nil, result
 	jobs   := collections.array_make(Launchd_Job, allocator = context.temp_allocator)
-	parsed := launchd_print_jobs(text, domain, &jobs, context.temp_allocator)
+	parsed := launchd_print_jobs(text, domain, &jobs, context.temp_allocator, diagnostic)
 	if parsed != .Valid do return nil, launchd_parse_result(parsed)
 	return launchd_services_build_reading(manager, domain, collections.to_slice(&jobs), cancelled)
+}
+
+@(private)
+launchd_services_readout_id :: proc(app: ^App) -> string {
+	s := &app.services
+	if s.problem == .Projection do return "launchd_projection_failed"
+	if s.problem != .Ready do return "launchd_read_failed"
+	if s.projection_failed && s.failed == launchd_services_projection_spec(app) do return "launchd_projection_failed"
+	if s.list == nil || s.list.manager != s.manager {
+		return "launchd_read_pending" if services_busy(app) else "launchd_read_not_started"
+	}
+	if !s.projected || launchd_services_projection_changed(app) do return "launchd_projection_pending"
+	if s.rows.table.ids.count == 0 do return "launchd_no_visible_jobs"
+	return "launchd_ready"
 }
 
 @(private)

@@ -54,14 +54,14 @@ shell_setup_command :: proc(command: setup.Command) -> (cli.Exit, bool) {
 	switch command {
 	case .None: return {}, false
 	case .Status:
-		if one_copy_running() {
+		if one_copy_running(nil) {
 			_ = os.write_standard_output("inspecteur: running\n")
 			return .Done, true
 		}
 		_ = os.write_standard_output("inspecteur: no running copy answered\n")
 		return .Failed, true
 	case .Quit:
-		if one_copy_quit() {
+		if one_copy_quit(nil) {
 			_ = os.write_standard_output("inspecteur: close requested\n")
 			return .Done, true
 		}

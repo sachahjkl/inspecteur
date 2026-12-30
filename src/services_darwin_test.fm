@@ -26,7 +26,9 @@ darwin_launchd_selection_uses_domain_and_refuses_mutation :: proc(t: ^testing.T)
 	testing.expect_value(t, launchd_services_selection_id(app), user_id)
 	testing.expect(t, service_can(app, .Service_Open), "the job reports a running process")
 	testing.expect(t, !service_can(app, .Service_Restart), "a PID does not authorize control")
+	testing.expect_value(t, launchd_services_readout_id(app), "launchd_ready")
 	s.problem = .Denied
+	testing.expect_value(t, launchd_services_readout_id(app), "launchd_read_failed")
 	testing.expect(t, service_can(app, .Service_Copy), "the last reading is available to copy")
 	testing.expect(t, !service_can(app, .Service_Open), "a stale reading cannot reveal a process")
 	s.manager    = .Gui
@@ -106,6 +108,7 @@ darwin_launchd_goto_waits_for_current_projection :: proc(t: ^testing.T) {
 	if !launchd_test_load(t, app, "no matching jobs", LAUNCHD_TEST_PID) do return
 	s := &app.services
 	testing.expect_value(t, s.rows.table.ids.count, 0)
+	testing.expect_value(t, launchd_services_readout_id(app), "launchd_projection_pending")
 	service_select(app, LAUNCHD_TEST_LABEL)
 	testing.expect_value(t, s.select_name, LAUNCHD_TEST_LABEL)
 
@@ -121,6 +124,7 @@ darwin_launchd_goto_waits_for_current_projection :: proc(t: ^testing.T) {
 	testing.expect(t, ok, "the current projection selected the requested job")
 	testing.expect_value(t, job.name, LAUNCHD_TEST_LABEL)
 	testing.expect_value(t, s.select_name, "")
+	testing.expect_value(t, launchd_services_readout_id(app), "launchd_ready")
 }
 
 @(test)
@@ -390,6 +394,29 @@ darwin_launchd_cancelled_request_does_not_spawn :: proc(t: ^testing.T) {
 @(test)
 darwin_launchd_reads_own_process_domain :: proc(t: ^testing.T) {
 	_ = testkit.run_worker(t, proc(data: rawptr) { check_own_process_domain((^testing.T)(data)) }, t)
+}
+
+@(test)
+darwin_launchd_reads_and_projects_system_jobs :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			cancelled: Atomic(bool)
+			diagnostic: Launchd_List_Diagnostic
+			reading, result := launchd_services_read(.System, &cancelled, &diagnostic)
+			if !testing.expect(t, result == .Ready, fmt.temp("system launchd read: result={} parser={} line={} column-tabs={}",
+					result, diagnostic.reason, diagnostic.line, diagnostic.column_tabs)) do return
+			// The production profile sorts by Label and has no filter.
+			label_column :: 0
+			request := Launchd_Service_Request {spec = {sort = label_column}}
+			if !testing.expect(t, launchd_services_project(&request, reading), "system launchd projection failed") {
+				launchd_services_snapshot_release(reading)
+				return
+			}
+			defer launchd_services_generation_free(&request.projection)
+			testing.expect_value(t, reading.list.manager, Manager.System)
+			testing.expect(t, reading.list.units.count > 0, "system launchd reading has no jobs")
+			testing.expect_value(t, len(request.projection.fixed.ids), reading.list.units.count)
+		}, t)
 }
 
 @(private = "file")

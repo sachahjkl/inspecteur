@@ -1,0 +1,68 @@
+#module inspecteur
+
+#import "std:testing"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+mission_health_pulse_pixels :: proc(t: ^testing.T) {
+	// Leave room on both sides to check the clip, including next to the write head.
+	FRAME_WIDTH :: 320
+	FRAME_HEIGHT :: 128
+	SIDE\ _MARGIN :: 32
+	TOP\  _MARGIN :: 16
+	PANEL_WIDTH :: FRAME_WIDTH - 2 * SIDE_MARGIN
+	PANEL_HEIGHT :: FRAME_HEIGHT - 2 * TOP_MARGIN
+	// The dark, opaque red and blue channels expose attenuation by source over.
+	BACKGROUND :: ui.Color {0.45, 0.1, 0.25, 1}
+	EM :: 16
+	pulse := Pulse_Draw {color = {0, 0.8, 0, 1}, scale = 1, em = EM, phase = 1}
+	s := session.start(t, { size = { FRAME_WIDTH, FRAME_HEIGHT }, user = &pulse, build = proc(s: ^session.Session) {
+				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = BACKGROUND})
+				if ui.parent(ui.build_box({ .Draw_Background }, "###pulse_scene")) {
+					ui.spacer(ui.px(TOP_MARGIN))
+					ui.next({width = ui.fill(), height = ui.px(PANEL_HEIGHT)})
+					if ui.row(id = "###pulse_row") {
+						ui.spacer(ui.px(SIDE_MARGIN))
+						ui.next({width = ui.px(PANEL_WIDTH), height = ui.fill()})
+						ui.custom("###mc_pulse", pulse_draw, s.user)
+					}
+				}
+			}})
+	empty       := session.capture(s)
+	history     := [2]f32 {25, 75}
+	pulse.values = history[:]
+	session.frame(s)
+	rendered := session.capture(s)
+
+	// Probe a flat stretch between beats. The second probe is beyond even the wider glow stroke.
+	TRACE_X :: 228
+	TRACE\ _Y :: 81
+	HALO\  _Y :: 89
+	// Allow small readback differences while requiring visible light beyond the stroke.
+	MIN_HALO_GAIN :: 4
+	MIN_TRACE_CONTRAST :: 30
+	CHANNEL_TOLERANCE :: 2
+	background := session.pixel(empty, TRACE_X, HALO_Y)
+	trace      := session.pixel(rendered, TRACE_X, TRACE_Y)
+	halo       := session.pixel(rendered, TRACE_X, HALO_Y)
+	// Indices in the straight RGBA8 readback.
+	RED :: 0
+	GREEN :: 1
+	ALPHA :: 3
+	OPAQUE_ALPHA :: 255
+	testing.expectf(t, background[RED] > background[GREEN] && background[ALPHA] == OPAQUE_ALPHA,
+		"empty history must leave an opaque, red-biased background: {}", background)
+	testing.expectf(t, int(trace[GREEN]) >= int(halo[GREEN]) + MIN_TRACE_CONTRAST, "trace {} must be brighter than halo {}", trace, halo)
+	testing.expectf(t, int(halo[GREEN]) >= int(background[GREEN]) + MIN_HALO_GAIN, "halo {} must light background {}", halo, background)
+	halo_without_gain       := halo
+	halo_without_gain[GREEN] = background[GREEN]
+	testing.expectf(t, session.near(halo_without_gain, background, CHANNEL_TOLERANCE),
+		"additive halo {} must preserve red, blue and alpha of background {}", halo, background)
+
+	// Test the blank left side and the full strip beyond the write head.
+	LEFT_STRIP_WIDTH :: SIDE_MARGIN * 2
+	RIGHT_STRIP_START :: SIDE_MARGIN + PANEL_WIDTH
+	testing.expect_value(t, session.count_other(rendered, {0, 0}, {LEFT_STRIP_WIDTH, FRAME_HEIGHT}, background, CHANNEL_TOLERANCE), 0)
+	testing.expect_value(t, session.count_other(rendered, {RIGHT_STRIP_START, 0}, {FRAME_WIDTH, FRAME_HEIGHT}, background, CHANNEL_TOLERANCE), 0)
+}

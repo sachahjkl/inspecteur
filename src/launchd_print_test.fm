@@ -67,6 +67,34 @@ launchd_print_refuses_wrong_domain_and_incomplete_list :: proc(t: ^testing.T) {
 }
 
 @(test)
+launchd_print_reports_bad_framing_and_row_shape :: proc(t: ^testing.T) {
+	domain :: "system"
+	start :: domain + " = {\n"
+	table :: start + "\tservices = {\n"
+	// Report one-based lines and count separators after the indentation.
+	first_row\ _line :: 3
+	table_close_line :: 4
+	column_tabs :: 2 // The PID and exit status each end at a column tab.
+
+	for fixture in ([]struct { text: string, diagnostic: Launchd_List_Diagnostic } {
+			{table + "\t}\n", {reason = .Missing_Domain_Close}},
+			{table + "\t}\n}\n}\n", {reason = .Early_Domain_Close, line = table_close_line}},
+			{table + "}\n", {reason = .Unclosed_Table, line = first_row_line}},
+			{table + "\t\t- - org.example.job\n\t}\n}\n", {reason = .Row_Columns, line = first_row_line}},
+			{table + "\t\t-\t-\torg.example.job\textra\n\t}\n}\n", {reason = .Label, line = first_row_line, column_tabs = column_tabs + 1}},
+			{table + "\t\t-\tinvalid\torg.example.job\n\t}\n}\n", {reason = .Exit_Status, line = first_row_line, .column_tabs}},
+		}) {
+		jobs := collections.array_make(Launchd_Job)
+		defer collections.destroy(&jobs)
+		diagnostic: Launchd_List_Diagnostic
+		result := launchd_print_jobs(fixture.text, domain, &jobs, context.allocator, &diagnostic)
+		testing.expect_value(t, result, Launchd_Parse.Unexpected)
+		testing.expect_value(t, diagnostic, fixture.diagnostic)
+		testing.expect_value(t, jobs.count, 0)
+	}
+}
+
+@(test)
 launchd_print_empty_list_requires_an_actual_services_table :: proc(t: ^testing.T) {
 	jobs := collections.array_make(Launchd_Job)
 	defer collections.destroy(&jobs)
@@ -101,6 +129,8 @@ launchd_print_details_excludes_nested_values :: proc(t: ^testing.T) {
 	testing.expect(t, !status_known, "never exited is not a measured zero")
 	_, state = launchd_print_details(reported, "gui/501/org.example.agent")
 	testing.expect_value(t, state, Launchd_Parse.Wrong_Target)
+	_, state = launchd_print_details(target + " = {\n\tstate = waiting\n\targuments = {\n\t}\n", target)
+	testing.expect_value(t, state, Launchd_Parse.Unexpected)
 }
 
 @(test)

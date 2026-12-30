@@ -42,6 +42,7 @@ jobs:
           persist-credentials: false
       - uses: ./ext/trame/.github/actions/setup-formula-darwin
       - uses: ./ext/trame/.github/actions/build-app-darwin
+        id: debug_app
         with:
           program: inspecteur
           debug: "true"
@@ -54,6 +55,7 @@ jobs:
           otool -L build/test_some | grep -F '/IOKit.framework/'
           otool -L build/test_some | grep -F '/Security.framework/'
       - name: Capture the seven sections with native readings
+        if: ${{ !cancelled() && steps.debug_app.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
