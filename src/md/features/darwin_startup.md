@@ -16,6 +16,8 @@ reply can release its flag after close without accessing the window or its table
 The Startup fixtures prepare projections on workers and publish them in headless builds. A filter change can scroll
 the list, so publication needs the current UI state even before the list has a box. Keep plist decoding, file fixtures
 and their cleanup on workers, even when an earlier test marked the runner as an interface thread.
+Give the table and Mission Control explicit shares of the test window. The default row measures its text
+before its percentage-sized children. An empty row can leave the label with zero width.
 
 The demo has its own synthetic definitions for Startup and Mission Control. The demo performs no Finder, clipboard or Login Items actions.
 

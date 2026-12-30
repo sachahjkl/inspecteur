@@ -492,12 +492,13 @@ darwin_startup_demo_draws_definition_rows_and_mission_entries :: proc(t: ^testin
 	s := session.start(t, {size = WINDOW_SIZE, user = app, no_renderer = true,
 			build = proc(s: ^session.Session) {
 				app := (^App)(s.user)
+				ui.next({width = ui.fill(), height = ui.fill()})
 				if ui.row(id = "###fixture") {
 					// Give most of the width to the table so the row labels fit.
 					TABLE_WIDTH_SHARE :: 0.7
 					ui.next({width = ui.pct(TABLE_WIDTH_SHARE), height = ui.fill()})
 					if ui.column(id = "###startup_fixture") { build_startup(app, ui.font_size()) }
-					ui.next({width = ui.fill(), height = ui.fill()})
+					ui.next({width = ui.pct(1 - TABLE_WIDTH_SHARE), height = ui.fill()})
 					if ui.column(id = "###mission_fixture") { mission_startup_panel(app, ui.font_size()) }
 				}
 			}})
