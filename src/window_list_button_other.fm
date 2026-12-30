@@ -1,0 +1,12 @@
+#+build !darwin
+#module inspecteur
+
+row_window_tip :: proc(app: ^App, row: Row) -> string {
+	if !cmd_listed(.Show_Window) do return ""
+	list := windows_of(app, row_entry(app, row))
+	return len(list) > 0 ?window_tip(list): ""
+}
+
+row_window_show :: proc(app: ^App, row: Row) {
+	window_show(app, row_entry(app, row))
+}

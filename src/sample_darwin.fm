@@ -121,6 +121,7 @@ sample_read :: proc(app: ^App, r: ^Reading) {
 		say(app, i18n.tr("The process rows could not be prepared"))
 	}
 	app.sampling.display.processes_stale = true
+	window_activation_cancel(app)
 	machine_install(app, r)
 	app.main.settle = max(app.main.settle, 1)
 	reading_retire(&app.sampling.display, r)

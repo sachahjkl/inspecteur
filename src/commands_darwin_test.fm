@@ -13,13 +13,13 @@ darwin_commands_hide_unavailable_actions :: proc(t: ^testing.T) {
 	defer ui.keymap_destroy(&app.keymap)
 	commands_keymap_known(app)
 
-	for c in ([]Cmd { .About, .Check_Updates, .Affinity, .Dump, .Show_Window, .Copy_Command,
+	for c in ([]Cmd { .About, .Check_Updates, .Affinity, .Dump, .Copy_Command,
 			.Service_Stop, .Journal_Window, .Startup_Enable, .Startup_Disable, .Startup_Toggle, .Props_Affinity}) {
 		testing.expectf(t, !cmd_listed(c) && !cmd_can(app, c), "{} is unavailable", COMMANDS[c].id)
 		testing.expectf(t, !collections.has(&app.keymap.known, COMMANDS[c].id), "{} has no keymap entry", COMMANDS[c].id)
 	}
 
-	for c in ([]Cmd { .Settings, .Properties, .End_Tree, .Select_All, .Service_Details, .Service_Manager, .Startup_Open,
+	for c in ([]Cmd { .Settings, .Properties, .End_Tree, .Select_All, .Show_Window, .Service_Details, .Service_Manager, .Startup_Open,
 			.Startup_Copy, .Startup_Login_Items, .Socket_Open, .Info_Copy}) {
 		testing.expectf(t, cmd_listed(c), "{} stays in the registry", COMMANDS[c].id)
 		testing.expectf(t, collections.has(&app.keymap.known, COMMANDS[c].id), "{} has a keymap entry", COMMANDS[c].id)

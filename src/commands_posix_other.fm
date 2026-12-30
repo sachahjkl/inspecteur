@@ -13,8 +13,9 @@ SERVICE_DETAILS_COMMAND_TAGS := ["log", "journal", "status"]
 SERVICE_FILE_COMMAND\  _LABEL :: #run i18n.later("Open unit file")
 SERVICE_MANAGER_COMMAND_LABEL :: #run i18n.later("System or user services")
 SERVICE_MANAGER_COMMAND_ARGUMENTS: [0]config.Def
-STARTUP_OPEN_COMMAND_LABEL :: #run i18n.later("Open file location")
-STARTUP_COPY_COMMAND_LABEL :: #run i18n.later("Copy command")
+STARTUP_OPEN_COMMAND\ _LABEL :: #run i18n.later("Open file location")
+STARTUP_COPY_COMMAND\ _LABEL :: #run i18n.later("Copy command")
+SHOW_WINDOW_COMMAND\  _LABEL :: #run i18n.later("Show its window")
 
 cmd_listed :: proc(c: Cmd) -> bool { return c != .Startup_Login_Items }
 

@@ -23,7 +23,7 @@ Test_Filter :: struct { name: string, count: int }
 // Formula matches a substring of the test name. The counts come from the Darwin application test object.
 // Some shared filters also match tests in darwin_; retaining both lets the shared groups fail independently.
 APP_FILTERS := []Test_Filter {
-	{"darwin_", 111}, {"shell_shared_", 2},
+	{"darwin_", 115}, {"shell_shared_", 2},
 	{"_table_starts_with_default_profile", 3}, // Connections, Services and Startup share the layout reader.
 	{"process_view_", 5}, {"process_selection_", 8}, {"process_tree_", 3}, {"process_sampling_", 2},
 	{"action_targets_", 4}, {"props_request_", 2},

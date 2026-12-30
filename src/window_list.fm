@@ -3,7 +3,7 @@
 // The apps' windows: the session's windows as the system tells them, each by its app's entry of the catalog. A row of an
 // app, or of a process of one, has a button that shows its window (Show its window): it comes to the front. Read again at
 // each sample. Linux uses Wayland's wlr-foreign-toplevel where available. Windows enumerates HWNDs on a worker.
-// macOS has only demo entries, since Trame does not enumerate other applications' windows there.
+// macOS requests activation of a running app instance without a window list.
 
 #import "std:collections"
 fmt :: #import "std:format"

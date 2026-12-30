@@ -79,7 +79,7 @@ COMMANDS := [Cmd]ui.Command {
 	.Set_Priority = {id = "set_priority", icon = lucide.ARROW_UP_DOWN, label = i18n.later("Set the priority"), group = i18n.later("Processes"), tags = {"nice", "renice", "high", "low", "idle"}, arguments = PRIORITY_ARGUMENTS[:]},
 	.Affinity = {id = "affinity", icon = lucide.MICROCHIP, label = i18n.later("Set affinity…"), group = i18n.later("Processes"), keys = {{.A, {.Ctrl, .Shift}}}, tags = {"cpu", "cores", "pin"}},
 	.Send_Signal = {id = "send_signal", icon = lucide.ZAP, label = i18n.later("Send a signal"), group = i18n.later("Processes"), tags = {"signal", "sighup", "sigusr1", "sigint", "reload", "hang up"}, arguments = SIGNAL_ARGUMENTS[:]},
-	.Show_Window = {id = "show_window", icon = lucide.APP_WINDOW, label = i18n.later("Show its window"), group = i18n.later("Processes"), keys = {{.W, {.Ctrl, .Shift}}}, tags = {"window", "focus", "switch", "raise", "front"}},
+	.Show_Window = {id = "show_window", icon = lucide.APP_WINDOW, label = SHOW_WINDOW_COMMAND_LABEL, group = i18n.later("Processes"), keys = {{.W, {.Ctrl, .Shift}}}, tags = {"window", "focus", "switch", "raise", "front"}},
 	.Go_To_Service = {id = "go_to_service", icon = lucide.SERVER, label = i18n.later("Go to service"), group = i18n.later("Processes"), keys = {{.S, {.Ctrl, .Shift}}}},
 	.Dump = {id = "dump", icon = lucide.SAVE, label = i18n.later("Create dump file…"), group = i18n.later("Processes"), keys = {{.D, {.Ctrl, .Shift}}}, tags = {"core", "gcore", "debug"}},
 	.Search_Online = {id = "search_online", icon = lucide.SEARCH, label = i18n.later("Search online"), group = i18n.later("Processes"), keys = {{.F, {.Ctrl, .Shift}}}, tags = {"web", "google", "what is"}},

@@ -286,6 +286,9 @@ fr Domaine launchd
 en Copy definition path
 fr Copier le chemin de la définition
 
+en Bring app to front
+fr Mettre l’application au premier plan
+
 en System
 fr Système
 
@@ -390,9 +393,6 @@ fr Définir l'affinité…
 
 en Send a signal
 fr Envoyer un signal
-
-en Show its window
-fr Afficher sa fenêtre
 
 en Go to service
 fr Aller au service
@@ -516,6 +516,9 @@ fr Services du système ou de l'utilisateur
 
 en Copy command
 fr Copier la commande
+
+en Show its window
+fr Afficher sa fenêtre
 
 en Checking for updates…
 fr Recherche de mises à jour…
@@ -3410,6 +3413,21 @@ en Show its windows ({}), one after the other
 en+ Show its windows ({}), one after the other
 fr Afficher ses fenêtres ({}), l'une après l'autre
 fr+ Afficher ses fenêtres ({}), l'une après l'autre
+
+en The app process could not be verified.
+fr Impossible de vérifier le processus de l’application.
+
+en macOS denied access to the app process.
+fr macOS a refusé l’accès au processus de l’application.
+
+en This process has no app available for activation.
+fr Aucune application associée à ce processus ne peut être activée.
+
+en macOS did not accept the app activation request.
+fr macOS a refusé la demande d’activation de l’application.
+
+en App activation requested.
+fr Activation de l’application demandée.
 
 en That window has closed
 fr Cette fenêtre s'est fermée

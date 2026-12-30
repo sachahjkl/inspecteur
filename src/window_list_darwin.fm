@@ -1,10 +1,202 @@
 #module inspecteur
 
-Window_Activation :: struct {}
+#import "std:os"
+mem :: #import "std:memory"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+process :: #import "trame:process"
+#import "trame:ui"
 
-app_windows_apply :: proc(app: ^App, _: ^Reading_Windows) {
-	app_windows_clear(app)
-	if app.demo != nil { app_windows_demo(app) }
+// The common reading has no native window list on macOS.
+Reading_Windows :: struct {}
+
+reading_windows_read :: proc(_: ^Reading_Windows, _: bool) {}
+
+reading_windows_free :: proc(_: ^Reading_Windows) {}
+
+Window_Activation :: struct {
+	generation: Atomic(u64),
+	pending:    Atomic(bool),
 }
 
-window_activation_request :: proc(_: ^App, _: u64) -> bool { return false }
+@(private = "file") activation_runtime :: #foreign "/usr/lib/libobjc.A.dylib"
+#foreign activation_runtime {
+	@(private = "file", link_name = "objc_msgSend")
+	running_app_lookup :: proc "c" (receiver, selector: rawptr, pid: i32) -> rawptr ---
+	@(private = "file", link_name = "objc_msgSend")
+	running_app_pid :: proc "c" (receiver, selector: rawptr) -> i32 ---
+	@(private = "file", link_name = "objc_msgSend")
+	running_app_activate :: proc "c" (receiver, selector: rawptr, options: uint) -> bool ---
+}
+
+@(private)
+App_Activation_Backend :: struct {
+	user:     rawptr,
+	identity: proc(user: rawptr, target: Target) -> (Proc_State, process.Act_Result),
+	lookup:   proc(user: rawptr, pid: i32) -> rawptr,
+	eligible: proc(user, instance: rawptr, pid: i32) -> bool,
+	activate: proc(user, instance: rawptr) -> bool,
+}
+
+@(private)
+App_Activation_Result :: enum { Cancelled, Unverified, Denied, Unavailable, Refused, Requested }
+
+@(private = "file")
+APP_ACTIVATION_BACKEND :: App_Activation_Backend {
+	identity = proc(_: rawptr, target: Target) -> (Proc_State, process.Act_Result) {
+		state, result, _ := action_state(target)
+		return state, result
+	},
+	lookup = proc(_: rawptr, pid: i32) -> rawptr {
+		return running_app_lookup(platform.darwin_class("NSRunningApplication"),
+			platform.darwin_sel("runningApplicationWithProcessIdentifier:"), pid)
+	},
+	eligible = proc(_: rawptr, instance: rawptr, pid: i32) -> bool {
+		// AppKit's NSApplicationActivationPolicyRegular is the ordinary GUI app policy.
+		REGULAR_ACTIVATION_POLICY :: uint(0)
+		return running_app_pid(instance, platform.darwin_sel("processIdentifier")) == pid &&
+		!platform.darwin_bool(instance, platform.darwin_sel("isTerminated")) &&
+		platform.darwin_unsigned(instance, platform.darwin_sel("activationPolicy")) == REGULAR_ACTIVATION_POLICY
+	},
+	activate = proc(_: rawptr, instance: rawptr) -> bool {
+		// Request the default activation. Flags can raise all windows or override AppKit's focus policy.
+		DEFAULT_ACTIVATION_OPTIONS :: uint(0)
+		return running_app_activate(instance, platform.darwin_sel("activateWithOptions:"), DEFAULT_ACTIVATION_OPTIONS)
+	},
+}
+
+@(private)
+window_activate :: proc(target: Target, state: ^Window_Activation, generation: u64,
+	backend: App_Activation_Backend) -> App_Activation_Result {
+	if state.generation.load(.Acquire) != generation do return .Cancelled
+	if target.pid <= 0 || target.start == 0 do return .Unverified
+	before, before_result := backend.identity(backend.user, target)
+	if before_result == .Denied do return .Denied
+	if before_result != .Done || before == .Zombie do return .Unverified
+	if state.generation.load(.Acquire) != generation do return .Cancelled
+
+	instance := backend.lookup(backend.user, target.pid)
+	if instance == nil do return .Unavailable
+	eligible := backend.eligible(backend.user, instance, target.pid)
+	after, after_result := backend.identity(backend.user, target)
+	if state.generation.load(.Acquire) != generation do return .Cancelled
+	if after_result == .Denied do return .Denied
+	if after_result != .Done || after == .Zombie do return .Unverified
+	if !eligible do return .Unavailable
+	return backend.activate(backend.user, instance) ? .Requested: .Refused
+}
+
+@(private = "file")
+window_process_target :: proc(candidate: ^Proc, catalog: ^Catalog) -> Target {
+	// Only the main executable owns an entry. Group membership alone grants no activation.
+	if !process_properties_can(candidate) || candidate.state == .Zombie ||
+	candidate.entry < 0 || candidate.entry >= catalog.entries.count do return {}
+	return {candidate.pid, candidate.start}
+}
+
+window_group_target :: proc(table: ^Table, group: Group, processes: []Proc, catalog: ^Catalog) -> Target {
+	target: Target
+	found := false
+
+	// Include members outside the current filter and never choose a representative PID.
+	for member in table.members.data[group.first:group.first + group.count] {
+		candidate := &processes[member]
+		if candidate.entry != group.entry || candidate.ended || candidate.state == .Zombie do continue
+		if found do return {}
+		found  = true
+		target = window_process_target(candidate, catalog)
+	}
+
+	return target
+}
+
+@(private = "file")
+window_row_target :: proc(app: ^App, row: Row) -> Target {
+	view    := &app.process_view
+	display := &app.sampling.display
+	if app.closing || app.demo != nil || app.tab != .Processes || app.settings_open ||
+	!view.active || view.current == nil || !process_view_current(app) || view.pending != nil ||
+	display.current == nil || display.processes_stale || app.window_activation.pending.load(.Acquire) ||
+	process_selection_count(app) > 1 do return {}
+	switch row.kind {
+	case .Section: return {}
+	case .App: return view.current.group_activation[row.index]
+	case .Process: return window_process_target(&app.sampler.procs.data[row.index], &app.catalog)
+	}
+	return {}
+}
+
+window_selected_target :: proc(app: ^App) -> Target {
+	row, selected := selected_row(app)
+	if !selected do return {}
+	rows  := process_rows(app)
+	count := ui.item_selection_count(&app.vl.selection, rows)
+	if count > 0 && !ui.item_selection_has(&app.vl.selection, rows, app.vl.sel) do return {}
+	return window_row_target(app, row)
+}
+
+row_window_tip :: proc(app: ^App, row: Row) -> string {
+	return window_row_target(app, row).pid > 0 ?cmd_label(.Show_Window): ""
+}
+
+row_window_show :: proc(app: ^App, row: Row) {
+	window_activation_start(app, window_row_target(app, row))
+}
+
+@(private = "file")
+App_Activation_Job :: struct {
+	app:        ^App,
+	target:     Target,
+	generation: u64,
+	result:     App_Activation_Result,
+}
+
+window_activation_cancel :: proc(app: ^App) {
+	_ = app.window_activation.generation.add(1, .Acq_Rel)
+}
+
+window_activation_start :: proc(app: ^App, target: Target) {
+	if target.pid <= 0 do return
+	job := mem.new(App_Activation_Job, os.heap_allocator()) or {
+		say(app, i18n.tr("Could not prepare the process action. Try again."))
+		return
+	}
+	state := &app.window_activation
+	job^   = {.app, .target, generation = state.generation.load(.Acquire)}
+	state.pending.store(true, .Release)
+	if !ui.task(&app.main.state, window_activation_work, window_activation_done, job, window_activation_drop) {
+		say(app, i18n.tr("Could not start the process action. Try again."))
+	}
+}
+
+@(private = "file")
+window_activation_work :: proc(data: rawptr) {
+	job  := (^App_Activation_Job)(data)
+	pool := platform.darwin_pool_push()
+	defer platform.darwin_pool_pop(pool)
+	job.result = window_activate(job.target, &job.app.window_activation, job.generation, APP_ACTIVATION_BACKEND)
+}
+
+@(private = "file")
+window_activation_done :: proc(data: rawptr, _: u64) {
+	job := (^App_Activation_Job)(data)
+	defer window_activation_drop(job)
+	app := job.app
+	if app.closing || app.window_activation.generation.load(.Acquire) != job.generation do return
+	switch job.result {
+	case .Cancelled: return
+	case .Unverified: say(app, i18n.tr("The app process could not be verified."))
+	case .Denied: say(app, i18n.tr("macOS denied access to the app process."))
+	case .Unavailable: say(app, i18n.tr("This process has no app available for activation."))
+	case .Refused: say(app, i18n.tr("macOS did not accept the app activation request."))
+	case .Requested: say(app, i18n.tr("App activation requested."))
+	}
+}
+
+@(private = "file")
+window_activation_drop :: proc(data: rawptr) {
+	job := (^App_Activation_Job)(data)
+	// Shutdown joins the chores and discards queued replies before it releases the app.
+	job.app.window_activation.pending.store(false, .Release)
+	mem.free(job, os.heap_allocator())
+}

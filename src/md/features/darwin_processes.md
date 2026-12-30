@@ -80,6 +80,19 @@ A system daemon is not a login item. Reading its definition confers no right to 
 Connections use the shared socket model when the operating system reports matching endpoints.
 Report partial access on the affected section. Never substitute demo readings for missing live data.
 
+## App activation
+
+Bring app to front requests activation of one running app instance. It cannot pick a window. The process must
+match a verified bundle's main executable in the current reading. The projection records one eligible target
+per unambiguous group. A second live main process makes the group ambiguous even if the filter hides it.
+Select the exact process row to request activation of one instance. A helper does not inherit activation from its parent.
+
+The interface passes the exact PID and start stamp to a worker. It offers no action on stale rows or demo data.
+The worker checks the stamp before and after looking up `NSRunningApplication` by PID. It requests activation
+on that same ordinary application object, with no options. A failed check ends the request. The worker does not
+try another PID, open a path, launch a bundle or inspect windows. AppKit decides whether to bring the app forward.
+Cancel pending work when the process view becomes stale or the window starts closing.
+
 ## Proof
 
 Use the same application and views for offscreen scenarios, demo screenshots and the installed bundle.

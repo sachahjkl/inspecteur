@@ -13,8 +13,9 @@ SERVICE_DETAILS_COMMAND_TAGS := ["launchd", "status"]
 SERVICE_FILE_COMMAND\  _LABEL :: #run i18n.later("Reveal definition in Finder")
 SERVICE_MANAGER_COMMAND_LABEL :: #run i18n.later("Launchd domain…")
 SERVICE_MANAGER_COMMAND_ARGUMENTS := [1]config.Def {{name = "domain", title = i18n.later("Launchd domain"), kind = .String, default = {s = "system"}}}
-STARTUP_OPEN_COMMAND_LABEL :: SERVICE_FILE_COMMAND_LABEL
-STARTUP_COPY_COMMAND_LABEL :: #run i18n.later("Copy definition path")
+STARTUP_OPEN_COMMAND\ _LABEL :: SERVICE_FILE_COMMAND_LABEL
+STARTUP_COPY_COMMAND\ _LABEL :: #run i18n.later("Copy definition path")
+SHOW_WINDOW_COMMAND\  _LABEL :: #run i18n.later("Bring app to front")
 
 @(private = "file")
 SERVICE_MANAGER_COMMAND_CHOICES := [Manager]string {
@@ -26,7 +27,7 @@ SERVICE_MANAGER_COMMAND_CHOICES := [Manager]string {
 cmd_listed :: proc(c: Cmd) -> bool {
 	if cmd_is_props(c) do return props_platform_key(c)
 	#partial switch c {
-	case .About, .Check_Updates, .Affinity, .Dump, .Show_Window, .Go_To_Service, .Copy_Command:
+	case .About, .Check_Updates, .Affinity, .Dump, .Go_To_Service, .Copy_Command:
 		return false
 	case .Service_Start, .Service_Stop, .Service_Restart, .Service_Enable, .Service_Disable:
 		return false
@@ -46,6 +47,7 @@ Platform_Command_State :: struct {
 	startup_open, startup_copy: bool,
 	socket_owner, socket_action, socket_copy: bool,
 	process_busy, process_pending: bool,
+	activation_target: Target,
 }
 
 platform_command_state :: proc(app: ^App) -> Platform_Command_State {
@@ -61,6 +63,7 @@ platform_command_state :: proc(app: ^App) -> Platform_Command_State {
 		socket_owner = owner != nil, socket_action = single && darwin_command_process_can_act(app, owner),
 		socket_copy = single && socket_selected,
 		process_busy = process_view_busy(app), process_pending = !process_view_current(app),
+		activation_target = window_selected_target(app),
 	}
 }
 
@@ -113,6 +116,7 @@ priority_menu_open :: proc(app: ^App) { _ = ui.palette_open_form(&app.palette, C
 
 platform_command_can :: proc(app: ^App, c: Cmd, _: ^Proc) -> bool {
 	#partial switch c {
+	case .Show_Window: return window_selected_target(app).pid > 0
 	case .Service_Open, .Service_Copy, .Service_Open_File: return service_can(app, c)
 	case .Service_Manager: return true
 	case .Startup_Open, .Startup_Copy: return startup_can(app, c)
@@ -130,6 +134,7 @@ platform_command_can :: proc(app: ^App, c: Cmd, _: ^Proc) -> bool {
 
 platform_command_run :: proc(app: ^App, c: Cmd) {
 	#partial switch c {
+	case .Show_Window: window_activation_start(app, window_selected_target(app))
 	case .Service_Manager: _ = ui.palette_open_form(&app.palette, COMMANDS[c].id)
 	case .Startup_Login_Items: startup_login_settings(app)
 	}

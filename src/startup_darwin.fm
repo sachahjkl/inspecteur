@@ -130,6 +130,7 @@ Darwin_Shell_Shutdown :: struct {
 
 shell_quiesce :: proc(app: ^App, started: bool) {
 	app.closing = true
+	window_activation_cancel(app)
 	shell_close_windows(app)
 	app_window_detach(app)
 	devtools.stop_begin(app.devtools, &app.main.state)

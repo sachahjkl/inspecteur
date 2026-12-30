@@ -296,7 +296,7 @@ live_information :: proc(l: ^Live) {
 	check(l, cdp.click_name(c, SIDE_INFORMATION), "the Information section")
 	check(l, cdp.wait_for(c, fmt.temp("Linux {}", kernel), SESSION_WAIT), "it shows the kernel, Linux {}", kernel)
 	check(l, cdp.wait_for(c, "Operating system", SESSION_WAIT) && cdp.wait_for(c, "Installed", SESSION_WAIT), "the system and its memory")
-	check(l, cdp.key(c, "ctrl+c") && cdp.wait_for(c, "Copied the system's information", SESSION_WAIT), "Ctrl+C copies it all")
+	check(l, cdp.key(c, "ctrl+c") && cdp.wait_for(c, "System information copied:", SESSION_WAIT), "Ctrl+C reports the number of lines copied")
 	cdp.wait_idle(c, SESSION_WAIT)
 	check(l, cdp.shot(c, fmt.temp("{}/information.png", l.dir)), "a picture of the section")
 }

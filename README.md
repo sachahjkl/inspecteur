@@ -17,6 +17,8 @@ Information.
 
 Inspecteur shows Mission Control, Processes, Performance, Services, Startup, Connections, and Information.
 Processes groups apps by bundle and can show the process tree. Inspecteur checks a process's identity before sending a signal.
+Use **Bring app to front** on a running app's process or on a group with one app instance.
+If the group contains multiple instances, expand it and select the process. macOS decides whether to bring the app forward.
 Permissions can limit process details and socket ownership. Performance lists Metal devices without system-wide GPU counters.
 Services shows launchd jobs and their details. Startup shows LaunchAgent definitions and can open Login Items.
 Manage the app bundle in Finder.

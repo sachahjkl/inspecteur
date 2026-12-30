@@ -386,12 +386,11 @@ build_cells :: proc(app: ^App, r: Row, em: f32, page: ui.Color) -> (tip: string)
 				ui.label(fmt.temp("({})###k", count))
 			}
 		}
-		// its app's window, a click away (an app's row, or a process of an app with a window)
-		if cmd_listed(.Show_Window) {
-			if list := windows_of(app, row_entry(app, r)); len(list) > 0 {
-				ui.space(ui.SPACE_1)
-				ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.4), font_size = em * 0.9, text_pad = 0})
-				if ui.button("win", icon = lucide.APP_WINDOW, o = { tip = fmt.temp("{} ({})", window_tip(list), ui.command_shortcut(COMMANDS[.Show_Window])) }).clicked { window_show(app, row_entry(app, r)) }
+		if label := row_window_tip(app, r); label != "" {
+			ui.space(ui.SPACE_1)
+			ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.4), font_size = em * 0.9, text_pad = 0})
+			if ui.button("win", icon = COMMANDS[.Show_Window].icon, o = { tip = fmt.temp("{} ({})", label, ui.command_shortcut(COMMANDS[.Show_Window])) }).clicked {
+				row_window_show(app, r)
 			}
 		}
 		// (no fill() spacer after them: a fill() is the cell's whole width, so the row was always too wide, and the name,

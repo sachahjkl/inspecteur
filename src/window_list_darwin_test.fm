@@ -1,0 +1,214 @@
+#+build darwin
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "trame:i18n"
+process :: #import "trame:process"
+#import "trame:ui"
+
+// These PIDs name fixture records only. Use adjacent microseconds to catch a coarse identity comparison.
+@(private = "file") FRONT_PID :: i32(51)
+@(private = "file") OTHER_PID :: FRONT_PID + 1
+@(private = "file") FRONT_STAMP :: u64(1_700_000_000_123_456)
+@(private = "file") FRONT_TARGET :: Target {FRONT_PID, FRONT_STAMP}
+
+@(private = "file")
+Activation_Fixture :: struct {
+	state:         Window_Activation,
+	before, after: u64,
+	denied_before, denied_after, missing, ineligible, refused, cancel_after_lookup: bool,
+	checks, lookups, eligibility_checks, requests: int,
+	checked: [2]Target, // One identity check on each side of the lookup.
+	lookup_pid, eligible_pid: i32,
+	object:    bool,
+	requested: rawptr,
+}
+
+@(private = "file")
+activation_fixture_run :: proc(fixture: ^Activation_Fixture) -> App_Activation_Result {
+	backend := App_Activation_Backend {
+		user = fixture,
+		identity = proc(data: rawptr, target: Target) -> (Proc_State, process.Act_Result) {
+			fixture := (^Activation_Fixture)(data)
+			before  := fixture.checks == 0
+			fixture.checked[fixture.checks] = target
+			fixture.checks += 1
+			if before ?fixture.denied_before: fixture.denied_after do return .Unknown, .Denied
+			stamp := before ?fixture.before: fixture.after
+			if target.pid != FRONT_PID || target.start != stamp do return .Unknown, .Gone
+			return .Running, .Done
+		},
+		lookup = proc(data: rawptr, pid: i32) -> rawptr {
+			fixture         := (^Activation_Fixture)(data)
+			fixture.lookups += 1
+			fixture.lookup_pid = pid
+			if fixture.missing do return nil
+			if fixture.cancel_after_lookup { _ = fixture.state.generation.add(1, .Acq_Rel) }
+			return &fixture.object
+		},
+		eligible = proc(data, instance: rawptr, pid: i32) -> bool {
+			fixture := (^Activation_Fixture)(data)
+			fixture.eligibility_checks += 1
+			fixture.eligible_pid        = pid
+			return !fixture.ineligible && instance == &fixture.object
+		},
+		activate = proc(data, instance: rawptr) -> bool {
+			fixture := (^Activation_Fixture)(data)
+			fixture.requests += 1
+			fixture.requested = instance
+			return !fixture.refused
+		},
+	}
+	// All requests in the fixture were admitted in the initial generation.
+	return window_activate(FRONT_TARGET, &fixture.state, 0, backend)
+}
+
+@(test)
+darwin_activation_rechecks_the_exact_identity :: proc(t: ^testing.T) {
+	for denied in [false, true] {
+		expected: App_Activation_Result = denied ? .Denied: .Unverified
+		before := Activation_Fixture {before = FRONT_STAMP + 1, after = FRONT_STAMP, denied_before = denied}
+		testing.expect_value(t, activation_fixture_run(&before), expected)
+		testing.expect(t, before.checks == 1 && before.lookups == 0 && before.requests == 0)
+		testing.expect_value(t, before.checked[0], FRONT_TARGET)
+
+		after := Activation_Fixture {before = FRONT_STAMP, after = FRONT_STAMP + 1, denied_after = denied}
+		testing.expect_value(t, activation_fixture_run(&after), expected)
+		testing.expect(t, after.checks == 2 && after.lookups == 1 && after.requests == 0)
+		testing.expect_value(t, after.checked[0], FRONT_TARGET)
+		testing.expect_value(t, after.checked[1], FRONT_TARGET)
+		testing.expect_value(t, after.lookup_pid, FRONT_PID)
+	}
+}
+
+@(test)
+darwin_activation_uses_only_the_looked_up_instance :: proc(t: ^testing.T) {
+	for refused in [false, true] {
+		fixture := Activation_Fixture {before = FRONT_STAMP, after = FRONT_STAMP, .refused}
+		expected: App_Activation_Result = refused ? .Refused: .Requested
+		testing.expect_value(t, activation_fixture_run(&fixture), expected)
+		testing.expect(t, fixture.checks == 2 && fixture.lookups == 1 && fixture.eligibility_checks == 1 && fixture.requests == 1)
+		testing.expect_value(t, fixture.lookup_pid, FRONT_PID)
+		testing.expect_value(t, fixture.eligible_pid, FRONT_PID)
+		testing.expect(t, fixture.requested == &fixture.object, "activate only the instance found by the lookup")
+	}
+
+	missing := Activation_Fixture {before = FRONT_STAMP, after = FRONT_STAMP, missing = true}
+	testing.expect_value(t, activation_fixture_run(&missing), App_Activation_Result.Unavailable)
+	testing.expect(t, missing.lookups == 1 && missing.eligibility_checks == 0 && missing.requests == 0)
+	ineligible := Activation_Fixture {before = FRONT_STAMP, after = FRONT_STAMP, ineligible = true}
+	testing.expect_value(t, activation_fixture_run(&ineligible), App_Activation_Result.Unavailable)
+	testing.expect(t, ineligible.lookups == 1 && ineligible.eligibility_checks == 1 && ineligible.requests == 0)
+}
+
+@(test)
+darwin_activation_discards_cancelled_work :: proc(t: ^testing.T) {
+	before := Activation_Fixture {before = FRONT_STAMP, after = FRONT_STAMP}
+	_       = before.state.generation.add(1, .Acq_Rel)
+	testing.expect_value(t, activation_fixture_run(&before), App_Activation_Result.Cancelled)
+	testing.expect(t, before.checks == 0 && before.lookups == 0 && before.requests == 0)
+
+	after := Activation_Fixture {before = FRONT_STAMP, after = FRONT_STAMP, cancel_after_lookup = true}
+	testing.expect_value(t, activation_fixture_run(&after), App_Activation_Result.Cancelled)
+	testing.expect(t, after.lookups == 1 && after.requests == 0)
+}
+
+@(test)
+darwin_activation_admits_only_current_app_rows :: proc(t: ^testing.T) {
+	process_selection_on_worker(t, proc(test: ^testing.T) {
+			app := mem.new(App, os.heap_allocator()) or { testing.expect(test, false, "allocate the app"); return }
+			defer mem.free(app, os.heap_allocator())
+			app.tab = .Processes
+			app.vl.multi, app.vl.sel = true, -1
+			process_view_activate(app)
+			defer ui.status_destroy(&app.status)
+			defer ui.vlist_destroy(&app.vl)
+			defer { process_view_stop(app); process_view_destroy(app) }
+			defer catalog_destroy(&app.catalog)
+			defer collections.destroy(&app.sampler.procs)
+			// The production catalog accepts a main executable's verified bundle facts.
+			catalog_load(&app.catalog)
+			entry := catalog_match_process(&app.catalog, Proc_Facts {extra = {bundle = {
+							path = "/Applications/Fixture.app", identifier = "org.example.Fixture", name = "Fixture",
+						}}})
+			if !testing.expect(test, entry >= 0) do return
+			helper_pid :: FRONT_PID - 1 // The helper sorts before its app's main executable.
+			front  := Proc {pid = FRONT_PID, start = FRONT_STAMP, .entry, name = "first", search = "first"}
+			helper := Proc {pid = helper_pid, ppid = FRONT_PID, start = FRONT_STAMP + 1, entry = -1, name = "helper"}
+			other  := Proc {pid = OTHER_PID, start = FRONT_STAMP + 1, .entry, name = "other", ended = true}
+			_       = collections.append_slice(&app.sampler.procs, []Proc {helper, front, other})
+			reading: Reading
+			app.sampling.display.current = &reading
+			job := Process_View_Job {.app, sampler = &app.sampler, catalog = &app.catalog, own_pid = FRONT_PID,
+				disclosure = Process_Disclosure {key = u64(entry) | APP_ID_MARK, group = true, open = true}}
+			process_view_work(&job)
+			if !testing.expect(test, job.ready && process_view_publish(&job)) { process_projection_release(job.after); return }
+			source := app.process_view.current
+			group  := collections.get(&source.visible_positions, u64(entry) | APP_ID_MARK) or_else -1
+			main   := collections.get(&source.visible_positions, proc_key(front)) or_else -1
+			child  := collections.get(&source.visible_positions, proc_key(helper)) or_else -1
+			ended  := collections.get(&source.visible_positions, proc_key(other)) or_else -1
+			if !testing.expect(test, group >= 0 && main >= 0 && child >= 0 && ended >= 0) do return
+			group_row, main_row := app.table.rows.data[group], app.table.rows.data[main]
+			testing.expect_value(test, window_group_target(&app.table, app.table.groups.data[group_row.index],
+					collections.to_slice(&app.sampler.procs), &app.catalog), FRONT_TARGET)
+			select_row(app, group)
+			testing.expect_value(test, window_selected_target(app), FRONT_TARGET)
+			testing.expect(test, cmd_can(app, .Show_Window), "the menu and palette can act on the unique group")
+			testing.expect_value(test, row_window_tip(app, main_row), i18n.tr("Bring app to front"))
+			testing.expect_value(test, row_window_tip(app, app.table.rows.data[child]), "")
+			testing.expect_value(test, row_window_tip(app, app.table.rows.data[ended]), "")
+			testing.expect_value(test, row_window_tip(app, Row {kind = .Section}), "")
+
+			// With the post destination closed, both entry points must report refusal and release the pending slot.
+			ui.post_close(&app.main.state)
+			cmd_run(app, .Show_Window)
+			testing.expect_value(test, app.status.text, i18n.tr("Could not start the process action. Try again."))
+			testing.expect(test, !app.window_activation.pending.load(.Acquire))
+			ui.status_clear(&app.status)
+			row_window_show(app, main_row)
+			testing.expect_value(test, app.status.text, i18n.tr("Could not start the process action. Try again."))
+			testing.expect(test, !app.window_activation.pending.load(.Acquire))
+
+			select_all(app)
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, main_row) == "")
+			select_row(app, main)
+			app.sampling.display.current = nil
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, main_row) == "")
+			app.sampling.display.current = &reading
+			app.process_view.pending     = &reading
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, main_row) == "")
+			app.process_view.pending = nil
+			app.sampling.display.processes_stale = true
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, main_row) == "")
+			app.sampling.display.processes_stale = false
+			process_view_request(app)
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, main_row) == "")
+
+			// A later projection sees two live main processes, even if a filter hides the other instance.
+			app.sampler.procs.data[2].ended = false
+			before := process_projection_hold(source)
+			defer process_projection_release(before)
+			filtered := Process_View_Job {.app, sampler = &app.sampler, catalog = &app.catalog, own_pid = FRONT_PID,
+				query = front.name, request = app.process_view.request, .before}
+			process_view_work(&filtered)
+			defer process_projection_release(filtered.after)
+			if !testing.expect(test, filtered.ready && process_view_publish(&filtered)) do return
+			app.process_view.applied = app.process_view.request
+			source = app.process_view.current
+			group  = collections.get(&source.visible_positions, u64(entry) | APP_ID_MARK) or_else -1
+			main   = collections.get(&source.visible_positions, proc_key(front)) or_else -1
+			if !testing.expect(test, group >= 0 && main >= 0 && !collections.has(&source.visible_positions, proc_key(other))) do return
+			select_row(app, group)
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, app.table.rows.data[group]) == "")
+			select_row(app, main)
+			testing.expect_value(test, window_selected_target(app), FRONT_TARGET)
+
+			demo: Demo
+			app.demo = &demo
+			testing.expect(test, !cmd_can(app, .Show_Window) && row_window_tip(app, app.table.rows.data[main]) == "")
+		})
+}

@@ -51,8 +51,9 @@ Process_Projection :: struct {
 	next_sibling:    []int,
 	display_parents: []int,
 	group_graphs:    []Process_Group_Graph,
-	first_process:   int,
-	changes:         u64,
+	group_activation: []Target,
+	first_process:    int,
+	changes: u64,
 }
 
 Process_Fixed_Rows :: struct {
@@ -182,6 +183,7 @@ process_view_table_clear :: proc(table: ^Table) {
 // True transfers the reading even if the task queue refuses the job.
 process_view_resample :: proc(app: ^App, reading: ^Reading) -> bool {
 	if process_view_busy(app) || app.closing do return false
+	window_activation_cancel(app)
 	view := &app.process_view
 	if view.pending != nil {
 		reading_retire(&app.sampling.display, view.pending)
@@ -192,6 +194,7 @@ process_view_resample :: proc(app: ^App, reading: ^Reading) -> bool {
 }
 
 process_view_request :: proc(app: ^App) {
+	window_activation_cancel(app)
 	view         := &app.process_view
 	view.request += 1
 	view.failed, view.failures, view.retry_at = false, 0, {}
@@ -441,11 +444,13 @@ process_view_work :: proc(data: rawptr) {
 	if !table_group(table, procs) do return
 	projection.parents = collections.to_slice(&table.parents)
 	if len(projection.parents) != len(procs) do return
-	projection.group_graphs = mem.make_slice(Process_Group_Graph, table.groups.count, allocator) or { return }
+	projection.group_graphs     = mem.make_slice(Process_Group_Graph, table.groups.count, allocator) or { return }
+	projection.group_activation = mem.make_slice(Target, table.groups.count, allocator) or { return }
 
 	for group, i in collections.to_slice(&table.groups) {
 		graph      := &projection.group_graphs[i]
 		graph.count = process_group_graph(sampler, table, group, graph.values)
+		projection.group_activation[i] = window_group_target(table, group, procs, job.catalog)
 	}
 
 	own_pid := job.own_pid > 0 ?job.own_pid: i32(os.pid())
