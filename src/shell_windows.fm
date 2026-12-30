@@ -1,0 +1,5 @@
+#module inspecteur
+
+shell_window_attach :: proc(_: ^App) -> bool { return true }
+
+shell_window_detach :: proc(_: ^App) {}

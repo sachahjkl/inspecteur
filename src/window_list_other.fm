@@ -1,13 +1,9 @@
 #+build !windows
 #module inspecteur
 
-// Window enumeration and activation on Linux and macOS (trame:platform toplevels).
-
 #import "std:collections"
 #import "std:strings"
-#import "trame:host"
 i18n :: #import "trame:i18n"
-#import "trame:platform"
 
 Reading_Windows :: struct {}
 
@@ -15,28 +11,11 @@ reading_windows_read :: proc(_: ^Reading_Windows, _: bool) {}
 
 reading_windows_free :: proc(_: ^Reading_Windows) {}
 
-app_windows_apply :: proc(app: ^App, _: ^Reading_Windows) {
-	app_windows_read(app)
-}
+app_windows_demo :: proc(app: ^App) {
+	entries := collections.to_slice(&app.catalog.entries)
 
-// The windows again (each sample).
-app_windows_read :: proc(app: ^App) {
-	app_windows_clear(app)
-	if app.demo != nil {
-		// (the demo's apps have their windows: the first ones of its catalog, by their names)
-		entries := collections.to_slice(&app.catalog.entries)
-
-		for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
-			_ = collections.append(&app.windows, App_Window {entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
-		}
-
-		return
-	}
-
-	for t in platform.toplevels(app.main.win, context.temp_allocator) {
-		e := catalog_match(&app.catalog, t.app_id, "", "")
-		if e < 0 do continue
-		_ = collections.append(&app.windows, App_Window {entry = e, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
+	for e, i in entries[:min(len(entries), DEMO_WINDOWS)] {
+		_ = collections.append(&app.windows, App_Window {entry = i, title = (strings.clone(e.name, context.allocator) or_else ""), active = i == 0})
 	}
 }
 
@@ -54,19 +33,5 @@ window_show :: proc(app: ^App, entry: int) -> bool {
 		say(app, i18n.tr("The window of {} comes to the front"), pick.title)
 		return true
 	}
-	app.window_activation = pick.id
-	return true
-}
-
-window_activation_attach :: proc(h: ^host.Host) {
-	h.after_frame = proc(h: ^host.Host) {
-		app := (^App)(h.user)
-		id, requested := app.window_activation.?
-		if !requested do return
-		app.window_activation = {}
-		if !platform.toplevel_activate(h.win, id) {
-			say(app, i18n.tr("That window has closed"))
-			host.host_settle(h)
-		}
-	}
+	return window_activation_request(app, pick.id)
 }

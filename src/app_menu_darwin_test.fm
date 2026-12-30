@@ -9,6 +9,42 @@ mem :: #import "std:memory"
 config :: #import "trame:config"
 
 @(test)
+shell_darwin_window_attach_keeps_frame_accounting_and_menu_dispatch :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	if !testing.expect(t, app != nil) do return
+	defer mem.free(app, context.allocator)
+	defer ui.status_destroy(&app.status)
+	previous := ui.current_state()
+	defer ui.use(previous)
+
+	// No AppKit window or GPU. The native menu publisher refuses a missing handle.
+	window         := platform.Window {}
+	app.main.win    = &window
+	app.main.user   = app
+	app.main.shared = &app.shared
+	app.tab         = .Processes
+	app.process_frames.enabled = true
+	if !testing.expect(t, app_window_attach(app)) do return
+	if !testing.expect(t, app.main.before_input != nil && app.main.after_frame != nil && app.main.menu_command != nil) do return
+	testing.expect(t, app.main.menu_command(&app.main, COMMANDS[.Pause_Refresh].id))
+	testing.expect(t, app.paused)
+
+	// Distinguish the draw count from the single presentation that contains those draws.
+	draws :: 2
+	process_frame_begin(&app.process_frames, &app.main, true)
+	app.shared.r.present.presents = 1
+	app.shared.r.stats.draw_calls = draws
+	app.main.frames.count         = 1
+	app.main.after_frame(&app.main)
+	testing.expect(t, !app.process_frames.ready)
+	testing.expect_value(t, app.process_frames.count, 1)
+	testing.expect_value(t, app.process_frames.minimum_calls, draws)
+
+	app_window_detach(app)
+	testing.expect(t, app.main.before_input == nil && app.main.after_frame == nil && app.main.menu_command == nil)
+}
+
+@(test)
 shell_darwin_menu_tracks_the_shared_commands_and_keymap :: proc(t: ^testing.T) {
 	app := mem.new(App, context.allocator) or_else nil
 	defer mem.free(app, context.allocator)

@@ -131,7 +131,7 @@ Darwin_Shell_Shutdown :: struct {
 shell_quiesce :: proc(app: ^App, started: bool) {
 	app.closing = true
 	shell_close_windows(app)
-	shell_window_detach(app)
+	app_window_detach(app)
 	devtools.stop_begin(app.devtools, &app.main.state)
 	if started && app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	prefs_page.placement_keeper_destroy(&app.placement)

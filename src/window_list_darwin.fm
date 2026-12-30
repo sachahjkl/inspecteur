@@ -1,0 +1,10 @@
+#module inspecteur
+
+Window_Activation :: struct {}
+
+app_windows_apply :: proc(app: ^App, _: ^Reading_Windows) {
+	app_windows_clear(app)
+	if app.demo != nil { app_windows_demo(app) }
+}
+
+window_activation_request :: proc(_: ^App, _: u64) -> bool { return false }

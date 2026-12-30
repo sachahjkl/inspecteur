@@ -43,7 +43,7 @@ shell_open_failed :: proc(app: ^App, opened: bool, owner: ^instance.Owner) {
 shell_close_readers :: proc(app: ^App) {
 	win        := app.main.win
 	app.closing = true
-	shell_window_detach(app)
+	app_window_detach(app)
 	if app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, win) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	shell_end_install_begin(app)

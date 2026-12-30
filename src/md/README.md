@@ -20,6 +20,7 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   Trame's time watcher supplies the wall clock, so the views can format timestamps without reading it.
 - On Wayland, a command records the target window ID during the frame. The host sends the request to the compositor after the frame.
   The window thread owns the Wayland connection, and the target can close before the request is sent.
+  Attach this callback with the window and discard pending activation at detach. Windows activates through a worker.
 - Every action is a command of `COMMANDS` (`src/commands.fm`); every dialog and panel is a toolkit view
   (`src/views.fm`). A command that asks one value takes it in the palette's form; a button names the command it runs
   ([features/palette.md](features/palette.md)).

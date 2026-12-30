@@ -3414,8 +3414,8 @@ en+ Show its windows ({}), one after the other
 fr Afficher ses fenêtres ({}), l'une après l'autre
 fr+ Afficher ses fenêtres ({}), l'une après l'autre
 
-en The window of {} comes to the front
-fr La fenêtre de {} passe au premier plan
-
 en That window has closed
 fr Cette fenêtre s'est fermée
+
+en The window of {} comes to the front
+fr La fenêtre de {} passe au premier plan

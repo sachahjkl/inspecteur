@@ -1,0 +1,52 @@
+#+build linux
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:testing"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+@(test)
+linux_window_attach_dispatches_activation_until_detach :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or_else nil
+	if !testing.expect(t, app != nil) do return
+	defer mem.free(app, context.allocator)
+	defer collections.destroy(&app.windows)
+	defer ui.status_destroy(&app.status)
+	previous := ui.current_state()
+	ui.use(&app.main.state)
+	defer ui.use(previous)
+
+	window: platform.Window
+	window.offscreen     = true
+	app.main.win         = &window
+	app.main.user        = app
+	app.main.after_input = host.AFTER_INPUT
+	if !testing.expect(t, app_window_attach(app) && app.main.after_frame != nil) do return
+	// Both nonzero window IDs belong to one application. Activation must skip its focused window.
+	entry :: 0
+	focused :: u64(1)
+	next :: focused + 1
+	if !testing.expect(t, collections.append(&app.windows, App_Window { .entry, id = focused, active = true }) == .None) do return
+	if !testing.expect(t, collections.append(&app.windows, App_Window { .entry, id = next }) == .None) do return
+	app.main.after_frame(&app.main)
+	testing.expect_value(t, app.main.settle, 0)
+	testing.expect(t, window_show(app, entry))
+	testing.expect_value(t, app.window_activation, Maybe(u64)(next))
+	testing.expect_value(t, app.status.text, "")
+	app.main.after_frame(&app.main)
+	testing.expect_value(t, app.window_activation, Maybe(u64) {})
+	testing.expect_value(t, app.status.text, i18n.tr("That window has closed"))
+	testing.expect_value(t, app.main.settle, app.main.after_input)
+
+	app.main.settle = 0
+	app.main.after_frame(&app.main)
+	testing.expect_value(t, app.main.settle, 0)
+	testing.expect(t, window_show(app, entry))
+	app_window_detach(app)
+	testing.expect(t, app.main.before_input == nil && app.main.after_frame == nil)
+	testing.expect_value(t, app.window_activation, Maybe(u64) {})
+}

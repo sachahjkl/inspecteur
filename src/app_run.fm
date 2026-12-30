@@ -34,6 +34,21 @@ shell_finish_devtools :: proc(app: ^App) {
 	app.devtools = nil
 }
 
+@(private)
+app_window_attach :: proc(app: ^App) -> bool {
+	if !shell_window_attach(app) do return false
+	app.main.before_input = proc(h: ^host.Host) {
+		app := (^App)(h.user)
+		devtools.service(app.devtools, &h.state, &app.shared.r)
+	}
+	return true
+}
+
+app_window_detach :: proc(app: ^App) {
+	app.main.before_input = nil
+	shell_window_detach(app)
+}
+
 app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -> bool {
 	app := prepared != nil ?prepared: (mem.new(App, context.allocator) or_else nil)
 	if app == nil {
@@ -87,7 +102,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	t_read := time.monotonic_now()
 	platform.set_app_id(APP_NAME)
 	opened := host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title}, shell_window_build, app)
-	if !opened || !shell_window_attach(app) {
+	if !opened || !app_window_attach(app) {
 		shell_open_failed(app, opened, opts.owns && prepared == nil ? & opts.owner: nil)
 		table_destroy(&app.table)
 		prefs_page.themes_file_destroy(&app.themes_file)
@@ -130,8 +145,6 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	licence_init(app)
 	h.params = app_params
 	if app.devtools != nil { _ = devtools.start_from_env_async(app.devtools, win) }
-	h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
-	window_activation_attach(h)
 	connections_init(&app.connections, app)
 	information_init(&app.information, app)
 	services_init(&app.services, app)

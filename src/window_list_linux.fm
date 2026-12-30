@@ -1,0 +1,51 @@
+#module inspecteur
+
+#import "std:collections"
+#import "std:strings"
+#import "trame:host"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+
+Window_Activation :: Maybe(u64)
+
+app_windows_apply :: proc(app: ^App, _: ^Reading_Windows) {
+	app_windows_clear(app)
+	if app.demo != nil {
+		app_windows_demo(app)
+		return
+	}
+
+	for t in platform.toplevels(app.main.win, context.temp_allocator) {
+		entry := catalog_match(&app.catalog, t.app_id, "", "")
+		if entry < 0 do continue
+		_ = collections.append(&app.windows, App_Window {.entry, id = t.id, title = (strings.clone(t.title, context.allocator) or_else ""), active = t.active})
+	}
+}
+
+window_activation_request :: proc(app: ^App, identifier: u64) -> bool {
+	app.window_activation = identifier
+	return true
+}
+
+@(private = "file")
+window_activation_after_frame :: proc(h: ^host.Host) {
+	app := (^App)(h.user)
+	if app.closing || platform.is_closed(h.win) do return
+	identifier, requested := app.window_activation.?
+	if !requested do return
+	app.window_activation = {}
+	if !platform.toplevel_activate(h.win, identifier) {
+		say(app, i18n.tr("That window has closed"))
+		host.host_settle(h)
+	}
+}
+
+shell_window_attach :: proc(app: ^App) -> bool {
+	app.main.after_frame = window_activation_after_frame
+	return true
+}
+
+shell_window_detach :: proc(app: ^App) {
+	app.main.after_frame  = nil
+	app.window_activation = {}
+}

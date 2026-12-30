@@ -33,6 +33,9 @@ If the shutdown worker cannot start, report the refusal and exit with an error. 
 
 AppKit owns About, Quit, Close, standard editing and standard window actions. Publish Inspecteur commands through Trame's per-window menu. Use the shared command IDs, keymap and dispatch.
 The main Host receives each command after building the preceding input and before building the remaining input.
+Attach menu publication and Metal submission accounting together in the main Host's single after-frame callback.
+Detach the callback before shutdown transfers the counters to the worker. Wayland window activation belongs to Linux.
+macOS raises its own window when the event loop takes a supported instance launch request.
 Check the current context against the last published menu for actions that depend on the section or filter.
 AppKit validates the target when it queues a command. A later focus change does not redirect that command.
 Refusing a command leaves later commands for that window eligible. Closing the window retires its queue.

@@ -9,11 +9,10 @@
 mem :: #import "std:memory"
 #import "std:strings"
 win :: #import "std:sys/windows"
-#import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:ui"
 
-window_activation_attach :: proc(_: ^host.Host) {}
+Window_Activation :: struct {}
 
 Win_Top_Window :: struct {
 	hwnd:   u64,
