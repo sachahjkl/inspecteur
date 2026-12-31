@@ -1,0 +1,21 @@
+#+build !darwin
+#module inspecteur
+
+#import "trame:host"
+#import "trame:platform"
+#import "trame:prefs_page"
+
+updates_start :: proc(app: ^App) {
+	if app.demo != nil do return
+	options        := update_options()
+	options.prefs   = &app.prefs
+	options.install = &app.install
+	options.state   = &app.main.state
+	options.window  = app.main.win
+	prefs_page.updates_start(&app.updates, options)
+}
+
+updates_restart :: proc(app: ^App) {
+	if app.start != nil { host.restart_after_exit(app.start) }
+	platform.request_close(app.main.win)
+}

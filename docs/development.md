@@ -62,6 +62,10 @@ The [latest release](https://github.com/sachahjkl/inspecteur/releases/latest) pr
 Trame verifies the image and the ad hoc signature of the installed copy.
 It runs `--version`, launches the installed app through LaunchServices, captures the decorated native window, and checks normal quit.
 The workflow uploads `inspecteur-window` and `inspecteur-darwin-arm64` only after it verifies their files.
+The release workflow verifies the successful Apple Silicon push run for the release commit.
+It signs the versioned disk image's update manifest and publishes all three platforms in one stable release.
+Enable Git's `tag.gpgSign` for the release checkout. Run `inspecteurtool ship` to prepare the version and signed tag locally.
+Qualify the exact commit on master before pushing the tag.
 
 The headless sway commands are Linux-only. A Linux cross-build can check the Darwin objects and test symbols.
 SDK linking, native test execution, window captures, and installation require macOS.
@@ -92,7 +96,7 @@ cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && 
 | `site build <site> <out>`, `check`, `card` | the site's pages (Trame's `trame:site`), then the shop's: pricing, thanks, terms, refunds, privacy, imprint (`shop` in `tools/inspecteurtool/site.fm`; "Coming soon" until the shop is set up) |
 | `update keygen \| pubkey \| manifest \| verify` | inspecteur's update key and its signed manifests |
 | `licence keygen \| pubkey \| issue \| verify \| secrets`, `paddle [-apply]` | the licence's key pair, a licence issued by hand, a check, the licence Worker's secrets; the Paddle catalogue (Trame's `toolbox.licence_commands`, its docs/licence.md). `-dev` uses the development pair (`DEV_SEED`, public on purpose) |
-| `package [version]`, `notes <version>`, `ship <patch\|minor\|major\|x.y.z>` | the release's archive (the program, LICENSE, THIRD-PARTY-NOTICES, README, CHANGELOG) and its SHA-256; the changelog's section; the release itself from a clean `master`, the fragments assembled (Trame's `trame:release` and `trame:changelog`) |
+| `package [version]`, `notes <version>`, `ship <patch\|minor\|major\|x.y.z>` | build the archive and checksum, print the release notes, or prepare the release commit and tag locally |
 | `changelog new <type> <subject> <text>`, `check`, `preview` | a fragment of `changelog.d/`; all of them well formed (`check` runs it); what the next version brings |
 
 `TRAME=<folder>` builds against another checkout of trame.

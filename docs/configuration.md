@@ -24,8 +24,11 @@ The ones Inspecteur reads itself, with their defaults:
 | `appearance.font_size` | 14 | The text size at a zoom of 100 %, in logical pixels (10 to 24): every size of the window follows it. |
 | `appearance.zoom` | 1 | The zoom of the window. Ctrl+wheel, Ctrl+= and Ctrl+- change it, Ctrl+0 sets it back; Inspecteur keeps it for the next start. |
 | `window.system_title` | false | The window's title bar drawn by the system in place of Inspecteur's own; changed at once where the desktop lets it. A desktop that draws none (GNOME) keeps Inspecteur's. |
-| `update.auto` | true | Check for a new version a while after the start and then every day, download it and put it in place: it runs at the next start. Only the installed copy updates itself; a copy of the Nix store is Nix's to update. |
-| `update.base_url` | the latest GitHub release | Where the updates' manifest and program are downloaded from. Read at the start. |
+| `update.auto` | true | Check for updates at startup and then daily. Eligible installed copies install updates automatically. Choose Restart now to use the update at once. |
+| `update.base_url` | the latest GitHub release | The source of the signed update manifest and download. Inspecteur reads it at startup. |
+
+On macOS, install Inspecteur in Applications or in the Applications folder in your home folder.
+The installed app checks and replaces the whole bundle. A copy in the Nix store gets updates from Nix.
 | `general.messages` | system | Where Inspecteur says what it did (copied, a licence registered): the system's notifications, the window, or nowhere. |
 
 `general.menu` and `general.autostart` are registered but no page shows them: the install (`inspecteur --install`, the

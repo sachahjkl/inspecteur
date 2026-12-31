@@ -136,6 +136,11 @@ shell_quiesce :: proc(app: ^App, started: bool) {
 	devtools.stop_begin(app.devtools, &app.main.state)
 	if started && app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	prefs_page.placement_keeper_destroy(&app.placement)
+
+	for h := app.shared.hosts; h != nil; h = h.next {
+		if platform.is_window_visible(h.win) { platform.hide_window(h.win) }
+	}
+
 	shutdown := Darwin_Shell_Shutdown {.app, .started}
 	shutdown_wait(darwin_shell_stop_workers, &shutdown)
 	process_view_stop(app)
@@ -158,6 +163,7 @@ darwin_shell_stop_workers :: proc(data: rawptr) {
 		services_stop(&app.services)
 	}
 	shell_finish_devtools(app)
+	updates_stop(app)
 	// The shutdown watchdog owns the deadline, including for chores blocked in disk or IOKit calls.
 	if !ui.chores_stop(bound = 0) { cli.exit(.Failed) }
 	first_frame_finish(app)
@@ -192,9 +198,9 @@ darwin_shell_finish :: proc(data: rawptr) {
 	// The catalog, process list and rankings borrow one arena owned by the sampler.
 	sampling_destroy(&startup.app.sampling)
 	machine_destroy(&startup.app.machine)
-	host.program_end(&startup.program)
 	run_startup_destroy(&startup.run)
 	shell_instance_stop(&startup.app.darwin_instance)
+	host.program_end(&startup.program)
 	mem.free(startup.app, context.allocator)
 }
 
@@ -233,6 +239,7 @@ darwin_shell_prepare :: proc(data: rawptr) {
 	_ = prefs_page.language_start(&startup.run.prefs, PROGRAM_CATALOGUES)
 	if !startup.run.opts.demo {
 		ui.views_init(&app.views, {path = startup.run.opts.files.views})
+		updates_prepare(app, &startup.run.prefs)
 	}
 }
 

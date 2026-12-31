@@ -1,28 +1,17 @@
-#+build !darwin
 #module inspecteur
 
 // Updates: trame's (prefs_page.updates_*, over trame:update: its docs/update.md and docs/prefs_page.md) check
 // inspecteur's latest release a while after the start and then every day, download the program it names, check it
-// against its signed manifest (src/update: inspecteur's product and key) and put it in place of this one. Only the
-// installed copy does it by itself (update.auto, applied as the install's reading comes in): a build, or a copy run where
-// it was unpacked, is updated when the settings' Check now asks. The new program runs at the next start, or at once from
-// the settings' Restart now. A copy from the Nix store is left to Nix; the demo checks nothing. What is inspecteur's here:
-// its words in the status bar, and its restart.
+// against its signed manifest and put it in place of this one. Trame checks which copies are eligible for automatic
+// updates. The new version runs at the next start, or after the user chooses Restart now. The demo checks nothing.
 
 #import "trame:host"
-#import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 inspecteur_update :: #import "update"
 
-// At the start, once the window is open (its chores write the installed copy's manifest; the updater's news wakes it).
-// Nothing is checked before the install's reading says this copy is the installed one, or before Check now.
-updates_start :: proc(app: ^App) {
-	if app.demo != nil do return
-	prefs_page.updates_start(&app.updates, {
-			product = inspecteur_update.PRODUCT, repository = "sachahjkl/inspecteur", version = APP_VERSION,
-			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
-		})
+update_options :: proc() -> prefs_page.Updates_Options {
+	return {product = inspecteur_update.PRODUCT, repository = "sachahjkl/inspecteur", version = APP_VERSION}
 }
 
 // At each turn of the loop: the footer's badge shows the phase (a version on offer, its download, a restart); the
@@ -32,10 +21,4 @@ updates_follow :: proc(app: ^App) {
 	if !changed do return
 	host.host_settle(&app.main) // (the badge and the settings show the state)
 	if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
-}
-
-// The new program takes over: started by host.program_end once this one has ended its session.
-updates_restart :: proc(app: ^App) {
-	if app.start != nil { host.restart_after_exit(app.start) }
-	platform.request_close(app.main.win)
 }

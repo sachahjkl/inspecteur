@@ -1,0 +1,37 @@
+#module inspecteur
+
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:ui"
+#import "trame:update"
+
+updates_prepare :: proc(app: ^App, prefs: ^config.Prefs) {
+	options      := update_options()
+	options.prefs = prefs
+	options.user  = app
+	options.news = proc(user: rawptr) {
+		app := (^App)(user)
+		ui.task_link_wake(app.updates_link.load(.Acquire))
+	}
+	prefs_page.updates_start(&app.updates, options)
+}
+
+updates_start :: proc(app: ^App) {
+	if app.updates.updater == nil do return
+	app.updates.options.prefs = &app.prefs
+	app.updates_link.store(ui.task_link(&app.main.state), .Release)
+}
+
+updates_stop :: proc(app: ^App) {
+	prefs_page.updates_stop(&app.updates)
+	ui.task_link_release(app.updates_link.exchange(nil, .Acq_Rel))
+}
+
+updates_restart :: proc(app: ^App) {
+	if app.closing || app.start == nil || app.start.executable == "" || app.updates.updater == nil do return
+	if update.status(app.updates.updater).phase != .Installed do return
+	host.restart_after_exit(app.start)
+	platform.request_close(app.main.win)
+}

@@ -92,6 +92,7 @@ App :: struct {
 	about\  _open: bool, // the About modal (Shift+F1)
 	settings_page: prefs_page.Page,
 	updates:       prefs_page.Updates, // the updates; its updater nil in the demo
+	updates_link:  Atomic(^ui.Task_Box), // the macOS updater can report before the window opens
 	start:         ^host.Program_Start, // its executable and restart_after_exit
 	closing:       bool, // the window closed: what the chores posted is freed, not shown
 	windows:       collections.Array(App_Window), // the apps' windows, read at each sample

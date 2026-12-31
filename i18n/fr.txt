@@ -2797,8 +2797,8 @@ fr Domaine launchd affiché dans Services : tâches système, tâches en arrièr
 en Installation
 fr Installation
 
-en Drag Inspecteur from the disk image to Applications. To install a newer version, quit Inspecteur and replace it in Finder.
-fr Faites glisser Inspecteur de l’image disque vers Applications. Pour installer une version plus récente, quittez Inspecteur et remplacez-le dans le Finder.
+en Drag Inspecteur from the disk image to Applications.
+fr Faites glisser Inspecteur de l’image disque vers Applications.
 
 en View releases
 fr Voir les versions

@@ -47,12 +47,9 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - An action checks the process identity again before dispatch. The [process selection intent](features/process-selection.md) explains the guarantees on each platform.
 - Setup publishes its new state after the worker finishes. On NixOS the executable exists before its library profile,
   menu entry and icons. The live test waits for the page to offer the reverse action before it checks the files.
-- The updates: started with the window (never in the demo), checking nothing by themselves until the install's reading
-  says this copy is the installed one and update.auto is on; the toolkit's `prefs_page.updates_follow` applies it at
-  each turn of the loop. Starting them only once the install was read, as before, kept a state of the program's own
-  for what the toolkit now decides. "Restart now" calls `host.restart_after_exit` on `Program_Start`, so `host.program_end`
-  ends the crash session and launches the startup executable path after the single-instance server (`host.instance_serve`)
-  and window have closed.
+- The [updater](features/darwin_shell.md#updates) never runs in the demo. For executable installs, automatic updates
+  wait until the setup record identifies this copy. On macOS, the worker decides if the running bundle is eligible.
+  The loop reads the published state. The settings and footer share one restart action.
 - Program files and preferences start through `prefs_page.program_files` and `prefs_page.prefs_open`; status bar
   messages live in `ui.Status_Line`; second-start hand-over encodes the requested section in `instance.Launch` and
   serves it through `host.instance_serve`.
@@ -103,8 +100,8 @@ On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
-Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
-On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
+Keep the current site until Trame verifies all three downloads. Publish one stable release with signed update manifests
+for all three systems. The macOS manifest names the DMG from the successful Darwin push run for the release commit.
 The app has a local signature. Explain the first launch warning before users install it.
 Keep the download links in the HTML. A desktop hint can add a shortcut, but every file must remain reachable
 without JavaScript. Let mobile and unknown browsers choose instead of guessing their operating system.

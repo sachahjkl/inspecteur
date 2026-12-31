@@ -21,7 +21,7 @@ Use **Bring app to front** on a running app's process or on a group with one app
 If the group contains multiple instances, expand it and select the process. macOS decides whether to bring the app forward.
 Permissions can limit process details and socket ownership. Performance lists Metal devices without system-wide GPU counters.
 Services shows launchd jobs and their details. Startup shows LaunchAgent definitions and can open Login Items.
-Manage the app bundle in Finder.
+Use Finder to install or remove Inspecteur. Use Settings > Updates to check for updates.
 
 ## Linux and Windows features
 

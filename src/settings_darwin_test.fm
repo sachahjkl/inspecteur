@@ -40,7 +40,7 @@ settings_darwin_offers_launchd_domains_and_bundle_guidance :: proc(t: ^testing.T
 
 		for name in ([]string {
 				"services.journal_boot", "services.journal_level", "services.journal_follow", "services.filter",
-				prefs_page.UPDATE_AUTO_PREF, prefs_page.UPDATE_BASE_URL_PREF, prefs_page.INSTALL_CHOICE_PREF,
+				prefs_page.INSTALL_CHOICE_PREF,
 				prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF,
 			}) {
 			testing.expectf(t, config.ref_of(prefs, name) == config.NO_REF, "{} is unavailable on macOS", name)
@@ -54,9 +54,13 @@ settings_darwin_offers_launchd_domains_and_bundle_guidance :: proc(t: ^testing.T
 		testing.expect(t, options.updater == nil && options.restart == nil && options.install == nil)
 		found_general      := false
 		found_installation := false
+		found_updates      := false
 
 		for page in options.pages {
-			testing.expect(t, page.category != "update")
+			if page.category == "update" {
+				names        := prefs_page.page_names(prefs, page)
+				found_updates = slice.contains(names, prefs_page.UPDATE_AUTO_PREF) && slice.contains(names, prefs_page.UPDATE_BASE_URL_PREF)
+			}
 			if page.category == "general" {
 				found_general = slice.equal(prefs_page.page_names(prefs, page), []string {
 						prefs_page.MESSAGES_PREF, prefs_page.LANGUAGE_PREF, prefs_page.FILE_DIALOG_PREF,
@@ -67,6 +71,7 @@ settings_darwin_offers_launchd_domains_and_bundle_guidance :: proc(t: ^testing.T
 
 		testing.expect(t, found_general, "General shows the supported session preferences")
 		testing.expect(t, found_installation, "Installation uses the bundle guidance page")
+		testing.expect(t, found_updates, "Updates uses the standard preferences")
 	}
 }
 

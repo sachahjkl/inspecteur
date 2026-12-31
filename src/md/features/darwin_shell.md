@@ -1,13 +1,16 @@
 # macOS application shell
 
 The same registry determines which commands appear on the toolbar, in keyboard settings and in the palette.
-Native menu actions use this registry too. Installation and replacement of the bundle belong to Finder.
+Native menu actions use this registry too. Initial installation belongs to Finder.
 Do not initialize the executable installer, even when the window fails to open.
 Prepare the optional DevTools server on the startup worker. The window submits it after attachment.
 An unopened window can still own a prepared server. Detach it with the interface state and finish it
 on the shutdown worker before stopping the queue that runs its startup.
 Close every host's post queue and invalidate native panels on the interface thread before waiting for a worker.
 A publisher can be waiting for ring space, including a publisher targeting a detached view.
+After accepting closure, keep the main window's placement before hiding it.
+Hide all visible hosts before starting the shutdown worker so the windows disappear while cleanup runs.
+Keep the native windows and their states alive until the existing destruction step.
 While a worker owns the closed states, AppKit pumps native completions but builds no frames.
 Stop the launch endpoint's admission and all other direct publishers before discarding queued replies.
 Loss callbacks release replies while their receivers still exist.
@@ -45,7 +48,7 @@ AppKit validates the target when it queues a command. A later focus change does 
 Refusing a command leaves later commands for that window eligible. Closing the window retires its queue.
 Keep row actions in their views so a menu choice cannot act on a different row after a refresh.
 
-The shared registry supplies the palette, keymap and shortcut sheet. The macOS registry includes only commands with an implemented action. It omits About, managed service actions, startup toggles, affinity, dumps and self-update. Native menus display the equivalents supported by Trame; the shared keymap also handles digit and function-key bindings.
+The shared registry supplies the palette, keymap and shortcut sheet. The macOS registry includes only commands with an implemented action. It omits About, managed service actions, startup toggles, affinity and dumps. Native menus display the equivalents supported by Trame; the shared keymap also handles digit and function-key bindings.
 
 Properties accepts the sampler's Unix microsecond identity. Use the Properties key validator before offering it. Startup reveals a definition in Finder, copies its path or opens Login Items. Services uses launchd details and keeps its row actions in the view. Information can copy only a completed report.
 
@@ -53,6 +56,21 @@ The launchd domain command offers System, User and GUI login. A socket action re
 The [process projection](process-selection.md) resolves grouped and tree actions on a worker.
 The worker rechecks each identity and macOS enforces permissions.
 
-The bundled app owns installation. Keep the common preferences and saved section; do not offer the Windows Task Manager replacement or the self-install workflow.
+Keep the common preferences and saved section. Do not offer the Windows Task Manager replacement or the executable installer.
+
+## Updates
+
+Start Trame's updater on the startup worker with the live profile. The demo has no updater.
+Attach a retained wake link once the window opens. Check the latest published state even if the updater reported
+before the link was attached. Let Trame check bundle eligibility, validate the signed disk image and install the whole app.
+The interface reads status and queues requests. Release the wake link on the shutdown worker after stopping the updater.
+
+Only an installed update can request a restart. Follow the normal window close and storage cleanup.
+Release the single-instance endpoint before `host.program_end` requests LaunchServices to open the installed bundle.
+If the endpoint still belongs to the old process, the new executable cannot acquire it.
+
+`inspecteurtool ship` prepares the version and signed tag locally. Release only a new signed tag whose exact
+commit passed master CI. Publish the Apple Silicon image and its signed manifest with the Linux and Windows files.
+The tool that signs the image comes from the same commit, built before the signing step receives the key.
 
 Sources: [NSApplication](https://developer.apple.com/documentation/appkit/nsapplication), [NSMenuItem](https://developer.apple.com/documentation/appkit/nsmenuitem), [Trame's instance server](../../../ext/trame/src/instance/serve.fm), and [Trame's task links](../../../ext/trame/src/ui/tasks.fm).

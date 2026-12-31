@@ -8,10 +8,49 @@ mem :: #import "std:memory"
 time :: #import "std:temporal"
 #import "std:threads"
 #import "trame:base"
+#import "trame:config"
 #import "trame:devtools"
 #import "trame:fsx"
 #import "trame:host"
+#import "trame:platform"
+#import "trame:prefs_page"
 #import "trame:ui"
+#import "trame:update"
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	darwin_shutdown_hides_windows_and_keeps_placement :: proc(t: ^testing.T) {
+		// Native visibility can only be checked on the disposable Apple Silicon runner.
+		if os.get_env("GITHUB_ACTIONS", context.temp_allocator) != "true" ||
+		os.get_env("RUNNER_OS", context.temp_allocator) != "macOS" do return
+		app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+		defer mem.free(app, context.allocator)
+		app.prefs = config.prefs_make()
+		defer config.prefs_destroy(&app.prefs)
+		prefs_page.standard_register(&app.prefs, {.Appearance}, {})
+
+		window := platform.open_window("Inspecteur close test", {640, 480})
+		if !testing.expect(t, window != nil) do return
+		defer platform.destroy_window(window)
+		detached := platform.open_window("Inspecteur detached close test", {320, 240})
+		if !testing.expect(t, detached != nil) do return
+		defer platform.destroy_window(detached)
+		view := host.Host {win = detached}
+		app.main.win, app.main.next, app.shared.hosts = window, &view, &app.main
+		platform.show_without_activation(window)
+		platform.show_without_activation(detached)
+		if !testing.expect(t, platform.is_window_visible(window) && platform.is_window_visible(detached)) do return
+		placement := platform.placement_text(platform.get_placement(window))
+
+		if !testing.expect(t, platform.request_close(window)) do return
+		_ = platform.poll_events(window, false)
+		if !testing.expect(t, platform.is_closed(window)) do return
+		shell_quiesce(app, started = true)
+
+		testing.expect(t, !platform.is_window_visible(window) && !platform.is_window_visible(detached), "accepted closure hides both windows before destruction")
+		testing.expect_value(t, config.string_of(&app.prefs, prefs_page.PLACEMENT_PREF), placement)
+	}
+}
 
 @(test)
 darwin_shutdown_before_open_handles_prepared_storage :: proc(t: ^testing.T) {
@@ -21,14 +60,31 @@ darwin_shutdown_before_open_handles_prepared_storage :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, problem, os.Error.None) do return
 	defer shutdown_wait(proc(data: rawptr) { fsx.remove_tree((^string)(data)^) }, &directory)
 	app.files.views = fmt.temp("{}/views.dat", directory)
+	_, problems    := settings_open(&app.prefs, {}, {"--pref", "update.auto=false"})
+	defer config.prefs_destroy(&app.prefs)
+	if !testing.expect_value(t, problems.count, 0) do return
 	shutdown_wait(proc(data: rawptr) {
 			app := (^App)(data)
 			ui.views_init(&app.views, {path = app.files.views})
 			_ = shell_prepare_tasks(app)
+			updates_prepare(app, &app.prefs)
 		}, app)
+	if testing.expect(t, app.updates.updater != nil) {
+		options := settings_options(app)
+		testing.expect(t, options.updater == app.updates.updater && options.restart != nil && options.install == nil)
+		testing.expect_value(t, app.updates.mode, update.Auto_Mode.Off)
+		testing.expect_value(t, update.PLATFORM, update.PLATFORM_MACOS_ARM64)
+		// The unpackaged test executable cannot have installed an update.
+		program  := host.Program_Start {executable = "/Applications/Inspecteur.app/Contents/MacOS/inspecteur"}
+		app.start = &program
+		options.restart(options.user)
+		testing.expect(t, !program.restart, "an update must be installed before the close request")
+		app.start = nil
+	}
 	#if devtools.TRAME_DEVTOOLS { testing.expect_value(t, devtools.start_status(app.devtools), devtools.Start_Status.Pending) }
 	shell_quiesce(app, started = false)
 	testing.expect(t, app.devtools == nil, "the worker released the unsubmitted server")
+	testing.expect(t, app.updates.updater == nil && app.updates_link.load(.Acquire) == nil)
 	shell_detach_storage(app)
 	testing.expect(t, app.storage_close.head != nil, "preloaded storage transfers to the cleanup worker")
 	shutdown_wait(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &app.storage_close)
