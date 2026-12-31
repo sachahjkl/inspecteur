@@ -22,9 +22,8 @@
     <p class="lead">System monitor.</p>
     <div class="actions">
       <!-- download -->
-      <a class="btn" href="https://github.com/sachahjkl/inspecteur">Source on GitHub</a>
     </div>
-    <p class="small"><!-- download-others --> &nbsp;·&nbsp; With Nix: <code>nix run git+https://github.com/sachahjkl/inspecteur</code> &nbsp;·&nbsp; MIT</p>
+    <p class="small"><a href="https://github.com/sachahjkl/inspecteur">Source on GitHub</a> · MIT</p>
   </section>
 
   <figure class="shot wide">
@@ -83,6 +82,7 @@
 
   <section id="download" class="download">
     <h2>Download</h2>
+    <p class="small"><a href="https://github.com/sachahjkl/inspecteur/releases/tag/v{{version}}">Version {{version}} · All files and checksums</a></p>
     <div class="cols">
       <div class="well">
         <h3>Linux</h3>
@@ -90,14 +90,20 @@
         <code><a href="https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-linux-x64.tar.gz">inspecteur-{{version}}-linux-x64.tar.gz</a></code>
       </div>
       <div class="well">
+        <h3>Windows</h3>
+        <p>Windows 10 and 11, x64. Unzip and start <code>inspecteur.exe</code>.</p>
+        <code><a href="https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-windows-x64.zip">inspecteur-{{version}}-windows-x64.zip</a></code>
+      </div>
+      <div class="well">
         <h3>Nix</h3>
         <p>Not on NixOS: start it through nixGL.</p>
+        <p><code>nix run git+https://github.com/sachahjkl/inspecteur</code></p>
         <code>nix profile add git+https://github.com/sachahjkl/inspecteur</code>
       </div>
       <div class="well">
         <h3>macOS · Apple Silicon</h3>
         <p>Requires macOS 13 or later. Open the DMG and drag Inspecteur to Applications.</p>
-        <p>Apple has not notarized this locally signed app. macOS can block the first launch.</p>
+        <p>Apple has not notarized this locally signed app. macOS can block the first launch. <a href="https://support.apple.com/102445">About Mac security alerts</a></p>
         <a href="https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-macos-arm64.dmg">Download DMG</a> · <a href="https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-macos-arm64.dmg.sha256">SHA-256</a>
       </div>
     </div>
