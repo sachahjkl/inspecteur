@@ -103,7 +103,9 @@ On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
-Keep the current site until both public downloads and signed updates pass Trame's checks.
+Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
+On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
+The app has a local signature. Explain the first launch warning before users install it.
 After a release, rebuild from the current master so a delayed notification cannot restore an older page.
 
 ## File Index

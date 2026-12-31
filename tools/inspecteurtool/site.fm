@@ -13,15 +13,16 @@ tk_site :: #import "trame:site"
 toolbox :: #import "trame:toolbox"
 inspecteur_licence :: #import "../../src/licence"
 
-// The home page's downloads: Linux and Windows.
-SITE_DOWNLOADS := [2]tk_site.Download {
+// Linux is the default when the browser does not identify a desktop system.
+SITE_DOWNLOADS := [3]tk_site.Download {
 	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz · Wayland"},
 	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
+	{os = "macos", label = "macOS", href = "https://github.com/sachahjkl/inspecteur/releases/download/v{{version}}/inspecteur-{{version}}-macos-arm64.dmg", detail = "v{{version}} · Apple Silicon · .dmg"},
 }
 
 SITE_LD := [3][2]string {
 	{"applicationCategory", "UtilitiesApplication"},
-	{"operatingSystem", "Linux, Windows"},
+	{"operatingSystem", "Linux, Windows, macOS"},
 	{"license", "https://opensource.org/license/mit"},
 }
 
@@ -56,7 +57,7 @@ shop :: proc() -> tk_site.Shop {
 		repository   = REPOSITORY,
 		seller       = tk_site.SELLER_FROMENT,
 		code_licence = "MIT License",
-		platform     = "Linux (Wayland) and Windows 10 / 11, x64.",
+		platform     = "Linux (Wayland) and Windows 10 or 11 on x64. macOS 13 or later on Apple Silicon.",
 		network      = tk_site.NETWORK_UPDATES_ONLY,
 		stylesheet   = "../style.css",
 		home         = "../",

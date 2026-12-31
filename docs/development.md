@@ -57,7 +57,8 @@ Composition includes conversion and any capture encoding. Commit includes presen
 Their sum excludes other host work. Recording normally occurs during draw. Upload buffer allocation is part of recording.
 If recording data is missing, the report omits allocation costs. None of these intervals measures GPU completion or display latency.
 
-The workflow separately packages the optimized app in `Inspecteur.dmg` for development testing.
+The workflow packages the optimized app in `Inspecteur.dmg` for installation tests.
+The [latest release](https://github.com/sachahjkl/inspecteur/releases/latest) provides the versioned DMG and its SHA-256 checksum.
 Trame verifies the image and the ad hoc signature of the installed copy.
 It runs `--version`, launches the installed app through LaunchServices, captures the decorated native window, and checks normal quit.
 The workflow uploads `inspecteur-window` and `inspecteur-darwin-arm64` only after it verifies their files.

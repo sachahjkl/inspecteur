@@ -144,10 +144,10 @@ CPU % is a share of the whole machine: 100 % is every core busy. Preferences: [d
 
 ## Install
 
-- **macOS development build**: On Apple Silicon with macOS 13 or later, get `Inspecteur.dmg` from the
-  [Apple Silicon workflow](https://github.com/sachahjkl/inspecteur/actions/workflows/darwin.yml).
-  Drag Inspecteur to Applications. To update it, replace it with a newer development build in Finder.
-  Stable releases cover Linux and Windows.
+- **Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/inspecteur/releases/latest).
+  In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+  If the checksum matches, open the DMG and drag Inspecteur to Applications. To update, replace the existing app.
+  The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
 - **Linux archive**: `inspecteur-<version>-linux-x64.tar.gz`, one program. At its first start it offers to install itself
   for the user (or `./inspecteur --install`): the program in `~/.local/share/inspecteur`, its menu entry and its icons. The
   installed copy updates itself from the signed releases (`update.auto`). It needs a Wayland desktop, Vulkan and fontconfig.
