@@ -32,6 +32,8 @@ darwin_metal_process_frames_require_a_submission :: proc(t: ^testing.T) {
 	testing.expect_value(t, frames.count, 0)
 	testing.expect_value(t, frames.window_submitted, u64(1))
 	testing.expect_value(t, frames.window_displayed, u64(0))
+	testing.expect(t, !frames.handler_checked && !frames.handler_installed)
+	testing.expect_value(t, frames.window_without_time, u64(0))
 	testing.expect_value(t, process_frames_later_mean(frames).submit_ms, f64(0))
 
 	// One populated batch with no draw must remain visible after a successful frame.
@@ -89,6 +91,71 @@ darwin_metal_process_frames_require_a_submission :: proc(t: ^testing.T) {
 	testing.expect_value(t, frames.first_instances, instances)
 	testing.expect_value(t, frames.first_batches, batches)
 	testing.expect_value(t, frames.first_delta, u64(1))
+	expect_metal_submission_costs(t, cold.submit, draw_peak.submit, submit_peak.submit)
+}
+
+// Exercise the capture accumulator without enabling renderer clocks in the test executable.
+expect_metal_submission_costs :: proc(t: ^testing.T, cold, fast, slow: time.Duration) {
+	metal: Process_Metal
+	// A cold frame exceeds both later samples. Missing recording still leaves presentation data.
+	first := Process_Metal_Sample {
+		cpu = {submit_ms = time.duration_milliseconds(cold)},
+		presentation = {drawable_ms = time.duration_milliseconds(cold)},
+	}
+	process_metal_add(&metal, 0, first)
+	testing.expect_value(t, metal.first.presentation.drawable_ms, first.cpu.submit_ms)
+	testing.expect(t, process_recording_report("first", metal.first) == "Inspecteur: Metal Processes: first: no recording sample\n")
+	testing.expect_value(t, process_metal_mean(&metal, 0).drawable_ms, f64(0))
+
+	// Binary fractions keep the means exact. Reverse the stage costs on the faster frame.
+	drawable\   _ms :: 0.125
+	intermediate_ms :: 0.25
+	compose\    _ms :: 0.5
+	commit\     _ms :: 1.0
+	// Recording fits inside draw on both frames. Only the peak allocates buffers.
+	peak_draw\     _ms :: 0.625
+	other_draw\    _ms :: 1.25
+	peak_allocation_ms :: 0.0625
+	peak_record\   _ms :: 0.375
+	other_record\  _ms :: 0.75
+	allocations :: 2 // Two new upload buffers distinguish the peak from the reuse-only frame.
+	peak := Process_Metal_Sample {
+		cpu = {draw_ms = peak_draw_ms, submit_ms = time.duration_milliseconds(slow)},
+		presentation = {drawable_ms, intermediate_ms, compose_ms, commit_ms},
+		recorded = true, record_ms = peak_record_ms, allocation_ms = peak_allocation_ms, buffer_allocations = allocations,
+	}
+	// The faster submit has a larger drawable cost and a longer recording.
+	other := Process_Metal_Sample {
+		cpu = {draw_ms = other_draw_ms, submit_ms = time.duration_milliseconds(fast)},
+		presentation = {commit_ms, compose_ms, intermediate_ms, drawable_ms},
+		recorded = true, record_ms = other_record_ms, buffer_reuses = allocations,
+	}
+	later := [other, peak]
+
+	for sample, index in later { process_metal_add(&metal, index + 1, sample) }
+
+	mean := process_metal_mean(&metal, len(later))
+	outer_mean :: 0.5625 // Drawable and commit exchange costs.
+	inner_mean :: 0.375 // Intermediate texture and composition exchange costs.
+	testing.expect_value(t, mean.drawable_ms, f64(outer_mean))
+	testing.expect_value(t, mean.intermediate_ms, f64(inner_mean))
+	testing.expect_value(t, mean.compose_ms, f64(inner_mean))
+	testing.expect_value(t, mean.commit_ms, f64(outer_mean))
+	// A tie must not replace the first peak or combine independent maxima.
+	tie := other
+	tie.cpu.submit_ms = peak.cpu.submit_ms
+	process_metal_add(&metal, len(later) + 1, tie)
+	testing.expect_value(t, metal.peak.cpu.draw_ms, peak.cpu.draw_ms)
+	testing.expect_value(t, metal.peak.cpu.submit_ms, peak.cpu.submit_ms)
+	testing.expect_value(t, metal.peak.presentation.drawable_ms, peak.presentation.drawable_ms)
+	testing.expect_value(t, metal.peak.presentation.intermediate_ms, peak.presentation.intermediate_ms)
+	testing.expect_value(t, metal.peak.presentation.compose_ms, peak.presentation.compose_ms)
+	testing.expect_value(t, metal.peak.presentation.commit_ms, peak.presentation.commit_ms)
+	testing.expect(t, metal.peak.recorded)
+	testing.expect_value(t, metal.peak.record_ms, peak.record_ms)
+	testing.expect_value(t, metal.peak.allocation_ms, peak.allocation_ms)
+	testing.expect_value(t, metal.peak.buffer_allocations, allocations)
+	testing.expect_value(t, metal.peak.buffer_reuses, 0)
 }
 
 @(test)

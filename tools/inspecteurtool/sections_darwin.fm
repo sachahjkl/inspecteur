@@ -38,8 +38,7 @@ capture_darwin :: proc(_: []string) -> cli.Exit {
 	}
 	version, code := toolbox.capture({"/usr/bin/sw_vers", "-productVersion"})
 	if code != 0 || !strings.has_prefix(version, "26.") do return toolbox.done("capture-darwin requires macOS 26")
-	mode, known := toolbox.build_mode_of(PROGRAM)
-	if !known || mode != .Debug do return toolbox.done("capture-darwin requires an Inspecteur debug build")
+	if !build_app(SECTION_EXECUTABLE) do return .Failed
 	return toolbox.done(capture_sections())
 }
 
@@ -53,7 +52,7 @@ capture_sections :: proc() -> string {
 	log_path := fmt.temp("{}/app.log", root)
 	log      := os.open(log_path, { .Write, .Create, .Inheritable }) or { return "cannot open the section test log" }
 	defer _ = os.close(log)
-	executable := os.absolute_path(PROGRAM, context.temp_allocator) or { return "cannot resolve the debug app" }
+	executable := os.absolute_path(SECTION_EXECUTABLE, context.temp_allocator) or { return "cannot resolve the debug app" }
 	child := os.process_start({
 			command = {executable, "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window",
 				"--pref", "services.manager=system"},

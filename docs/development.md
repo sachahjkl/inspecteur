@@ -37,8 +37,22 @@ FORMULA_TEST_FILTER=darwin_startup_ ./build/inspecteurtool test application
 ```
 
 The [Apple Silicon workflow](../.github/workflows/darwin.yml) uses `capture-darwin` on a disposable macOS 26 runner.
-It drives the debug app through Trame DevTools. It waits for native readings in all seven sections and checks the app's own loopback listener.
+It builds `build/inspecteur-sections` with `TRAME_FRAME_TIMINGS=true` and drives it through Trame DevTools.
+It waits for native readings in all seven sections and checks the app's own loopback listener.
 It uploads the seven PNGs as `inspecteur-native-sections`. These captures show the runner's live readings.
+
+Only this debug executable measures Metal stages. `INSPECTEUR_FRAME_STATS=1` enables the application report.
+The installed window check also requests the report, with the ordinary release build and no stage clocks.
+
+Read `Inspecteur: Metal Processes:` lines as elapsed CPU times. Window totals cover all sections up to the last observation.
+The handler flags describe the current target. A callback without a valid display time does not establish visibility.
+The WindowServer check compares visible pixels separately.
+
+The first ready Processes submission stands alone. Compare later means with the sample that has the longest later submit.
+`nextDrawable` measures drawable acquisition. The intermediate texture is the staging allocation.
+Composition includes conversion and any capture encoding. Commit includes presentation registration and command submission.
+Their sum excludes other host work. Recording normally occurs during draw. Upload buffer allocation is part of recording.
+If recording data is missing, the report omits allocation costs. None of these intervals measures GPU completion or display latency.
 
 The workflow separately builds the release app and packages `Inspecteur.dmg`. Trame verifies the image and the signature of the installed copy.
 It runs `--version`, launches the installed app through LaunchServices, captures the decorated native window, and checks normal quit.

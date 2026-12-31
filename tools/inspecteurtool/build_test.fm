@@ -7,11 +7,18 @@ toolbox :: #import "trame:toolbox"
 @(test)
 inspecteur_darwin_build_uses_the_macos_sdk :: proc(t: ^testing.T) {
 	testing.expect(t, .Darwin in toolbox.project_systems(project()))
+	timing_define :: "TRAME_FRAME_TIMINGS=true" // Only the section capture pays for Metal clocks.
+
+	for output in [PROGRAM, SECTION_EXECUTABLE] {
+		debug := toolbox.formula_build_plan(darwin_build_options(output))
+		testing.expect_value(t, slice.contains(debug.compile_cmd, timing_define), output == SECTION_EXECUTABLE)
+	}
 
 	for test in [false, true] {
 		options := darwin_build_options("build/build_plan", release = !test, test = test)
 		plan    := toolbox.formula_build_plan(options)
 		testing.expect(t, slice.contains(plan.compile_cmd, "darwin"))
+		testing.expect(t, !slice.contains(plan.compile_cmd, timing_define))
 		testing.expect_value(t, slice.contains(plan.compile_cmd, "--test"), test)
 		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DARWIN_DESKTOP_TEST=true"), test)
 		testing.expect_value(t, slice.contains(plan.compile_cmd, "TOOLKIT_BLOCKING_CHECK=true"), test)

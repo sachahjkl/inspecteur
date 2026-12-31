@@ -11,6 +11,17 @@ Separate the first ready Processes submission because startup work can dominate 
 Keep sums and per-stage maxima for later submissions in constant space. Omit timings for empty groups.
 Record the latest window totals even outside Processes. Metal display callbacks can arrive after a page change.
 Never assign a callback to a page or frame, or wait for pending callbacks at shutdown.
+Keep the handler check and installation flags with the last window totals. A callback without a valid
+presentation time can also mean a dropped frame. Only the independent WindowServer check proves visible pixels.
+
+Only the separate section capture executable enables Metal clocks. Keep ordinary debug builds, tests and
+the installed release free of these clocks. The application still requires an explicit statistics request.
+Copy numeric samples during the window callback. Format and print them on the shutdown worker.
+Keep the first ready submission, sums for later submissions and the complete slowest later submission.
+Independent stage maxima can describe different frames. Keep the first sample on a tie.
+Measure drawable acquisition, intermediate texture creation, composition and commit on every submission.
+Keep recording and upload allocation costs with that same sample. Missing recording data must remain distinct
+from a measured zero. Recording usually belongs to draw. The four presentation intervals exclude some host work.
 Keep the diagnostic prefix on each line so the capture filter can pass only these counters.
 The name cell also exists in Mission Control. Wait for the process counts from a current projection
 after a submission, then require a name cell. Keep a zero draw count as a failure even if later frames draw.

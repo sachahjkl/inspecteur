@@ -9,6 +9,45 @@ time :: #import "std:temporal"
 
 Process_Frame_CPU :: struct { build_ms, draw_ms, submit_ms: f64 }
 
+Process_Presentation :: struct { drawable_ms, intermediate_ms, compose_ms, commit_ms: f64 }
+
+Process_Metal_Sample :: struct {
+	cpu: Process_Frame_CPU,
+	presentation: Process_Presentation,
+	recorded:     bool,
+	record_ms, allocation_ms: f64,
+	buffer_allocations, buffer_reuses, temporary_buffers: int,
+}
+
+Process_Metal :: struct {
+	first, peak: Process_Metal_Sample,
+	later_sum:   Process_Presentation,
+}
+
+// The ordinary executable has neither Metal clocks nor sample storage.
+#if render.FRAME_TIMINGS {
+	Process_Metal_Storage :: Process_Metal
+} else {
+	Process_Metal_Storage :: struct {}
+}
+
+process_metal_add :: proc(metal: ^Process_Metal, previous: int, sample: Process_Metal_Sample) {
+	if previous == 0 { metal.first = sample; return }
+	// The first later sample owns the peak even when all durations round to zero.
+	if previous == 1 || sample.cpu.submit_ms > metal.peak.cpu.submit_ms { metal.peak = sample }
+	metal.later_sum.drawable_ms     += sample.presentation.drawable_ms
+	metal.later_sum.intermediate_ms += sample.presentation.intermediate_ms
+	metal.later_sum.compose_ms      += sample.presentation.compose_ms
+	metal.later_sum.commit_ms       += sample.presentation.commit_ms
+}
+
+process_metal_mean :: proc(metal: ^Process_Metal, later: int) -> Process_Presentation {
+	if later == 0 do return {}
+	count := f64(later)
+	sum   := metal.later_sum
+	return {sum.drawable_ms / count, sum.intermediate_ms / count, sum.compose_ms / count, sum.commit_ms / count}
+}
+
 // The section capture and the installed window use the same readiness check.
 Process_Frames :: struct {
 	enabled, ready: bool,
@@ -18,7 +57,10 @@ Process_Frames :: struct {
 	undrawn, first_instances, first_batches: int,
 	first_delta: u64,
 	window_submitted, window_displayed: u64,
-	first, later_sum, later_max:        Process_Frame_CPU,
+	window_without_time: u64,
+	handler_checked, handler_installed: bool,
+	metal: Process_Metal_Storage,
+	first, later_sum, later_max: Process_Frame_CPU,
 }
 
 process_frame_begin :: proc(frames: ^Process_Frames, h: ^host.Host, ready: bool) {
@@ -31,7 +73,8 @@ process_frame_begin :: proc(frames: ^Process_Frames, h: ^host.Host, ready: bool)
 
 process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
 	// A delayed Metal callback can arrive on another page. Only the window owns display totals.
-	frames.window_submitted, frames.window_displayed, _ = render.present_totals(&h.shared.r)
+	frames.window_submitted, _, _ = render.present_totals(&h.shared.r)
+	frames.handler_checked, frames.handler_installed, frames.window_displayed, frames.window_without_time = render.present_feedback(&h.shared.r)
 	if !frames.ready do return
 	frames.ready = false
 	// A held or occluded frame can leave the preceding draw counters intact.
@@ -47,6 +90,15 @@ process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
 		frames.undrawn += 1
 	}
 	cpu := Process_Frame_CPU {f64(last.build_ms), f64(last.draw_ms), time.duration_milliseconds(h.times.present)}
+	#if render.FRAME_TIMINGS {
+		timing := stats.timings
+		process_metal_add(&frames.metal, frames.count, {
+				.cpu,
+				presentation = {timing.drawable_ms, timing.intermediate_ms, timing.compose_ms, timing.commit_ms},
+				recorded = timing.recorded, record_ms = timing.record_ms, allocation_ms = timing.allocation_ms,
+				buffer_allocations = timing.buffer_allocations, buffer_reuses = timing.buffer_reuses, temporary_buffers = timing.temporary_buffers,
+			})
+	}
 	if frames.count == 0 {
 		frames.minimum_calls = stats.draw_calls
 		frames.first         = cpu
@@ -70,11 +122,24 @@ process_frames_later_mean :: proc(frames: ^Process_Frames) -> Process_Frame_CPU 
 	return {sum.build_ms / count, sum.draw_ms / count, sum.submit_ms / count}
 }
 
+process_presentation_report :: proc(label: string, cost: Process_Presentation) {
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} CPU ms: nextDrawable {:.3f}, intermediate texture {:.3f}, composition {:.3f}, commit {:.3f}\n",
+			label, cost.drawable_ms, cost.intermediate_ms, cost.compose_ms, cost.commit_ms))
+}
+
+process_recording_report :: proc(label: string, sample: Process_Metal_Sample) -> string {
+	if !sample.recorded do return fmt.temp("Inspecteur: Metal Processes: {}: no recording sample\n", label)
+	return fmt.temp("Inspecteur: Metal Processes: {} CPU ms: recording {:.3f}, upload allocation {:.3f}; buffers: {} allocations, {} reuses, {} temporary\n",
+		label, sample.record_ms, sample.allocation_ms, sample.buffer_allocations, sample.buffer_reuses, sample.temporary_buffers)
+}
+
 // The shutdown worker owns the counters after the last window callback.
 process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
 	if !frames.enabled do return true
 	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: window totals observed across all pages: {} submitted, {} displayed\n",
 			frames.window_submitted, frames.window_displayed))
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: handler checked {}, installed {}; {} window callbacks without display time\n",
+			frames.handler_checked, frames.handler_installed, frames.window_without_time))
 	if frames.count == 0 {
 		_ = os.write_standard_error(fmt.temp("Inspecteur: Metal Processes: no submission after {} ready builds\n", frames.ready_builds))
 		return false
@@ -82,11 +147,23 @@ process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
 	first := frames.first
 	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: first ready submission CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
 			first.build_ms, first.draw_ms, first.submit_ms))
+	#if render.FRAME_TIMINGS {
+		process_presentation_report("first ready submission", frames.metal.first.presentation)
+		_ = os.write_standard_output(process_recording_report("first ready submission", frames.metal.first))
+	}
 	if frames.count > 1 {
 		mean := process_frames_later_mean(frames)
 		peak := frames.later_max
 		_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} later ready submissions, mean CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}, max CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
 				frames.count - 1, mean.build_ms, mean.draw_ms, mean.submit_ms, peak.build_ms, peak.draw_ms, peak.submit_ms))
+		#if render.FRAME_TIMINGS {
+			slowest := frames.metal.peak
+			process_presentation_report("later mean", process_metal_mean(&frames.metal, frames.count - 1))
+			_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: slowest later submit CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+					slowest.cpu.build_ms, slowest.cpu.draw_ms, slowest.cpu.submit_ms))
+			process_presentation_report("slowest later submit", slowest.presentation)
+			_ = os.write_standard_output(process_recording_report("slowest later submit", slowest))
+		}
 	} else {
 		_ = os.write_standard_output("Inspecteur: Metal Processes: 0 later ready submissions\n")
 	}

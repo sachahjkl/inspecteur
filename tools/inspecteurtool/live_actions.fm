@@ -207,6 +207,8 @@ live_setup_offer :: proc(l: ^Live) {
 // ~/.local/opt, its menu entry and its icons in its data folder; Uninstall takes it all away. So do
 // `inspecteur --install` and `--uninstall` with a data folder of this test, and `--status` says each state.
 live_setup :: proc(l: ^Live) {
+	// On NixOS the worker builds the library profile after it copies the executable.
+	setup_wait :: 120 * time.Second
 	c       := &l.c
 	data    := fmt.temp("{}/data", l.dir)
 	program := fmt.temp("{}/.local/opt/FromentSoftware/Inspecteur/inspecteur", l.dir)
@@ -215,14 +217,14 @@ live_setup :: proc(l: ^Live) {
 	check(l, cdp.key(c, "ctrl+,") && cdp.wait_for(c, "Appearance", SESSION_WAIT), "Ctrl+,: the settings")
 	check(l, cdp.click_text(c, "Installation") && cdp.wait_for(c, "Install Inspecteur", SESSION_WAIT), "the Installation page")
 	check(l, cdp.click_name(c, "setup_install"), "Install")
-	check(l, wait_present(program, SETUP_WAIT), "the program is copied: {}", program)
-	check(l, wait_present(entry, SESSION_WAIT) && file_has(entry, "Categories=System;Monitor;") && file_has(entry, "[Desktop Action services]") && file_has(entry, "--section services"), "the menu entry, its category and its actions: {}", entry)
+	check(l, cdp.wait_name(c, "setup_uninstall", setup_wait) && cdp.wait_for(c, "Uninstall", SESSION_WAIT), "the page offers Uninstall")
+	check(l, os.exists(program), "the program is copied: {}", program)
+	check(l, file_has(entry, "Categories=System;Monitor;") && file_has(entry, "[Desktop Action services]") && file_has(entry, "--section services"), "the menu entry, its category and its actions: {}", entry)
 	check(l, os.exists(icon), "its icon: {}", icon)
-	check(l, cdp.wait_for(c, "Uninstall", SESSION_WAIT), "the page offers Uninstall")
-	check(l, cdp.click_name(c, "setup_uninstall") && cdp.wait_for(c, "Click again to uninstall", SESSION_WAIT), "Uninstall asks for a second click")
+	check(l, cdp.click_name(c, "setup_uninstall") && cdp.wait_for(c, "Confirm uninstall", SESSION_WAIT), "Uninstall asks for confirmation")
 	check(l, cdp.click_name(c, "setup_uninstall"), "the second click")
-	check(l, wait_missing(entry) && wait_missing(program) && !os.exists(icon), "the program, the entry and the icon are gone")
-	check(l, cdp.wait_for(c, "Install Inspecteur", SESSION_WAIT), "the page offers the install again")
+	check(l, cdp.wait_name(c, "setup_uninstall", setup_wait, gone = true) && cdp.wait_for(c, "Install Inspecteur", SESSION_WAIT), "the page offers the install again")
+	check(l, !os.exists(entry) && !os.exists(program) && !os.exists(icon), "the program, the entry and the icon are gone")
 	check(l, cdp.key(c, "Escape") && cdp.wait_for(c, "Install Inspecteur", SESSION_WAIT, gone = true), "Escape leaves the settings")
 
 	// the command line, in a data folder of this test
@@ -236,7 +238,7 @@ live_setup :: proc(l: ^Live) {
 		_       = collections.append_slice(&cmd, args)
 		p, err := tk_process.start({command = collections.to_slice(&cmd), .env})
 		if err != .None do return -1
-		st, werr := os.process_wait(&p, SETUP_WAIT)
+		st, werr := os.process_wait(&p, setup_wait)
 		return werr == .None && st.exited ?st.exit_code: -1
 	}
 	cli_entry := fmt.temp("{}/applications/inspecteur.desktop", cli_dir)
@@ -382,33 +384,6 @@ wait_gone :: proc(pid: int, mark: string) -> bool {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if !has_mark(pid, mark) do return true
-		sleep_dur(SESSION_POLL)
-	}
-
-	return false
-}
-
-// A setup's install copies the program and, on NixOS, builds the profile of its libraries (nix-build).
-SETUP_WAIT :: 120 * time.Second
-
-@(private = "file")
-wait_present :: proc(path: string, limit: time.Duration) -> bool {
-	deadline := time.monotonic_advance(time.monotonic_now(), limit)
-
-	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if os.exists(path) do return true
-		sleep_dur(SESSION_POLL)
-	}
-
-	return false
-}
-
-@(private = "file")
-wait_missing :: proc(path: string) -> bool {
-	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
-
-	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if !os.exists(path) do return true
 		sleep_dur(SESSION_POLL)
 	}
 

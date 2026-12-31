@@ -18,6 +18,8 @@ toolbox :: #import "trame:toolbox"
 REPOSITORY :: "https://github.com/sachahjkl/inspecteur"
 CHANGELOG :: "CHANGELOG.md"
 TOOL_PACKAGE :: "tools/inspecteurtool"
+// Keep Metal clocks out of the normal debug executable and the installed release.
+SECTION_EXECUTABLE :: "build/inspecteur-sections"
 
 // What a build on Linux needs: POSIX threads for std:threads.
 @(private = "file")
@@ -73,6 +75,7 @@ darwin_build_options :: proc(out: string, lucide: string = "", release: bool = f
 		_ = collections.append_slice(&defines, toolbox.project_defines(p, .Darwin, linked = true, lucide = lucide))
 	}
 	if !release { _ = collections.append(&defines, "DEBUG=true") }
+	if out == SECTION_EXECUTABLE && !release && !test { _ = collections.append(&defines, "TRAME_FRAME_TIMINGS=true") }
 	return {
 		pkg = p.src, .out, target = "darwin",
 		collections = toolbox.project_collections(p), defines = collections.to_slice(&defines),

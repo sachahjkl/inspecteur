@@ -39,6 +39,8 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - NVML: closed while no GPU number is wanted or an NVIDIA GPU sleeps, open otherwise
   ([features/gpus.md](features/gpus.md)).
 - An action checks the process identity again before dispatch. The [process selection intent](features/process-selection.md) explains the guarantees on each platform.
+- Setup publishes its new state after the worker finishes. On NixOS the executable exists before its library profile,
+  menu entry and icons. The live test waits for the page to offer the reverse action before it checks the files.
 - The updates: started with the window (never in the demo), checking nothing by themselves until the install's reading
   says this copy is the installed one and update.auto is on; the toolkit's `prefs_page.updates_follow` applies it at
   each turn of the loop. Starting them only once the install was read, as before, kept a state of the program's own
