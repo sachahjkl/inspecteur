@@ -3,6 +3,36 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.0] - 2026-12-31 04:40
+
+### Added
+- **macOS Metal diagnostics**: The optional frame report counts callbacks without a display time. Section captures separate worker acquisition from UI submission and show the frames with the longest delays after startup.
+- **Bring app to front on macOS**: Request activation of a running app from its process row or a group with one app instance.
+- **Process actions and properties on macOS.** Group processes by app bundle or show the process tree. Open properties for an identified process and send signals when macOS allows it.
+- **Native monitoring sections on macOS.** View the machine in Mission Control, inspect performance and socket readings, and see hardware and session information. Services shows launchd jobs. Startup lists LaunchAgent definitions.
+- **macOS launch and quit.** A second launch brings the running copy forward. Use `--status` to check if it answers and `--quit` to close it. The monitor loads the catalogues for the language reported by Trame before opening the window.
+- **macOS window controls and menus.** Use the unified title bar and the View and Go menus to control sampling and switch sections.
+- **Process monitoring on macOS.** On Apple Silicon with macOS 13 or later, sort and refresh the process list. If enumeration fails, Inspecteur keeps the last list and continues to show new machine readings.
+
+### Changed
+- **Clearer interface text**: Inspecteur uses shorter panel, journal, and status text, including clearer messages when an action fails.
+- **Rysana Mono is the default monospace font.** If you selected another font, the application keeps your choice.
+
+### Fixed
+- **First-frame diagnostics**: `--first-frame` reports the first submission of the main window, even if Metal needs another turn to acquire its first drawable.
+- **macOS window menus**: Publish native menus after frames and restore Metal submission reporting for the Processes section.
+- **Window updates on Apple Silicon.** Metal draws the process list, graphs and menus directly on the GPU.
+Inspecteur can process input while it waits for the next drawing surface.
+- **Quit on macOS**: Inspecteur enters shutdown without starting another read or frame after it takes Quit.
+- **Process identity on macOS.** Inspecteur rejects incomplete process records and invalid start times.
+If it cannot verify a process, it withholds the controls and the names of its socket owners.
+- **Services on macOS**: Reject incomplete launchd readings without replacing the last complete list. Report when Inspecteur cannot prepare the Services rows.
+- **macOS menu order**: Inspecteur applies earlier input before a menu action and checks that the action still applies to the current view.
+- **Network interfaces on macOS**: Performance shows the interfaces reported by macOS and reads their received and sent byte counters.
+- **Services on macOS**: Inspecteur reads the aligned columns in `launchctl print`. Jobs without a numeric exit status keep that field empty.
+- **Table layouts.** Services, Startup, and Connections remember which columns you show or hide.
+- **macOS process view.** The summary and process table stay separate when the window narrows.
+
 ## [0.37.0] - 2026-12-18 14:41
 
 ### Changed
@@ -517,6 +547,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.38.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.0
 [0.37.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.37.0
 [0.36.4]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.4
 [0.36.3]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.3
