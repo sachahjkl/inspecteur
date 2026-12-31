@@ -9,7 +9,10 @@ time :: #import "std:temporal"
 
 Process_Frame_CPU :: struct { build_ms, draw_ms, submit_ms: f64 }
 
-Process_Presentation :: struct { drawable_ms, intermediate_ms, compose_ms, commit_ms: f64 }
+Process_Presentation :: struct {
+	drawable_ms, request_to_render_ms:      f64,
+	intermediate_ms, compose_ms, commit_ms: f64,
+}
 
 Process_Metal_Sample :: struct {
 	cpu: Process_Frame_CPU,
@@ -20,8 +23,8 @@ Process_Metal_Sample :: struct {
 }
 
 Process_Metal :: struct {
-	first, peak: Process_Metal_Sample,
-	later_sum:   Process_Presentation,
+	first, submit_peak, request_peak: Process_Metal_Sample,
+	later_sum: Process_Presentation,
 }
 
 // The ordinary executable has neither Metal clocks nor sample storage.
@@ -33,8 +36,12 @@ Process_Metal :: struct {
 
 process_metal_add :: proc(metal: ^Process_Metal, previous: int, sample: Process_Metal_Sample) {
 	if previous == 0 { metal.first = sample; return }
-	// The first later sample owns the peak even when all durations round to zero.
-	if previous == 1 || sample.cpu.submit_ms > metal.peak.cpu.submit_ms { metal.peak = sample }
+	// Each peak keeps its own frame, including when the first later duration is zero.
+	if previous == 1 || sample.cpu.submit_ms > metal.submit_peak.cpu.submit_ms { metal.submit_peak = sample }
+	if previous == 1 || sample.presentation.request_to_render_ms > metal.request_peak.presentation.request_to_render_ms {
+		metal.request_peak = sample
+	}
+	metal.later_sum.request_to_render_ms += sample.presentation.request_to_render_ms
 	metal.later_sum.drawable_ms     += sample.presentation.drawable_ms
 	metal.later_sum.intermediate_ms += sample.presentation.intermediate_ms
 	metal.later_sum.compose_ms      += sample.presentation.compose_ms
@@ -45,7 +52,7 @@ process_metal_mean :: proc(metal: ^Process_Metal, later: int) -> Process_Present
 	if later == 0 do return {}
 	count := f64(later)
 	sum   := metal.later_sum
-	return {sum.drawable_ms / count, sum.intermediate_ms / count, sum.compose_ms / count, sum.commit_ms / count}
+	return {sum.drawable_ms / count, sum.request_to_render_ms / count, sum.intermediate_ms / count, sum.compose_ms / count, sum.commit_ms / count}
 }
 
 // The section capture and the installed window use the same readiness check.
@@ -94,7 +101,7 @@ process_frame_end :: proc(frames: ^Process_Frames, h: ^host.Host) {
 		timing := stats.timings
 		process_metal_add(&frames.metal, frames.count, {
 				.cpu,
-				presentation = {timing.drawable_ms, timing.intermediate_ms, timing.compose_ms, timing.commit_ms},
+				presentation = {timing.drawable_ms, timing.request_to_render_ms, timing.intermediate_ms, timing.compose_ms, timing.commit_ms},
 				recorded = timing.recorded, record_ms = timing.record_ms, allocation_ms = timing.allocation_ms,
 				buffer_allocations = timing.buffer_allocations, buffer_reuses = timing.buffer_reuses, temporary_buffers = timing.temporary_buffers,
 			})
@@ -123,8 +130,17 @@ process_frames_later_mean :: proc(frames: ^Process_Frames) -> Process_Frame_CPU 
 }
 
 process_presentation_report :: proc(label: string, cost: Process_Presentation) {
-	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} CPU ms: nextDrawable {:.3f}, intermediate texture {:.3f}, composition {:.3f}, commit {:.3f}\n",
-			label, cost.drawable_ms, cost.intermediate_ms, cost.compose_ms, cost.commit_ms))
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} elapsed ms: worker nextDrawable {:.3f}, request to render {:.3f}\n",
+			label, cost.drawable_ms, cost.request_to_render_ms))
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} UI CPU ms: intermediate texture {:.3f}, composition {:.3f}, commit {:.3f}\n",
+			label, cost.intermediate_ms, cost.compose_ms, cost.commit_ms))
+}
+
+process_peak_report :: proc(label: string, sample: Process_Metal_Sample) {
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} UI CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+			label, sample.cpu.build_ms, sample.cpu.draw_ms, sample.cpu.submit_ms))
+	process_presentation_report(label, sample.presentation)
+	_ = os.write_standard_output(process_recording_report(label, sample))
 }
 
 process_recording_report :: proc(label: string, sample: Process_Metal_Sample) -> string {
@@ -145,7 +161,7 @@ process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
 		return false
 	}
 	first := frames.first
-	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: first ready submission CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+	_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: first ready submission UI CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
 			first.build_ms, first.draw_ms, first.submit_ms))
 	#if render.FRAME_TIMINGS {
 		process_presentation_report("first ready submission", frames.metal.first.presentation)
@@ -154,15 +170,12 @@ process_frames_finish :: proc(frames: ^Process_Frames) -> bool {
 	if frames.count > 1 {
 		mean := process_frames_later_mean(frames)
 		peak := frames.later_max
-		_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} later ready submissions, mean CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}, max CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
+		_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: {} later ready submissions, mean UI CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}, max UI CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
 				frames.count - 1, mean.build_ms, mean.draw_ms, mean.submit_ms, peak.build_ms, peak.draw_ms, peak.submit_ms))
 		#if render.FRAME_TIMINGS {
-			slowest := frames.metal.peak
 			process_presentation_report("later mean", process_metal_mean(&frames.metal, frames.count - 1))
-			_ = os.write_standard_output(fmt.temp("Inspecteur: Metal Processes: slowest later submit CPU ms: build {:.3f}, draw {:.3f}, submit {:.3f}\n",
-					slowest.cpu.build_ms, slowest.cpu.draw_ms, slowest.cpu.submit_ms))
-			process_presentation_report("slowest later submit", slowest.presentation)
-			_ = os.write_standard_output(process_recording_report("slowest later submit", slowest))
+			process_peak_report("slowest later UI submit", frames.metal.submit_peak)
+			process_peak_report("longest later request to render", frames.metal.request_peak)
 		}
 	} else {
 		_ = os.write_standard_output("Inspecteur: Metal Processes: 0 later ready submissions\n")

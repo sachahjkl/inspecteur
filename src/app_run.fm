@@ -330,9 +330,7 @@ readings_wait :: proc(app: ^App, hosts: []^host.Host) -> (timer: bool) {
 	ms    := timer ?due: wake
 	began := time.monotonic_now()
 	platform.wait_event(app.main.win, ms)
-
-	for h in hosts { h.slept = !h.word_due }
-
+	host.hosts_waited(hosts)
 	return timer && time.monotonic_since(began) >= time.Duration(ms) * time.Millisecond
 }
 

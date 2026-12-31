@@ -98,14 +98,17 @@ darwin_metal_process_frames_require_a_submission :: proc(t: ^testing.T) {
 expect_metal_submission_costs :: proc(t: ^testing.T, cold, fast, slow: time.Duration) {
 	metal: Process_Metal
 	// A cold frame exceeds both later samples. Missing recording still leaves presentation data.
+	cold_request_ms :: 32.0 // Startup exceeds both later request intervals.
 	first := Process_Metal_Sample {
 		cpu = {submit_ms = time.duration_milliseconds(cold)},
-		presentation = {drawable_ms = time.duration_milliseconds(cold)},
+		presentation = {drawable_ms = time.duration_milliseconds(cold), request_to_render_ms = cold_request_ms},
 	}
 	process_metal_add(&metal, 0, first)
 	testing.expect_value(t, metal.first.presentation.drawable_ms, first.cpu.submit_ms)
+	testing.expect_value(t, metal.first.presentation.request_to_render_ms, f64(cold_request_ms))
 	testing.expect(t, process_recording_report("first", metal.first) == "Inspecteur: Metal Processes: first: no recording sample\n")
 	testing.expect_value(t, process_metal_mean(&metal, 0).drawable_ms, f64(0))
+	testing.expect_value(t, process_metal_mean(&metal, 0).request_to_render_ms, f64(0))
 
 	// Binary fractions keep the means exact. Reverse the stage costs on the faster frame.
 	drawable\   _ms :: 0.125
@@ -119,15 +122,19 @@ expect_metal_submission_costs :: proc(t: ^testing.T, cold, fast, slow: time.Dura
 	peak_record\   _ms :: 0.375
 	other_record\  _ms :: 0.75
 	allocations :: 2 // Two new upload buffers distinguish the peak from the reuse-only frame.
+	// The longer UI submission follows the shorter request interval.
+	short_request\ _ms :: 2.0
+	long_request\  _ms :: 10.0
+	mean_request\  _ms :: 6.0 // Exclude the cold request.
 	peak := Process_Metal_Sample {
 		cpu = {draw_ms = peak_draw_ms, submit_ms = time.duration_milliseconds(slow)},
-		presentation = {drawable_ms, intermediate_ms, compose_ms, commit_ms},
+		presentation = {drawable_ms, short_request_ms, intermediate_ms, compose_ms, commit_ms},
 		recorded = true, record_ms = peak_record_ms, allocation_ms = peak_allocation_ms, buffer_allocations = allocations,
 	}
 	// The faster submit has a larger drawable cost and a longer recording.
 	other := Process_Metal_Sample {
 		cpu = {draw_ms = other_draw_ms, submit_ms = time.duration_milliseconds(fast)},
-		presentation = {commit_ms, compose_ms, intermediate_ms, drawable_ms},
+		presentation = {commit_ms, long_request_ms, compose_ms, intermediate_ms, drawable_ms},
 		recorded = true, record_ms = other_record_ms, buffer_reuses = allocations,
 	}
 	later := [other, peak]
@@ -138,24 +145,40 @@ expect_metal_submission_costs :: proc(t: ^testing.T, cold, fast, slow: time.Dura
 	outer_mean :: 0.5625 // Drawable and commit exchange costs.
 	inner_mean :: 0.375 // Intermediate texture and composition exchange costs.
 	testing.expect_value(t, mean.drawable_ms, f64(outer_mean))
+	testing.expect_value(t, mean.request_to_render_ms, f64(mean_request_ms))
 	testing.expect_value(t, mean.intermediate_ms, f64(inner_mean))
 	testing.expect_value(t, mean.compose_ms, f64(inner_mean))
 	testing.expect_value(t, mean.commit_ms, f64(outer_mean))
-	// A tie must not replace the first peak or combine independent maxima.
+	// A third frame ties both peaks and has the longest worker call. Neither peak changes.
+	longest_worker_ms :: 5.0 // Inside the long request, longer than both preceding worker calls.
 	tie := other
 	tie.cpu.submit_ms = peak.cpu.submit_ms
+	tie.presentation.drawable_ms = longest_worker_ms
 	process_metal_add(&metal, len(later) + 1, tie)
-	testing.expect_value(t, metal.peak.cpu.draw_ms, peak.cpu.draw_ms)
-	testing.expect_value(t, metal.peak.cpu.submit_ms, peak.cpu.submit_ms)
-	testing.expect_value(t, metal.peak.presentation.drawable_ms, peak.presentation.drawable_ms)
-	testing.expect_value(t, metal.peak.presentation.intermediate_ms, peak.presentation.intermediate_ms)
-	testing.expect_value(t, metal.peak.presentation.compose_ms, peak.presentation.compose_ms)
-	testing.expect_value(t, metal.peak.presentation.commit_ms, peak.presentation.commit_ms)
-	testing.expect(t, metal.peak.recorded)
-	testing.expect_value(t, metal.peak.record_ms, peak.record_ms)
-	testing.expect_value(t, metal.peak.allocation_ms, peak.allocation_ms)
-	testing.expect_value(t, metal.peak.buffer_allocations, allocations)
-	testing.expect_value(t, metal.peak.buffer_reuses, 0)
+	expect_metal_peak(t, metal.submit_peak, peak)
+	expect_metal_peak(t, metal.request_peak, other)
+	// Reverse the order to exercise replacement of the request peak too.
+	reversed: Process_Metal
+	process_metal_add(&reversed, 0, first)
+	process_metal_add(&reversed, 1, peak)
+	process_metal_add(&reversed, len(later), other)
+	expect_metal_peak(t, reversed.submit_peak, peak)
+	expect_metal_peak(t, reversed.request_peak, other)
+}
+
+expect_metal_peak :: proc(t: ^testing.T, actual, expected: Process_Metal_Sample) {
+	testing.expect_value(t, actual.cpu.draw_ms, expected.cpu.draw_ms)
+	testing.expect_value(t, actual.cpu.submit_ms, expected.cpu.submit_ms)
+	testing.expect_value(t, actual.presentation.drawable_ms, expected.presentation.drawable_ms)
+	testing.expect_value(t, actual.presentation.request_to_render_ms, expected.presentation.request_to_render_ms)
+	testing.expect_value(t, actual.presentation.intermediate_ms, expected.presentation.intermediate_ms)
+	testing.expect_value(t, actual.presentation.compose_ms, expected.presentation.compose_ms)
+	testing.expect_value(t, actual.presentation.commit_ms, expected.presentation.commit_ms)
+	testing.expect_value(t, actual.recorded, expected.recorded)
+	testing.expect_value(t, actual.record_ms, expected.record_ms)
+	testing.expect_value(t, actual.allocation_ms, expected.allocation_ms)
+	testing.expect_value(t, actual.buffer_allocations, expected.buffer_allocations)
+	testing.expect_value(t, actual.buffer_reuses, expected.buffer_reuses)
 }
 
 @(test)

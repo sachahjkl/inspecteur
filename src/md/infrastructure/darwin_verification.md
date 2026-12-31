@@ -17,11 +17,13 @@ presentation time can also mean a dropped frame. Only the independent WindowServ
 Only the separate section capture executable enables Metal clocks. Keep ordinary debug builds, tests and
 the installed release free of these clocks. The application still requires an explicit statistics request.
 Copy numeric samples during the window callback. Format and print them on the shutdown worker.
-Keep the first ready submission, sums for later submissions and the complete slowest later submission.
-Independent stage maxima can describe different frames. Keep the first sample on a tie.
-Measure drawable acquisition, intermediate texture creation, composition and commit on every submission.
-Keep recording and upload allocation costs with that same sample. Missing recording data must remain distinct
-from a measured zero. Recording usually belongs to draw. The four presentation intervals exclude some host work.
+Count only committed frames. A pending drawable can leave the preceding frame's statistics intact.
+Keep the first ready submission separate. For later submissions, keep sums and two complete samples:
+the longest UI submit and the longest interval from drawable request to recording entry. Keep the first sample on a tie.
+The worker's nextDrawable call runs inside the request interval. The interval also includes scheduling and
+the return to the render loop. Adding either duration to UI submission time would misrepresent the work.
+Keep intermediate texture creation, composition, commit, recording and upload allocations with each selected frame.
+Missing recording data must remain distinct from a measured zero. Recording usually belongs to draw.
 Keep the diagnostic prefix on each line so the capture filter can pass only these counters.
 The name cell also exists in Mission Control. Wait for the process counts from a current projection
 after a submission, then require a name cell. Keep a zero draw count as a failure even if later frames draw.

@@ -26,6 +26,10 @@ A retained Trame task link wakes the window and remains valid after the window c
 the link after the endpoint ends. Close admission before flushing preferences. Hold the name until shutdown finishes.
 After the event wait, check for a native close and take any instance request before admitting another reader or frame.
 Check the mailbox before waiting too. A build can consume the wake-only post without taking its request.
+
+The next process sample can shorten the event wait. Let Trame classify that wait for each window.
+Waiting for a Metal drawable is part of an active frame. Treating it as idle restarts the animation clock.
+
 An instance Quit enters normal shutdown directly. A queued window command needs a frame to take effect.
 The cleanup phases still finish or discard work admitted before Quit.
 Refuse a second copy with a different executable identity when it uses the same profile.

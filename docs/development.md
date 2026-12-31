@@ -44,12 +44,14 @@ It uploads the seven PNGs as `inspecteur-native-sections`. These captures show t
 Only this debug executable measures Metal stages. `INSPECTEUR_FRAME_STATS=1` enables the application report.
 The installed window check also requests the report, with the ordinary release build and no stage clocks.
 
-Read `Inspecteur: Metal Processes:` lines as elapsed CPU times. Window totals cover all sections up to the last observation.
+The `Inspecteur: Metal Processes:` window totals cover all sections up to the last observation.
 The handler flags describe the current target. A callback without a valid display time does not establish visibility.
 The WindowServer check compares visible pixels separately.
 
-The first ready Processes submission stands alone. Compare later means with the sample that has the longest later submit.
-`nextDrawable` measures drawable acquisition. The intermediate texture is the staging allocation.
+The first ready Processes submission stands alone. Only committed frames contribute to the timings.
+Compare later means with two complete frames: the longest UI submit and the longest delay from request to render.
+The worker calls `nextDrawable` during that delay. The delay starts at the drawable request and ends when recording starts.
+Do not add either duration to the UI thread's submit time. The intermediate texture is the staging allocation.
 Composition includes conversion and any capture encoding. Commit includes presentation registration and command submission.
 Their sum excludes other host work. Recording normally occurs during draw. Upload buffer allocation is part of recording.
 If recording data is missing, the report omits allocation costs. None of these intervals measures GPU completion or display latency.
