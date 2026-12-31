@@ -3,6 +3,20 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.1] - 2026-12-31 18:26
+
+### Added
+- **Updates on Apple Silicon.** Inspecteur verifies and installs updates to the app bundle. Restart Inspecteur from Settings or the status bar when the update is ready.
+- **Download Inspecteur for Mac.** The site offers a DMG and its SHA-256 checksum for Apple Silicon on macOS 13 or later.
+Apple has not notarized the app. macOS can block the first launch.
+
+### Changed
+- **Choose a download on the home page.** On a desktop, the button downloads the file for your system.
+Use the arrow to choose another file. On mobile, the button opens the full list.
+
+### Fixed
+- **Quit on macOS**: Inspecteur hides its windows as soon as it accepts Quit, while it finishes saving and cleaning up.
+
 ## [0.38.0] - 2026-12-31 04:40
 
 ### Added
@@ -547,6 +561,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.38.1]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.1
 [0.38.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.0
 [0.37.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.37.0
 [0.36.4]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.36.4
