@@ -144,8 +144,10 @@ CPU % is a share of the whole machine: 100 % is every core busy. Preferences: [d
 
 ## Install
 
-- **macOS disk image**: Open `Inspecteur.dmg` and drag Inspecteur to Applications. Use Finder to replace the app when you update it.
-
+- **macOS development build**: On Apple Silicon with macOS 13 or later, get `Inspecteur.dmg` from the
+  [Apple Silicon workflow](https://github.com/sachahjkl/inspecteur/actions/workflows/darwin.yml).
+  Drag Inspecteur to Applications. To update it, replace it with a newer development build in Finder.
+  Stable releases cover Linux and Windows.
 - **Linux archive**: `inspecteur-<version>-linux-x64.tar.gz`, one program. At its first start it offers to install itself
   for the user (or `./inspecteur --install`): the program in `~/.local/share/inspecteur`, its menu entry and its icons. The
   installed copy updates itself from the signed releases (`update.auto`). It needs a Wayland desktop, Vulkan and fontconfig.
@@ -153,13 +155,10 @@ CPU % is a share of the whole machine: 100 % is every core busy. Preferences: [d
 - **Windows archive**: `inspecteur-<version>-windows-x64.zip` (`inspecteur.exe` and console launcher `inspecteur.com`).
   At first start it offers to install itself for the user (`inspecteur --install`) with Start Menu shortcuts and signed
   self-updates. No silent elevation is performed; actions that require Administrator privileges report it plainly.
-- **Nix**: `nix run git+https://github.com/sachahjkl/inspecteur` (Nix 2.27 or later: the flake asks for its submodule,
-  `inputs.self.submodules`; with an older Nix, add `?submodules=1`). A `github:` URL does not bring the submodule: use
-  the `git+https` one. The package brings its desktop entry and icons. On a Linux other than NixOS, a program from Nix
-  finds no Vulkan driver of the system: start it through [nixGL](https://github.com/nix-community/nixGL)
-  (`nix run --impure github:nix-community/nixGL -- inspecteur`).
+- **Nix**: Run `nix run github:sachahjkl/inspecteur`. The flake fetches Trame separately.
+  If Nix cannot find the system Vulkan driver, use [nixGL](https://github.com/nix-community/nixGL).
 
-## Install
+## Installation commands on Linux and Windows
 
 | | |
 |---|---|
