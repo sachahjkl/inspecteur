@@ -1,0 +1,48 @@
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:host"
+
+@(test)
+first_frame_reports_only_the_first_submission :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	main   := &app.main
+	report := &app.first_frame_report
+	report.enabled = true
+
+	turn_gap :: time.Millisecond // Separate the synthetic observations without waiting.
+	requested := time.Monotonic_Instant(turn_gap)
+	first_frame_capture(report, main, requested)
+	testing.expect(t, !report.captured)
+
+	// A held or failed frame can leave statistics from earlier work.
+	host.frame_add(&main.frames, {})
+	held := time.monotonic_advance(requested, turn_gap)
+	first_frame_capture(report, main, held)
+	testing.expect(t, !report.captured)
+
+	// Distinct costs expose a swapped field. No display callback is needed for either value.
+	draw\  _cost :: 2 * time.Millisecond
+	present_cost :: time.Millisecond
+	submitted := time.monotonic_advance(held, draw_cost + present_cost)
+	main.times = {draw = draw_cost, present = present_cost}
+	main.picture_submitted = true
+	first_frame_capture(report, main, submitted)
+	testing.expect(t, report.captured)
+	testing.expect_value(t, report.submitted, submitted)
+	testing.expect_value(t, report.times.draw, draw_cost)
+	testing.expect_value(t, report.times.present, present_cost)
+
+	// A later submission must not replace the first observation or its stage costs.
+	later := time.monotonic_advance(submitted, turn_gap)
+	main.times.draw    += turn_gap
+	main.times.present += turn_gap
+	host.frame_add(&main.frames, {})
+	first_frame_capture(report, main, later)
+	testing.expect_value(t, report.submitted, submitted)
+	testing.expect_value(t, report.times.draw, draw_cost)
+	testing.expect_value(t, report.times.present, present_cost)
+}

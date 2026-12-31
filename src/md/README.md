@@ -32,6 +32,12 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   If enumeration fails, keep the last process list and show [current machine readings](features/machine-publication.md).
   On Linux and Windows the first frame waits up to two seconds for the first reading.
 - The window submits the sample without waiting. It keeps the request stable until the worker returns the reading.
+- `--first-frame` measures the first submission of the main window. A build that only requests a Metal drawable
+  has not submitted a frame. A detached view or a display callback cannot satisfy the measurement.
+  Read the host's `picture_submitted` result inside the main window's `after_frame` callback. This also covers
+  the CPU startup picture. The result belongs to that call, unlike the cumulative frame statistics.
+  Keep the first sample on the window thread and submit the report to the running worker pool without waiting.
+  Use the shutdown worker if the queue cannot accept the sample. Drain the pool before printing the final costs.
 - The window takes sample and GPU results through atomic slots. Mutexes protect the first sample wait and the GPU
   worker's sleep, outside the build. The GPU charts and process figures use the same snapshot.
 - A section's reader: idle while the section is hidden, reading while it is shown.

@@ -1,7 +1,6 @@
 #module inspecteur
 
 #import "std:collections"
-fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:os"
 time :: #import "std:temporal"
@@ -178,6 +177,10 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	if opts.owns && prepared == nil { one_copy_serve(app, opts.owner) }
 
 	t_window := time.monotonic_now()
+	if opts.first_frame {
+		app.first_frame_report = {enabled = true, started = t_main, read = t_read, opened = t_window, after_frame = h.after_frame}
+		h.after_frame = first_frame_after_frame
+	}
 	// (the window as it was left: its size, maximized or not; its place too where the system lets a program set it)
 	prefs_page.placement_restore(&app.placement, &app.prefs, win)
 	quit := shell_window_take(app)
@@ -186,11 +189,6 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 		if !platform.is_closed(win) {
 			screen_follow(app)
 			host.host_frame(h)
-			if opts.first_frame {
-				// (a tool reads it: the end of the first frame, then where the time went since main)
-				ms :: proc(a, b: time.Monotonic_Instant) -> f64 { return time.duration_milliseconds(time.monotonic_diff(a, b)) }
-				_ = os.write_standard_output(fmt.temp("first-frame {} read {:.1f} window {:.1f} frame {:.1f} (draw {:.1f}, present {:.1f})\n", time.instant_to_unix_nanoseconds(time.instant_now()), ms(t_main, t_read), ms(t_read, t_window), ms(t_window, time.monotonic_now()), time.duration_milliseconds(h.times.draw), time.duration_milliseconds(h.times.present)))
-			}
 		}
 	}
 	// (the views' windows are the main window's: host_frame builds them right after each of its frames, so they show
@@ -221,10 +219,6 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 		}
 	}
 
-	if opts.first_frame {
-		mean :: proc(d: time.Duration, n: int) -> f64 { return n > 0 ?time.duration_milliseconds(d) / f64(n): 0 }
-		_ = os.write_standard_output(fmt.temp("costs: {} samples, {:.2f} ms each; {} frames, {:.2f} ms each\n", app.refreshes, mean(app.refresh_time, app.refreshes), app.frames, mean(app.frame_time, app.frames)))
-	}
 	shell_close_readers(app)
 	app_windows_clear(app)
 	collections.destroy(&app.windows)

@@ -17,8 +17,8 @@ USAGE :: `inspecteur: what runs on this computer
   inspecteur                  the window
   inspecteur --section name   the window, on a section: "mission control", processes, performance, services, startup, connections,
                               information (the desktop entry's actions)
-  inspecteur --first-frame    the window; prints when its first frame was drawn (unix time, ns) and where the
-                              time went, then at the end what a sample and a frame cost (for inspecteurtool bench)
+  inspecteur --first-frame    report the main window's first submission (Unix time in ns) and its timing
+                              on exit, report the average time per sample and per frame
   inspecteur --demo           the window, with made-up processes, devices, services and sockets in place of the
                               system's (the pictures of the documentation: inspecteurtool shots); it acts on nothing
   inspecteur --setup          the window, the install's dialog open

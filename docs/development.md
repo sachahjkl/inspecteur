@@ -137,8 +137,8 @@ no session bus. `live`'s own pictures (of the real machine) stay in `build/live`
 
 ## Measures
 
-`inspecteur --first-frame` prints when its first frame was drawn and where the time went (reading `/proc`, opening the
-window, the first frame), and at the end what a sample and a frame cost. `bench` reads it. On the author's machine (16
+`inspecteur --first-frame` reports the first submission of the main window and its timing (reading `/proc`, opening the
+window, the first frame). At the end it reports what a sample and a frame cost. `bench` reads both lines. On the author's machine (16
 cores, NVIDIA 595, about 200 processes):
 
 | | |

@@ -25,6 +25,9 @@ the return to the render loop. Adding either duration to UI submission time woul
 Keep intermediate texture creation, composition, commit, recording and upload allocations with each selected frame.
 Missing recording data must remain distinct from a measured zero. Recording usually belongs to draw.
 Keep the diagnostic prefix on each line so the capture filter can pass only these counters.
+Run the capture with `--first-frame`. The same window must report one first submission before the final costs.
+Check both lines after the process exits, without forwarding the rest of the log. This exercises the report worker
+and the Processes callback together. A delayed drawable must preserve both.
 The name cell also exists in Mission Control. Wait for the process counts from a current projection
 after a submission, then require a name cell. Keep a zero draw count as a failure even if later frames draw.
 Report a missing submission separately from a submitted frame with no draws. In the latter case the first

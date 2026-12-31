@@ -54,7 +54,7 @@ capture_sections :: proc() -> string {
 	defer _ = os.close(log)
 	executable := os.absolute_path(SECTION_EXECUTABLE, context.temp_allocator) or { return "cannot resolve the debug app" }
 	child := os.process_start({
-			command = {executable, "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window",
+			command = {executable, "--first-frame", "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window",
 				"--pref", "services.manager=system"},
 			working_dir = root, stdout = log, stderr = log, kill_tree = true,
 			env = {fmt.temp("HOME={}", root), fmt.temp("TMPDIR={}", root), "PATH=/usr/bin:/bin", fmt.temp("TRAME_DEVTOOLS={}", port), "INSPECTEUR_FRAME_STATS=1"},
@@ -136,15 +136,27 @@ capture_close :: proc(client: ^cdp.Client, child: ^os.Process, exited: ^bool, lo
 	data     := os.read_entire_file(log_path, context.temp_allocator) or { return "cannot read the section test log" }
 	text     := string(data)
 	reported := false
+	first_frame, costs: bool
 
 	// The rest of the log can include the DevTools socket and data from this Mac.
 	for line in strings.lines_iterator(&text) {
+		if strings.has_prefix(line, "first-frame ") {
+			if first_frame do return "the debug app reported its first submission twice"
+			first_frame = true
+		}
+		if strings.has_prefix(line, "costs: ") {
+			if !first_frame do return "the debug app reported costs before its first submission"
+			if costs do return "the debug app reported final costs twice"
+			costs = true
+		}
 		if !strings.has_prefix(line, "Inspecteur: Metal Processes: ") do continue
 		_        = os.write_standard_output(fmt.temp("{}\n", line))
 		reported = true
 	}
 
 	if !toolbox.succeeded(state) do return fmt.temp("the debug app exited with code {}, signal {}", state.exit_code, state.signal)
+	if !first_frame do return "missing first submission report from the debug app"
+	if !costs do return "missing final costs from the debug app"
 	if !reported do return "missing Metal counters for Processes"
 	return ""
 }

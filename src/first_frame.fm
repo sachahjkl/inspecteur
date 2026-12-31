@@ -1,0 +1,54 @@
+#module inspecteur
+
+fmt :: #import "std:format"
+#import "std:os"
+time :: #import "std:temporal"
+#import "trame:host"
+#import "trame:ui"
+
+First_Frame_Report :: struct {
+	enabled, captured, queued:        bool,
+	started, read, opened, submitted: time.Monotonic_Instant,
+	times:       host.Host_Times,
+	after_frame: proc(h: ^host.Host),
+}
+
+first_frame_capture :: proc(report: ^First_Frame_Report, main: ^host.Host, now: time.Monotonic_Instant) {
+	if report.captured || !main.picture_submitted do return
+	report.submitted = now
+	report.times     = main.times
+	report.captured  = true
+}
+
+// The main host calls this after its picture and before it draws its detached views.
+first_frame_after_frame :: proc(h: ^host.Host) {
+	app    := (^App)(h.user)
+	report := &app.first_frame_report
+	first_frame_capture(report, h, time.monotonic_now())
+	if report.captured && ui.chore_submit(first_frame_print, report, { urgent = true }) {
+		report.queued = true
+		h.after_frame = report.after_frame
+	}
+	if report.after_frame != nil { report.after_frame(h) }
+}
+
+first_frame_print :: proc(data: rawptr) {
+	report := (^First_Frame_Report)(data)
+	// Project wall time back to the observation. Queue latency must not enter the benchmark.
+	elapsed := time.monotonic_since(report.submitted)
+	stamp   := time.instant_to_unix_nanoseconds(time.instant_now()) - i128(time.duration_nanoseconds(elapsed))
+	ms :: proc(a, b: time.Monotonic_Instant) -> f64 { return time.duration_milliseconds(time.monotonic_diff(a, b)) }
+	_ = os.write_standard_output(fmt.temp("first-frame {} read {:.1f} window {:.1f} frame {:.1f} (draw {:.1f}, present {:.1f})\n",
+			stamp, ms(report.started, report.read), ms(report.read, report.opened), ms(report.opened, report.submitted),
+			time.duration_milliseconds(report.times.draw), time.duration_milliseconds(report.times.present)))
+}
+
+// The stopped pool has printed every accepted report. Only an unqueued sample needs a final write.
+first_frame_finish :: proc(app: ^App) {
+	report := &app.first_frame_report
+	if !report.enabled do return
+	if report.captured && !report.queued { first_frame_print(report) }
+	mean :: proc(d: time.Duration, n: int) -> f64 { return n > 0 ?time.duration_milliseconds(d) / f64(n): 0 }
+	_ = os.write_standard_output(fmt.temp("costs: {} samples, {:.2f} ms each; {} frames, {:.2f} ms each\n",
+			app.refreshes, mean(app.refresh_time, app.refreshes), app.frames, mean(app.frame_time, app.frames)))
+}

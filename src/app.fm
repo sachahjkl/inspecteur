@@ -117,6 +117,7 @@ App :: struct {
 	props_lists:  [Props_Tab]ui.Virtual_List,
 	announcer:    ui.Announcer, // what a finished act says (copied)
 	status:       ui.Status_Line, // a message for the status bar (ui.status_say)
+	first_frame_report: First_Frame_Report,
 	// what the samples and the frames cost (--first-frame prints it at the end: the tools measure the program)
 	refresh_time, frame_time: time.Duration,
 	refreshes, frames:        int,

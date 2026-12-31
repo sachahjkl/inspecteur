@@ -69,6 +69,7 @@ shell_stop_workers :: proc(data: rawptr) {
 	connections_stop(&app.connections)
 	shell_finish_devtools(app)
 	if !ui.chores_stop() { cli.exit(.Failed) }
+	first_frame_finish(app)
 	prefs_page.updates_stop(&app.updates)
 	prefs_page.install_end_finish(&app.install)
 	one_copy_stop(app)

@@ -23,7 +23,7 @@ DARWIN_SHELL_USAGE :: `inspecteur: what runs on this computer
   inspecteur                         open the window
   inspecteur --section name          show "mission control", processes, performance, services, startup, connections, or information
   inspecteur --demo                  use sample data instead of this computer's data
-  inspecteur --first-frame           print first-frame diagnostics
+  inspecteur --first-frame           report the main window's first submission and its timing
   inspecteur --status                check whether the running copy answers
   inspecteur --quit                  ask the running copy to close
   inspecteur prefs                   list preferences
@@ -160,6 +160,7 @@ darwin_shell_stop_workers :: proc(data: rawptr) {
 	shell_finish_devtools(app)
 	// The shutdown watchdog owns the deadline, including for chores blocked in disk or IOKit calls.
 	if !ui.chores_stop(bound = 0) { cli.exit(.Failed) }
+	first_frame_finish(app)
 
 	for h := app.shared.hosts; h != nil; h = h.next {
 		if !ui.post_discard_closed(&h.state) { cli.exit(.Failed) }
