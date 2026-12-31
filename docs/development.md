@@ -37,12 +37,13 @@ FORMULA_TEST_FILTER=darwin_startup_ ./build/inspecteurtool test application
 ```
 
 The [Apple Silicon workflow](../.github/workflows/darwin.yml) uses `capture-darwin` on a disposable macOS 26 runner.
-It builds `build/inspecteur-sections` with `TRAME_FRAME_TIMINGS=true` and drives it through Trame DevTools.
+It builds `build/inspecteur-sections` with `--release` and `TRAME_FRAME_TIMINGS=true`, without `DEBUG=true`.
+It drives the executable through Trame DevTools.
 It waits for native readings in all seven sections and checks the app's own loopback listener.
 It uploads the seven PNGs as `inspecteur-native-sections`. These captures show the runner's live readings.
 
-Only this debug executable measures Metal stages. `INSPECTEUR_FRAME_STATS=1` enables the application report.
-The installed window check also requests the report, with the ordinary release build and no stage clocks.
+Only the section capture executable measures Metal stages. Ordinary debug and release builds and tests omit the stage clocks.
+`INSPECTEUR_FRAME_STATS=1` enables the application report. The installed window check also requests the report.
 
 The `Inspecteur: Metal Processes:` window totals cover all sections up to the last observation.
 The handler flags describe the current target. A callback without a valid display time does not establish visibility.

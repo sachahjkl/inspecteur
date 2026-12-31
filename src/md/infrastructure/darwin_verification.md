@@ -14,8 +14,9 @@ Never assign a callback to a page or frame, or wait for pending callbacks at shu
 Keep the handler check and installation flags with the last window totals. A callback without a valid
 presentation time can also mean a dropped frame. Only the independent WindowServer check proves visible pixels.
 
-Only the separate section capture executable enables Metal clocks. Keep ordinary debug builds, tests and
-the installed release free of these clocks. The application still requires an explicit statistics request.
+Only the separate section capture executable enables Metal clocks. Build it with `--release` and omit `DEBUG=true`
+so the measurements exclude debug costs. Keep ordinary debug and release builds and tests free of these clocks.
+The application still requires an explicit statistics request.
 Copy numeric samples during the window callback. Format and print them on the shutdown worker.
 Count only committed frames. A pending drawable can leave the preceding frame's statistics intact.
 Keep the first ready submission separate. For later submissions, keep sums and two complete samples:
@@ -31,7 +32,7 @@ and the Processes callback together. A delayed drawable must preserve both.
 The name cell also exists in Mission Control. Wait for the process counts from a current projection
 after a submission, then require a name cell. Keep a zero draw count as a failure even if later frames draw.
 Report a missing submission separately from a submitted frame with no draws. In the latter case the first
-frame's instance and batch counts distinguish empty content from a rejected group. Do not copy the debug
+frame's instance and batch counts distinguish empty content from a rejected group. Do not copy the application
 log to CI: it can contain process names and the private DevTools endpoint.
 Run each table initializer against the production registry and an empty profile. A saved layout can hide a missing default.
 Check the app's native signal dispatch with one owned child. A stale start stamp must leave the child alive.
@@ -42,7 +43,7 @@ Report only the read result, parser stage, line and column tab count on failure.
 Probe the live Darwin network reader on a worker. Require a named loopback interface in the inventory and a matching counter record.
 Zero traffic is valid. Report only fixed failure messages, with no machine data.
 
-Capture all seven sections from a separate debug app on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.
+Capture all seven sections from the dedicated release executable on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.
 Wait for evidence of a published result in each section before taking its picture. Some providers have valid empty results or report limited access.
 For Performance, require both the CPU graph and a rendered network interface row from the live snapshot.
 Lock Services to the system domain in the capture profile. Require a current, successful projection with visible jobs.
@@ -54,7 +55,7 @@ Use the app's own DevTools listener to make a connection observable. Never chang
 Close through the checked DevTools connection and verify normal exit. On failure, stop only the child that the tool started.
 
 Verify the release bundle independently. Trame installs from the mounted image into a temporary directory, verifies its signature,
-runs the version command, then checks the native window and its closure. Keep the decorated installed window separate from the debug section captures.
+runs the version command, then checks the native window and its closure. Keep the decorated installed window separate from the section captures.
 Launch with a process serial number and a fresh profile. Require the Processes section to show rows
 from the current reading and projection. A first frame, a pending search or the Settings page cannot pass.
 The images contain live readings from a disposable runner. They belong in CI artifacts, not in the repository or on the public site.

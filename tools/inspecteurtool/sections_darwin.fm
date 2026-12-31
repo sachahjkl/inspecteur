@@ -38,7 +38,7 @@ capture_darwin :: proc(_: []string) -> cli.Exit {
 	}
 	version, code := toolbox.capture({"/usr/bin/sw_vers", "-productVersion"})
 	if code != 0 || !strings.has_prefix(version, "26.") do return toolbox.done("capture-darwin requires macOS 26")
-	if !build_app(SECTION_EXECUTABLE) do return .Failed
+	if !build_app(SECTION_EXECUTABLE, release = SECTION_RELEASE) do return .Failed
 	return toolbox.done(capture_sections())
 }
 
@@ -52,13 +52,13 @@ capture_sections :: proc() -> string {
 	log_path := fmt.temp("{}/app.log", root)
 	log      := os.open(log_path, { .Write, .Create, .Inheritable }) or { return "cannot open the section test log" }
 	defer _ = os.close(log)
-	executable := os.absolute_path(SECTION_EXECUTABLE, context.temp_allocator) or { return "cannot resolve the debug app" }
+	executable := os.absolute_path(SECTION_EXECUTABLE, context.temp_allocator) or { return "cannot resolve the section capture executable" }
 	child := os.process_start({
 			command = {executable, "--first-frame", "--section", "processes", "--pref", "general.language=en", "--pref", "general.messages=window",
 				"--pref", "services.manager=system"},
 			working_dir = root, stdout = log, stderr = log, kill_tree = true,
 			env = {fmt.temp("HOME={}", root), fmt.temp("TMPDIR={}", root), "PATH=/usr/bin:/bin", fmt.temp("TRAME_DEVTOOLS={}", port), "INSPECTEUR_FRAME_STATS=1"},
-		}) or { return "cannot start the debug app" }
+		}) or { return "cannot start the section capture executable" }
 	exited := false
 	defer {
 		if !exited {
@@ -68,11 +68,11 @@ capture_sections :: proc() -> string {
 		_ = os.process_close(&child)
 	}
 	websocket := wait_for_socket(log_path, port)
-	if websocket == "" do return "the debug app did not announce its DevTools socket"
-	client := cdp.open(port, websocket) or { return "cannot connect to the debug app's DevTools socket" }
+	if websocket == "" do return "the capture app did not announce its DevTools socket"
+	client := cdp.open(port, websocket) or { return "cannot connect to the capture app's DevTools socket" }
 	defer cdp.close(&client)
 	cdp.set_read_limit(&client, CAPTURE_READ_WAIT)
-	if !cdp.wait_name(&client, CAPTURE_SECTIONS[0].sidebar, SECTION_READER_WAIT) do return "the debug app did not show the sidebar"
+	if !cdp.wait_name(&client, CAPTURE_SECTIONS[0].sidebar, SECTION_READER_WAIT) do return "the capture app did not show the sidebar"
 
 	for section in CAPTURE_SECTIONS {
 		if !cdp.click_name(&client, section.sidebar) { return fmt.temp("cannot select {}", section.file_name) }
@@ -129,10 +129,10 @@ capture_sections :: proc() -> string {
 
 @(private = "file")
 capture_close :: proc(client: ^cdp.Client, child: ^os.Process, exited: ^bool, log_path: string) -> string {
-	if !cdp.send(client, "Browser.close") do return "cannot ask the debug window to close"
+	if !cdp.send(client, "Browser.close") do return "cannot ask the capture window to close"
 	state, err := os.process_wait(child, toolbox.PROGRAM_END_WAIT)
 	exited^     = state.exited
-	if err != .None || !state.exited do return fmt.temp("waiting for the debug app failed: {}", err)
+	if err != .None || !state.exited do return fmt.temp("waiting for the capture app failed: {}", err)
 	data     := os.read_entire_file(log_path, context.temp_allocator) or { return "cannot read the section test log" }
 	text     := string(data)
 	reported := false
@@ -141,12 +141,12 @@ capture_close :: proc(client: ^cdp.Client, child: ^os.Process, exited: ^bool, lo
 	// The rest of the log can include the DevTools socket and data from this Mac.
 	for line in strings.lines_iterator(&text) {
 		if strings.has_prefix(line, "first-frame ") {
-			if first_frame do return "the debug app reported its first submission twice"
+			if first_frame do return "the capture app reported its first submission twice"
 			first_frame = true
 		}
 		if strings.has_prefix(line, "costs: ") {
-			if !first_frame do return "the debug app reported costs before its first submission"
-			if costs do return "the debug app reported final costs twice"
+			if !first_frame do return "the capture app reported costs before its first submission"
+			if costs do return "the capture app reported final costs twice"
 			costs = true
 		}
 		if !strings.has_prefix(line, "Inspecteur: Metal Processes: ") do continue
@@ -154,9 +154,9 @@ capture_close :: proc(client: ^cdp.Client, child: ^os.Process, exited: ^bool, lo
 		reported = true
 	}
 
-	if !toolbox.succeeded(state) do return fmt.temp("the debug app exited with code {}, signal {}", state.exit_code, state.signal)
-	if !first_frame do return "missing first submission report from the debug app"
-	if !costs do return "missing final costs from the debug app"
+	if !toolbox.succeeded(state) do return fmt.temp("the capture app exited with code {}, signal {}", state.exit_code, state.signal)
+	if !first_frame do return "missing first submission report from the capture app"
+	if !costs do return "missing final costs from the capture app"
 	if !reported do return "missing Metal counters for Processes"
 	return ""
 }

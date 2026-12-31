@@ -7,21 +7,30 @@ toolbox :: #import "trame:toolbox"
 @(test)
 inspecteur_darwin_build_uses_the_macos_sdk :: proc(t: ^testing.T) {
 	testing.expect(t, .Darwin in toolbox.project_systems(project()))
+	testing.expect(t, SECTION_RELEASE, "The section capture must measure optimised code.")
 	timing_define :: "TRAME_FRAME_TIMINGS=true" // Only the section capture pays for Metal clocks.
 
-	for output in [PROGRAM, SECTION_EXECUTABLE] {
-		debug := toolbox.formula_build_plan(darwin_build_options(output))
-		testing.expect_value(t, slice.contains(debug.compile_cmd, timing_define), output == SECTION_EXECUTABLE)
+	builds := []struct { output: string, release, test, timings: bool } {
+		{output = SECTION_EXECUTABLE, release = SECTION_RELEASE, timings = true},
+		{output = PROGRAM},
+		{output = PROGRAM, release = true},
+		{output = "build/test_some", test = true},
+		{output = SECTION_EXECUTABLE},
+		{output = SECTION_EXECUTABLE, release = true, test = true},
 	}
 
-	for test in [false, true] {
-		options := darwin_build_options("build/build_plan", release = !test, test = test)
+	for build in builds {
+		options := darwin_build_options(build.output, release = build.release, test = build.test)
 		plan    := toolbox.formula_build_plan(options)
 		testing.expect(t, slice.contains(plan.compile_cmd, "darwin"))
-		testing.expect(t, !slice.contains(plan.compile_cmd, timing_define))
-		testing.expect_value(t, slice.contains(plan.compile_cmd, "--test"), test)
-		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DARWIN_DESKTOP_TEST=true"), test)
-		testing.expect_value(t, slice.contains(plan.compile_cmd, "TOOLKIT_BLOCKING_CHECK=true"), test)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, timing_define), build.timings)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "--release"), build.release)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "DEBUG=true"), !build.release)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "--test"), build.test)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DARWIN_DESKTOP_TEST=true"), build.test)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "TOOLKIT_BLOCKING_CHECK=true"), build.test)
+		testing.expect(t, slice.contains(plan.compile_cmd, "TRAME_DEVTOOLS=true"))
+		testing.expect(t, slice.contains(plan.link_cmd, build.output))
 		testing.expect(t, slice.contains(plan.link_cmd, "-mmacosx-version-min=13.0"))
 
 		for framework in ["AppKit", "Metal", "IOKit", "Security"] {

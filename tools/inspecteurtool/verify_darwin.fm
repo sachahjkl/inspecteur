@@ -14,7 +14,7 @@ SUITE_TEMP_DIRECTORY :: "/private/tmp" // Use a short socket path without the /t
 platform_commands :: proc(commands: ^collections.Array(toolbox.Command)) {
 	_ = collections.append_slice(commands, []toolbox.Command {
 			{name = "verify-darwin", usage = ": run the native macOS test groups with exact totals", run = verify_darwin, checked = true},
-			{name = "capture-darwin", usage = ": capture all seven sections of the debug app on a GitHub macOS runner", run = capture_darwin, checked = true},
+			{name = "capture-darwin", usage = ": capture all seven sections with Metal timings on a GitHub macOS runner", run = capture_darwin, checked = true},
 		})
 }
 
