@@ -6,19 +6,23 @@ Do not initialize the executable installer, even when the window fails to open.
 Prepare the optional DevTools server on the startup worker. The window submits it after attachment.
 An unopened window can still own a prepared server. Detach it with the interface state and finish it
 on the shutdown worker before stopping the queue that runs its startup.
-Close every host's post queue and invalidate native panels on the interface thread before waiting for a worker.
-A publisher can be waiting for ring space, including a publisher targeting a detached view.
-After accepting closure, keep the main window's placement before hiding it.
-Hide all visible hosts before starting the shutdown worker so the windows disappear while cleanup runs.
-Keep the native windows and their states alive until the existing destruction step.
+After admitting shutdown, cancel activation and capture the main window's placement.
+Withdraw all hosts before starting the shutdown worker. Trame closes every post queue before revoking native panel
+ownership and ordering out the windows. This also releases a publisher waiting for ring space in a detached window.
+Keep the native windows, states and render surfaces alive until retirement.
 While a worker owns the closed states, AppKit pumps native completions but builds no frames.
 Stop the launch endpoint's admission and all other direct publishers before discarding queued replies.
 Loss callbacks release replies while their receivers still exist.
 On the interface thread, detach the process display and the views, palette, and file picker stores before closing hosts.
 The cleanup worker finishes detached writes and releases process projections before the sampler's backing data.
 Use the same order if launch attachment fails or only preloaded storage exists.
-Bound both worker phases while AppKit processes native completions. Budget for launch admission,
-an in-flight read-only launchd request, and local writes. Disk and IOKit calls have no reliable deadline of their own.
+After the publishers stop, retire the main host on the interface thread. If a font borrow delays retirement,
+wait on the shutdown worker while AppKit processes native completions. Finish the host on the interface thread.
+Share one 10-second budget from the start of close through host retirement and final cleanup. Budget for launch
+admission, an in-flight read-only launchd request, and local writes. Disk and IOKit calls have no reliable deadline.
+Arm Trame's watchdog before withdrawal. Keep it armed across native destruction and through the last shutdown
+worker, including the LaunchServices restart request. The workers inherit its deadline.
+If Trame refuses admission, leave the close state untouched. A retry uses the same deadline.
 If an admitted shutdown times out, exit with status 124 without releasing the worker's dependencies.
 
 Use the shared App, settings, section views and launch wire format. The launch worker serves the owner before AppKit starts.
@@ -60,12 +64,13 @@ Keep the common preferences and saved section. Do not offer the Windows Task Man
 
 ## Updates
 
-Start Trame's updater on the startup worker with the live profile. The demo has no updater.
+Start Trame's updater on the startup worker after the profile reaches its final address in App. The demo has no updater.
 Attach a retained wake link once the window opens. Check the latest published state even if the updater reported
 before the link was attached. Let Trame check bundle eligibility, validate the signed disk image and install the whole app.
 The interface reads status and queues requests. Release the wake link on the shutdown worker after stopping the updater.
 
 Only an installed update can request a restart. Follow the normal window close and storage cleanup.
+Cancel the restart if the preference writer reports failure after joining. A preference warning can already be visible.
 Release the single-instance endpoint before `host.program_end` requests LaunchServices to open the installed bundle.
 If the endpoint still belongs to the old process, the new executable cannot acquire it.
 

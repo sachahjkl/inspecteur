@@ -2,15 +2,16 @@
 
 #import "trame:host"
 #import "trame:instance"
+#import "trame:ui"
 
 shell_demo_preroll :: proc(_: ^App) {}
 
 shell_sample_before_open :: proc(_: ^App) {}
 
-shell_open_failed :: proc(app: ^App, opened: bool, _: ^instance.Owner) {
+shell_open_failed :: proc(app: ^App) {
 	shell_quiesce(app, started = false)
 	shell_detach_storage(app)
-	if opened { host.host_close(&app.main) }
+	shell_close_host(app)
 }
 
 shell_close_readers :: proc(app: ^App) {
@@ -22,4 +23,29 @@ shell_destroy_views :: proc(_: ^App) {}
 
 shell_destroy_palette :: proc(_: ^App) {}
 
-shell_destroy_readings :: proc(_: ^App) {}
+shell_finish :: proc(app: ^App, started: bool, owner: ^instance.Owner = nil) -> bool {
+	_ = owner
+	if started {
+		connections_destroy(&app.connections)
+		services_destroy(&app.services)
+		startup_destroy(&app.startup)
+	}
+	Finish :: struct { app: ^App, ok: bool }
+	finish := Finish {.app}
+	// AppKit can run native completions while the worker closes the program logger.
+	push_context (logger = Logger {}) {
+		shutdown_wait(proc(data: rawptr) {
+				finish   := (^Finish)(data)
+				app      := finish.app
+				finish.ok = process_frames_finish(&app.process_frames)
+				ui.storage_close_finish(&app.storage_close)
+				process_view_destroy(app)
+				// The catalog, process list and rankings borrow one arena owned by the sampler.
+				sampling_destroy(&app.sampling)
+				machine_destroy(&app.machine)
+				shell_instance_stop(&app.darwin_instance)
+				if app.start != nil { host.program_end(app.start) }
+			}, &finish)
+	}
+	return finish.ok
+}

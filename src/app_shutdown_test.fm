@@ -1,0 +1,245 @@
+#module inspecteur
+
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:base"
+#import "trame:config"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+prefs_writer_wakes_idle_window :: proc(t: ^testing.T) {
+	path := fmt.temp("{}/prefs", testkit.temp_folder(t, "inspecteur-writer-wake"))
+	if !testing.expect_value(t, os.make_directory(path), os.Error.None) do return
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	Fixture :: struct { app: ^App, path: string }
+	fixture := Fixture {.app, .path}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			prefs   := config.prefs_make()
+			app_prepare_profile(fixture.app, &prefs, {files = {prefs = fixture.path}})
+		}, &fixture) do return
+	defer {
+		_ = os.remove(path)
+		admitted, finished := app_shutdown(app, shutdown_deadline(), started = false)
+		testing.expect(t, admitted && finished)
+		ui.status_destroy(&app.status)
+	}
+	size :: [2]int {64, 64} // Only the native event wait and upkeep are used.
+	if !testing.expect(t, host.host_open(&app.main, &app.shared, { title = "Preference writer", .size, headless = true },
+			proc(_: ^host.Host, _: host.Vec2) {})) do return
+	if !testing.expect(t, app_window_attach(app)) do return
+
+	// Simulate the turn when a reading deadline coincides with the wake and suppresses the frame.
+	key :: "test.writer_wake"
+	config.register(&app.prefs, []config.Def {{name = key, kind = .String}})
+	// Exceed Trame's 512-byte inline journal batch so the first offer requests a retry.
+	payload_bytes :: 4096
+	win        := app.main.win
+	writer     := &app.prefs_writer
+	payload, _ := strings.repeat("x", payload_bytes, context.temp_allocator)
+	if !testing.expect_value(t, config.set_string(&app.prefs, key, payload), config.Set_Error.None) do return
+	version := app.prefs.user_version
+	testing.expect(t, writer.wake_bound.load(.Acquire), "the opened main window is bound to the saver")
+	{
+		// Drain other events before the saver can make the refused batch ready.
+		sync.mutex_lock(&writer.file.saver.mutex)
+		defer sync.mutex_unlock(&writer.file.saver.mutex)
+		app_step(app, .Wait)
+		_ = platform.poll_events(win, false)
+		_ = platform.take_paint_request(win)
+		_ = platform.take_wake(win)
+	}
+	if !testing.expect(t, writer.version != version, "the initial offer was refused") do return
+
+	warning := i18n.tr("The preferences cannot be written")
+	expired: bool
+	wake_bound_ms :: 10000 // Allow the saver to retry and report the failure on a busy runner.
+	platform.wait_deadline_set(wake_bound_ms, proc(user: rawptr) { (^bool)(user)^ = true }, &expired)
+	defer platform.wait_deadline_clear(&expired)
+
+	for !expired && (writer.version != version || app.status.text != warning) {
+		platform.wait_event(win)
+		if expired do break
+		_ = platform.poll_events(win, false)
+		_ = platform.take_paint_request(win)
+		_ = platform.take_wake(win)
+
+		retrying := writer.version != version
+		if retrying { sync.mutex_lock(&writer.file.saver.mutex) }
+		app_step(app, .Wait)
+		if retrying { sync.mutex_unlock(&writer.file.saver.mutex) }
+	}
+
+	if !testing.expect(t, !expired, "ordinary wakes deliver the retry and failure before the deadline") do return
+	testing.expect_value(t, writer.version, version)
+	testing.expect_value(t, app.status.text, warning)
+	ui.status_destroy(&app.status)
+	app_step(app, .Wait)
+	testing.expect_value(t, app.status.text, "")
+	testing.expect_value(t, app.frames, 0)
+}
+
+@(test)
+shell_shutdown_watchdog_covers_native_destroy :: proc(t: ^testing.T) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	window_size :: [2]int {64, 64} // Only the offscreen host lifecycle is needed.
+	opened := host.host_open(&app.main, &app.shared, {title = "Shutdown watchdog", size = window_size, headless = true},
+		proc(_: ^host.Host, _: host.Vec2) {})
+	if !testing.expect(t, opened) do return
+	defer if app.main.win != nil { _ = host.host_close(&app.main) }
+
+	Destroy_Probe :: struct { deadline: time.Monotonic_Instant, called, nested: bool }
+	probe := Destroy_Probe {deadline = shutdown_deadline()}
+	_, _ = platform.window_on_destroy(app.main.win, proc(_: ^platform.Window, data: rawptr) {
+			probe       := (^Destroy_Probe)(data)
+			probe.called = true
+			probe.nested = platform.shutdown_begin(probe.deadline)
+			if probe.nested { defer platform.shutdown_end() }
+		}, &probe)
+	{
+		if !testing.expect(t, platform.shutdown_begin(probe.deadline)) do return
+		defer platform.shutdown_end()
+		admitted, _ := app_shutdown(app, probe.deadline, started = false)
+		testing.expect(t, !admitted && !app.closing && app.main.win != nil &&
+			app.main.close_phase == .Open && !probe.called, "refusal leaves the host open for retry")
+	}
+
+	admitted, finished := app_shutdown(app, probe.deadline, started = false)
+	testing.expect(t, admitted && finished && app.main.win == nil, "retry closes the host")
+	testing.expect(t, probe.called && !probe.nested, "the native destructor cannot admit a second watchdog")
+	if testing.expect(t, platform.shutdown_begin(probe.deadline), "the final worker returned and the watchdog ended") {
+		defer platform.shutdown_end()
+	}
+}
+
+@(test)
+shell_shutdown_preferences_cancel_restart_after_warning :: proc(t: ^testing.T) {
+	shell_shutdown_preferences_case(t, fail_write = true)
+}
+
+@(test)
+shell_shutdown_preferences_keep_restart_after_save :: proc(t: ^testing.T) {
+	shell_shutdown_preferences_case(t, fail_write = false)
+}
+
+@(private = "file")
+shell_shutdown_preferences_case :: proc(t: ^testing.T, fail_write: bool) {
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer config.prefs_destroy(&app.prefs)
+	root      := testkit.temp_folder(t, "inspecteur-restart")
+	path      := fmt.temp("{}/preferences", root)
+	restarted := fmt.temp("{}/restarted", root)
+	if fail_write && !testing.expect_value(t, os.make_directory(path), os.Error.None) do return
+	Restart_Test :: struct { app: ^App, path: string, write_failed: bool, worker: type_of(sync.current_thread_id()) }
+	fixture := Restart_Test {.app, .path}
+	base.interface_thread_mark()
+	interface_thread := sync.current_thread_id()
+	blocking_before  := base.blocking_count_here()
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture       := (^Restart_Test)(data)
+			fixture.worker = sync.current_thread_id()
+			prefs         := config.prefs_make()
+			config.register(&prefs, []config.Def {{name = "shutdown.test", kind = .String}})
+			app_prepare_profile(fixture.app, &prefs, {files = {prefs = fixture.path}})
+		}, &fixture) do return
+	testing.expect(t, fixture.worker != interface_thread, "the preparation ran on a different thread")
+	testing.expect(t, app.prefs.tracking && app.prefs_writer.file.saver.thread != nil, "the writer is ready before the interface opens")
+	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+	testing.expect_value(t, config.set_string(&app.prefs, "shutdown.test", "saved"), config.Set_Error.None)
+	if fail_write {
+		config.user_writer_save(&app.prefs_writer, &app.prefs)
+		shutdown_wait(proc(data: rawptr) {
+				fixture := (^Restart_Test)(data)
+				fixture.write_failed = !config.user_writer_verify(&fixture.app.prefs_writer)
+			}, &fixture, APP_SHUTDOWN_BOUND)
+		testing.expect(t, fixture.write_failed, "the saver reported the refused write")
+	}
+	testing.expect_value(t, config.user_writer_failed(&app.prefs_writer), fail_write)
+	testing.expect(t, !config.user_writer_failed(&app.prefs_writer), "the interface already consumed the warning")
+
+	program := host.Program_Start {
+		allocator  = context.allocator,
+		executable = strings.clone(restarted, context.allocator) or_else "",
+		launch = proc(executable: string, args: []string) -> bool {
+			if platform.is_main_thread() || len(args) != 1 do return false
+			// Leave the marker even on failure so the test detects a refused launch attempt.
+			if os.write_entire_file(executable, transmute([]u8) "restarted") != .None do return false
+			prefs := os.read_entire_file(args[0], context.temp_allocator) or_else nil
+			if strings.contains(string(prefs), "saved") {
+				return os.write_entire_file(executable, transmute([]u8) "saved") == .None
+			}
+			return false
+		},
+	}
+	app.start = &program
+	host.restart_after_exit(&program, {path})
+	if fail_write {
+		app.install.allocator = context.allocator
+		app.install.launch    = strings.clone("test-install-copy", context.allocator) or_else ""
+	}
+	window_size :: [2]int {64, 64} // Only host lifetime matters; keep the offscreen surface small.
+	opened := host.host_open(&app.main, &app.shared, {title = "Incomplete launch", size = window_size, headless = true},
+		proc(_: ^host.Host, _: host.Vec2) {})
+	testing.expect(t, opened)
+	before_close := base.blocking_count_here()
+	if !testing.expect(t, platform.shutdown_begin(shutdown_deadline())) do return
+	defer platform.shutdown_end()
+	shell_open_failed(app)
+	testing.expect(t, app.main.win == nil && app.shared.main == nil, "close the host after launch attachment fails")
+	testing.expect(t, !app.prefs.tracking && app.prefs_writer.file.saver.thread == nil, "join the writer before releasing preferences")
+	testing.expect_value(t, program.restart, !fail_write)
+	testing.expect_value(t, app.install.launch, "")
+	// Avoid starting a real installed copy even if the cancellation assertion failed.
+	if app.install.launch != "" {
+		mem.free(app.install.launch, app.install.allocator)
+		app.install.launch = ""
+	}
+	testing.expect(t, shell_finish(app, started = false))
+	testing.expect_value(t, base.blocking_count_here(), before_close)
+	testing.expect_value(t, os.exists(restarted), !fail_write)
+	if !fail_write {
+		data := os.read_entire_file(restarted, context.temp_allocator) or_else nil
+		testing.expect_value(t, string(data), "saved")
+	}
+}
+
+@(test)
+shell_prepare_profile_keeps_demo_and_memory_modes :: proc(t: ^testing.T) {
+	root := testkit.temp_folder(t, "inspecteur-profile")
+	demo_files := prefs_page.Program_Files {
+		prefs = fmt.temp("{}/preferences", root),
+		views = fmt.temp("{}/views", root),
+	}
+	Profile_Test :: struct { app: ^App, files: prefs_page.Program_Files }
+
+	for files in ([]prefs_page.Program_Files { demo_files, {} }) {
+		app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+		defer mem.free(app, context.allocator)
+		defer config.prefs_destroy(&app.prefs)
+		fixture := Profile_Test {.app, .files}
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				fixture := (^Profile_Test)(data)
+				prefs   := config.prefs_make()
+				config.register(&prefs, []config.Def {{name = "startup.test", kind = .String, default = {s = "kept"}}})
+				app_prepare_profile(fixture.app, &prefs, {demo = true, files = fixture.files})
+			}, &fixture) do return
+		testing.expect_value(t, config.string_of(&app.prefs, "startup.test"), "kept")
+		testing.expect_value(t, app.prefs_writer.file.saver.thread != nil, files.prefs != "")
+		testing.expect(t, !ui.views_set_persistence(&app.views, false), "demo views stay in memory")
+		admitted, finished := app_shutdown(app, shutdown_deadline(), started = false)
+		testing.expect(t, admitted && finished)
+	}
+}

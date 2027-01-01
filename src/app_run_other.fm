@@ -5,7 +5,6 @@
 #import "std:threads"
 time :: #import "std:temporal"
 #import "trame:cli"
-config :: #import "trame:config"
 #import "trame:devtools"
 #import "trame:host"
 #import "trame:instance"
@@ -20,74 +19,100 @@ shell_sample_before_open :: proc(app: ^App) {
 	sample_ask(app)
 }
 
-shell_open_failed :: proc(app: ^App, opened: bool, owner: ^instance.Owner) {
-	shell_end_install_begin(app)
-	Failed_Open :: struct { app: ^App, owner: ^instance.Owner }
-	failure := Failed_Open {.app, .owner}
-	shell_wait_for_cleanup(proc(data: rawptr) {
-			failure := (^Failed_Open)(data)
-			shell_finish_devtools(failure.app)
-			if !ui.chores_stop() { cli.exit(.Failed) }
-			prefs_page.install_end_finish(&failure.app.install)
-			if failure.owner != nil { instance.owner_stop(failure.owner) }
-		}, &failure)
-	sampling_destroy(&app.sampling)
-	machine_destroy(&app.machine)
+shell_open_failed :: proc(app: ^App) {
+	shell_quiesce(app, started = false)
 	shell_destroy_views(app)
 	shell_destroy_palette(app)
-	if opened { host.host_close(&app.main) }
-	shell_finish_storage(app)
+	shell_close_host(app)
 	log.error("cannot open the window or attach its launch service")
 }
 
 shell_close_readers :: proc(app: ^App) {
-	win        := app.main.win
-	app.closing = true
-	app_window_detach(app)
-	if app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, win) }
-	prefs_page.placement_keeper_destroy(&app.placement)
-	shell_end_install_begin(app)
-	shell_wait_for_cleanup(shell_stop_workers, app)
-	// Legacy readers post to the main state. Release their replies while the receiving views still exist.
-	ui.drain_posts(&app.main.state, max(int))
+	shell_quiesce(app, started = true)
 }
 
 @(private = "file")
-shell_end_install_begin :: proc(app: ^App) {
-	for h := app.shared.hosts; h != nil; h = h.next { ui.post_close(&h.state) }
-
+shell_quiesce :: proc(app: ^App, started: bool) {
+	app.closing = true
+	app_window_detach(app)
 	devtools.stop_begin(app.devtools, &app.main.state)
+	if started && app.demo == nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
+	prefs_page.placement_keeper_destroy(&app.placement)
+	host.hosts_withdraw(&app.shared)
 	prefs_page.install_end_begin(&app.install)
+
+	shutdown := Shell_Shutdown {.app, .started}
+	shutdown_wait(shell_stop_workers, &shutdown)
+	// Legacy readers post to the main state. Release their replies while the receiving views still exist.
+	if app.main.win != nil { ui.drain_posts(&app.main.state, max(int)) }
+}
+
+@(private = "file")
+Shell_Shutdown :: struct {
+	app:     ^App,
+	started: bool,
+	owner:   ^instance.Owner,
 }
 
 @(private = "file")
 shell_stop_workers :: proc(data: rawptr) {
-	app := (^App)(data)
-	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.error("the preferences cannot be written") }
-	services_stop(&app.services)
-	startup_stop(&app.startup)
-	connections_stop(&app.connections)
+	shutdown := (^Shell_Shutdown)(data)
+	app      := shutdown.app
+	server   := app.one_copy.server
+	instance.serve_closing_begin(server)
+	if shutdown.started {
+		services_stop(&app.services)
+		startup_stop(&app.startup)
+		connections_stop(&app.connections)
+	}
 	shell_finish_devtools(app)
-	if !ui.chores_stop() { cli.exit(.Failed) }
-	first_frame_finish(app)
 	prefs_page.updates_stop(&app.updates)
+	if !ui.chores_stop(bound = 0) { cli.exit(.Failed) }
+	first_frame_finish(app)
 	prefs_page.install_end_finish(&app.install)
-	one_copy_stop(app)
+	shell_stop_preferences(app)
+
+	// The server must stop borrowing the host before teardown, but still owns the profile name.
+	profile_close_poll :: time.Millisecond // Check promptly without spinning while the endpoint finishes its last request.
+
+	for !instance.serve_closing_done(server) { threads.sleep(profile_close_poll) }
+
+	app.one_copy.serving = false
 }
 
-// No frames remain. Keep the caller's data live until the worker returns.
+shell_finish :: proc(app: ^App, started: bool, owner: ^instance.Owner = nil) -> bool {
+	shutdown := Shell_Shutdown {.app, .started, .owner}
+	// The main thread can dispatch native completions while the worker closes the logger.
+	push_context (logger = Logger {}) {
+		shutdown_wait(shell_finish_worker, &shutdown)
+	}
+	return true
+}
+
 @(private = "file")
-shell_wait_for_cleanup :: proc(work: proc(data: rawptr), data: rawptr) {
-	worker := threads.create_and_start_with_data(data, work, Context {allocator = context.allocator, logger = context.logger})
-	if worker == nil {
-		log.error("cannot start the shutdown worker")
-		cli.exit(.Failed)
+shell_finish_worker :: proc(data: rawptr) {
+	shutdown := (^Shell_Shutdown)(data)
+	app      := shutdown.app
+	logger   := app.start != nil ?app.start.logger: Logger {}
+	push_context (logger = logger) {
+		ui.storage_close_finish(&app.storage_close)
+		if shutdown.started {
+			connections_destroy(&app.connections)
+			services_destroy(&app.services)
+			startup_destroy(&app.startup)
+			journals_destroy(app)
+			catalog_destroy(&app.catalog)
+			sampler_destroy(&app.sampler)
+			ranking_destroy(&app.ranking)
+		}
+		sampling_destroy(&app.sampling)
+		machine_destroy(&app.machine)
+		instance.serve_stop(app.one_copy.server)
+		app.one_copy.server = nil
+		if shutdown.owner != nil { instance.owner_stop(shutdown.owner) }
+		prefs_page.install_launch(&app.install)
+		if app.start != nil { host.program_end(app.start) }
 	}
-	if !threads.join(worker) {
-		log.error("cannot join the shutdown worker")
-		cli.exit(.Failed)
-	}
-	threads.destroy(worker)
 }
 
 shell_destroy_views :: proc(app: ^App) {
@@ -99,19 +124,3 @@ shell_destroy_views :: proc(app: ^App) {
 }
 
 shell_destroy_palette :: proc(app: ^App) { ui.palette_destroy_begin(&app.palette, &app.storage_close) }
-
-@(private = "file")
-shell_finish_storage :: proc(app: ^App) {
-	if app.storage_close.head != nil {
-		shell_wait_for_cleanup(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &app.storage_close)
-	}
-}
-
-shell_destroy_readings :: proc(app: ^App) {
-	shell_finish_storage(app)
-	catalog_destroy(&app.catalog)
-	sampler_destroy(&app.sampler)
-	ranking_destroy(&app.ranking)
-	sampling_destroy(&app.sampling)
-	machine_destroy(&app.machine)
-}

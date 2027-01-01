@@ -1,15 +1,14 @@
 #module inspecteur
 
-#import "trame:config"
 #import "trame:host"
 #import "trame:platform"
 #import "trame:prefs_page"
 #import "trame:ui"
 #import "trame:update"
 
-updates_prepare :: proc(app: ^App, prefs: ^config.Prefs) {
+updates_prepare :: proc(app: ^App) {
 	options      := update_options()
-	options.prefs = prefs
+	options.prefs = &app.prefs
 	options.user  = app
 	options.news = proc(user: rawptr) {
 		app := (^App)(user)
@@ -20,7 +19,6 @@ updates_prepare :: proc(app: ^App, prefs: ^config.Prefs) {
 
 updates_start :: proc(app: ^App) {
 	if app.updates.updater == nil do return
-	app.updates.options.prefs = &app.prefs
 	app.updates_link.store(ui.task_link(&app.main.state), .Release)
 }
 

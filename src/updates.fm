@@ -16,6 +16,7 @@ update_options :: proc() -> prefs_page.Updates_Options {
 
 // At each turn of the loop: the footer's badge shows the phase (a version on offer, its download, a restart); the
 // footer's message says only what the badge cannot (update.notice), once.
+@(nonblocking)
 updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if !changed do return

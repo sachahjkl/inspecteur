@@ -1,0 +1,56 @@
+#module inspecteur
+
+#import "std:log"
+mem :: #import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "trame:cli"
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+
+// Share the budget between outstanding readers, native completions and the last local writes.
+@(private) APP_SHUTDOWN_BOUND :: 10 * time.Second
+
+shutdown_deadline :: proc() -> time.Monotonic_Instant {
+	return time.monotonic_advance(time.monotonic_now(), APP_SHUTDOWN_BOUND)
+}
+
+shutdown_refused :: proc() -> ! {
+	_ = os.write_standard_error("inspecteur: cannot start the shutdown watchdog\n")
+	cli.exit(.Failed)
+}
+
+// A zero bound inherits the active shutdown deadline.
+shutdown_wait :: proc(work: proc(data: rawptr), data: rawptr, bound: time.Duration = 0) {
+	Shutdown_Work :: struct { work: proc(rawptr), data: rawptr, allocator: Allocator, logger: Logger }
+	job := Shutdown_Work {.work, .data, allocator = context.allocator, logger = context.logger}
+	if !platform.run_shutdown(proc(data: rawptr) {
+			job := (^Shutdown_Work)(data)
+			push_context (allocator = job.allocator, logger = job.logger) { job.work(job.data) }
+		}, &job, bound) {
+		// Publishers can still borrow the state if the worker did not start.
+		_ = os.write_standard_error("inspecteur: cannot start the shutdown worker\n")
+		cli.exit(.Failed)
+	}
+}
+
+shell_close_host :: proc(app: ^App) {
+	window := &app.main
+	if window.win == nil do return
+	host.host_close_begin(window)
+	if !host.host_close_ready(window) {
+		shutdown_wait(proc(data: rawptr) { host.host_close_wait((^host.Host)(data)) }, window)
+	}
+	host.host_close_finish(window)
+}
+
+shell_stop_preferences :: proc(app: ^App) {
+	if config.user_writer_stop(&app.prefs_writer, &app.prefs) do return
+	log.error("the preferences cannot be written")
+	if app.start != nil { app.start.restart = false }
+	if app.install.launch != "" {
+		mem.free(app.install.launch, app.install.allocator)
+		app.install.launch = ""
+	}
+}

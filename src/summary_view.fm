@@ -110,7 +110,7 @@ summary_tile :: proc(app: ^App, t: Tile, em: f32) {
 	}
 	tip_after(sig, fmt.temp(i18n.tr("{}: {}. Show it in Performance"), t.title, t.value))
 	if sig.clicked {
-		app.settings_open = false
+		settings_close(app)
 		tab_show(app, .Performance)
 		app.device = t.device
 		cpu_grid_set(app, false)

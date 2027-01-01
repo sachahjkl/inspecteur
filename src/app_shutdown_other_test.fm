@@ -1,13 +1,21 @@
 #+build !darwin
 #module inspecteur
 
+fmt :: #import "std:format"
 mem :: #import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:testing"
+time :: #import "std:temporal"
 #import "trame:base"
 config :: #import "trame:config"
 #import "trame:devtools"
+#import "trame:host"
+#import "trame:instance"
+#import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:ui"
 
 @(test)
 shell_shutdown_finishes_setup_after_partial_startup :: proc(t: ^testing.T) {
@@ -23,10 +31,103 @@ shell_shutdown_finishes_setup_after_partial_startup :: proc(t: ^testing.T) {
 	#if devtools.TRAME_DEVTOOLS { testing.expect(t, app.devtools != nil, "an unopened window owns a prepared server") }
 
 	base.interface_thread_mark()
-	blocking_before := base.blocking_count_here()
-	shell_open_failed(app, opened = false, owner = nil)
+	blocking_before    := base.blocking_count_here()
+	admitted, finished := app_shutdown(app, shutdown_deadline(), started = false)
+	testing.expect(t, admitted && finished)
 	testing.expect(t, app.devtools == nil, "the worker released the unsubmitted server")
 	testing.expect(t, app.install.ending && app.install.prefs == nil && app.install.watch == 0)
 	testing.expect_value(t, app.install.running, "")
 	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+}
+
+@(test)
+shell_shutdown_flushes_placement_before_relaunch :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "inspecteur-close")
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	defer mem.free(app, context.allocator)
+	defer config.prefs_destroy(&app.prefs)
+	prefs_path := fmt.temp("{}/prefs", dir)
+	Preparation :: struct { app: ^App, path: string }
+	preparation := Preparation {.app, path = prefs_path}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			preparation := (^Preparation)(data)
+			prefs       := config.prefs_make()
+			prefs_page.standard_register(&prefs, {.Appearance}, {})
+			app_prepare_profile(preparation.app, &prefs, {files = {prefs = preparation.path}})
+			_ = ui.chores()
+		}, &preparation) do return
+	closed := false
+	defer if !closed {
+		admitted, finished := app_shutdown(app, shutdown_deadline(), started = false)
+		testing.expect(t, admitted && finished)
+	}
+	// Use different initial and final sizes so a stale placement fails the test.
+	initial_size :: [2]int {320, 220}
+	moved_rect :: [4]int {25, 30, 400, 280}
+	opened := host.host_open(&app.main, &app.shared, {title = "Inspecteur close", size = initial_size, headless = true},
+		proc(_: ^host.Host, _: host.Vec2) {}, app)
+	if !testing.expect(t, opened) do return
+	platform.set_placement(app.main.win, {rect = moved_rect})
+	expected := platform.placement_text(platform.get_placement(app.main.win))
+
+	restart_path := fmt.temp("{}/relaunched", dir)
+	name         := fmt.temp("i.close.{}", os.pid())
+	outcome, owner := instance.acquire({.name}, nil)
+	if !testing.expect_value(t, outcome, instance.Outcome.First) do return
+	one_copy_serve(app, owner)
+	if !testing.expect(t, app.one_copy.server != nil) do return
+
+	program := host.Program_Start {allocator = context.allocator,
+		executable = strings.clone(restart_path, context.allocator) or_else "",
+		launch = proc(executable: string, args: []string) -> bool {
+			if platform.is_main_thread() || len(args) != 3 do return false
+			outcome, owner := instance.acquire({name = args[0]}, nil)
+			if outcome != .First do return false
+			defer instance.owner_stop(&owner)
+			prefs, problem := os.read_entire_file(args[1], context.temp_allocator)
+			if problem != .None || !strings.contains(string(prefs), args[2]) do return false
+			return os.write_entire_file(executable, transmute([]u8) "restarted") == .None
+		},
+	}
+	app.start = &program
+	host.restart_after_exit(&program, {name, prefs_path, expected})
+	// Fill the direct post queue so a publisher cannot return until the close path releases it.
+	state := &app.main.state
+	capacity :: 2 // The smallest ring that can distinguish empty from full.
+	ui.post_configure(state, capacity, .Block)
+
+	for _ in 0..<capacity { testing.expect(t, ui.post(state, proc(_: rawptr, _: u64) {})) }
+
+	Publisher :: struct { state: ^ui.State, refused: bool }
+	publisher := Publisher {.state}
+	submitted := ui.chore_submit(proc(data: rawptr) {
+			publisher        := (^Publisher)(data)
+			publisher.refused = !ui.post(publisher.state, proc(_: rawptr, _: u64) {})
+		}, &publisher)
+	admission_limit :: 2 * time.Second // Admission needs one chore dispatch and no disk or network.
+	testing.expect(t, submitted && testkit.await(state, proc(state: ^ui.State) -> bool {
+				return ui.post_stats(state).blocked == 1
+			}, admission_limit))
+
+	base.interface_thread_mark()
+	blocking_before := base.blocking_count_here()
+	if !testing.expect(t, platform.shutdown_begin(shutdown_deadline())) do return
+	defer platform.shutdown_end()
+	app.main.win.closed = true
+	shell_close_readers(app)
+	if testing.expect(t, app.main.close_phase == .Withdrawn, "withdraw the host without destroying it") {
+		host.host_show(&app.main)
+		testing.expect(t, !host.host_visible(&app.main), "a withdrawn host cannot show again")
+	}
+	testing.expect(t, platform.is_closed(app.main.win) && app.main.win.on_frame == nil, "preserve close and disable frames")
+	testing.expect(t, publisher.refused && !ui.posts_pending(state))
+	testing.expect_value(t, config.string_of(&app.prefs, prefs_page.PLACEMENT_PREF), expected)
+	shell_destroy_views(app)
+	shell_destroy_palette(app)
+	shell_close_host(app)
+	closed = true
+	testing.expect(t, shell_finish(app, started = true))
+	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+	testing.expect(t, app.one_copy.server == nil && program.executable == "")
+	testing.expect(t, os.exists(restart_path), "the worker relaunches only after the save and profile release")
 }

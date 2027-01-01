@@ -30,6 +30,8 @@ Both the app and its tests link these frameworks. The version command exits with
 `verify-darwin` builds debug tests and requires an exact positive total for each filter. It enables
 `TRAME_DARWIN_DESKTOP_TEST` for the binary plist fixture. The app builds omit this define.
 The tests use temporary settings. They signal only owned child processes and do not load or change launchd jobs.
+On the disposable Apple Silicon runner, the `darwin_shutdown_` tests check that accepted close withdraws both
+the main window and a detached window before destruction. They also check that the final placement is preserved.
 To run one group, set `FORMULA_TEST_FILTER` and pass a positional argument to select the application test package, for example:
 
 ```sh

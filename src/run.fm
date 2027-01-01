@@ -5,7 +5,6 @@ fmt :: #import "std:format"
 #import "std:os"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
-#import "trame:host"
 instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
@@ -139,18 +138,4 @@ run_prepare :: proc(raw: []string, startup: ^Run_Startup, memory := false) -> (e
 run_startup_destroy :: proc(startup: ^Run_Startup) {
 	config.prefs_destroy(&startup.prefs)
 	prefs_page.program_files_destroy(&startup.opts.files)
-}
-
-// The window's run, with its log (trame:log, in the state folder) and its crash reports (trame:crash), started by the
-// toolkit's host.program_start: a crash leaves a report, which the next start says (Run_Options.start.last_crash), and
-// an update's restart runs at program_end once the session has closed. Nothing is sent anywhere.
-app_run_kept :: proc(prefs: ^config.Prefs, opts: Run_Options) -> (ok: bool) {
-	// (the files keep the technical name; their folders are the vendor's)
-	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
-	defer host.program_end(&p)
-	push_context (logger = p.logger) {
-		o      := opts
-		o.start = &p
-		return app_run(prefs, o)
-	}
 }

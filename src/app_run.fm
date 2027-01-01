@@ -10,13 +10,12 @@ crash_bar :: #import "trame:crash_bar"
 #import "trame:font"
 #import "trame:host"
 i18n :: #import "trame:i18n"
-instance :: #import "trame:instance"
+#import "trame:instance"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
 setup :: #import "trame:setup"
-#import "trame:tasks"
 #import "trame:ui"
 identity :: #import "identity"
 
@@ -28,6 +27,19 @@ shell_prepare_tasks :: proc(app: ^App) -> bool {
 	return true
 }
 
+// The writer and Setup's watch keep addresses in App across the handoff.
+@(contract = "blocking")
+app_prepare_profile :: proc(app: ^App, prefs: ^config.Prefs, opts: Run_Options) {
+	app.files = opts.files
+	app.start = opts.start
+	app.prefs = prefs^
+	prefs^    = {}
+	if shell_self_install() { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
+	_ = prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
+	config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs)
+	ui.views_init(&app.views, {path = opts.demo ?"": app.files.views})
+}
+
 shell_finish_devtools :: proc(app: ^App) {
 	devtools.stop_finish(app.devtools)
 	app.devtools = nil
@@ -36,6 +48,7 @@ shell_finish_devtools :: proc(app: ^App) {
 @(private)
 app_window_attach :: proc(app: ^App) -> bool {
 	if !shell_window_attach(app) do return false
+	_ = prefs_page.user_writer_wake_on(&app.prefs_writer, app.main.win)
 	app.main.before_input = proc(h: ^host.Host) {
 		app := (^App)(h.user)
 		devtools.service(app.devtools, &h.state, &app.shared.r)
@@ -48,34 +61,10 @@ app_window_detach :: proc(app: ^App) {
 	shell_window_detach(app)
 }
 
-app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -> bool {
-	app := prepared != nil ?prepared: (mem.new(App, context.allocator) or_else nil)
-	if app == nil {
-		if opts.owns { instance.owner_stop(&opts.owner) }
-		return false
-	}
-	defer if prepared == nil { mem.free(app, context.allocator) }
-	if prepared == nil {
-		Startup :: struct { app: ^App, ready: bool }
-		startup := Startup {.app}
-		if !tasks.run_startup(proc(data: rawptr) {
-				startup      := (^Startup)(data)
-				startup.ready = shell_prepare_tasks(startup.app)
-			}, &startup) || !startup.ready {
-			if opts.owns { instance.owner_stop(&opts.owner) }
-			return false
-		}
-	}
+app_run :: proc(app: ^App, opts: Run_Options) -> bool {
 	the_app = app
 	defer the_app = nil
-	app.files    = opts.files
-	app.start    = opts.start
-	app.prefs    = prefs^
-	prefs^       = {}
 	app.settings = prefs_read(&app.prefs)
-	if shell_self_install() { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
-	// (the language before anything is formatted for display: the first build, the window's toasts, the demo's texts)
-	if prepared == nil { prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES) }
 	// (no file read here: the user's themes come at the first builds, read by a task)
 	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES)
 	demo: Demo
@@ -102,16 +91,12 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	platform.set_app_id(APP_NAME)
 	opened := host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = WINDOW_SIZE, integrated_title = !app.settings.system_title}, shell_window_build, app)
 	if !opened || !app_window_attach(app) {
-		shell_open_failed(app, opened, opts.owns && prepared == nil ? & opts.owner: nil)
-		table_destroy(&app.table)
-		prefs_page.themes_file_destroy(&app.themes_file)
-		settings_free(&app.settings)
-		config.prefs_destroy(&app.prefs)
+		owner       := opts.owns && shell_self_install() ? & opts.owner: nil
+		admitted, _ := app_shutdown(app, shutdown_deadline(), started = false, owner = owner)
+		if !admitted do shutdown_refused()
 		return false
 	}
 	ui.set_app_look(&app.shared.theme, MONITOR_LOOK)
-	// (from here the program ends through the loop's end, which stops the writer)
-	config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs)
 	h   := &app.main
 	win := h.win
 	app.announcer.window = win
@@ -150,11 +135,8 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	startup_init(&app.startup, app)
 	mission_init(app)
 	section_first_show(app)
-	// (the views' memory read, the panels open again as they were: before the first frame)
-	// A prepared shell opened view storage before AppKit started. Keep that store when registering views.
-	if prepared != nil { app.files.views = "" }
+	// Restore the panels from the store that preparation opened.
 	views_start(app)
-	app.files.views = opts.files.views
 	// (the palette's sources but the commands', which its first build gives)
 	palette_settings_add(app)
 	go_to_add(app)
@@ -172,7 +154,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 			}, app)
 	}
 	app.setup_due = opts.setup
-	if opts.owns && prepared == nil { one_copy_serve(app, opts.owner) }
+	if opts.owns && shell_self_install() { one_copy_serve(app, opts.owner) }
 
 	t_window := time.monotonic_now()
 	if opts.first_frame {
@@ -196,25 +178,27 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	for !quit && !platform.is_closed(win) {
 		turn := app_turn_due(app, hosts)
 		if turn == .Close do break
-		if turn == .Wait {
-			mem.free_all(context.temp_allocator)
-			continue
-		}
+		app_step(app, turn)
+		if turn == .Wait { mem.free_all(context.temp_allocator) }
+	}
 
-		t_frame := time.monotonic_now()
-		screen_follow(app)
-		host.host_frame(h)
-		zoom_follow(app)
-		app.frame_time += time.monotonic_since(t_frame)
-		app.frames     += 1
-		// (the window's place kept as it moves: a crash or an update's restart finds it; never the demo's)
-		if app.demo == nil { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
-		// (what this round changed in the preferences: the writer's thread writes the file)
-		config.user_writer_save(&app.prefs_writer, &app.prefs)
-		if config.user_writer_failed(&app.prefs_writer) {
-			say(app, i18n.tr("The preferences cannot be written"))
-			host.host_settle(h)
-		}
+	admitted, finished := app_shutdown(app, shutdown_deadline(), started = true)
+	if !admitted do shutdown_refused()
+	return finished
+}
+
+// A refused admission leaves the close state available for retry with the same deadline.
+app_shutdown :: proc(app: ^App, deadline: time.Monotonic_Instant, started: bool, owner: ^instance.Owner = nil) -> (admitted, finished: bool) {
+	if !platform.shutdown_begin(deadline) do return false, false
+	defer platform.shutdown_end()
+	settings_close(app)
+	if !started {
+		shell_open_failed(app)
+		table_destroy(&app.table)
+		prefs_page.themes_file_destroy(&app.themes_file)
+		settings_free(&app.settings)
+		config.prefs_destroy(&app.prefs)
+		return true, shell_finish(app, started = false, owner = owner)
 	}
 
 	shell_close_readers(app)
@@ -225,10 +209,7 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	licence_destroy(app)
 	prefs_page.destroy(&app.settings_page)
 	mission_destroy(app)
-	connections_destroy(&app.connections)
 	information_destroy(&app.information)
-	services_destroy(&app.services)
-	startup_destroy(&app.startup)
 	mem.free(app.query, context.allocator)
 	icons_destroy(&app.app_icons, &app.shared.r)
 	if app.logo.ok { render.destroy_texture(&app.shared.r, app.logo.tex) }
@@ -237,13 +218,11 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	// (after the last build, while the window's State is there: which views were open is written, their windows close;
 	// then their data goes)
 	shell_destroy_views(app)
-	journals_destroy(app)
 	shell_destroy_palette(app)
-	host.host_close(h)
+	shell_close_host(app)
 	ui.line_edit_destroy(&app.search)
 	ui.vlist_destroy(&app.vl)
 	table_destroy(&app.table)
-	shell_destroy_readings(app)
 	ui.status_destroy(&app.status)
 	row_menu_destroy(&app.menu)
 
@@ -262,12 +241,32 @@ app_run :: proc(prefs: ^config.Prefs, opts: Run_Options, prepared: ^App = nil) -
 	// (after the watch, whose writer of keys.custom it calls, and after the window and the palette that read it)
 	ui.keymap_destroy(&app.keymap)
 	config.prefs_destroy(&app.prefs)
-	if shell_self_install() { prefs_page.install_launch(&app.install) }
-	return true
+	return true, shell_finish(app, started = true)
 }
 
 @(private)
 App_Turn :: enum { Close, Wait, Frame }
+
+@(private)
+app_step :: proc(app: ^App, turn: App_Turn) {
+	h := &app.main
+	if turn == .Frame {
+		t_frame := time.monotonic_now()
+		screen_follow(app)
+		host.host_frame(h)
+		zoom_follow(app)
+		app.frame_time += time.monotonic_since(t_frame)
+		app.frames     += 1
+		if app.demo == nil { prefs_page.placement_track(&app.placement, &app.prefs, h.win, ui.now_ms()) }
+	}
+
+	// A saver wake can coincide with a reading deadline even when no frame is due.
+	config.user_writer_save(&app.prefs_writer, &app.prefs)
+	if config.user_writer_failed(&app.prefs_writer) {
+		say(app, i18n.tr("The preferences cannot be written"))
+		host.host_settle(h)
+	}
+}
 
 @(private)
 app_turn_due :: proc(app: ^App, hosts: []^host.Host) -> App_Turn {

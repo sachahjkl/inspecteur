@@ -32,10 +32,24 @@ is the plain one.
 Refused: mapping taskmgr's options (`/7 /startup` from the Startup apps' link) to a section. Their numbers are not
 documented and change between versions of Windows; a wrong guess opens a section that the person did not ask for.
 
+## Updates
+
+Initialize Setup before starting the updater on Linux and Windows. For a Setup install, Trame records the new
+version during placement. The interface reads the resulting status to offer restart.
+
 ## Shutdown
 
-After the last build, close post admission before detaching Setup. Detach on the interface thread while the views,
-renderer and preferences still exist, even if opening the window failed. This removes the preference watch and
-vendor texture before their owners go away. Finish on a worker with the same Install and keep the window state
-alive until its direct publishers return. Release queued reader results without rebuilding rows after close.
-Start the installed copy only after releasing the profile endpoint.
+After the last build, capture the main placement and withdraw all hosts before detaching Setup. Detach on the
+interface thread while the views, renderer and preferences still exist, even if opening the window failed.
+This removes the preference watch and vendor texture before their owners go away. Finish on a worker with the same
+Install and keep the window state alive until its direct publishers return. Release queued reader results without
+building frames. Keep the native hosts and render surfaces alive until retirement.
+The main thread pumps native completions without builds while a worker stops the publishers and saves preferences.
+The final worker finishes detached storage, releases the profile endpoint and ends the program session.
+Begin and finish main host retirement on the interface thread, including after a failed launch attachment.
+If retirement must wait, wait on the shutdown worker and keep pumping native completions.
+Arm Trame's watchdog before withdrawing the hosts or detaching Setup. Keep one 10-second deadline through
+native destruction and final cleanup. Each worker inherits that deadline. A refused admission leaves the close state
+untouched, and a retry uses the original deadline. If the admitted shutdown expires, exit with status 124.
+Start an installed copy or a requested update restart only after the profile endpoint is released.
+Cancel either launch if the final preference save fails, even if the interface already reported the write failure.

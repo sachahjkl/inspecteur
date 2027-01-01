@@ -27,6 +27,19 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 
 ## State machines
 
+- Before any window opens, the preparation worker moves the loaded preferences into the final App. It registers
+  Setup's preferences where supported, loads the language, opens the view store, and starts the preference writer.
+  The writer uses the App's address until shutdown. The window owns the live registry only after preparation joins.
+  Bind the writer's wake target when the main window attaches. Handle ready retries and write errors on every
+  open turn, even when a reading deadline coincides with the wake and the loop does not build a frame.
+- When Settings gives way to a section or the app quits, end the import and commit pending fields before hiding the page.
+  A launch without a section keeps Settings open. Escape already handles the transition in Trame.
+  Keep the existing profile path for preference writes in demo mode. Demo views and empty profile paths stay in memory.
+  A failed window open still stops the writer before releasing the registry. A write failure cancels any restart.
+- The main thread admits shutdown and saves the main placement before it withdraws every host. Trame closes post
+  admission and detaches frame callbacks before taking any window off the screen, even after a native close request.
+  The hosts keep their state and render surfaces until the publishers stop. One watchdog covers all shutdown phases.
+  A refused admission leaves the close state untouched. A retry uses the original deadline.
 - The window takes one reading before it requests the next. On macOS, the window opens without waiting.
   A successful [process sample and its rows](features/darwin_processes.md#data-ownership) become visible together.
   If enumeration fails, keep the last process list and show [current machine readings](features/machine-publication.md).

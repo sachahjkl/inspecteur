@@ -10,7 +10,6 @@ updates_start :: proc(app: ^App) {
 	options        := update_options()
 	options.prefs   = &app.prefs
 	options.install = &app.install
-	options.state   = &app.main.state
 	options.window  = app.main.win
 	prefs_page.updates_start(&app.updates, options)
 }

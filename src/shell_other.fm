@@ -1,16 +1,40 @@
 #+build !darwin
 #module inspecteur
 
+#import "std:memory"
 #import "trame:cli"
 #import "trame:host"
+#import "trame:instance"
 #import "trame:setup"
+#import "trame:tasks"
 
 shell_run :: proc(raw: []string) -> cli.Exit {
 	startup: Run_Startup
 	defer run_startup_destroy(&startup)
 	exit, open := run_prepare(raw, &startup)
 	if !open do return exit
-	return app_run_kept(&startup.prefs, startup.opts) ? .Done: .Failed
+	app := memory.new(App, context.allocator) or {
+		if startup.opts.owns { instance.owner_stop(&startup.opts.owner) }
+		return .Failed
+	}
+	defer memory.free(app, context.allocator)
+	program := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	startup.opts.start = &program
+	Preparation :: struct { app: ^App, run: ^Run_Startup, ready: bool }
+	preparation := Preparation {.app, run = &startup}
+	push_context (logger = program.logger) {
+		if !tasks.run_startup(proc(data: rawptr) {
+				preparation := (^Preparation)(data)
+				if !shell_prepare_tasks(preparation.app) do return
+				app_prepare_profile(preparation.app, &preparation.run.prefs, preparation.run.opts)
+				preparation.ready = true
+			}, &preparation) || !preparation.ready {
+			if startup.opts.owns { instance.owner_stop(&startup.opts.owner) }
+			shutdown_wait(proc(data: rawptr) { host.program_end((^host.Program_Start)(data)) }, &program, APP_SHUTDOWN_BOUND)
+			return .Failed
+		}
+		return app_run(app, startup.opts) ? .Done: .Failed
+	}
 }
 
 shell_usage :: proc() -> string { return USAGE }

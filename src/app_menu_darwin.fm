@@ -112,7 +112,7 @@ shell_menu_choose :: proc(app: ^App, id: string, published, current: Shell_Menu_
 		if c == .Filter && current.settings {
 			prefs_page.focus_search(&app.settings_page)
 		} else {
-			if entry.group == .Go { app.settings_open = false }
+			if entry.group == .Go { settings_close(app) }
 			cmd_run(app, c)
 		}
 		return true

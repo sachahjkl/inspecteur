@@ -51,7 +51,7 @@ one_copy_launch :: proc(h: ^host.Host, l: instance.Launch) -> bool {
 	if app.closing do return false
 	if len(l.args) > 0 {
 		if t, ok := tab_of(l.args[0]); ok {
-			app.settings_open = false
+			settings_close(app)
 			tab_show(app, t)
 		}
 	}

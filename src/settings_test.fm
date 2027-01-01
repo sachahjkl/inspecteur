@@ -3,10 +3,81 @@
 #import "std:collections"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
+#import "std:os"
 #import "std:strings"
+time :: #import "std:temporal"
 #import "std:testing"
 #import "trame:config"
+#import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:testkit/session"
 #import "trame:ui"
+
+@(test)
+settings_exit_commits_edit_and_cancels_import :: proc(t: ^testing.T) {
+	// Trame applies at most 16 names per frame. Leave a continuation pending when Settings closes.
+	import_rows :: 256
+	profile := strings.builder_make(0, context.temp_allocator)
+	_        = fmt.write(&profile, "{}\nfixture.import.first\tvalue\n", config.USER_MAGIC)
+
+	for row in 0..<import_rows { _ = fmt.write(&profile, "fixture.import.row{}\tvalue\n", row) }
+
+	_     = fmt.write(&profile, "fixture.import.last\tvalue\n")
+	heap := os.heap_allocator()
+	path := fmt.to_string("{}/import.txt", testkit.temp_folder(t, "inspecteur-settings-exit"), allocator = heap)
+	defer mem.free(path, heap)
+	if !testing.expect_value(t, os.write_entire_file(path, profile.buffer[:profile.length]), os.Error.None) do return
+	app := mem.new(App, context.allocator) or { testing.expect(t, false, "allocate app"); return }
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+			prefs_page.destroy(&app.settings_page)
+			settings_free(&app.settings)
+			config.prefs_destroy(&app.prefs)
+			mem.free(app, context.allocator)
+		}, app)
+	_, problems := settings_open(&app.prefs, {}, nil)
+	if !testing.expect_value(t, problems.count, 0) do return
+	app.settings = prefs_read(&app.prefs)
+	app.tab      = .Startup
+	app.main.user, app.main.shared = app, &app.shared
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	defer testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores_stop() }, nil)
+	s := session.start(t, { user = app, size = WINDOW_SIZE, no_renderer = true, build = proc(s: ^session.Session) {
+				app         := (^App)(s.user)
+				app.main.win = s.win
+				if app.settings_open { settings_build(app) }
+			}})
+	settings_toggle(app)
+
+	// Allow for offscreen frames and the worker that reads the import on a busy runner.
+	settings_wait_bound :: 10 * time.Second
+	name :: prefs_page.EMOJI_FONT_PREF
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), name)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return collections.has(&app.settings_page.fields, prefs_page.EMOJI_FONT_PREF)
+		}, "the free preference field builds", settings_wait_bound)
+	prefs_page.import_from(&app.settings_page, path)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return collections.has(&app.prefs.pending, "fixture.import.first")
+		}, "the first import batch applies", settings_wait_bound)
+	if !testing.expect(t, app.settings_page.import_ticket != nil && !collections.has(&app.prefs.pending, "fixture.import.last"),
+		"the import has rows left") do return
+
+	field := collections.get(&app.settings_page.fields, name) or_else nil
+	if !testing.expect(t, field != nil) do return
+	value :: "fixture-emoji.ttf"
+	ui.line_edit_set(&field.text, value)
+	field.dirty = true
+	testing.expect_value(t, config.string_of(&app.prefs, name), "")
+	testing.expect(t, one_copy_launch(&app.main, {}), "plain activation keeps the page")
+	testing.expect(t, app.settings_open && app.settings_page.import_ticket != nil, "activation leaves the import active")
+	testing.expect(t, one_copy_launch(&app.main, {args = {"Processes"}}), "the section launch hides settings")
+	testing.expect(t, !app.settings_open, "the settings page is hidden")
+	testing.expect(t, app.settings_page.import_ticket == nil, "leaving settings cancels the import")
+	testing.expect_value(t, config.string_of(&app.prefs, name), value)
+	session.frame(s)
+	testing.expect(t, !collections.has(&app.prefs.pending, "fixture.import.last"), "the queued continuation applies no rows")
+}
 
 // Every preference has its line in docs/configuration.md: a setting nobody can read about does not exist for the user.
 @(test)
