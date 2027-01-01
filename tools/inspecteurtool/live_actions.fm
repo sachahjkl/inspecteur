@@ -256,7 +256,7 @@ live_settings :: proc(l: ^Live) {
 	check(l, cdp.key(c, "ctrl+,") && cdp.wait_for(c, "Appearance", SESSION_WAIT) && cdp.wait_for(c, "Updates", SESSION_WAIT), "Ctrl+,: the settings, their pages")
 	trial_status :: "Trial: 7 days left"
 	trial_ready := cdp.click_text(c, "Licence") && cdp.wait_name(c, "licence_state", SESSION_WAIT, text = trial_status)
-	status := cdp.find_name(c, "licence_state")
+	status      := cdp.find_name(c, "licence_state")
 	check(l, trial_ready && len(status) == 1 && status[0].text == trial_status, "the fresh profile shows exactly {:q}", trial_status)
 	check(l, cdp.wait_name(c, "licence_why", SESSION_WAIT, text = "All features remain available after the trial ends."), "the Licence page says that all features remain available after expiry")
 	check(l, cdp.click_text(c, "Appearance") && cdp.wait_for(c, "Light or dark", SESSION_WAIT), "the Appearance page")
