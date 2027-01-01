@@ -3,16 +3,6 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
-## [0.38.2] - 2027-01-01 04:27
-
-### Fixed
-- **Keep the last edit when leaving Settings.** The current edit is validated before Settings closes.
-An import stops at the last applied row.
-- **Keep opening and closing responsive.** Inspecteur prepares preferences before opening the window.
-On quit, the main window and detached windows leave the screen before Inspecteur waits for its workers.
-Inspecteur saves the final window placement and cancels any restart if it cannot save the preferences.
-It also retries preferences that were not yet queued and reports write errors while readings are paused.
-
 ## [0.38.1] - 2026-12-31 18:26
 
 ### Added
@@ -571,7 +561,6 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
-[0.38.2]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.2
 [0.38.1]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.1
 [0.38.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.0
 [0.37.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.37.0
