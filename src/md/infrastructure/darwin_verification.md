@@ -3,6 +3,8 @@
 A cross-compiled object proves what Formula emits. It does not prove that the SDK links it, a native reader runs, or AppKit presents the window.
 Use the pinned Trame build and packaging actions. Add Inspecteur's IOKit and Security dependencies to the link for both application and test binaries.
 Run targeted native tests with exact positive totals. Enable the desktop test define only in the test binary, for the plist fixtures.
+The withdrawal test uses native windows without a renderer. Model the same host links as a live app:
+Trame needs the designated main host as well as the window list to close both post queues before the worker runs.
 Run the Health pulse pixel test separately. Its Metal frame checks the trace, blur and additive glow.
 The installed window must draw the process list on Metal. A visible window alone can also pass with a CPU raster
 and a full image upload. Check the renderer's draw calls after a current process projection reaches the window.

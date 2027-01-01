@@ -100,8 +100,10 @@ darwin_shutdown_waits_for_a_font_borrow_with_native_pump :: proc(t: ^testing.T) 
 		detached := platform.open_window("Inspecteur detached close test", detached_size)
 		if !testing.expect(t, detached != nil) do return
 		defer platform.destroy_window(detached)
-		view := host.Host {win = detached}
-		app.main.win, app.main.next, app.shared.hosts = window, &view, &app.main
+		view := host.Host {win = detached, shared = &app.shared, next = &app.main}
+		app.main.win, app.main.shared = window, &app.shared
+		// Trame withdraws the list only when it belongs to a main host.
+		app.shared.main, app.shared.hosts = &app.main, &view
 		platform.show_without_activation(window)
 		platform.show_without_activation(detached)
 		if !testing.expect(t, platform.is_window_visible(window) && platform.is_window_visible(detached)) do return
