@@ -121,6 +121,11 @@ without JavaScript. Let mobile and unknown browsers choose instead of guessing t
 Keep Apple's explanation next to the first-launch warning. The signature does not establish notarization.
 After a release, rebuild from the current master so a delayed notification cannot restore an older page.
 
+## Mac installation
+
+Keep the oscilloscope trace in the Inspecteur repository. The image contains the product name and installation text.
+Trame supplies the Finder layout. Keep the artwork outside the signed application.
+
 ## File Index
 
 - [features/darwin_processes.md](features/darwin_processes.md): macOS process identity, permissions and native sections
