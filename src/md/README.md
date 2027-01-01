@@ -37,7 +37,8 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   Keep the existing profile path for preference writes in demo mode. Demo views and empty profile paths stay in memory.
   A failed window open still stops the writer before releasing the registry. A write failure cancels any restart.
 - The Licence page shows a seven-day trial for the installed profile. Expiry leaves saving, closing and activation available.
-  Tests, captures and temporary profiles keep the licence in memory and never start the trial clock.
+  Unit tests, captures and in-memory profiles never start the trial clock.
+  The Linux live test starts the clock in a fresh profile with its own configuration and state directories.
 - The main thread admits shutdown and saves the main placement before it withdraws every host. Trame closes post
   admission and detaches frame callbacks before taking any window off the screen, even after a native close request.
   The hosts keep their state and render surfaces until the publishers stop. One watchdog covers all shutdown phases.
