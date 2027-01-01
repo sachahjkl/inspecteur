@@ -12,13 +12,21 @@ inspecteur_licence :: #import "licence"
 PRICING_URL :: "https://inspecteur.froment.software/pricing/"
 
 // The store and its first read. The demo keeps its licence in memory: its pictures never show the person's.
-licence_init :: proc(app: ^App) {
+licence_options :: proc(memory: bool) -> prefs_page.Licence_Options {
 	// (a debug build accepts the development pair: the tests and the pictures register with it)
-	prefs_page.licence_init(&app.licence, &app.main.state, {
-			store = {product = inspecteur_licence.PRODUCT, program = APP_FOLDER, memory = app.demo != nil, accept_dev = #config(DEBUG, false)},
-			name = APP_TITLE, pricing_url = PRICING_URL, owner = app.main.win,
-			logo = #load("../assets/logo_256.png"), vendor = "Froment Software", // (the licence card: its logo, its back)
-		})
+	options := prefs_page.Licence_Options {
+		store = {product = inspecteur_licence.PRODUCT, program = APP_FOLDER, .memory, accept_dev = #config(DEBUG, false)},
+		name = APP_TITLE, pricing_url = PRICING_URL,
+		logo = #load("../assets/logo_256.png"), vendor = "Froment Software", // (the licence card: its logo, its back)
+	}
+	if !memory { options.trial = { program = APP_FOLDER, days = 7 } }
+	return options
+}
+
+licence_init :: proc(app: ^App, memory: bool) {
+	options      := licence_options(memory)
+	options.owner = app.main.win
+	prefs_page.licence_init(&app.licence, &app.main.state, options)
 }
 
 // After the chores have stopped: no task holds the store any more.

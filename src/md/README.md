@@ -36,6 +36,8 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
   A launch without a section keeps Settings open. Escape already handles the transition in Trame.
   Keep the existing profile path for preference writes in demo mode. Demo views and empty profile paths stay in memory.
   A failed window open still stops the writer before releasing the registry. A write failure cancels any restart.
+- The Licence page shows a seven-day trial for the installed profile. Expiry leaves saving, closing and activation available.
+  Tests, captures and temporary profiles keep the licence in memory and never start the trial clock.
 - The main thread admits shutdown and saves the main placement before it withdraws every host. Trame closes post
   admission and detaches frame callbacks before taking any window off the screen, even after a native close request.
   The hosts keep their state and render surfaces until the publishers stop. One watchdog covers all shutdown phases.

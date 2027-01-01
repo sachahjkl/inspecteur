@@ -126,7 +126,7 @@ app_run :: proc(app: ^App, opts: Run_Options) -> bool {
 	// (the zoom, the rounding, the scrolling, the delays, partial redraw, the person's keys...: applied now, then each as
 	// it changes)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
-	licence_init(app)
+	licence_init(app, memory = app.demo != nil || opts.first_frame || app.start == nil || app.files.config_dir == "")
 	h.params = app_params
 	if app.devtools != nil { _ = devtools.start_from_env_async(app.devtools, win) }
 	connections_init(&app.connections, app)

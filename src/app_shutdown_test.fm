@@ -158,6 +158,7 @@ shell_shutdown_preferences_case :: proc(t: ^testing.T, fail_write: bool) {
 	testing.expect(t, fixture.worker != interface_thread, "the preparation ran on a different thread")
 	testing.expect(t, app.prefs.tracking && app.prefs_writer.file.saver.thread != nil, "the writer is ready before the interface opens")
 	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+	app.licence.trial = {ready = true, status = {state = .Expired}}
 	testing.expect_value(t, config.set_string(&app.prefs, "shutdown.test", "saved"), config.Set_Error.None)
 	if fail_write {
 		config.user_writer_save(&app.prefs_writer, &app.prefs)

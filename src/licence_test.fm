@@ -1,0 +1,15 @@
+#module inspecteur
+
+#import "std:testing"
+
+@(test)
+licence_trial_uses_only_the_installed_profile :: proc(t: ^testing.T) {
+	installed := licence_options(memory = false)
+	testing.expect(t, !installed.store.memory && installed.store.program == APP_FOLDER)
+	testing.expect(t, installed.trial.program == APP_FOLDER && installed.trial.days == 7)
+	testing.expect_value(t, installed.store.accept_dev, #config(DEBUG, false))
+
+	temporary := licence_options(memory = true)
+	testing.expect(t, temporary.store.memory && temporary.trial.program == "")
+	testing.expect_value(t, temporary.store.accept_dev, installed.store.accept_dev)
+}
