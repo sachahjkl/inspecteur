@@ -3,6 +3,17 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.3] - 2027-01-01 12:57
+
+### Added
+- **Seven-day trial.** The Licence page shows the time left. All features remain available after the trial expires.
+
+### Changed
+- **Mac installation.** Finder shows Inspecteur beside the Applications folder. The background shows where to drag the app.
+
+### Fixed
+- **Single-line fields.** Text stays visible as you type. On Windows, the caret and selection stay aligned with the text while fonts load.
+
 ## [0.38.2] - 2027-01-01 07:24
 
 ### Fixed
@@ -573,6 +584,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.38.3]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.3
 [0.38.2]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.2
 [0.38.1]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.1
 [0.38.0]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.0
