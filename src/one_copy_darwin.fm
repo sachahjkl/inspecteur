@@ -1,12 +1,10 @@
 #+build darwin
 #module inspecteur
 
-#import "std:threads"
 #import "trame:host"
 #import "trame:instance"
 #import "trame:platform"
 #import "trame:ui"
-#import "trame:setup"
 
 @(private = "file")
 Darwin_Shell_Activation :: enum u32 { Starting, Idle, Raise, Quit, Closing, First_Section }
@@ -98,10 +96,7 @@ shell_instance_detach :: proc(service: ^Shell_Instance) {
 // The shutdown watchdog bounds the wait. Keep the name while the application writes its final state.
 shell_instance_quiesce :: proc(service: ^Shell_Instance) {
 	instance.serve_closing_begin(service.server)
-
-	for !instance.serve_closing_done(service.server) {
-		threads.sleep(setup.QUIT_POLL)
-	}
+	instance.serve_closing_wait(service.server)
 }
 
 // The cleanup worker releases its link only after the endpoint has stopped publishing.

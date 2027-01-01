@@ -1,0 +1,39 @@
+#+build darwin
+#module inspecteur
+
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:sys/darwin"
+desktop :: #import "trame:desktop"
+
+@(private)
+icon_request :: proc(app: ^App, name: string) -> Icon {
+	return icon_external_cached(app, name, icon_dispatch)
+}
+
+@(private)
+icon_load_native :: proc(path: string, size: int) -> (desktop.File_Icon, bool) {
+	return desktop.handler_icon({icon = path}, size, os.heap_allocator())
+}
+
+@(private = "file")
+icon_dispatch :: proc(data: rawptr) {
+	icon_dispatch_callback(data, icon_dispatch_read)
+}
+
+@(private)
+icon_dispatch_callback :: proc(data: rawptr, read: proc "c" (rawptr)) {
+	queue := darwin.dispatch_get_global_queue(darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT, 0)
+	if queue == nil { icon_external_drop(data); return }
+	darwin.dispatch_async_f(queue, data, read)
+}
+
+@(private = "file")
+icon_dispatch_read :: proc "c" (data: rawptr) {
+	context    = Context {allocator = os.heap_allocator()}
+	temporary := mem.growing_arena_make(os.page_allocator())
+	defer mem.growing_arena_destroy(&temporary)
+	push_context (temp_allocator = mem.growing_arena_allocator(&temporary)) {
+		_ = icon_external_read(data, icon_load_native)
+	}
+}

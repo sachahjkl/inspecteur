@@ -12,8 +12,8 @@ section, the views, the tests) is [docs/architecture.md](../../docs/architecture
 - [macOS verification](infrastructure/darwin_verification.md) checks native readers, each section, and the installed bundle.
 - The window thread builds frames without system calls. It sleeps in the toolkit's wait until input, the next sample,
   or a reading posted to it.
-- Every reader is a `tasks.Job` on the toolkit's chores; its reading is new memory of its own, posted with `ui.post` and
-  taken at the next build. The GPUs have a thread of their own (every 2 s).
+- Readers publish data they own for the interface to take at the next build. Most readers run on the toolkit's chores.
+  The GPUs have a thread of their own (every 2 s). On macOS, [Finder icons](features/darwin_process_sampling.md) run on GCD.
 - Each section has a model, a platform reader and a view. Services, Startup, Properties, Information, and process commands and columns use platform files where their models differ ([porting.md](infrastructure/porting.md)). The demo (`--demo`) supplies synthetic readings through the same procedures.
 - The Information view and its copy command use the last monitor size and refresh rate read before a frame.
 - Process and service views share the local day saved when Inspecteur takes a sample.

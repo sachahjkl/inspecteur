@@ -55,6 +55,7 @@ App :: struct {
 	machine:        Machine, // the CPU, the memory, the disks, the network, the GPUs
 	catalog:        Catalog,
 	app_icons:      collections.Map(string, Icon), // the apps' icons by name
+	icon_reads:     Icon_Reads,
 	logo:         Icon, // Inspecteur's own row in Apps (assets/logo_64.png)
 	table:        Table,
 	next_sample:  time.Monotonic_Instant,

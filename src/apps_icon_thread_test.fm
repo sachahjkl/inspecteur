@@ -1,0 +1,42 @@
+#module inspecteur
+
+#import "std:testing"
+#import "std:threads"
+
+@(test)
+icon_read_pool_waits_for_blocked_readers :: proc(t: ^testing.T) {
+	icon_probe_shutdown(t, icon_probe_read, detached = false)
+}
+
+@(test)
+icon_read_detached_threads_release_the_pool_before_readers :: proc(t: ^testing.T) {
+	icon_probe_shutdown(t, proc(data: rawptr) {
+			icon_probe_launch(data, icon_probe_start_thread)
+		}, detached = true)
+}
+
+@(private = "file")
+icon_probe_start_thread :: proc(data: rawptr) -> bool {
+	return threads.create_and_start_with_data(data, icon_probe_read, self_cleanup = true) != nil
+}
+
+@(private = "file")
+icon_probe_launch :: proc(data: rawptr, start: proc(rawptr) -> bool) {
+	if !start(data) { icon_probe_launch_refused(data) }
+}
+
+@(test)
+icon_read_refused_thread_releases_the_reservation :: proc(t: ^testing.T) {
+	icon_probe_shutdown(t, proc(data: rawptr) {
+			if (^Icon_Read)(data).name == "first" {
+				icon_probe_launch(data, proc(_: rawptr) -> bool { return false })
+			} else {
+				icon_probe_launch(data, icon_probe_start_thread)
+			}
+		}, detached = true, expected_refusals = 1)
+}
+
+@(test)
+icon_read_failed_read_wakes_and_admits_next_row :: proc(t: ^testing.T) {
+	icon_probe_missing_wake(t, proc(app: ^App, name: string) { _ = icon_external_cached(app, name, icon_probe_read) })
+}

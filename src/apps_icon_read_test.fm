@@ -1,0 +1,324 @@
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+#import "trame:desktop"
+#import "trame:tasks"
+#import "trame:ui"
+
+// The tests share the process pool and run in the application's single test thread.
+@(private) icon_read_probe: ^Icon_Read_Probe
+
+@(private)
+Icon_Read_Probe :: struct {
+	entered, release, completed, other, wakes, dropped: sync.Futex,
+	launch_outcomes, launch_failures: sync.Futex,
+	posted, invalid_context: Atomic(int),
+	flight_test: bool,
+}
+
+@(private) ICON_FLIGHT_FIRST :: "first held icon"
+@(private) ICON_FLIGHT_MISSING :: "invalid\x00path"
+@(private) ICON_FLIGHT_NEXT :: "next held icon"
+
+@(private)
+icon_probe_signal :: proc(event: ^sync.Futex) {
+	_ = event.add(1, .Release)
+	sync.futex_broadcast(event)
+}
+
+@(private)
+// The default covers worker scheduling. A system icon can also need a cold IconServices lookup.
+icon_probe_wait :: proc(event: ^sync.Futex, count: u32, limit: time.Duration = 5 * time.Second) -> bool {
+	deadline := time.monotonic_advance(time.monotonic_now(), limit)
+
+	for {
+		previous := event.load(.Acquire)
+		if previous >= count do return true
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do return false
+		_ = sync.futex_wait_with_timeout(event, previous, left)
+	}
+}
+
+@(private)
+icon_probe_load :: proc(name: string, _: int) -> (desktop.File_Icon, bool) {
+	probe := icon_read_probe
+	heap  := os.heap_allocator()
+	if context.logger.data != nil || context.allocator != heap { _ = probe.invalid_context.add(1, .Relaxed) }
+	icon_probe_signal(&probe.entered)
+	icon_probe_signal(&probe.launch_outcomes)
+	if probe.flight_test && name == ICON_FLIGHT_MISSING do return {}, false
+	if !icon_probe_wait(&probe.release, 1) do return {}, false
+	ICON_SIDE_PIXELS :: 1
+	RGBA_BYTES_PER_PIXEL :: 4
+	pixels := mem.make_slice(u8, ICON_SIDE_PIXELS * ICON_SIDE_PIXELS * RGBA_BYTES_PER_PIXEL, heap) or { return {}, false }
+	return {rgba = pixels, size = {ICON_SIDE_PIXELS, ICON_SIDE_PIXELS}}, true
+}
+
+@(private)
+icon_probe_launch_refused :: proc(data: rawptr) {
+	icon_external_drop(data)
+	icon_probe_signal(&icon_read_probe.launch_failures)
+	icon_probe_signal(&icon_read_probe.launch_outcomes)
+}
+
+@(private)
+icon_probe_read :: proc(data: rawptr) {
+	probe := icon_read_probe
+	if icon_external_read(data, icon_probe_load, proc(data: rawptr) {
+			icon_external_lost(data)
+			icon_probe_signal(&icon_read_probe.dropped)
+		}) {
+		_ = probe.posted.add(1, .Relaxed)
+	}
+	icon_probe_signal(&probe.completed)
+}
+
+@(private)
+icon_probe_app :: proc(probe: ^Icon_Read_Probe) -> ^App {
+	app := mem.new(App, os.heap_allocator()) or_else nil
+	if app == nil do return nil
+	ui.post_configure(&app.main.state, capacity = ICON_READ_LIMIT)
+	ui.set_post_wake(&app.main.state, proc(data: rawptr) {
+			icon_probe_signal(&((^Icon_Read_Probe)(data)).wakes)
+		}, probe)
+	the_app = app
+	return app
+}
+
+@(private)
+icon_probe_destroy :: proc(app: ^App) {
+	if app == nil do return
+	icon_reads_revoke(&app.icon_reads)
+	ui.destroy(&app.main.state)
+	icons_destroy(&app.app_icons, &app.shared.r)
+	the_app = nil
+	mem.free(app, os.heap_allocator())
+}
+
+@(private)
+icon_probe_shutdown :: proc(t: ^testing.T, dispatch: tasks.Work, detached: bool, expected_refusals := u32(0)) {
+	probe: Icon_Read_Probe
+	icon_read_probe = &probe
+	defer icon_read_probe = nil
+	app := icon_probe_app(&probe)
+	if !testing.expect(t, app != nil) do return
+	pool := ui.chores()
+	if !testing.expect(t, pool != nil) { icon_probe_destroy(app); return }
+	admitted := u32(0)
+	defer {
+		icon_probe_destroy(app)
+		icon_probe_signal(&probe.release)
+		assert(ui.chores_stop(), "close the fixture pool")
+		if !detached { assert(tasks.stop(pool, bound = ui.CHORES_STOP_BOUND), "join the original pool") }
+		assert(icon_probe_wait(&probe.launch_outcomes, admitted), "every admitted starter must report its outcome")
+		started := admitted - probe.launch_failures.load(.Acquire)
+		assert(icon_probe_wait(&probe.completed, started), "the fixture must outlive its started readers")
+		if expected_refusals != 0 { testing.expect_value(t, probe.dropped.load(.Acquire), started) }
+	}
+
+	names := []string {"first", "first", "second", "over quota"}
+
+	{
+		// Freeze starter admission while checking deduplication and counting cache places.
+		sync.mutex_lock(&pool.lock)
+		defer sync.mutex_unlock(&pool.lock)
+
+		for name in names { _ = icon_external_cached(app, name, dispatch) }
+
+		for reading in app.icon_reads { if reading != nil { admitted += 1 } }
+	}
+
+	if !testing.expect_value(t, admitted, u32(ICON_READ_LIMIT)) do return
+	if !testing.expect(t, icon_probe_wait(&probe.launch_outcomes, admitted), "each starter entered the reader or reported a refusal") do return
+	failures := probe.launch_failures.load(.Acquire)
+	if expected_refusals != 0 {
+		started := admitted - expected_refusals
+		testing.expect(t, failures == expected_refusals, "the injected launcher must refuse exactly one reader")
+		testing.expect_value(t, probe.entered.load(.Acquire), started)
+		testing.expect_value(t, probe.completed.load(.Acquire), u32(0))
+		testing.expect_value(t, probe.wakes.load(.Acquire), u32(0))
+
+		refused_claims := u32(0)
+
+		for reading in app.icon_reads {
+			if reading != nil && reading.references.load(.Acquire) == 1 { refused_claims += 1 }
+		}
+
+		testing.expect_value(t, refused_claims, expected_refusals)
+
+		link := ui.task_link(&app.main.state)
+		if !testing.expect(t, link != nil) do return
+		defer ui.task_link_release(link)
+		// The State, the inspection link, and the readers that actually started retain the box.
+		testing.expect_value(t, link.refs, 2 + int(started))
+		return
+	}
+	if !testing.expect(t, failures == 0, "could not launch an external reader for the shutdown witness") do return
+	testing.expect_value(t, probe.entered.load(.Acquire), admitted)
+	testing.expect(t, !collections.has(&app.app_icons, "over quota"))
+	if !testing.expect(t, ui.chore_submit(proc(data: rawptr) { icon_probe_signal(&((^Icon_Read_Probe)(data)).other) }, &probe)) do return
+	testing.expect(t, icon_probe_wait(&probe.other, 1), "an unrelated chore finishes while the readers are held")
+
+	icon_reads_revoke(&app.icon_reads)
+	ui.post_close(&app.main.state)
+	// With the old layout, the two held readers can only let the stop return through its timeout.
+	BASELINE_STOP_BOUND :: 100 * time.Millisecond
+	bound := detached ?ui.CHORES_STOP_BOUND: BASELINE_STOP_BOUND
+	testing.expect_value(t, ui.chores_stop(bound), detached)
+	testing.expect_value(t, probe.completed.load(.Acquire), u32(0))
+	testing.expect(t, ui.post_discard_closed(&app.main.state))
+	before, _ := collections.get(&app.app_icons, "first")
+	testing.expect(t, before.tex == 0)
+	icon_probe_destroy(app)
+	app = nil
+	icon_probe_signal(&probe.release)
+	if !testing.expect(t, icon_probe_wait(&probe.completed, admitted), "the readers finish after the target is freed") do return
+	testing.expect_value(t, probe.wakes.load(.Acquire), u32(0))
+	testing.expect_value(t, probe.posted.load(.Acquire), 0)
+	testing.expect_value(t, probe.invalid_context.load(.Acquire), 0)
+	testing.expect_value(t, probe.dropped.load(.Acquire), admitted)
+}
+
+@(test)
+icon_read_queued_reply_is_discarded_once :: proc(t: ^testing.T) {
+	probe: Icon_Read_Probe
+	icon_read_probe = &probe
+	defer icon_read_probe = nil
+	app := icon_probe_app(&probe)
+	if !testing.expect(t, app != nil) do return
+	defer icon_probe_destroy(app)
+	_ = ui.chores()
+	defer assert(ui.chores_stop(), "close the fixture pool")
+	icon_probe_signal(&probe.release)
+	_ = icon_external_cached(app, "queued", icon_probe_read)
+	if !testing.expect(t, icon_probe_wait(&probe.completed, 1)) do return
+	testing.expect_value(t, probe.posted.load(.Acquire), 1)
+	testing.expect_value(t, probe.wakes.load(.Acquire), u32(1))
+
+	icon_reads_revoke(&app.icon_reads)
+	ui.post_close(&app.main.state)
+	testing.expect(t, ui.post_discard_closed(&app.main.state))
+	testing.expect_value(t, ui.drain_posts(&app.main.state), 0)
+	testing.expect_value(t, probe.dropped.load(.Acquire), u32(1))
+	testing.expect_value(t, probe.wakes.load(.Acquire), u32(1))
+	entry, _ := collections.get(&app.app_icons, "queued")
+	testing.expect(t, entry.tex == 0)
+}
+
+@(private)
+icon_probe_missing_wake :: proc(t: ^testing.T, request_missing: proc(^App, string)) {
+	probe := Icon_Read_Probe {flight_test = true}
+	icon_read_probe = &probe
+	defer icon_read_probe = nil
+	app := icon_probe_app(&probe)
+	if !testing.expect(t, app != nil) do return
+	defer icon_probe_destroy(app)
+	_ = ui.chores()
+	defer {
+		icon_probe_signal(&probe.release)
+		assert(ui.chores_stop(), "close the fixture pool")
+	}
+
+	_ = icon_external_cached(app, ICON_FLIGHT_FIRST, icon_probe_read)
+	if !testing.expect(t, icon_probe_wait(&probe.entered, 1), "A entered its read barrier") do return
+	first := app.icon_reads[0]
+	request_missing(app, ICON_FLIGHT_MISSING)
+	_ = icon_external_cached(app, ICON_FLIGHT_NEXT, icon_probe_read)
+	testing.expect(t, !collections.has(&app.app_icons, ICON_FLIGHT_NEXT), "C waits while both places are occupied")
+	if !testing.expect(t, icon_probe_wait(&probe.wakes, 1), "B's failed read wakes the owner while A is held") do return
+
+	// The wake is the only input to this owner turn. Revisit the same rows after draining it.
+	testing.expect_value(t, ui.drain_posts(&app.main.state), 1)
+	testing.expect_value(t, ui.drain_posts(&app.main.state), 0)
+	_ = icon_external_cached(app, ICON_FLIGHT_FIRST, icon_probe_read)
+	request_missing(app, ICON_FLIGHT_MISSING)
+	testing.expect(t, app.icon_reads[1] == nil, "B remains cached when its row is revisited")
+	_ = icon_external_cached(app, ICON_FLIGHT_NEXT, icon_probe_read)
+	testing.expect(t, first != nil && app.icon_reads[0] == first && first.references.load(.Acquire) == 2, "A still owns its place")
+	next := app.icon_reads[1]
+	testing.expect(t, next != nil && next.name == ICON_FLIGHT_NEXT, "the wake alone let C use B's place")
+	testing.expect_value(t, probe.release.load(.Acquire), u32(0))
+	testing.expect_value(t, probe.wakes.load(.Acquire), u32(1))
+}
+
+@(test)
+icon_read_disconnect_waits_for_engaged_wake :: proc(t: ^testing.T) {
+	probe: Icon_Read_Probe
+	icon_read_probe = &probe
+	defer icon_read_probe = nil
+	app := icon_probe_app(&probe)
+	if !testing.expect(t, app != nil) do return
+	defer icon_probe_destroy(app)
+	Close_Probe :: struct {
+		state: ^ui.State,
+		wakes, release, finished: sync.Futex,
+		wake_released, discarded: bool,
+	}
+	close := Close_Probe {state = &app.main.state}
+	link  := ui.task_link(close.state)
+	if !testing.expect(t, link != nil) do return
+	defer ui.task_link_release(link)
+	ui.set_post_wake(close.state, proc(data: rawptr) {
+			close := (^Close_Probe)(data)
+			icon_probe_signal(&close.wakes)
+			close.wake_released = icon_probe_wait(&close.release, 1)
+		}, &close)
+	_ = ui.chores()
+	worker: ^threads.Thread
+	defer {
+		icon_probe_signal(&close.release)
+		if worker != nil {
+			assert(icon_probe_wait(&close.finished, 1), "the discard worker must return before target destruction")
+			threads.join(worker)
+			threads.destroy(worker)
+		}
+		assert(ui.chores_stop(), "close the fixture pool")
+	}
+
+	icon_probe_signal(&probe.release)
+	_ = icon_external_cached(app, "engaged", icon_probe_read)
+	if !testing.expect(t, icon_probe_wait(&close.wakes, 1), "the reserved reply entered the wake callback") do return
+	testing.expect_value(t, ui.post_stats(close.state).posted, u64(1))
+	icon_reads_revoke(&app.icon_reads)
+	ui.post_close(close.state)
+	worker = threads.create_and_start_with_data(&close, proc(data: rawptr) {
+			close := (^Close_Probe)(data)
+			close.discarded = ui.post_discard_closed(close.state)
+			icon_probe_signal(&close.finished)
+		})
+	if !testing.expect(t, worker != nil, "start the discard worker") do return
+	if !testing.expect(t, icon_probe_wait_discard(&link.posts_in_flight, &close.finished), "the discard worker registered its wait for the engaged publication") do return
+	sync.mutex_lock(&link.lock)
+	disconnected := link.s == nil
+	sync.mutex_unlock(&link.lock)
+	testing.expect(t, disconnected)
+	testing.expect_value(t, probe.dropped.load(.Acquire), u32(0))
+
+	icon_probe_signal(&close.release)
+	if !testing.expect(t, icon_probe_wait(&close.finished, 1) && icon_probe_wait(&probe.completed, 1)) do return
+	testing.expect(t, close.wake_released && close.discarded)
+	testing.expect_value(t, ui.drain_posts(close.state), 0)
+	testing.expect_value(t, ui.post_stats(close.state).run, u64(0))
+	testing.expect_value(t, probe.dropped.load(.Acquire), u32(1))
+	testing.expect_value(t, close.wakes.load(.Acquire), u32(1))
+}
+
+@(private = "file")
+icon_probe_wait_discard :: proc(publications: ^sync.Wait_Group, finished: ^sync.Futex) -> bool {
+	// The low word counts registered waiters. Observe registration because this API has no waiter callback.
+	WAIT_BOUND :: 5 * time.Second
+	deadline := time.monotonic_advance(time.monotonic_now(), WAIT_BOUND)
+
+	for {
+		if u32(publications.state.load(.Acquire)) != 0 do return true
+		if finished.load(.Acquire) != 0 || time.monotonic_now() >= deadline do return false
+		threads.yield()
+	}
+}

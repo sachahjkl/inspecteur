@@ -1,0 +1,122 @@
+#module inspecteurtool
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+#import "trame:cdp"
+
+FIXTURE_ROW :: 40 // Logical pixels per device.
+FIXTURE_HEIGHT :: 135 // A fractional last row in the viewport.
+FIXTURE_OVERSCAN :: 2 // The Performance virtual list builds two extra rows.
+FIXTURE_DISKS :: 25 // Enough disks to put the first interface beyond the built rows.
+FIXTURE_SEARCH_STEPS :: 24 // Cover the fixture at half a viewport per step.
+
+@(private = "file")
+fixture_performance_view :: proc(disks: int, offset: f64, published: bool) -> (Performance_Viewport, bool) {
+	index := 2 + disks // The CPU and memory rows precede the disks.
+	count := index + int(published)
+	first := max(0, int(offset / FIXTURE_ROW) - FIXTURE_OVERSCAN)
+	end   := min(count, int((offset + FIXTURE_HEIGHT) / FIXTURE_ROW) + FIXTURE_OVERSCAN)
+	limit := f64(max(0, count * FIXTURE_ROW - FIXTURE_HEIGHT))
+
+	row := ""
+	if index >= first && index < end {
+		row = fmt.temp(`,{{"name":"dev_3_0","x":10,"y":{},"w":150,"h":{}}}`, 30 + f64(index * FIXTURE_ROW) - offset, FIXTURE_ROW)
+	}
+	label := ""
+	if !published { label = `,{"text":"Network interfaces unavailable"}` }
+	// The outer list extends above its actual clip. Include an unrelated match outside the list.
+	wire := fmt.temp(`{{"root":{{"x":0,"y":0,"w":320,"h":165,"children":[
+		{{"name":"dev_3_0","x":0,"y":0,"w":150,"h":40}},
+		{{"name":"perf","children":[{{"name":"devices","x":10,"y":20,"w":150,"h":145,"children":[
+			{{"name":"devices_scroll","x":10,"y":30,"w":150,"h":{},"scroll":{},"scrollMax":{},"children":[{{"name":"dev_0_0"}}{}]}}{}
+		]}}]}}
+	]}}}}`, FIXTURE_HEIGHT, offset, limit, row, label)
+	tree, error := json.parse(transmute([]u8)(wire), {}, context.temp_allocator)
+	return performance_viewport(tree), error.kind == .None
+}
+
+@(test)
+performance_capture_searches_virtual_rows_in_a_short_viewport :: proc(t: ^testing.T) {
+	search       := Performance_Search {start_at_top = true}
+	offset       := f64(0)
+	view, parsed := fixture_performance_view(FIXTURE_DISKS, offset, true)
+	if !testing.expect(t, parsed && view.valid && view.rows == 0, "the first interface is initially outside the built rows") do return
+
+	saw_overscan := false
+
+	for _ in 0..<FIXTURE_SEARCH_STEPS {
+		check, delta := performance_check(&search, view)
+		if check == .Ready {
+			testing.expect(t, search.steps > 1, "the capture verified actual scroll progress")
+			testing.expect(t, saw_overscan, "a built but clipped row did not pass")
+			testing.expect(t, view.row.y >= view.clip.y && view.row.y + view.row.h <= view.clip.y + view.clip.h)
+			return
+		}
+		if !testing.expect(t, check == .Scroll && delta > 0) do return
+		saw_overscan = saw_overscan || view.rows == 1
+		offset       = min(view.limit, offset + delta)
+		view, parsed = fixture_performance_view(FIXTURE_DISKS, offset, true)
+		if !testing.expect(t, parsed && view.valid) do return
+	}
+
+	testing.expect(t, false, "the search reached its fixture bound")
+}
+
+@(test)
+performance_capture_accepts_the_first_interface_without_scrolling :: proc(t: ^testing.T) {
+	search       := Performance_Search {start_at_top = true}
+	view, parsed := fixture_performance_view(0, 0, true)
+	if !testing.expect(t, parsed && view.valid && view.rows == 1) do return
+	check, delta := performance_check(&search, view)
+	testing.expect_value(t, check, Performance_Check.Ready)
+	testing.expect_value(t, delta, f64(0))
+	testing.expect_value(t, search.steps, 0)
+}
+
+@(test)
+performance_capture_waits_for_inventory_and_checks_the_published_row :: proc(t: ^testing.T) {
+	search        := Performance_Search {start_at_top = true}
+	empty, parsed := fixture_performance_view(FIXTURE_DISKS, 0, false)
+	if !testing.expect(t, parsed && empty.empty && empty.rows == 0) do return
+	check, delta := performance_check(&search, empty)
+	testing.expect_value(t, check, Performance_Check.Wait_For_Inventory)
+	testing.expect_value(t, delta, f64(0))
+	// If the wait reports a publication, the first row can still be virtual.
+	published, parsed := fixture_performance_view(FIXTURE_DISKS, 0, true)
+	if !testing.expect(t, parsed && !published.empty && published.rows == 0) do return
+	check, _ = performance_check(&search, published)
+	testing.expect_value(t, check, Performance_Check.Scroll)
+	// A later empty tree still cannot pass or trigger a wheel action.
+	check, delta = performance_check(&search, empty)
+	testing.expect_value(t, check, Performance_Check.Wait_For_Inventory)
+	testing.expect_value(t, delta, f64(0))
+}
+
+@(test)
+performance_capture_distinguishes_geometry_scroll_and_missing_rows :: proc(t: ^testing.T) {
+	view, parsed := fixture_performance_view(FIXTURE_DISKS, 0, true)
+	if !testing.expect(t, parsed && view.valid) do return
+	search   := Performance_Search {start_at_top = true}
+	check, _ := performance_check(&search, view)
+	testing.expect_value(t, check, Performance_Check.Scroll)
+	check, _ = performance_check(&search, view)
+	testing.expect_value(t, check, Performance_Check.Scroll_Stalled)
+
+	view.offset = view.limit
+	check, _    = performance_check(&search, view)
+	testing.expect_value(t, check, Performance_Check.End_Without_Row)
+	view.rows = 1
+	view.row  = {x = view.clip.x, y = view.clip.y, w = view.clip.w + 1, h = FIXTURE_ROW}
+	check, _  = performance_check(&search, view)
+	testing.expect_value(t, check, Performance_Check.Invalid_Geometry)
+}
+
+@(test)
+performance_capture_stops_at_an_expired_deadline :: proc(t: ^testing.T) {
+	client: cdp.Client
+	diagnostic := performance_capture_network(&client, 0)
+	testing.expect(t, strings.contains(diagnostic, "deadline reached: true"))
+	testing.expect_value(t, client.next_id, 0)
+}

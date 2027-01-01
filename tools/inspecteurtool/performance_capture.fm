@@ -1,0 +1,212 @@
+#module inspecteurtool
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+time :: #import "std:temporal"
+#import "trame:cdp"
+
+PERFORMANCE_LIST :: "devices"
+PERFORMANCE_SCROLL :: "devices_scroll"
+PERFORMANCE_FIRST_NETWORK :: "dev_3_0" // Device_Kind.Network is 3. Index 0 is the first interface.
+PERFORMANCE_NETWORK_EMPTY :: "Network interfaces unavailable" // The existing label in the English capture profile.
+PERFORMANCE_SCROLL_FRACTION :: 0.5 // Overlap successive views when the virtual row has not been built.
+
+Performance_Viewport :: struct {
+	clip, row:     cdp.Box,
+	offset, limit: f64,
+	rows:         int,
+	empty, valid: bool,
+}
+
+Performance_Search :: struct {
+	start_at_top: bool,
+	previous_offset, previous_delta: f64,
+	steps: int,
+}
+
+Performance_Check :: enum {
+	Ready, Scroll, Wait_For_Inventory, Invalid_Geometry, End_Without_Row, Scroll_Stalled,
+}
+
+performance_capture_network :: proc(client: ^cdp.Client, limit: time.Duration) -> string {
+	deadline := time.monotonic_advance(time.monotonic_now(), limit)
+	read_limit, quiet := client.read_limit, client.quiet
+	defer {
+		cdp.set_read_limit(client, read_limit)
+		client.quiet   = quiet
+		client.failure = ""
+	}
+	client.quiet = true // The reply and the tree can contain device text.
+	arena       := memory.growing_arena_make(context.allocator)
+	defer memory.growing_arena_destroy(&arena)
+	probe := context
+	probe.temp_allocator = memory.growing_arena_allocator(&arena)
+	search := Performance_Search {start_at_top = true}
+	view: Performance_Viewport
+	stage := "initial tree"
+
+	for {
+		memory.growing_arena_scope(&arena)
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do break
+		context = probe
+		cdp.set_read_limit(client, left)
+		tree := cdp.call(client, "Toolkit.getTree") or {
+			stage = "device tree reply unavailable"
+			break
+		}
+		view = performance_viewport(tree)
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 do break
+		check, delta := performance_check(&search, view)
+		switch check {
+		case .Ready: return ""
+		case .Invalid_Geometry:
+			stage = "invalid device list or row geometry"
+		case .End_Without_Row:
+			stage = "virtualized row missing at end of device list"
+		case .Scroll_Stalled:
+			stage = "device list offset did not move in the requested direction"
+		case .Wait_For_Inventory:
+			stage = "waiting for network inventory"
+			left  = time.monotonic_diff(time.monotonic_now(), deadline)
+			if left < time.Millisecond do break
+			cdp.set_read_limit(client, left)
+			if !cdp.wait_for(client, PERFORMANCE_NETWORK_EMPTY, left, gone = true) do break
+			stage = "reading the device list after the empty label disappeared"
+			continue
+		case .Scroll:
+			stage = "waiting for device list scroll"
+			left  = time.monotonic_diff(time.monotonic_now(), deadline)
+			if left <= 0 do break
+			cdp.set_read_limit(client, left)
+			clip := view.clip
+			// Trame maps wheel delta in CSS pixels to the scroll offset with the capture profile's default wheel settings.
+			params := fmt.temp(`{{"type":"mouseWheel","x":{},"y":{},"deltaY":{}}}`, clip.x + clip.w / 2, clip.y + clip.h / 2, delta)
+			if _, sent := cdp.call(client, "Input.dispatchMouseEvent", params); !sent {
+				stage = "device list wheel input did not complete"
+				break
+			}
+			left = time.monotonic_diff(time.monotonic_now(), deadline)
+			if left < time.Millisecond do break
+			cdp.set_read_limit(client, left)
+			idle, answered := cdp.wait_idle(client, left)
+			if !answered || !idle do break
+			stage = "checking device list scroll progress"
+			continue
+		}
+		break
+	}
+
+	timed_out := time.monotonic_diff(time.monotonic_now(), deadline) < time.Millisecond
+	return fmt.temp("Performance network capture failed: {} (deadline reached: {}, empty inventory in last tree: {}, row matches: {}, scroll offset: {:.1f}/{:.1f}, previous offset: {:.1f}, wheel delta: {:.1f}, verified steps: {})",
+		stage, timed_out, view.empty, view.rows, view.offset, view.limit, search.previous_offset, search.previous_delta, search.steps)
+}
+
+// Return only measurements and fixed states from the tree. Resolve the row inside the scroll region that clips it.
+performance_viewport :: proc(tree: json.Value) -> (view: Performance_Viewport) {
+	reply   := tree.(json.Object) or { return }
+	window  := (json.object_get(&reply, "root") or_else nil).(json.Object) or { return }
+	section := performance_find_section(window) or { return }
+	list    := performance_child(section, PERFORMANCE_LIST) or { return }
+	scroll  := performance_child(list, PERFORMANCE_SCROLL) or { return }
+	x, y, right, bottom := performance_edges(window)
+	clips := [list, scroll]
+
+	for box in clips {
+		left, top, far, low := performance_edges(box)
+		x, y, right, bottom  = max(x, left), max(y, top), min(right, far), min(bottom, low)
+	}
+
+	view.clip   = {.x, .y, w = right - x, h = bottom - y}
+	view.offset = cdp.number(json.object_get(&scroll, "scroll") or { return })
+	view.limit  = cdp.number(json.object_get(&scroll, "scrollMax") or { return })
+	view.valid  = view.clip.w > 0 && view.clip.h > 0 && view.offset >= 0 && view.offset <= view.limit
+
+	for item in performance_children(list) {
+		node      := item.(json.Object) or_continue
+		view.empty = view.empty || cdp.str(json.object_get(&node, "text") or_else nil) == PERFORMANCE_NETWORK_EMPTY
+	}
+
+	for item in performance_children(scroll) {
+		node := item.(json.Object) or_continue
+		if cdp.str(json.object_get(&node, "name") or_else nil) != PERFORMANCE_FIRST_NETWORK do continue
+		left, top, far, low := performance_edges(node)
+		view.row   = {x = left, y = top, w = far - left, h = low - top}
+		view.rows += 1
+	}
+
+	return
+}
+
+@(private = "file")
+performance_children :: proc(box: json.Object) -> []json.Value {
+	children := (json.object_get(&box, "children") or_else nil).(json.Array) or { return nil }
+	return json.array_slice(&children)
+}
+
+@(private = "file")
+performance_child :: proc(box: json.Object, name: string) -> (child: json.Object, found: bool) {
+	for item in performance_children(box) {
+		node := item.(json.Object) or_continue
+		if cdp.str(json.object_get(&node, "name") or_else nil) != name do continue
+		if found do return {}, false
+		child, found = node, true
+	}
+
+	return
+}
+
+@(private = "file")
+performance_find_section :: proc(box: json.Object) -> (section: json.Object, found: bool) {
+	if cdp.str(json.object_get(&box, "name") or_else nil) == "perf" do return box, true
+
+	for item in performance_children(box) {
+		node := item.(json.Object) or_continue
+		if section, found = performance_find_section(node); found do return
+	}
+
+	return
+}
+
+@(private = "file")
+performance_edges :: proc(box: json.Object) -> (left, top, right, bottom: f64) {
+	left   = cdp.number(json.object_get(&box, "x") or_else nil)
+	top    = cdp.number(json.object_get(&box, "y") or_else nil)
+	right  = left + cdp.number(json.object_get(&box, "w") or_else nil)
+	bottom = top + cdp.number(json.object_get(&box, "h") or_else nil)
+	return
+}
+
+performance_check :: proc(search: ^Performance_Search, view: Performance_Viewport) -> (check: Performance_Check, delta: f64) {
+	if !view.valid || view.rows > 1 || (view.empty && view.rows != 0) do return .Invalid_Geometry, 0
+	if view.empty {
+		search.start_at_top   = true
+		search.previous_delta = 0
+		return .Wait_For_Inventory, 0
+	}
+	if search.previous_delta != 0 {
+		if (view.offset - search.previous_offset) * search.previous_delta <= 0 do return .Scroll_Stalled, 0
+		search.steps += 1
+	}
+	clip, row := view.clip, view.row
+	if view.rows == 1 {
+		if row.w <= 0 || row.h <= 0 || row.h > clip.h || row.x < clip.x || row.x + row.w > clip.x + clip.w {
+			return .Invalid_Geometry, 0
+		}
+		if row.y >= clip.y && row.y + row.h <= clip.y + clip.h do return .Ready, 0
+	}
+	if search.start_at_top && view.offset == 0 { search.start_at_top = false }
+
+	delta = clip.h * PERFORMANCE_SCROLL_FRACTION
+	if view.rows == 1 {
+		delta = (row.y + row.h / 2) - (clip.y + clip.h / 2)
+		if (delta < 0 && view.offset == 0) || (delta > 0 && view.offset == view.limit) do return .Invalid_Geometry, 0
+	} else if search.start_at_top {
+		delta = -delta
+	} else if view.offset == view.limit {
+		return .End_Without_Row, 0
+	}
+	search.previous_offset, search.previous_delta = view.offset, delta
+	return .Scroll, delta
+}

@@ -1,0 +1,7 @@
+#+build !darwin
+#module inspecteur
+
+@(private)
+icon_request :: proc(app: ^App, name: string) -> Icon {
+	return icon_cached(&app.app_icons, &app.main.state, name)
+}

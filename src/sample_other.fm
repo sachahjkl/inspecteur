@@ -75,6 +75,12 @@ sampling_open_demo :: proc(_: ^Sampling, _: i64) {}
 
 sampling_prepare :: proc(_: ^Sampling, _: ^Reading) {}
 
+// These readers still publish one inventory per scheduled enumeration.
+network_inventory_read :: proc(out: ^collections.Array(Net_Info)) -> bool {
+	nets_list(out)
+	return true
+}
+
 sampling_notify :: proc(state: ^ui.State) { if state != nil { ui.post(state, sample_posted) } }
 
 sampling_facts_due :: proc(_: ^Sampling, _: Proc_Counters) -> bool { return false }

@@ -3,6 +3,11 @@
 A cross-compiled object proves what Formula emits. It does not prove that the SDK links it, a native reader runs, or AppKit presents the window.
 Use the pinned Trame build and packaging actions. Add Inspecteur's IOKit and Security dependencies to the link for both application and test binaries.
 Run targeted native tests with exact positive totals. Enable the desktop test define only in the test binary, for the plist fixtures.
+Hold both Finder icon reads across pool shutdown and target destruction. Use barriers so the test observes the order directly.
+Use detached threads on all platforms to control completion and launch refusal. On macOS also exercise the production GCD queue.
+Test a failed native read while the other read remains blocked. Its wake must let the next visible row start.
+Check the delivered pixels separately with Finder's system bundle. The shutdown tests must work without an IconServices response.
+Run the Performance capture tests on the same runner before collecting live device rows.
 The withdrawal test uses native windows without a renderer. Model the same host links as a live app:
 Trame needs the designated main host as well as the window list to close both post queues before the worker runs.
 Run the Health pulse pixel test separately. Its Metal frame checks the trace, blur and additive glow.
@@ -47,7 +52,17 @@ Zero traffic is valid. Report only fixed failure messages, with no machine data.
 
 Capture all seven sections from the dedicated release executable on the CI runner. Use real readers, isolated settings and the Trame DevTools connection.
 Wait for evidence of a published result in each section before taking its picture. Some providers have valid empty results or report limited access.
-For Performance, require both the CPU graph and a rendered network interface row from the live snapshot.
+For Performance, require both the CPU graph and the first network interface row from the live snapshot.
+The CPU graph can appear before the interface inventory. The English capture profile lets the tool recognize
+the list's existing empty-inventory label and wait for it to disappear within the original 30-second budget.
+The label only describes the displayed inventory. It cannot distinguish an empty provider result from a failed read.
+Search within the device scroll region. Virtualization can omit a row, or build it outside the clip as overscan.
+Read the row, viewport and offset from the same DevTools tree. Keep that tree in memory and report only fixed
+states and numeric evidence. Require the complete row inside the actual viewport before taking the picture.
+Search by half a viewport while the row is absent so adjacent observations overlap. When the row is built,
+aim for its center. After each wheel action, wait for the interface to settle and verify offset movement.
+Use the same deadline for publication, scrolling and geometry checks. Distinguish an empty inventory,
+a row still missing at the end of the list, a stalled scroll, invalid geometry and a budget that expires mid-search.
 Lock Services to the system domain in the capture profile. Require a current, successful projection with visible jobs.
 On timeout, identify the Services stage without printing any DevTools box text.
 Run capture after a failed native test if the debug build succeeded, so the two checks can diagnose different stages.

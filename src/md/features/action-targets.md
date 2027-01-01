@@ -22,5 +22,6 @@ Suspend and Resume read the state and verify the start stamp from the same BSD r
 A process that has ended or been replaced, an access denial and an unreadable state have distinct results.
 The signal worker checks identity again before dispatch.
 
-An icon request owns its name and pixels until delivery or disposal. The icon cache keeps a task ticket only once
-the queue accepts the request. A refusal or a lost delivery allows another request. A delivered missing icon is cached.
+An icon request owns its name and pixels until delivery or disposal. Linux and Windows keep a task ticket after admission.
+On macOS, the [two read places](darwin_process_sampling.md) track admission before dispatch. A refusal or loss allows another
+request. A delivered missing icon is cached.

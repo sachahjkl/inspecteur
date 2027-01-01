@@ -87,19 +87,7 @@ capture_sections :: proc() -> string {
 			return "Processes did not show a process name"
 		}
 		if section.file_name == "performance" {
-			NETWORK_ROW :: "dev_3_0" // Device_Kind.Network is 3. Index 0 is the first interface.
-			DEVICE_LIST :: "devices" // The device rows are clipped to this box.
-			if !cdp.wait_name(&client, NETWORK_ROW, SECTION_READER_WAIT) {
-				return "Performance did not render a published network interface"
-			}
-			// Performance builds extra rows outside the device list's visible area.
-			rows  := cdp.find_name(&client, NETWORK_ROW)
-			lists := cdp.find_name(&client, DEVICE_LIST)
-			if len(rows) != 1 || len(lists) != 1 || rows[0].w <= 0 || rows[0].h <= 0 ||
-			rows[0].x >= lists[0].x + lists[0].w || rows[0].x + rows[0].w <= lists[0].x ||
-			rows[0].y < lists[0].y || rows[0].y + rows[0].h > lists[0].y + lists[0].h {
-				return "Performance network interface is outside the visible device list"
-			}
+			if problem := performance_capture_network(&client, SECTION_READER_WAIT); problem != "" do return problem
 		}
 		if section.file_name == "services" {
 			if !cdp.wait_name(&client, SERVICE_LABEL_CELL, SECTION_READER_WAIT) {

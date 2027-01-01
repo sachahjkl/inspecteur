@@ -226,7 +226,7 @@ machine_read :: proc(reader: ^Machine_Reader, counters: ^Machine_Counters) {
 	counters.disks = collections.array_make(Disk_Counters, 0, context.temp_allocator)
 	counters.nets  = collections.array_make(Net_Counters, 0, context.temp_allocator)
 	machine_disks(nil, &counters.disks)
-	machine_network(nil, &counters.nets, reader)
+	_ = machine_network(nil, &counters.nets, reader)
 }
 
 cpu_info_read :: proc() -> (info: Cpu_Info) {
@@ -283,8 +283,6 @@ darwin_machine_cache_totals :: proc() -> (totals: [4]u64) {
 cpu_mhz_now :: proc(_: []f32) -> f32 { return 0 }
 
 disks_list :: proc(out: ^collections.Array(Disk_Info)) { machine_disks(out, nil) }
-
-nets_list :: proc(out: ^collections.Array(Net_Info)) { machine_network(out, nil, nil) }
 
 @(test)
 darwin_machine_cpu_tick_wrap_and_sampler :: proc(t: ^testing.T) {

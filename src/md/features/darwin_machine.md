@@ -11,6 +11,21 @@ The outbound multicast field is present even when no caller uses it. Omitting it
 Bound the name, address and selector by the declared link address length, and bound that address by the route message.
 Route messages can start on a four-byte boundary, so copy the headers before reading their fields.
 
+Inspecteur requests all families and all interfaces with `NET_RT_IFLIST2`. The Ventura and macOS 26 sources checked
+write `RTA_IFP` alone in the interface message for this query.
+The serializer clears the address mask for each message. The two passes share the address vector.
+`RTM_NEWADDR` carries a protocol address and optional netmask and broadcast or destination address.
+`RTM_NEWMADDR2` resets the address vector and can add a mapped link-layer address in `RTAX_GATEWAY`.
+Each mapped multicast entry precedes its referenced entry in the same list. With no family filter, the last multicast entry
+therefore has no mapping and leaves the gateway slot clear. With no multicast entries, the slot stays clear.
+XNU clears the protocol address, netmask and broadcast or destination slots at the end of each interface.
+It assigns the interface slot again before serializing `RTM_IFINFO2`. Inspecteur skips the other messages by their lengths.
+
+Publish a new link inventory only after a complete route read and decode. A successful empty reply removes the previous inventory.
+A failed query, invalid route framing or invalid interface record leaves the last complete inventory in place.
+Disk inventories still advance independently. IP addresses are optional metadata from a separate query.
+Keep the existing sampling cadence. Inventory completeness does not stand in for counter availability.
+
 All queries run in the existing sampling job. Mach out-of-line memory, interface lists and I/O Registry objects belong to one read. Keep CPU and link wrap state only across consecutive readings. A failed read, a reset or a missing device ends its history. The first reading after a gap sets the baseline; two consecutive readings are necessary for a rate. A measured zero rate or zero swap is valid.
 
 Mission Control and the diagnosis use CPU availability to distinguish missing data from measured idle time.

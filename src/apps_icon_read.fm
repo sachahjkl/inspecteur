@@ -1,0 +1,120 @@
+#module inspecteur
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+desktop :: #import "trame:desktop"
+#import "trame:tasks"
+#import "trame:ui"
+
+// One stalled IconServices read still leaves a place for another icon.
+@(private) ICON_READ_LIMIT :: 2
+@(private) Icon_Reads :: [ICON_READ_LIMIT]^Icon_Read
+
+@(private)
+Icon_Read :: struct {
+	name:    string,
+	reply:   ^ui.Task_Reply,
+	picture: desktop.File_Icon,
+	ok:      bool,
+	// The cache and the submitter or reply each own one reference.
+	references: Atomic(int),
+}
+
+@(private)
+icon_external_cached :: proc(app: ^App, name: string, start: tasks.Work) -> Icon {
+	place: ^^Icon_Read
+
+	// A refused or lost read leaves only the cache's reference and does not request another frame.
+	for &active in app.icon_reads {
+		if active != nil && active.references.load(.Acquire) == 1 { icon_external_forget(app, &active) }
+		if active == nil && place == nil { place = &active }
+	}
+
+	if entry, found := collections.get(&app.app_icons, name); found do return entry
+	if place == nil do return {}
+
+	heap    := os.heap_allocator()
+	reading := mem.new(Icon_Read, heap) or { return {} }
+	reading.references.store(1, .Relaxed)
+	started := false
+	defer if !started { icon_external_drop(reading) }
+	reading.name  = strings.clone(name, heap) or { return {} }
+	link         := ui.task_link(&app.main.state)
+	reading.reply = ui.task_reply_reserve(link)
+	ui.task_link_release(link)
+	if reading.reply == nil do return {}
+
+	key := strings.clone(name, context.allocator) or { return {} }
+	if collections.set(&app.app_icons, key, Icon {}) != .None {
+		mem.free(key, context.allocator)
+		return {}
+	}
+	reading.references.store(2, .Relaxed)
+	place^  = reading
+	started = ui.chore_submit(start, reading, {on_drop = icon_external_drop})
+	if !started { icon_external_forget(app, place) }
+	return {}
+}
+
+@(private)
+icon_external_read :: proc(data: rawptr, load: proc(string, int) -> (desktop.File_Icon, bool), lost: tasks.Work = icon_external_lost) -> bool {
+	reading := (^Icon_Read)(data)
+	reading.picture, reading.ok = load(reading.name, ICON_PX)
+	return ui.task_reply_post(reading.reply, icon_external_done, reading, lost)
+}
+
+@(private = "file")
+icon_external_done :: proc(data: rawptr, _: u64) {
+	reading := (^Icon_Read)(data)
+	defer icon_external_lost(reading)
+	app := the_app
+	if app == nil do return
+
+	for &active in app.icon_reads {
+		if active != reading do continue
+		active = nil
+		icon_external_release(reading)
+		if entry := collections.get_ptr(&app.app_icons, reading.name); entry != nil && reading.ok {
+			icon_upload(app, entry, reading.picture)
+		}
+		return
+	}
+}
+
+@(private = "file")
+icon_external_forget :: proc(app: ^App, place: ^^Icon_Read) {
+	reading := place^
+	place^   = nil
+	if key, _, found := collections.remove_kv(&app.app_icons, reading.name); found { mem.free(key, context.allocator) }
+	icon_external_release(reading)
+}
+
+@(private)
+icon_external_drop :: proc(data: rawptr) {
+	reading := (^Icon_Read)(data)
+	if reading.reply != nil { ui.task_reply_release(reading.reply) }
+	icon_external_release(reading)
+}
+
+@(private)
+icon_external_lost :: proc(data: rawptr) { icon_external_release((^Icon_Read)(data)) }
+
+@(private = "file")
+icon_external_release :: proc(reading: ^Icon_Read) {
+	if reading.references.sub(1, .Acq_Rel) != 1 do return
+	heap := os.heap_allocator()
+	desktop.file_icon_destroy(&reading.picture, heap)
+	mem.free(reading.name, heap)
+	mem.free(reading, heap)
+}
+
+@(private)
+icon_reads_revoke :: proc(reads: ^Icon_Reads) {
+	for &reading in reads {
+		if reading == nil do continue
+		icon_external_release(reading)
+		reading = nil
+	}
+}

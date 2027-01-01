@@ -28,7 +28,13 @@ Use physical footprint for Darwin's main memory column. It is the kernel's memor
 Match an app by its verified bundle executable. Check path length and UTF-8 before passing a path to Core Foundation.
 Read the bundle's metadata dictionary on the sampling worker without adding a bundle to Core Foundation's global cache.
 Keep the exact bundle path as the catalog identity so installed copies stay separate.
-Read bundle icons through the existing icon worker. The shared grouping code attaches children to their app.
+Read the Finder icon for the exact bundle path. A short chore dispatches the read to GCD because IconServices can block indefinitely.
+Each instance admits two reads. This lets a second read proceed when one stalls and bounds the work that can outlive the window.
+Reserve a cache entry and a Trame reply before submitting. Keep the name and pixels on the heap, outside the cache and frame.
+The reader has no owner pointer or application context. Only the interface consumes a delivered reply and creates the texture.
+Cache a missing icon so the next visible row can use the freed place. A refusal or loss leaves the name eligible on a later frame.
+On shutdown, release the cache's claims before withdrawing the hosts. Disconnect the closed post queues without waiting for GCD.
+The reply disposes of a late result without delivery or a wake. The shared grouping code attaches children to their app.
 The demo supplies its own catalog keys and counter availability. It does not read local bundles.
 
 The common process tab displays these readings. The previous monitor's fixed pages, time conversion and rate state are removed.

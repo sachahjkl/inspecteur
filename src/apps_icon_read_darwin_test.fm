@@ -1,0 +1,63 @@
+#+build darwin
+#module inspecteur
+
+#import "std:os"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:ui"
+
+@(test)
+darwin_icon_read_gcd_outlives_the_pool_and_target :: proc(t: ^testing.T) {
+	icon_probe_shutdown(t, proc(data: rawptr) {
+			if darwin.dispatch_get_global_queue(darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT, 0) == nil {
+				icon_probe_launch_refused(data)
+				return
+			}
+			icon_dispatch_callback(data, proc "c" (data: rawptr) {
+					context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+					icon_probe_read(data)
+				})
+		}, detached = true)
+}
+
+@(test)
+darwin_icon_read_native_failure_wakes_and_admits_next_row :: proc(t: ^testing.T) {
+	// The invalid path exercises the production GCD callback without waiting for IconServices.
+	icon_probe_missing_wake(t, proc(app: ^App, name: string) { _ = icon_request(app, name) })
+}
+
+@(test)
+darwin_icon_read_finder_returns_visible_pixels :: proc(t: ^testing.T) {
+	// Finder ships with macOS. A cold read can take longer than the worker scheduling bound.
+	FINDER :: "/System/Library/CoreServices/Finder.app"
+	FINDER_READ_LIMIT :: 30 * time.Second
+	probe: Icon_Read_Probe
+	app := icon_probe_app(&probe)
+	if !testing.expect(t, app != nil) do return
+	defer icon_probe_destroy(app)
+	_ = ui.chores()
+	defer assert(ui.chores_stop(), "close the fixture pool")
+	_ = icon_request(app, FINDER)
+	if !testing.expect(t, icon_probe_wait(&probe.wakes, 1, FINDER_READ_LIMIT), "the native reader must wake the owner") do return
+
+	// The reply owns the pixels until the owner drains its queue. No renderer is active in this test.
+	reading := app.icon_reads[0]
+	if !testing.expect(t, reading != nil && reading.name == FINDER && reading.ok) do return
+	picture := reading.picture
+	testing.expect_value(t, picture.size.x, ICON_PX)
+	testing.expect_value(t, picture.size.y, ICON_PX)
+	RGBA_BYTES_PER_PIXEL :: 4
+	ALPHA :: RGBA_BYTES_PER_PIXEL - 1
+	if !testing.expect(t, len(picture.rgba) == ICON_PX * ICON_PX * RGBA_BYTES_PER_PIXEL) do return
+	visible := false
+
+	for at := ALPHA; at < len(picture.rgba); at += RGBA_BYTES_PER_PIXEL {
+		if picture.rgba[at] != 0 { visible = true; break }
+	}
+
+	testing.expect(t, visible, "Finder's icon must contain a visible pixel")
+	icon_reads_revoke(&app.icon_reads)
+	ui.post_close(&app.main.state)
+	testing.expect(t, ui.post_discard_closed(&app.main.state))
+}

@@ -265,7 +265,7 @@ machine_apply :: proc(m: ^Machine, r: ^Reading) {
 	dt        := m.samples > 0 ?f64(r.now_ns - m.last_ns) / 1e9: 0
 	m.last_ns  = r.now_ns
 	m.samples += 1
-	if r.listed { devices_merge(m, collections.to_slice(&r.disks), collections.to_slice(&r.nets)) }
+	if r.listed { devices_merge(m, collections.to_slice(&r.disks), collections.to_slice(&r.nets), r.nets_listed) }
 	machine_take(m, r.machine, dt, r.ask.history)
 	#if !PERF_NATIVE_ABSENCE { gpus_sample(m, r.ask.history) }
 	if r.info_read {
@@ -491,7 +491,7 @@ busy_percent :: proc(total0, idle0, total1, idle1: u64) -> f32 {
 }
 
 // The disks and the interfaces listed again: those listed before keep their history and their counters.
-devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
+devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info, nets_listed: bool = true) {
 	for &d in collections.to_slice(&m.disks) { d.listed = false }
 
 	for info in disks {
@@ -527,6 +527,9 @@ devices_merge :: proc(m: ^Machine, disks: []Disk_Info, nets: []Net_Info) {
 	}
 
 	slice.sort_by(collections.to_slice(&m.disks), proc(a, b: Disk) -> bool { return a.name < b.name })
+
+	// Only a complete inventory can establish that a device disappeared.
+	if !nets_listed do return
 
 	for &n in collections.to_slice(&m.nets) { n.listed = false }
 

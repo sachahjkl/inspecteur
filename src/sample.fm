@@ -36,7 +36,8 @@ Reading :: struct {
 	themes_stamp: i64, // when the user's themes file changed (ns; 0: there is none)
 	took:         time.Duration, // what reading it cost
 	machine:      Machine_Counters,
-	listed:       bool, // the disks and the interfaces were listed again (disks, nets)
+	listed:       bool, // the disk list was read (and a network inventory was requested)
+	nets_listed:  bool, // the network inventory is complete, including an empty inventory
 	disks:        collections.Array(Disk_Info),
 	nets:         collections.Array(Net_Info),
 	info:         Cpu_Info, // the CPU's details (info_read: read once, while its page shows)
@@ -243,7 +244,13 @@ reading_make :: proc(s: ^Sampling, r: ^Reading, ask: Sample_Ask, now_ns: i64) {
 		r.listed = true
 		r.disks  = collections.array_make(Disk_Info, 0, a)
 		r.nets   = collections.array_make(Net_Info, 0, a)
-		if s.demo != nil { demo_devices(s.demo, &r.disks, &r.nets) } else { disks_list(&r.disks); nets_list(&r.nets) }
+		if s.demo != nil {
+			demo_devices(s.demo, &r.disks, &r.nets)
+			r.nets_listed = true
+		} else {
+			disks_list(&r.disks)
+			r.nets_listed = network_inventory_read(&r.nets)
+		}
 	}
 	s.readings += 1
 	if s.themes != "" { _, r.themes_stamp, _ = fsx.stat(s.themes) }

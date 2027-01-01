@@ -1,8 +1,40 @@
 #module inspecteur
 
+#import "std:collections"
 mem :: #import "std:memory"
+#import "std:temporal"
 #import "std:testing"
 #import "trame:ui"
+
+@(test)
+machine_network_inventory_keeps_the_last_complete_reading :: proc(t: ^testing.T) {
+	NETWORK :: "fixture-network"
+	REPLACEMENT_DISK :: "replacement-disk"
+	PERIOD :: i64(temporal.Second) // A sampling interval separates each inventory outcome.
+	machine: Machine
+	defer machine_destroy(&machine)
+
+	first := Reading {listed = true, nets_listed = true, now_ns = PERIOD}
+	first.nets.allocator = context.temp_allocator
+	if !testing.expect(t, collections.append(&first.nets, Net_Info { name = NETWORK }) == .None) do return
+	machine_apply(&machine, &first)
+	if !testing.expect_value(t, machine.nets.count, 1) do return
+
+	refused := Reading {listed = true, now_ns = 2 * PERIOD}
+	refused.disks.allocator = context.temp_allocator
+	if !testing.expect(t, collections.append(&refused.disks, Disk_Info { name = REPLACEMENT_DISK }) == .None) do return
+	machine_apply(&machine, &refused)
+	if testing.expect(t, machine.nets.count == 1, "an incomplete inventory must not remove the last interface") {
+		testing.expect_value(t, machine.nets.data[0].name, NETWORK)
+	}
+	if testing.expect_value(t, machine.disks.count, 1) {
+		testing.expect_value(t, machine.disks.data[0].name, REPLACEMENT_DISK)
+	}
+
+	empty := Reading {listed = true, nets_listed = true, now_ns = 3 * PERIOD}
+	machine_apply(&machine, &empty)
+	testing.expect(t, machine.nets.count == 0, "a complete empty inventory removes the last interface")
+}
 
 @(test)
 machine_device_selection_follows_the_inventory_name :: proc(t: ^testing.T) {

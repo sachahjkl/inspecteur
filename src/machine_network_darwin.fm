@@ -107,16 +107,20 @@ darwin_machine_network_system :: #foreign "/usr/lib/libSystem.B.dylib"
 }
 
 @(private = "file")
-darwin_machine_route_read :: proc() -> []u8 {
+Darwin_Machine_Route_Query :: #type proc "c" (name: [^]i32, count: u32, value: rawptr, size: ^uint, new_value: rawptr, new_size: uint) -> i32
+
+@(private = "file")
+darwin_machine_route_read :: proc(control: Darwin_Machine_Route_Query) -> (data: []u8, complete: bool) {
 	// Family and index zero select all address families and interfaces for PF_ROUTE.
 	all :: i32(0)
 	query := [6]i32 {CTL_NET, AF_ROUTE, all, all, NET_RT_IFLIST2, all}
 	size: uint
-	if sysctl(&query[0], u32(len(query)), nil, &size, nil, 0) != 0 || size == 0 || size > ROUTE_MAX_BYTES do return nil
-	data := mem.make_slice(u8, int(size), context.temp_allocator) or_else nil
-	if len(data) == 0 do return nil
-	if sysctl(&query[0], u32(len(query)), &data[0], &size, nil, 0) != 0 || size > uint(len(data)) do return nil
-	return data[:int(size)]
+	if control(&query[0], u32(len(query)), nil, &size, nil, 0) != 0 || size > ROUTE_MAX_BYTES do return nil, false
+	if size == 0 do return nil, true
+	data = mem.make_slice(u8, int(size), context.temp_allocator) or_else nil
+	if len(data) == 0 do return nil, false
+	if control(&query[0], u32(len(query)), &data[0], &size, nil, 0) != 0 || size > uint(len(data)) do return nil, false
+	return data[:int(size)], true
 }
 
 @(private = "file")
@@ -128,39 +132,54 @@ darwin_machine_route_copy :: proc(data: []u8, value: ^$T) -> bool {
 	return true
 }
 
-machine_network :: proc(out: ^collections.Array(Net_Info), counters: ^collections.Array(Net_Counters), reader: ^Machine_Reader) {
-	raw      := darwin_machine_route_read()
-	complete := false
-	defer if reader != nil {
-		if complete {
+network_inventory_read :: proc(out: ^collections.Array(Net_Info)) -> bool { return machine_network(out, nil, nil) }
+
+machine_network :: proc(out: ^collections.Array(Net_Info), counters: ^collections.Array(Net_Counters), reader: ^Machine_Reader,
+	control: Darwin_Machine_Route_Query = sysctl) -> (complete: bool) {
+	defer {
+		if !complete {
+			if out != nil { collections.clear(out) }
+			if counters != nil { collections.clear(counters) }
+			if reader != nil { collections.clear(&reader.links) }
+		} else if reader != nil {
 			reader.links, reader.next_links = reader.next_links, reader.links
-		} else {
-			collections.clear(&reader.links)
-			collections.clear(counters)
 		}
 	}
-	if len(raw) == 0 do return
+	raw := darwin_machine_route_read(control) or { return false }
 	if reader != nil { collections.clear(&reader.next_links) }
+	if len(raw) == 0 do return true
+	has_interface := false
 
 	for data := raw; len(data) > 0; {
 		message: Darwin_Machine_Route_Header
-		if !darwin_machine_route_copy(data, &message) || int(message.length) > len(data) || message.length < size_of(Darwin_Machine_Route_Header) {
-			if out != nil { collections.clear(out) }
-			return
-		}
+		if !darwin_machine_route_copy(data, &message) || int(message.length) > len(data) ||
+		message.length < size_of(Darwin_Machine_Route_Header) do return false
 		payload := data[:int(message.length)]
 		data     = data[int(message.length):]
-		if message.version != RTM_VERSION || message.kind != RTM_IFINFO2 do continue
-		reading := darwin_machine_network_record(payload, out != nil) or_continue
-		if out != nil { _ = collections.append(out, reading.info) }
+		if message.version != RTM_VERSION {
+			if out != nil do return false
+			continue
+		}
+		if message.kind != RTM_IFINFO2 do continue
+		reading := darwin_machine_network_record(payload, out != nil) or {
+			// A missing counter affects one device. A missing inventory record can falsely remove it.
+			if out != nil do return false
+			continue
+		}
+		has_interface = true
+		if out != nil && collections.append(out, reading.info) != .None do return false
 		if counters != nil {
 			darwin_machine_network_widen(reader, &reading)
 			_ = collections.append(counters, reading.counters)
 		}
 	}
 
-	complete = true
-	if out != nil { darwin_machine_network_addresses(out) }
+	if out != nil {
+		// XNU starts each interface's records with RTM_IFINFO2. Other records alone cannot establish an empty inventory.
+		if !has_interface do return false
+		darwin_machine_network_addresses(out)
+	}
+	return true
 }
 
 @(private = "file")
@@ -329,6 +348,52 @@ darwin_machine_network_refuses_truncated_link_and_preserves_counters :: proc(t: 
 }
 
 @(test)
+darwin_machine_network_does_not_replace_inventory_after_incomplete_sysctl :: proc(t: ^testing.T) {
+	NETWORK :: "fixture-network"
+	SYSCTL_FAILED :: i32(-1) // The C API reports syscall failure with -1.
+	BUFFER_SIZE :: uint(size_of(Darwin_Machine_Route_Interface)) // An interface header fits before the transfer fails.
+	fail_transfer :: proc "c" (_: [^]i32, _: u32, value: rawptr, size: ^uint, _: rawptr, _: uint) -> i32 {
+		if value != nil do return SYSCTL_FAILED
+		size^ = BUFFER_SIZE
+		return 0
+	}
+
+	invalid_interface :: proc "c" (_: [^]i32, _: u32, value: rawptr, size: ^uint, _: rawptr, _: uint) -> i32 {
+		length :: size_of(Darwin_Machine_Route_Header) // Complete framing without the required interface payload.
+		size^ = length
+		if value != nil { (^Darwin_Machine_Route_Header)(value)^ = { length, RTM_VERSION, RTM_IFINFO2 } }
+		return 0
+	}
+
+	empty_transfer :: proc "c" (_: [^]i32, _: u32, value: rawptr, size: ^uint, _: rawptr, _: uint) -> i32 {
+		size^ = value == nil ?BUFFER_SIZE: 0 // The inventory became empty between size probe and transfer.
+		return 0
+	}
+
+	machine: Machine
+	defer machine_destroy(&machine)
+	devices_merge(&machine, nil, []Net_Info {{name = NETWORK}})
+	failures := [Darwin_Machine_Route_Query(fail_transfer), Darwin_Machine_Route_Query(invalid_interface)]
+
+	for control in failures {
+		refused := Reading {listed = true}
+		refused.nets.allocator = context.temp_allocator
+		refused.nets_listed    = machine_network(&refused.nets, nil, nil, control)
+		testing.expect(t, !refused.nets_listed, "a failed transfer or invalid interface is incomplete")
+		testing.expect_value(t, refused.nets.count, 0)
+		machine_apply(&machine, &refused)
+		testing.expect_value(t, machine.nets.count, 1)
+	}
+
+	empty := Reading {listed = true}
+	empty.nets.allocator = context.temp_allocator
+	empty.nets_listed    = machine_network(&empty.nets, nil, nil, empty_transfer)
+	testing.expect(t, empty.nets_listed, "a successful zero-byte transfer is complete")
+	machine_apply(&machine, &empty)
+	testing.expect_value(t, machine.nets.count, 0)
+}
+
+@(test)
 darwin_machine_network_reads_live_loopback :: proc(t: ^testing.T) {
 	_ = testkit.run_worker(t, proc(data: rawptr) {
 			t := (^testing.T)(data)
@@ -336,8 +401,8 @@ darwin_machine_network_reads_live_loopback :: proc(t: ^testing.T) {
 			counters   := collections.array_make(Net_Counters, 0, context.temp_allocator)
 			reader: Machine_Reader
 			defer machine_reader_destroy(&reader)
-			nets_list(&interfaces)
-			machine_network(nil, &counters, &reader)
+			if !testing.expect(t, network_inventory_read(&interfaces), "live network inventory read did not complete") do return
+			if !testing.expect(t, machine_network(nil, &counters, &reader), "live network counter read did not complete") do return
 
 			found_loopback, found_counters := false, false
 

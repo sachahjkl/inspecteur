@@ -183,3 +183,64 @@ action_targets_icon_refusal_leaves_no_placeholder_and_retries :: proc(t: ^testin
 	testing.expect_value(t, probe.attempts - before, REQUEST_ALLOCATION)
 	testing.expect_value(t, probe.live, 0)
 }
+
+@(test)
+icon_read_refusal_and_insert_failure_leave_no_placeholder :: proc(t: ^testing.T) {
+	if !testing.expect(t, ui.chores_stop()) do return
+	fixture: Icon_Read_Probe
+	icon_read_probe = &fixture
+	defer icon_read_probe = nil
+	app := icon_probe_app(&fixture)
+	if !testing.expect(t, app != nil) do return
+	defer icon_probe_destroy(app)
+	NAME :: "fixture-icon"
+	should_not_start :: proc(_: rawptr) { assert(false, "refused icons must not start") }
+
+	_ = ui.chores()
+	defer assert(ui.chores_stop(), "close the fixture pool")
+	// Refuse the backing table allocation after the key and reply have succeeded.
+	probe := Action_Allocation_Probe {fail_at = 1}
+	app.app_icons.allocator = action_probe_allocator(&probe)
+	_ = icon_external_cached(app, NAME, should_not_start)
+	testing.expect_value(t, probe.attempts, 1)
+	testing.expect_value(t, probe.live, 0)
+	testing.expect(t, app.icon_reads[0] == nil && !collections.has(&app.app_icons, NAME))
+	app.app_icons.allocator = os.heap_allocator()
+	if !testing.expect(t, ui.chores_stop()) do return
+	_ = icon_external_cached(app, NAME, should_not_start)
+	testing.expect(t, app.icon_reads[0] == nil && !collections.has(&app.app_icons, NAME))
+	testing.expect_value(t, fixture.wakes.load(.Acquire), u32(0))
+
+	_ = ui.chores()
+	_ = icon_external_cached(app, NAME, icon_external_drop)
+	if !testing.expect(t, ui.chores_stop()) do return
+	testing.expect(t, app.icon_reads[0] != nil && collections.has(&app.app_icons, NAME))
+	testing.expect_value(t, fixture.wakes.load(.Acquire), u32(0))
+
+	icon_probe_signal(&fixture.release)
+	_ = ui.chores()
+	_ = icon_external_cached(app, NAME, icon_probe_read)
+	if !testing.expect(t, icon_probe_wait(&fixture.completed, 1), "retry the same name after the starter drops it") do return
+	testing.expect_value(t, fixture.posted.load(.Acquire), 1)
+}
+
+@(test)
+icon_read_full_quota_does_not_allocate :: proc(t: ^testing.T) {
+	fixture: Icon_Read_Probe
+	app := icon_probe_app(&fixture)
+	if !testing.expect(t, app != nil) do return
+	defer icon_probe_destroy(app)
+	defer for reading in app.icon_reads { if reading != nil { icon_external_drop(reading) } }
+
+	for &place in app.icon_reads {
+		place = mem.new(Icon_Read, os.heap_allocator()) or { return }
+		place.references.store(2, .Relaxed)
+	}
+
+	probe: Action_Allocation_Probe
+	push_context (allocator = action_probe_allocator(&probe)) {
+		_ = icon_external_cached(app, "over quota", proc(_: rawptr) { assert(false, "full quota") })
+	}
+	testing.expect_value(t, probe.attempts, 0)
+	testing.expect(t, !collections.has(&app.app_icons, "over quota"))
+}

@@ -11,7 +11,6 @@ mem :: #import "std:memory"
 #import "std:testing"
 ascii :: #import "std:text/ascii"
 utf8 :: #import "std:text/utf8"
-desktop :: #import "trame:desktop"
 
 // https://developer.apple.com/documentation/corefoundation/cfbundle
 // https://developer.apple.com/documentation/corefoundation/cfurl
@@ -33,10 +32,6 @@ desktop :: #import "trame:desktop"
 
 Catalog_Bundle :: struct {
 	path, identifier, name: string, // borrowed from the reading
-}
-
-icon_load_native :: proc(path: string, px: int) -> (desktop.File_Icon, bool) {
-	return desktop.handler_icon({icon = path}, px)
 }
 
 // The sampler discovers app bundles as their processes appear. Reserve the empty catalog that owns their entries.

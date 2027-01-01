@@ -215,16 +215,14 @@ Icon :: struct {
 // The pixels an app's icon is asked at: a row's icon is about 16 to 24 pixels; mipmaps take the larger one down.
 ICON_PX :: 32
 
-// The texture of an app's icon (a desktop entry's Icon=: a name in the person's icon theme, or a file); ok false when
-// there is none, or not yet (the row draws the generic icon). The first ask reads the theme on the chores (its folders
-// and its file, which can wait); the texture is made when the picture comes back (icon_done), and the rows redrawn.
+// The row draws the generic icon until the interface receives the native pixels and uploads the texture.
 icon_of :: proc(app: ^App, name: string) -> Icon {
 	if name == "" do return {}
 	// (Inspecteur's own row: its logo, whatever the icon theme has)
 	if name == identity.SLUG && app.logo.ok do return app.logo
 	// (the demo's apps: icons of its own, the same on every machine; no theme is read)
 	if app.demo != nil do return demo_icon(name)
-	return icon_cached(&app.app_icons, &app.main.state, name)
+	return icon_request(app, name)
 }
 
 @(private)
@@ -282,11 +280,15 @@ icon_done :: proc(data: rawptr, _: u64) {
 	if entry == nil do return
 	ui.task_cancel(&entry.pending)
 	if !r.ok do return
+	icon_upload(app, entry, r.pic)
+}
 
-	entry.tex = render.create_texture_rgba(&app.shared.r, r.pic.size.x, r.pic.size.y)
+@(private)
+icon_upload :: proc(app: ^App, entry: ^Icon, picture: desktop.File_Icon) {
+	entry.tex = render.create_texture_rgba(&app.shared.r, picture.size.x, picture.size.y)
 	if entry.tex == 0 do return
 	entry.ok = true
-	render.update_texture_rgba(&app.shared.r, entry.tex, 0, 0, r.pic.size.x, r.pic.size.y, r.pic.rgba)
+	render.update_texture_rgba(&app.shared.r, entry.tex, 0, 0, picture.size.x, picture.size.y, picture.rgba)
 	app.main.settle = max(app.main.settle, 1)
 }
 
