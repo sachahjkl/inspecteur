@@ -3,6 +3,11 @@
 All notable changes to inspecteur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.6] - 2027-01-02 12:31
+
+### Changed
+- **Manage your licence in Settings.** Select the trial status to open Licence. You can replace your licence or confirm its removal. If verification fails, your current licence stays active.
+
 ## [0.38.5] - 2027-01-01 15:52
 
 ### Fixed
@@ -594,6 +599,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
 - **Themes**: every theme of gui_toolkit, light or dark (Ctrl+Shift+L).
 - `inspecteur --demo`: a made-up machine in place of the real one: the pictures of the documentation are made with it.
 - `inspecteur prefs` lists every preference; `--pref name=value` sets one for a run (`docs/configuration.md`).
+[0.38.6]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.6
 [0.38.5]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.5
 [0.38.4]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.4
 [0.38.3]: https://github.com/sachahjkl/inspecteur/releases/tag/v0.38.3

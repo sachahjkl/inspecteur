@@ -6,7 +6,7 @@ mem :: #import "std:memory"
 ascii :: #import "std:text/ascii"
 cli :: #import "trame:cli"
 
-APP_VERSION :: "0.38.5"
+APP_VERSION :: "0.38.6"
 // What changed, version by version: the settings' What's new page (in the program, beside its site's changelog).
 CHANGELOG :: #load("../CHANGELOG.md", string)
 
