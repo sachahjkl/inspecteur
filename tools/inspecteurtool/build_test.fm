@@ -29,7 +29,9 @@ inspecteur_darwin_build_uses_the_macos_sdk :: proc(t: ^testing.T) {
 		testing.expect_value(t, slice.contains(plan.compile_cmd, "--test"), build.test)
 		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DARWIN_DESKTOP_TEST=true"), build.test)
 		testing.expect_value(t, slice.contains(plan.compile_cmd, "TOOLKIT_BLOCKING_CHECK=true"), build.test)
-		testing.expect(t, slice.contains(plan.compile_cmd, "TRAME_DEVTOOLS=true"))
+		distributed := build.output == PROGRAM && build.release
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DEVTOOLS=true"), !distributed)
+		testing.expect_value(t, slice.contains(plan.compile_cmd, "TRAME_DEBUG_WINDOW=false"), distributed)
 		testing.expect(t, slice.contains(plan.link_cmd, build.output))
 		testing.expect(t, slice.contains(plan.link_cmd, "-mmacosx-version-min=13.0"))
 

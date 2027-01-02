@@ -2,8 +2,26 @@
 #module inspecteurtool
 
 #import "std:collections"
+#import "std:os"
+cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
-platform_build_commands :: proc() -> [3]toolbox.Command { return toolbox.build_commands(build_options()) }
+platform_build_commands :: proc() -> [3]toolbox.Command {
+	commands       := toolbox.build_commands(build_options())
+	commands[0].run = build_command
+	commands[0].run_with = nil
+	commands[1] = toolbox.build_commands(build_options(development = true))[1]
+	return commands
+}
+
+build_command :: proc(args: []string) -> cli.Exit {
+	mode := len(args) > 0 ?args[0]: "debug"
+	switch mode {
+	case "release": return toolbox.ended(toolbox.program_build(build_options(), release = true))
+	case "", "debug": return toolbox.ended(toolbox.program_build(build_options(development = true)))
+	}
+	_ = os.write_standard_error("build: expected release or debug\n")
+	return .Usage
+}
 
 platform_commands :: proc(_: ^collections.Array(toolbox.Command)) {}

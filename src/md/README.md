@@ -114,6 +114,8 @@ so changes are visible without leaving settings. A device still opens Performanc
 
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+Release builds omit DevTools, the debug window and the development licence mode.
+The Linux CDP commands have their own executable so an optimised capture or benchmark cannot replace the package input.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
 Keep the current site until Trame verifies all three downloads. Publish one stable release with signed update manifests

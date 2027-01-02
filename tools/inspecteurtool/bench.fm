@@ -1,7 +1,7 @@
 #+build linux
 #module inspecteurtool
 
-// bench: how fast a release build starts and how little it costs at rest, in a sway nobody sees that
+// bench: how fast an optimised CDP build starts and how little it costs at rest, in a sway nobody sees that
 // draws with the GPU (its Vulkan renderer), as a desktop does: inspecteur then draws on the GPU too. (On sway's CPU
 // renderer, live's, it would draw with Mesa's software Vulkan: other numbers.)
 //
@@ -44,13 +44,14 @@ run_bench :: proc(args: []string) -> cli.Exit {
 		}
 	}
 
-	if !no_build && !toolbox.program_build(build_options(), release = true) { return .Failed }
+	if !no_build && !build_session_program(release = true) do return .Failed
+	if !os.exists(CAPTURE_PROGRAM) do return toolbox.done("bench: run without --no-build to build the CDP executable")
 	renderer := software ?"pixman": "vulkan"
 	starts: [BENCH_STARTS]f64
 
 	for k in 0..<BENCH_STARTS {
 		s: toolbox.Program_Session
-		if why := session_start(&s, BENCH_DIR, { "--first-frame" }, renderer = renderer); why != "" {
+		if why := session_start(&s, CAPTURE_PROGRAM, BENCH_DIR, { "--first-frame" }, renderer = renderer); why != "" {
 			_ = os.write_standard_error(fmt.temp("inspecteurtool bench: {}\n", why))
 			toolbox.program_session_stop(&s)
 			return .Failed

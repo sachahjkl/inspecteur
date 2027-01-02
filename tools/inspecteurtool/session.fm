@@ -11,6 +11,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
+#import "std:path"
 time :: #import "std:temporal"
 base :: #import "trame:base"
 toolbox :: #import "trame:toolbox"
@@ -24,26 +25,38 @@ SESSION_POLL :: 50 * time.Millisecond
 // (inspecteur floats at a size of its own, as on a desktop: the pictures have its real proportions)
 SWAY_CONFIG :: "for_window [app_id=\"inspecteur\"] floating enable, resize set 1180 740, move position center\n"
 
+LIVE\  _PROGRAM :: "build/automation/debug/inspecteur"
+CAPTURE_PROGRAM :: "build/automation/release/inspecteur"
+
+build_session_program :: proc(release: bool) -> bool {
+	options        := build_options(development = true)
+	options.program = release ?CAPTURE_PROGRAM: LIVE_PROGRAM
+	if err := os.make_directory_all(path.parent(options.program)); err != .None && err != .Already_Exists {
+		_ = os.write_standard_error("build: cannot create the automation directory\n")
+		return false
+	}
+	return toolbox.program_build(options, release)
+}
+
 // Starts sway and inspecteur in `dir` (made anew) with `args`. `renderer`: sway's (pixman: the CPU, anywhere; vulkan: the
 // GPU, as on a desktop: inspecteur then draws on the GPU too). `user_bus`: inspecteur gets live_user_bus, for its
 // Services section to reach the user's service manager (live: it acts only on a transient unit it made itself). `setup`: the install's dialog is offered at the start. `own_cache`: its XDG_CACHE_HOME is the session's.
 // `files`: what inspecteur reads at its start, written in the session's folders (live: desktop entries of its own).
 // `why` says what failed (toolbox.program_session_stop still cleans up).
-session_start :: proc(s: ^toolbox.Program_Session, dir: string, args: []string = nil, renderer: string = "pixman", user_bus: bool = false, setup: bool = false, own_cache: bool = false, files: []toolbox.Program_File = nil) -> (why: string) {
+session_start :: proc(s: ^toolbox.Program_Session, program, dir: string, args: []string = nil, renderer: string = "pixman", user_bus: bool = false, setup: bool = false, own_cache: bool = false, files: []toolbox.Program_File = nil) -> (why: string) {
 	env := collections.array_make(string, 0, context.temp_allocator)
 	// (the toolkit's isolation replaces DBUS_SESSION_BUS_ADDRESS: TRAME_TEST_BUS names the bus it lets through)
 	if bus := live_user_bus(); user_bus && bus != "" {
 		_ = collections.append(&env, fmt.temp("{}={}", base.ISOLATION_BUS_ENV, bus))
 	}
 	command := collections.array_make(string, 0, context.temp_allocator)
-	_        = collections.append(&command, PROGRAM)
+	_        = collections.append(&command, program)
 	if !setup { _ = collections.append_slice(&command, []string { "--pref", "install.choice=standalone" }) }
 	// (a finished act is said in the window: a notification of the system would reach the person's desktop)
 	_ = collections.append_slice(&command, []string {"--pref", "general.messages=window"})
 	// (English whatever the person's locale: live reads the window's English texts, the pictures are of the English)
 	_ = collections.append_slice(&command, []string {"--pref", "general.language=en"})
 	_ = collections.append_slice(&command, args)
-	// (its output goes to the session's inspecteur.log: the session's default for build/inspecteur)
 	return toolbox.program_session_start(s, dir, {
 			command = collections.to_slice(&command), env = collections.to_slice(&env), .files,
 			desktop = {config = SWAY_CONFIG, .renderer, homes = true, cache = own_cache},

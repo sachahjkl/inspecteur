@@ -90,7 +90,7 @@ cc -no-pie build/inspecteurtool.o -lm -ldl -lpthread -o build/inspecteurtool && 
 | `check` | the changelog's fragments and the roadmap, the UI scopes (`toolbox.check_scopes`), the French catalogue, THIRD-PARTY-NOTICES up to date, Formula checks for the host, Windows and macOS where applicable, the tests, a release build |
 | `live [--keep]` | the real program in a headless sway, driven over the DevTools protocol (310 checks); its pictures stay in `build/live` |
 | `shots [--out folder]` | the pictures of the documentation, the program's own frames, of the demo's made-up machine |
-| `bench [--software] [--no-build] [seconds]` | a release build in a headless sway (`--software` selects pixman software rendering; `--no-build` skips rebuilding): cold start time, CPU use at rest, build counts, damage, then Services and Connections shown |
+| `bench [--software] [--no-build] [seconds]` | measure cold start, CPU use, build counts and damage in headless sway. `--software` selects pixman. `--no-build` reuses `build/automation/release/inspecteur`. |
 | `bench_reader [--fast]` | opt-in Linux reader and neutral pipeline benchmark (`--release`; `--fast` omits `--release`): measures real `/proc`, machine, sockets, GPU, neutral 5,000-process pipeline, churn memory, and a 5,000-process synthetic `/proc` tree verified against a plain reference reader |
 | `logo` | `assets/logo*.png` and `.project/image.png`, drawn by the toolkit's paint package |
 | `desktop_files <prefix>` | the desktop entry and the icons under `<prefix>/share`: what the Nix package installs |
@@ -108,6 +108,9 @@ The commands are given to the toolkit's dispatcher (`toolbox.tool_main`); `build
 (`toolbox.Project` and `toolbox.Build_Options`, `tools/inspecteurtool/build.fm`). `live`, `shots` and `bench` run in
 the toolkit's program session (`toolbox.Program_Session`: its headless sway, the DevTools server on a port the system
 has free, so two runs at once never drive each other's window); each wait is for a condition, with a bound.
+
+On Linux, `live` builds `build/automation/debug/inspecteur`.
+`shots` and `bench` use the optimised `build/automation/release/inspecteur`.
 
 The headless sway of `live` and `shots` draws on the CPU (pixman): inspecteur then draws with Mesa's software Vulkan.
 `bench` uses sway's Vulkan renderer, so that inspecteur draws on the GPU as on a desktop.

@@ -26,6 +26,9 @@ SECTION_RELEASE :: true
 @(private = "file")
 LINUX_DEFINES := ["THREADS_PTHREAD=true"]
 
+@(private = "file", rodata)
+RELEASE_DEFINES := ["TRAME_DEBUG_WINDOW=false"]
+
 // (one thread: the tests that build a window's interface each take the toolkit's one test session)
 TESTS := [3]toolbox.Test_Package {
 	{path = "src", one_thread = true},
@@ -40,25 +43,30 @@ I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 // What inspecteur's project is to this tool and to the toolkit's commands, and what Windows shows of it.
-project :: proc() -> toolbox.Project {
-	return {
+project :: proc(development: bool = false) -> toolbox.Project {
+	p := toolbox.Project {
 		name = "inspecteur", src = "src", repository = REPOSITORY, changelog = CHANGELOG,
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
 		systems       = {.Windows, .Linux, .Darwin},
-		// (live, shots and bench drive the release build over CDP: Devtools; only the icons inspecteur names: Lucide_Subset)
-		features = {.Devtools, .Lucide_Subset},
+		features      = {.Lucide_Subset},
 		// (what opens the window gives the prompt back; the rest waits, an unknown command too: its usage and its exit code 2.
 		// --pref is not named: it goes with a console command as with the window)
 		launcher = {default_rule = "wait", others = "(none),--section,--demo,--setup", refuses_exit = 2},
 		title = "Inspecteur", description = "System monitor",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 	}
+	if development {
+		p.features += {.Devtools}
+	} else {
+		p.defines = RELEASE_DEFINES[:]
+	}
+	return p
 }
 
 // (notices: the archive ships THIRD-PARTY-NOTICES, so check keeps it up to date)
-build_options :: proc() -> toolbox.Build_Options {
-	p := project()
+build_options :: proc(development: bool = false) -> toolbox.Build_Options {
+	p := project(development)
 	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:], notices = true}
 }
 
@@ -68,7 +76,8 @@ DARWIN_FRAMEWORK_FLAGS := ["-framework", "IOKit", "-framework", "Security"]
 
 @(private)
 darwin_build_options :: proc(out: string, lucide: string = "", release: bool = false, test: bool = false) -> toolbox.Formula_Build_Options {
-	p       := project()
+	capture := out == SECTION_EXECUTABLE && release && !test
+	p       := project(development = !release || test || capture)
 	defines := collections.array_make(string, 0, context.temp_allocator)
 	if test {
 		_ = collections.append_slice(&defines, toolbox.program_test_defines(p, .Darwin, lucide = lucide))
@@ -76,7 +85,7 @@ darwin_build_options :: proc(out: string, lucide: string = "", release: bool = f
 		_ = collections.append_slice(&defines, toolbox.project_defines(p, .Darwin, linked = true, lucide = lucide))
 	}
 	if !release { _ = collections.append(&defines, "DEBUG=true") }
-	if out == SECTION_EXECUTABLE && release && !test { _ = collections.append(&defines, "TRAME_FRAME_TIMINGS=true") }
+	if capture { _ = collections.append(&defines, "TRAME_FRAME_TIMINGS=true") }
 	return {
 		pkg = p.src, .out, target = "darwin",
 		collections = toolbox.project_collections(p), defines = collections.to_slice(&defines),

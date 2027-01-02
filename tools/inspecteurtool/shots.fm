@@ -24,10 +24,10 @@ SHOTS_STILL :: 300 * time.Millisecond
 run_shots :: proc(args: []string) -> cli.Exit {
 	out := SHOTS_OUT
 	if len(args) == 2 && args[0] == "--out" { out = args[1] }
-	if !toolbox.program_build(build_options(), release = true) do return .Failed
+	if !build_session_program(release = true) do return .Failed
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
-	if why := session_start(&s, SHOTS_DIR, { "--demo", "--pref", "appearance.mode=dark" }); why != "" {
+	if why := session_start(&s, CAPTURE_PROGRAM, SHOTS_DIR, { "--demo", "--pref", "appearance.mode=dark" }); why != "" {
 		_ = os.write_standard_error(fmt.temp("inspecteurtool shots: {}\n", why))
 		return .Failed
 	}
@@ -218,7 +218,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// A keyboard command cannot replace the dark mode forced at startup.
 	light: toolbox.Program_Session
 	defer toolbox.program_session_stop(&light)
-	if light_start_error := session_start(&light, SHOTS_DIR + "-light", { "--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver" }); light_start_error != "" {
+	if light_start_error := session_start(&light, CAPTURE_PROGRAM, SHOTS_DIR + "-light", { "--demo", "--pref", "appearance.mode=light", "--pref", "appearance.theme=Silver" }); light_start_error != "" {
 		return toolbox.done(light_start_error)
 	}
 	lc, light_error := toolbox.program_session_connect(&light)

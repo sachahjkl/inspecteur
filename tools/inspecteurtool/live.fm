@@ -48,9 +48,9 @@ fmt_ints :: proc(xs: []int) -> string {
 
 run_live :: proc(args: []string) -> cli.Exit {
 	keep := len(args) > 0 && args[0] == "--keep"
-	if !toolbox.program_build(build_options()) do return .Failed
+	if !build_session_program(release = false) do return .Failed
 	l: Live
-	if why := session_start(&l.session, LIVE_DIR, user_bus = true, setup = true, own_cache = true, files = live_app_files()); why != "" {
+	if why := session_start(&l.session, LIVE_PROGRAM, LIVE_DIR, user_bus = true, setup = true, own_cache = true, files = live_app_files()); why != "" {
 		_ = os.write_standard_error(fmt.temp("inspecteurtool live: {}\n", why))
 		toolbox.program_session_stop(&l.session)
 		return .Failed
