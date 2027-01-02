@@ -51,7 +51,7 @@ info_metal_read :: proc() -> (reading: Info_Metal) {
 	if devices == nil do return
 	defer metal.objc_release(devices)
 
-	count := metal.status(devices, metal.sel_registerName("count"))
+	count := metal.get_unsigned(devices, metal.sel_registerName("count"))
 	reading.truncated = count > len(reading.devices)
 	reading.complete  = true
 
@@ -70,8 +70,8 @@ info_metal_read :: proc() -> (reading: Info_Metal) {
 		}
 		result.unified_memory = info_metal_boolean(device, metal.sel_registerName("hasUnifiedMemory"))
 		result.ray_tracing    = info_metal_boolean(device, metal.sel_registerName("supportsRaytracing"))
-		result.recommended_working_set = u64(metal.status(device, metal.sel_registerName("recommendedMaxWorkingSetSize")))
-		result.maximum_buffer = u64(metal.status(device, metal.sel_registerName("maxBufferLength")))
+		result.recommended_working_set = u64(metal.get_unsigned(device, metal.sel_registerName("recommendedMaxWorkingSetSize")))
+		result.maximum_buffer = u64(metal.get_unsigned(device, metal.sel_registerName("maxBufferLength")))
 	}
 
 	return
